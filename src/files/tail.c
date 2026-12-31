@@ -32,7 +32,9 @@ typedef struct {
     const char *name;           // ... as typed, for messages: names[next]
     char **names;               // the files as typed, copied (files_copy_names())
     int next, n;                // names[next] is being read, of n
-    unsigned long want;         // lines from each
+    options_part_t part;        // what is shown of each
+    unsigned long skip;         // +n: lines (or bytes) still to leave out
+    uint64_t end;               // -c and +n: the file is read from pos to here, a piece a step
     bool failed;                // a file couldn't be read: the job ends as failed
     bool cut;                   // ... though it is there and may be read: its lines are missing
     bool shown;                 // a file has been shown: a blank line before the next header
@@ -129,7 +131,17 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
         err = FS_NOTDIR;
     size_t got = 0;
     uint64_t from = 0;
-    if (err == FS_OK) {
+    const bool streamed = j->part.bytes || j->part.from;
+    if (err == FS_OK && streamed) {
+        const unsigned long n = j->part.n;
+        j->skip = j->part.from && n && !j->part.bytes ? n - 1 : 0;
+        from = !j->part.bytes ? 0 : !j->part.from ? (size > n ? size - n : 0) : n ? n - 1 : 0;
+        if (from > size) {                          // not there yet: -f may bring it
+            j->skip = (unsigned long)(from - size);
+            from = size;
+        }
+        err = read_at(who, j, 0, 0, &got);          // whether it can be read at all
+    } else if (err == FS_OK) {
         from = size > TAIL_FILE_READ ? size - TAIL_FILE_READ : 0;
         err = read_at(who, j, from, TAIL_FILE_READ, &got);
     }
@@ -142,6 +154,12 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
     if (j->n > 1)
         files_say(sh, false, j->shown ? "\n" : "", "==> ", j->name, " <==", NULL);
     j->shown = true;
+    if (streamed) {
+        j->off = j->len = 0;
+        j->pos = from;
+        j->end = size;
+        return LOAD_READ;
+    }
     // From the middle of the file: the first line read is part of one, not a line of its own.
     size_t start = 0;
     if (from > 0) {
@@ -153,7 +171,7 @@ static load_t load_next(shell_t *sh, tail_job_t *j) {
                 start++;
         }
     }
-    j->off = start + last_lines(j->buf + start, got - start, j->want);
+    j->off = start + last_lines(j->buf + start, got - start, j->part.n);
     j->len = got;
     j->pos = from + got;
     return LOAD_READ;
@@ -172,6 +190,25 @@ static bool drain(shell_t *sh, tail_job_t *j) {
         j->off += n;
     }
     j->off = j->len = 0;
+    return true;
+}
+
+// -c and +n: the next piece up to `end`. False when it can't be read (said).
+static bool stream(shell_t *sh, tail_job_t *j) {
+    uint64_t more = j->end - j->pos;
+    size_t got = 0;
+    fs_err_t err = files_card_changed(j->card) ? FS_STALE
+                   : read_at(files_cred(sh), j, j->pos, more < TAIL_CHUNK ? (size_t)more : TAIL_CHUNK, &got);
+    if (err != FS_OK) {
+        files_say(sh, true, "tail: ", j->name, ": ", err == FS_STALE ? FILES_CARD_CHANGED : fs_strerror(err), NULL);
+        return false;
+    }
+    if (!got)
+        j->end = j->pos;                    // it got shorter
+    j->pos += got;
+    j->off = options_part_skip(j->buf, got, j->part.bytes, &j->skip);
+    j->len = got;
+    shell_job_ready(sh);                    // more to read: no sleep (#1079)
     return true;
 }
 
@@ -195,7 +232,8 @@ static bool poll_file(shell_t *sh, tail_job_t *j) {
     }
     if (size < j->pos) {
         files_say(sh, true, "tail: ", j->name, ": truncated", NULL);
-        j->pos = 0;
+        j->pos = j->end = 0;                // all of it is new, whatever +n still had to skip
+        j->skip = 0;
     }
     if (size == j->pos)
         return true;
@@ -210,7 +248,7 @@ static bool poll_file(shell_t *sh, tail_job_t *j) {
     }
     j->pos += got;
     j->len = got;
-    j->off = 0;
+    j->off = options_part_skip(j->buf, got, j->part.bytes, &j->skip);
     if (j->pos < size)
         j->next_us = 0;                     // more there already: read it at the next step
     return true;
@@ -222,6 +260,14 @@ static bool tail_step(shell_t *sh, void *arg, bool cancel) {
         return tail_end(j, true, sh);
     if (!drain(sh, j))
         return true;                        // the terminal is full: wait
+    if (j->pos < j->end) {
+        if (stream(sh, j))
+            return true;
+        j->end = 0;
+        j->failed = j->cut = true;
+        if (j->follow)
+            return tail_end(j, false, sh);
+    }
     if (!j->follow) {
         if (!shell_job_room(sh, TAIL_MSG_ROOM))
             return true;                    // room for a header or a message: wait
@@ -261,16 +307,16 @@ static bool parse_count(const char *s, unsigned long *n) {
 
 static void run_tail(shell_t *sh, int argc, char **argv) {
     bool follow = false;
-    unsigned long want = 10;
+    options_part_t part = {.n = 10};
     bool counted = false;
-    static const char usage[] = "tail [-f] [-n <lines>] <file>..., or <command> | tail [-n <lines>]  "
-                                "(0 to 999999, default 10)";
+    static const char usage[] = "tail [-f] [-n <lines> | -c <bytes>] <file>..., or <command> | tail ...  "
+                                "(0 to 999999, default 10 lines; +<n>: from the n-th on)";
     options_t o;
     options_begin(&o, argc, argv, HEAD_OPTIONS "f");
     for (int c; (c = options_next(&o)) != OPTIONS_END;) {
         if (c == 'f') {
             follow = true;
-        } else if (c == OPTIONS_BAD || !options_count(&o, 0, &want)) {
+        } else if (!options_part(&o, c, true, &part)) {
             files_bad_option(sh, "tail", o.why, usage);
             return;
         } else {
@@ -284,7 +330,7 @@ static void run_tail(shell_t *sh, int argc, char **argv) {
     // or `--` it is a file.
     bool ok = argc - i >= 1 && (counted || !all_digits(argv[i]));
     if (!counted && argc - i >= 2 && all_digits(argv[i])) {
-        ok = parse_count(argv[i], &want);
+        ok = parse_count(argv[i], &part.n);
         i++;
     }
     for (int k = i; ok && k < argc; k++)
@@ -312,7 +358,7 @@ static void run_tail(shell_t *sh, int argc, char **argv) {
     }
     memset(j, 0, offsetof(tail_job_t, buf));
     j->follow = follow;
-    j->want = want;
+    j->part = part;
     j->names = names;
     j->n = argc - i;
     j->card = files_card();

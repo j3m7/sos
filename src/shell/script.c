@@ -29,7 +29,6 @@ struct script {
     unsigned next;              // its number
     unsigned at;                // the number of the line running
     char cwd[SHELL_PATH_MAX];   // the script's working directory
-    char cmd[24];               // the running line's command, for messages
     char path[SCRIPT_PATH_MAX];
     char name[64];              // the file as typed, for messages
 };
@@ -139,11 +138,6 @@ static const char *parse_line(shell_t *sh, char *buf, char **cmd, bool *may_fail
     return NULL;
 }
 
-// A `cd` line: the words after it are the new directory's, and later lines run there.
-static bool is_cd(const char *cmd) {
-    return !strncmp(cmd, "cd", 2) && (cmd[2] == ' ' || !cmd[2]);
-}
-
 static void cwd_swap(shell_t *sh, script_t *j) {
     char tmp[SHELL_PATH_MAX];
     memcpy(tmp, sh->cwd, sizeof(tmp));
@@ -185,7 +179,7 @@ static bool check_step(shell_t *sh, script_t *j) {
             cwd_swap(sh, j);            // the lines run in the script's directory: so is the check
             bad = parse_line(sh, buf, &cmd, &may_fail, j->cd_seen, why, sizeof(why));
             cwd_swap(sh, j);
-            if (!bad && cmd && is_cd(cmd))
+            if (!bad && cmd && shell_line_cd(cmd))
                 j->cd_seen = true;
         }
         if (bad) {
@@ -210,13 +204,13 @@ static bool line_result(shell_t *sh, script_t *j, shell_sub_result_t r) {
     case SHELL_SUB_FAILED:
         if (j->may_fail)
             return true;
-        shell_eprintf(sh, "sh: %s:%u: %s failed; stopped\n", j->name, j->at, j->cmd);
+        shell_eprintf(sh, "sh: %s:%u: %s failed; stopped\n", j->name, j->at, j->sub.part);
         break;
     case SHELL_SUB_ASKED:
-        shell_eprintf(sh, "sh: %s:%u: %s asks a question; stopped\n", j->name, j->at, j->cmd);
+        shell_eprintf(sh, "sh: %s:%u: %s asks a question; stopped\n", j->name, j->at, j->sub.part);
         break;
     case SHELL_SUB_SCREEN:
-        shell_eprintf(sh, "sh: %s:%u: %s needs the screen; stopped\n", j->name, j->at, j->cmd);
+        shell_eprintf(sh, "sh: %s:%u: %s needs the screen; stopped\n", j->name, j->at, j->sub.part);
         break;
     }
     return script_end(sh, j, j->sub.cut ? END_CUT : END_FAILED);
@@ -261,12 +255,9 @@ static bool start_next(shell_t *sh, script_t *j) {
             continue;                   // blank, or a comment
         j->at = no;
         j->may_fail = may_fail;
-        if (is_cd(cmd))
+        if (shell_line_cd(cmd))
             j->cd_run = true;
-        size_t n = strcspn(cmd, " |>");
-        if (n >= sizeof(j->cmd))
-            n = sizeof(j->cmd) - 1;
-        snprintf(j->cmd, sizeof(j->cmd), "%.*s", (int)n, cmd);
+        j->sub.goes_on = may_fail;
         cwd_swap(sh, j);
         shell_sub_result_t res = shell_sub_start(sh, &j->sub, cmd);
         cwd_swap(sh, j);

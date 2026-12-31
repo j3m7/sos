@@ -557,6 +557,18 @@ TEST(head_and_tail_take_options) {
     CHECK_STR(run("tail -2", "a\nb\nc\n"), "b\nc\n");
     CHECK_STR(run("head -n 0", "a\nb\nc\n"), "");
     CHECK_STR(run("tail -n 0", "a\nb\nc"), "");
+    CHECK_STR(run("head -c 3", "a\nb\nc\n"), "a\nb");
+    CHECK_STR(run("head -c 0", "ab"), "");
+    CHECK_STR(run("head -c 9", "ab"), "ab");
+    CHECK_STR(run("tail -c 3", "a\nb\nc\n"), "\nc\n");
+    CHECK_STR(run("tail -c 0", "ab"), "");
+    CHECK_STR(run("tail -c 4096", "ab"), "ab");
+    CHECK_STR(run("tail -n +2", "a\nb\nc"), "b\nc");
+    CHECK_STR(run("tail -n +1", "a\nb\n"), "a\nb\n");
+    CHECK_STR(run("tail -n +0", "a\nb\n"), "a\nb\n");
+    CHECK_STR(run("tail -n +4", "a\nb\nc\n"), "");
+    CHECK_STR(run("tail -c +3", "abcd"), "cd");
+    CHECK_STR(run("tail -n +2 | head -n 1", "a\nb\nc\n"), "b\n");
     CHECK(open_stages("head -n 0"));
     pipe_write(&p, "a", 1);                     // the command ends at once
     CHECK(p.done);
@@ -599,15 +611,18 @@ TEST(stages_that_do_not_parse_say_why) {
         {"grep -v -n", "usage: <command> | grep"},
         {"grep 01234567890123456789012345678901234567890123456789012345678901234",
          "grep: the text is longer than 64 bytes\n"},
-        {"head x", "usage: <command> | head [-n <lines>]"},
+        {"head x", "usage: <command> | head [-n <lines> | -c <bytes>]"},
         {"head 0", "usage: <command> | head"},
         {"head 1000000", "usage: <command> | head"},
         {"head 5 6", "usage: <command> | head"},
         {"head -n 5 6", "usage: <command> | head"},
-        {"head -c 5", "head: -c: unknown option\n"},
+        {"head -q 5", "head: -q: unknown option\n"},
         {"head -n x", "head: x: not a number from 0 to 999999\n"},
         {"tail -n", "tail: -n: a value is missing\n"},
-        {"tail -n +3", "tail: +3: not a number from 0 to 999999\n"},
+        {"head -n +3", "head: +3: not a number from 0 to 999999\n"},
+        {"tail -n +", "tail: +: not a number from 0 to 999999\n"},
+        {"head -c x", "head: x: not a number from 0 to 999999\n"},
+        {"tail -c 4097", "tail: -c 4097: 4096 at most after a '|' (a file has no such limit)\n"},
         {"wc -x", "wc: -x: unknown option\n"},
         {"wc x", "usage: <command> | wc [-lwc]\n"},
         {"more x", "usage: <command> | more\n"},

@@ -2,9 +2,9 @@ NAME
     tail - the last lines of a file or a command's output; follow a file
 
 SYNOPSIS
-    tail [-n <n>] <file>...
-    tail -f [-n <n>] <file>
-    <command> | tail [-n <n>]
+    tail [-n [+]<n> | -c [+]<n>] <file>...
+    tail -f [-n [+]<n> | -c [+]<n>] <file>
+    <command> | tail [-n [+]<n> | -c [+]<n>]
 
 DESCRIPTION
     Shows the last n lines (10 without -n; 0 to 999999): of the file, or of
@@ -18,6 +18,11 @@ DESCRIPTION
     files, each file's last n lines come after a '==> <file> <==' line, a
     blank line between files; a file that can't be read is reported, the
     others are still shown, and the command then counts as failed.
+
+    -c takes the last n bytes instead of lines: of a file as many as you ask
+    for, after a '|' at most 4096. A '+' in front of n means from the n-th
+    line or byte to the end, however long that is: 'tail -n +2 list.csv'
+    leaves out the first line.
 
     -f follows one file: after the last lines it looks at the file every
     half second and prints what was added, until Ctrl-C ('tail -f

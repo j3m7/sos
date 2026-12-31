@@ -19,6 +19,7 @@
 // of its own (`head -5`), given as '#' with o.value at its first digit.
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #define OPTIONS_END 0
 #define OPTIONS_BAD (-1)
@@ -39,6 +40,20 @@ int options_next(options_t *o);
 
 // The value of '#' or of a count's option as a number from `least` to 999999. False: why says so.
 bool options_count(options_t *o, unsigned long least, unsigned long *n);
+
+// What head and tail show: the options of HEAD_OPTIONS (fileform.h).
+typedef struct {
+    unsigned long n;        // so many
+    bool bytes;             // -c: bytes, else lines
+    bool from;              // +n: from the n-th on (tail's alone)
+} options_part_t;
+
+// Reads one of them, just given by options_next(), into *part. `plus`: +n may be. False: why says so.
+bool options_part(options_t *o, int c, bool plus, options_part_t *part);
+
+// How many of buf's bytes `tail -n +n` leaves out: up to the end of *skip more lines (or *skip bytes), which goes
+// down by them.
+size_t options_part_skip(const char *buf, size_t len, bool bytes, unsigned long *skip);
 
 // options_begin()'s order alone, with `kind` (words.h; may be NULL) moved along: where the other words
 // begin.

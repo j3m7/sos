@@ -1,7 +1,7 @@
 # `&&`, `||`, `;` and `2>`: design note
 
-Status (2026-12-30): **approved; steps 1 and 2 are built**. Elsewhere than at the prompt a line
-with one of these is still refused and nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md)). §7 has the decisions.
+Status (2026-12-30): **approved; steps 1 and 2 are built, and step 3 for scripts, cron and `make`**. Under `watch`
+and in the background a line with one of these is still refused and nothing of it runs (`words_unsupported()`, [shell-quoting.md](shell-quoting.md)). §7 has the decisions.
 
 ## 1. What a line does
 
@@ -112,6 +112,7 @@ stops until `fg` and then goes on with its list. Each part starts with no failur
 - `make`: a recipe line may have `&&`, `||`, `;` and `2>` (its reader refuses them all today), and
   `cd dir && cc x.c` works. Such a line goes by the list's result, as `make` on Linux runs it with `sh -c`:
   a part that fails before a `;` doesn't stop it.
+- An entry of cron's goes on after a `;` too, as under the `sh` of cron on Linux, and ends as its last part did.
 - `cron add`: the check goes over every part. The operators must be quoted, as `|` must: `cron add ... -- rm a && rm b`
   runs `rm b` at once, as it would on Linux. Today that line is refused.
 

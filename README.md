@@ -30,8 +30,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - pipes and `>` redirection, and a pager (`more`), an editor (`edit`) and `watch` that work
     over SSH and on the console;
   - background jobs (`&`, `jobs`, `fg`, `bg`), and shell scripts (`sh`);
-  - `ps` and `kill`, for the programs and scripts on the second core, whichever session started
-    them;
+  - `ps` and `kill` (`kill -9` too), for the programs and scripts on the second core, whichever
+    session started them;
   - scripts, shell or Lua, run by their name from your `~/bin` or, for everyone, `/var/bin`;
   - `cron`, which runs command lines and scripts at set times.
 
@@ -46,8 +46,9 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   Groups (`group`) share files between users, and can limit who may run Lua or C programs.
   `sudo` runs one line as root, for a key that root has marked, after the console password.
 - **Files on the SD card:**
-  - `ls`, `cp`, `mv`, `rm -r`, `mkdir` and `du`;
-  - `cat`, `grep`, `head`, `tail`, `tee` and `wc`;
+  - `ls`, `cp` and `cp -r`, `mv`, `rm -r`, `mkdir`, `du` and `find`;
+  - `cat`, `grep`, `head`, `tail`, `tee` and `wc`, with the options people know (`head -c`,
+    `tail -n +5`, `tail -f`);
   - SHA-256 (in hardware), SHA-1 and SHA-512 checksums;
   - `gzip`, `gunzip`, `zcat` and `tar`, to make and extract archives on the card, and `unzip`.
 

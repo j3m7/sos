@@ -87,6 +87,11 @@ size_t words_comment(const char *line);
 // Cuts the spaces off the end of `line`, but not one after a backslash.
 void words_trim(char *line);
 
+// The part of `line` that starts at *at, without its operator, the spaces around it and the line's comment,
+// copied into `part` (`size` bytes, room for the line). *at moves to the next part, or to the line's end when only
+// spaces follow. False: there was none. For a line that words_list_check() has passed.
+bool words_next_part(const char *line, size_t *at, char *part, size_t size);
+
 // Why nothing of `line` may run (a static text), or NULL: an operator without a command on each side, an
 // open quote, what words_unsupported() refuses but ;, && and ||, and what would make parts of a line that
 // sh reads as one thing: ( and ), and {, }, !, `if`, `for`, `test` and their like where a command starts.
