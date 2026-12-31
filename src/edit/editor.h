@@ -37,7 +37,7 @@ static inline size_t editor_max_text(void) {
 #define EDITOR_CLIP_MAX  (32 * 1024)
 #define EDITOR_TAB       SCREEN_TAB
 
-enum { EDITOR_UNDO_NONE, EDITOR_UNDO_CUT, EDITOR_UNDO_PASTE, EDITOR_UNDO_REPLACE };
+enum { EDITOR_UNDO_NONE, EDITOR_UNDO_CUT, EDITOR_UNDO_PASTE, EDITOR_UNDO_REPLACE, EDITOR_UNDO_DELETE };
 
 // Find and replace (#959): where Ctrl-R is.
 enum {
@@ -107,11 +107,12 @@ typedef struct {
     char *clip;
     size_t clip_len, clip_cap;  // used, and the block's size (wiped whole when replaced or freed)
     // One step of undo (#749): the last cut or paste, of `undo_len` bytes at `undo_pos`; its text
-    // is the clipboard's (a copy clears the record, so it never needs a copy of its own). Any
+    // is the clipboard's (a copy clears the record, so it never needs a copy of its own). Or the
+    // last selection deleted: its text is still in the gap, the undo_len bytes before gap_end. Any
     // other edit clears it. `undo_done`: undone, so Ctrl-Z again redoes it.
     unsigned char undo_kind;    // EDITOR_UNDO_*
     bool undo_done;
-    bool undo_cursor_end;       // a cut's selection had the cursor at its end
+    bool undo_cursor_end;       // the selection taken out had the cursor at its end
     size_t undo_pos, undo_len;
     // A replacement's undo (EDITOR_UNDO_REPLACE): `undo_old` was at undo_pos, `undo_new` is
     // there now (undo_len bytes) until undone. Their own copies: a later search changes last_find.
@@ -144,7 +145,8 @@ void editor_free(editor_t *ed);             // the clipboard too
 // Selecting (#748): Shift + a movement key extends a selection from the cursor (a movement
 // without Shift then ends it); Ctrl-^ or Ctrl-Space sets a mark, and movement extends from it
 // (for terminals that send no Shift codes); Ctrl-G clears it, as does any edit. Ctrl-K cuts the
-// selection (or the line), Ctrl-C copies it, Ctrl-U pastes; Ctrl-Z undoes the last cut or paste
+// selection (or the line), Ctrl-C copies it, Ctrl-U pastes; Backspace, Delete and Ctrl-D delete it
+// and leave the clipboard alone (#2100). Ctrl-Z undoes the last cut, paste or deleted selection
 // and a second one redoes it (#749). A paste or an undo that doesn't fit editor_t.limit is
 // refused whole. Ctrl-R replaces (#959): it asks what (the last search by default) and with
 // what, then at each match from the cursor on (wrapping once) Y, N, A (all the rest, after a
