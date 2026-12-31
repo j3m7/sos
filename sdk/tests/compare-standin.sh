@@ -5,7 +5,10 @@
 # compare-standin.sh <kit> <compiler's directory> <name> <name> [<step or option>...]: compare-board.py without a board, to find the
 # script's own faults. `ssh` and `sftp` are stand-ins (compare-standin/): bash in a temporary directory, with SOS's rules for `&`.
 # Programs run in the emulator (tools/run.py, by the firmware's loader; PYTHON has `unicorn`); the hostile ones and the screens are
-# acted, and so are the mail account and the chat, of which nothing leaves this PC. The compiler is for the board's `cc`. It says nothing about the board. SPOIL=<program> makes that one's output wrong: the run must stop there.
+# acted, and so are the mail account and the chat, of which nothing leaves this PC. The compiler is for the board's `cc`. It says
+# nothing about the board.
+# To see what the script makes of a fault: SPOIL=<program> makes that one's output wrong; GONE=<text>: after the first line with it
+# the board doesn't answer any more; NO_QUESTION=1: `secret add` doesn't ask; NO_CHAT=1: the chat's server refuses.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 kit=$(cd "${1:?usage: compare-standin.sh <kit> <compiler\'s directory> <name> <name> [<step>...]}" && pwd)

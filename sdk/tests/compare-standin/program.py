@@ -54,9 +54,9 @@ def table():
 
 def ps():
     rows = table()
-    print(" ID  USER   WHERE  STATE  AGE   CPU   MEMORY  WHAT" if rows else "nothing runs on core 1")
+    print(" ID  USER      WHERE  STATE    AGE  CPU   MEMORY  WHAT" if rows else "nothing runs (a shell's background commands: 'jobs')")
     for n, state, what in rows:
-        print(f"{n}  somebody 1      {state}  1s  1.0s  256 KB  {what}")
+        print(f"{n}  somebody  1      {state:7}  1s   1.0s  256 KB  {what}")
 
 
 class End(Exception):
@@ -212,7 +212,7 @@ def tetris(words, state, path):
     for k in keys():
         if k == "q":
             break
-        print("\rscore 1", end="", flush=True)
+        print("\r paused " if k == "p" else "\rscore 1", end="", flush=True)
     print("\r\nscore 168, 0 lines, level 1")
     return 0
 

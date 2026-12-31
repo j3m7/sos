@@ -7,7 +7,7 @@ on a Pico Plus 2 W.
     sdk/tests/compare-board.py --board <name> --who <who holds its slot> --kit <directory> [<option>...] <name> <name> [<step>...]
 
 compare-kit.sh makes the kit: a directory for each build, whose names are the two arguments (so `gcc tcc` for kit/gcc and kit/tcc), want/ and
-mail/. Each build must give what the PC gives, and both the same. The user must be allowed to run native programs.
+mail/. Each build must give what the PC gives, and both the same (`maths` is only compared between the two). The user must be allowed to run native programs.
 Steps, all but the last two if none is named: hello library hostile shell asks stops four mail screens irc cc make times login chat.
   cc, make, times   the board's `cc`; each --cc-run "<command>" is one more, as typed in ~/compare/w, and --cc <directory> is copied to
                     ~/compare/cc before: `--cc sdk/out/card/var/cc --cc-run ../cc/cc`. `times` prints figures, without limits
@@ -16,10 +16,10 @@ Steps, all but the last two if none is named: hello library hostile shell asks s
                     SOS's question, never shown, and removed with its secret. Nothing is changed on the server or sent
   chat              with --chat <server> alone: one connection over TLS for each build's irc, a random nick, a channel of its own,
                     three lines, /quit. A server that doesn't want it isn't asked again
-It stops at the first result it doesn't expect, always removes what it made, and then says whether the memory, the installed programs and
+It stops at the first result it doesn't expect, removes what it made, also after Ctrl-C, SIGTERM and SIGHUP, and then says whether the memory, the installed programs and
 core 1 are as before. Its files are in ~/compare; mail's in the user's mail directory, by the names cmp-mail and cmp-login.
 No flashing, no restart, no settings. Try a change of this script with compare-standin.sh first.
-Exit status 0: all as expected.
+Exit status 0: all as expected. 3: nothing was wrong, but a line of --known was, or something couldn't be tested. 1: the rest.
 """
 import argparse
 import collections
@@ -28,6 +28,7 @@ import pty
 import re
 import secrets
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -65,6 +66,9 @@ ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
 if not args.user:
     ap.error("--user or SOS_BOARD_USER: the user on the board")
+for name, given in (("login", args.login), ("chat", args.chat)):
+    if name in args.steps and not given:
+        ap.error(f"the step {name} needs --{name}")
 STANDIN = bool(os.environ.get("STANDIN"))
 if STANDIN:
     HOST = "standin"
@@ -82,12 +86,17 @@ PROMPT = rf"{args.user}@[\w-]+> $"
 KIT, BOTH = os.path.abspath(args.kit), tuple(args.builds)
 began = time.monotonic()
 bad, count = 0, 0
-known = []                              # differences that --known names
+known, unused = [], list(args.known)    # differences that --known names, and those of it that didn't come yet
+untested, ended = [], []                # what was asked for and couldn't be tested; steps that --next left early
 hidden = []                             # what no line of the log may show
 
 
 class Stop(Exception):
     pass
+
+
+class Ended(BaseException):
+    """Ctrl-C, SIGTERM or SIGHUP: no `except` of a step takes it for something else."""
 
 
 def masked(text):
@@ -96,17 +105,18 @@ def masked(text):
     return text
 
 
-def say(ok, what, got=""):
-    """One checked line; the run ends at the first that is wrong."""
+def say(ok, what, got="", must=False):
+    """One checked line; the run ends at the first that is wrong. must: whatever the options, what follows would do harm."""
     global bad, count
     count += 1
-    if not ok and any(x in what for x in args.known):
+    if not ok and not must and any(x in what for x in unused):
+        unused.remove(next(x for x in unused if x in what))
         print(f"{time.monotonic() - began:6.0f} KNOWN {what}\n       got: {masked(repr(got))[-300:]}", flush=True)
         known.append(what)
         return ok
     bad += not ok
     print(f"{time.monotonic() - began:6.0f} {'ok  ' if ok else 'BAD '} {what}" + ("" if ok else "\n       got: " + masked(repr(got))[-700:]), flush=True)
-    if not ok and not args.go_on:
+    if not ok and (must or not args.go_on):
         raise Stop(what)
     return ok
 
@@ -120,7 +130,7 @@ Said = collections.namedtuple("Said", "code out err")
 
 def ex(line, user=None, timeout=90):
     """`ssh board <line>`: its exit code, output and messages. A connection that fails is tried once more: a session may
-    not be free yet."""
+    not be free yet. No answer is never a result: it raises Stop."""
     user = user or args.user
     if len(line) > 250:
         raise Stop(f"too long for a line: {line}")
@@ -129,10 +139,28 @@ def ex(line, user=None, timeout=90):
             p = subprocess.run(["ssh", *OPT, *(KEY if user == args.user else ()), f"{user}@{HOST}", line], stdin=subprocess.DEVNULL,
                                capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
-            return Said(-1, "", f"no end after {timeout} s")
-        if p.returncode != 255 or not again:
+            raise Stop(f"no end after {timeout} s: {line}") from None
+        if p.returncode != 255:
             return Said(p.returncode, plain(p.stdout), plain(p.stderr))
-        time.sleep(3)
+        if again:
+            time.sleep(3)
+    raise Stop(f"no connection for: {line}: {plain(p.stderr).strip()[-200:]}")
+
+
+def there(path):
+    """Whether the board has this file or directory."""
+    r = ex(f"ls {path}")
+    if r.code and "no such file" not in (r.out + r.err).lower():
+        raise Stop(f"ls {path}: {tuple(r)}")
+    return r.code == 0
+
+
+def home():
+    """The names in the user's home."""
+    r = ex("ls -a")
+    if r.code or "." not in r.out.split():
+        raise Stop(f"ls -a: {tuple(r)}")
+    return [x.strip().rstrip("/") for x in r.out.splitlines()]
 
 
 def root(line, timeout=60):
@@ -189,8 +217,11 @@ class Term:
         user = user or args.user
         self.pid, self.fd = pty.fork()
         if not self.pid:
-            os.environ["TERM"] = "xterm-256color"
-            os.execvp("ssh", ["ssh", "-tt", *OPT, *(KEY if user == args.user else ()), f"{user}@{HOST}"])
+            try:
+                os.environ["TERM"] = "xterm-256color"
+                os.execvp("ssh", ["ssh", "-tt", *OPT, *(KEY if user == args.user else ()), f"{user}@{HOST}"])
+            finally:
+                os._exit(127)               # never this script a second time
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
         self.new = ""
         self.wait(PROMPT, 25)
@@ -212,17 +243,23 @@ class Term:
     def plain(self):
         return re.sub(r"\x1b[78=>]", "", boardio.clean(self.new))
 
-    def wait(self, pattern, s=15):
-        """What came until the pattern did, or Stop."""
+    def seen(self, pattern, s):
+        """What came until the pattern did, and whether it did."""
         end = time.monotonic() + s
         while time.monotonic() < end:
             if re.search(pattern, self.plain(), re.M):
                 got, self.new = self.plain(), ""
-                return got
+                return got, True
             if not self.read(0.05):
                 break
         got, self.new = self.plain(), ""
-        say(False, f"at the terminal: waits for {pattern!r}", got)
+        return got, False
+
+    def wait(self, pattern, s=15, must=False):
+        """What came until the pattern did; it is wrong if that doesn't come."""
+        got, came = self.seen(pattern, s)
+        if not came:
+            say(False, f"at the terminal: waits for {pattern!r}", got, must)
         return got
 
     def rest(self, s=0.6):
@@ -235,10 +272,10 @@ class Term:
     def type(self, text):
         os.write(self.fd, text.encode())
 
-    def keys(self, text, pattern, s=15):
+    def keys(self, text, pattern, s=15, must=False):
         self.rest(0.05)
         self.type(text)
-        return self.wait(pattern, s)
+        return self.wait(pattern, s, must)
 
     def run(self, line, s=30):
         self.rest(0.05)
@@ -268,18 +305,31 @@ class Beside:
         self.line, self.settle, self.r = line, settle, None
 
     def __enter__(self):
-        self.thread = threading.Thread(target=lambda: setattr(self, "r", w(self.line, 150)), daemon=True)
+        self.thread = threading.Thread(target=self.go, daemon=True)
         self.thread.start()
         time.sleep(self.settle)
         return self
+
+    def go(self):
+        try:
+            self.r = w(self.line, 150)
+        except Stop as e:
+            self.r = Said(-1, "", str(e))
 
     def __exit__(self, kind, *_):
         self.thread.join(5 if kind else 160)
 
 
 def rows():
-    """`ps` as root: number -> (state, what)."""
-    return {int(m[1]): (m[2], m[3]) for m in re.finditer(r"^ *(\d+)  \S+ +\S+(?: %\d)? +(\w+) +\S+ +\S+ +(?:-|\d+ \w+)  (.*)$", root("ps"), re.M)}
+    """`ps` as root: number -> (state, what). Anything but its table or its word that nothing runs raises Stop."""
+    head, *lines = root("ps").splitlines() or [""]
+    if head.startswith("nothing runs") and not lines:
+        return {}
+    state, what = head.find("STATE"), head.find("WHAT")
+    found = {int(x.split()[0]): (x[state:].split()[0], x[what:]) for x in lines if re.match(r" *\d+  ", x) and len(x) > what}
+    if state < 0 or what < 0 or not lines or len(found) != len(lines):
+        raise Stop(f"ps: {[head, *lines]}")
+    return found
 
 
 def ids(name):
@@ -304,6 +354,14 @@ def memory():
     if m and "psram" in used:
         used["psram"] -= int(m[1])
     return used, [x.strip() for x in out.splitlines() if re.match("heap:|psram:", x)]
+
+
+made = []           # what this run puts on the board outside its own directory, and that: (what, how it is removed, whether it is there)
+
+
+def will_make(what, remove, is_there):
+    """Said before it is made: the clean-up removes it, the last first, and looks whether it is gone."""
+    made.append((what, remove, is_there))
 
 
 FAULT = r"stopped: .*(at 0x|stack|memory)"
@@ -474,9 +532,17 @@ def four():
 def mail_folder(box):
     """The user's mail directory and its two of settings; those that weren't there go again at the end, if they are empty."""
     for d in (box, f"{box}/_accounts", f"{box}/_state"):
-        if ex(f"ls {box if d == box else d}").code:
-            cleaners.append(lambda d=d: ex(f"rm {d}"))      # plain rm refuses a directory with anything in it
+        if not there(d):
+            will_make(d, lambda d=d: ex(f"rm {d}"), lambda d=d: there(d))       # plain rm refuses a directory with anything in it
     sftp([f"-mkdir {box}", f"-mkdir {box}/_accounts"])
+
+
+def account(box, name):
+    """An account of this run in the user's mail directory: nobody's before, and removed at the end."""
+    at = [f"{box}/{name}", f"{box}/_state/{name}", f"{box}/_accounts/{name}"]
+    say(not any(map(there, at)), f"no {name} in the user's mail yet", must=True)
+    mail_folder(box)
+    will_make(f"the mail account {name}", lambda: ex(f"rm -r {at[0]}; rm -r {at[1]}; rm {at[2]}", timeout=200), lambda: any(map(there, at)))
 
 
 def mail_dir():
@@ -495,10 +561,7 @@ def mail():
         r = ex(f"cd compare/want; ../{v}/mail-check list 40", timeout=240)
         say(r.code == 0 and r.out == want("mail-check.txt"), f"{v} mail-check", differs(r.out, (want("mail-check.txt"),)))
     box = mail_dir()
-    r = ex(f"ls {box} {box}/_accounts")
-    say("cmp-mail" not in r.out + r.err, "no cmp-mail in the user's mail yet", tuple(r))
-    mail_folder(box)
-    cleaners.append(lambda: ex(f"rm -r {box}/cmp-mail; rm -r {box}/_state/cmp-mail; rm {box}/_accounts/cmp-mail", timeout=120))
+    account(box, "cmp-mail")
     kit = f"{KIT}/mail"                         # account, folder and state, as `mail sync` made them
     below = sorted(os.path.relpath(os.path.join(at, d), kit) for at, dirs, _ in os.walk(kit) for d in dirs)
     files = sorted(os.path.relpath(os.path.join(at, n), kit) for at, _, names in os.walk(kit) for n in names)
@@ -539,31 +602,32 @@ def test_account():
     return got["MAIL_TEST_HOST"], got["MAIL_TEST_USER"], word
 
 
+def secret_there():
+    r = ex("secret list")
+    if r.code or not r.out.strip():
+        raise Stop(f"secret list: {tuple(r)}")
+    return "cmp-login" in r.out
+
+
 def login():
     """`mail check` and a sync of one folder, with the test account."""
-    if not args.login:
-        print("       login: not asked for (--login)")
-        return
     host, user, word = test_account()
     box = mail_dir()
-    r = ex(f"ls {box} {box}/_accounts")
-    say("cmp-login" not in r.out + r.err and "cmp-login" not in ex("secret list").out, "no account or secret of this run's name yet")
-    made = os.path.join(KIT, "made")
-    os.makedirs(made, exist_ok=True)
-    fd = os.open(f"{made}/login", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    say(not secret_there(), "no secret cmp-login yet", must=True)
+    account(box, "cmp-login")
+    here = os.path.join(KIT, "made")
+    os.makedirs(here, exist_ok=True)
+    fd = os.open(f"{here}/login", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.write(fd, f"imap = {host}\nuser = {user}\nsecret = cmp-login\n".encode())
         os.close(fd)
-        mail_folder(box)
-        cleaners.append(lambda: ex(f"rm -r {box}/cmp-login; rm -r {box}/_state/cmp-login; rm {box}/_accounts/cmp-login", timeout=200))
-        sftp([f"put {made}/login {box}/_accounts/cmp-login"])
+        sftp([f"put {here}/login {box}/_accounts/cmp-login"])
     finally:
-        os.remove(f"{made}/login")
+        os.remove(f"{here}/login")
     t = Term()
     try:
-        t.keys(f"secret add cmp-login {host}:993\r", r"Secret '[^']*': $")
-        cleaners.append(lambda: say("cmp-login" not in ex("secret remove cmp-login; secret list").out, "the secret is removed"))
-        t.rest(0.2)
+        will_make("the secret cmp-login", lambda: ex("secret remove cmp-login"), secret_there)
+        t.keys(f"secret add cmp-login {host}:993\r", r"^Secret 'cmp-login': $", must=True)       # else it would be typed at the shell
         t.type(word + "\r")                         # at the hidden question, as a person would
         said = t.wait(PROMPT)
         for v in BOTH:
@@ -583,8 +647,8 @@ def login():
 
 def screens():
     """Tetris and the test screen: keys, the end by q, a fault, Ctrl-C and kill; the shell's line is back each time."""
-    if ".tetris" not in ex("ls -a").out:        # the best score so far: this run's, then
-        cleaners.append(lambda: ex("rm -f .tetris"))
+    if ".tetris" not in home():                 # the best score so far: this run's, then
+        will_make("~/.tetris", lambda: ex("rm -f .tetris"), lambda: ".tetris" in home())
     t = Term()
 
     def back(what):
@@ -597,8 +661,9 @@ def screens():
             for k in ("\x1b[D", "\x1b[D", "\x1b[A", " ", "\x1b[C", "z", " "):
                 t.type(k)
                 t.rest(0.3)
+            t.keys("p", "paused")
             t.type("p")
-            say("score" in (t.rest(0.8) + t.keys("p", r"(?i).")).lower() or True, f"{v} Tetris takes keys")
+            say(True, f"{v} Tetris takes keys")
             got = t.keys("q", PROMPT)
             say(re.search(r"^score \d+, \d+ lines?, level \d+", got, re.M), f"{v} Tetris: q, and the score", got)
             back(f"{v} Tetris")
@@ -624,10 +689,9 @@ def screens():
 
 def irc():
     """Settings, the screen while it connects to nobody, keys, a refused connection."""
-    r = ex("ls -a")
-    say("irc.conf" not in r.out, "the user has no irc settings", tuple(r))
+    say("irc.conf" not in home(), "the user has no irc settings", must=True)
+    will_make("~/irc.conf", lambda: ex("rm -f irc.conf"), lambda: "irc.conf" in home())
     t = Term()
-    cleaners.append(lambda: ex("rm irc.conf") if "irc.conf" in ex("ls -a").out else None)
     try:
         for v in BOTH:
             t.keys(f"../{v}/irc setup\r", r"Server.*: $")
@@ -650,20 +714,15 @@ def irc():
 
 def chat():
     """One connection for each build's irc, over TLS: a channel of its own, a few lines, /quit."""
-    if not args.chat:
-        print("       chat: not asked for (--chat)")
-        return
     t = Term()
     try:
         for v in BOTH:
             nick, room = "g" + secrets.token_hex(4), "##" + secrets.token_hex(6)
             t.keys(f"../{v}/irc -n {nick} {args.chat}\r", "connecting", 15)
-            try:
-                got = t.wait(r"logged in:|^irc: [^\n]*", 45)          # the line at the bottom has the nick while it connects, too
-            except Stop:
-                got = "irc: no answer"
+            got, _ = t.seen(r"logged in:|^irc: [^\n]*", 45)            # the line at the bottom has the nick while it connects, too
             if "logged in:" not in got:         # not tried again: these are the rules
                 print(f"       {v} irc: the server didn't take the connection; NOT TESTED: {got[-200:]!r}")
+                untested.append(f"chat with {v}'s irc")
                 t.type("\x03")
                 t.rest(1)
                 return
@@ -694,12 +753,12 @@ SOURCES = {
 
 
 def sources():
-    made = os.path.join(KIT, "made")
-    os.makedirs(made, exist_ok=True)
+    here = os.path.join(KIT, "made")
+    os.makedirs(here, exist_ok=True)
     for name, text in SOURCES.items():
-        with open(f"{made}/{name}", "w") as f:
+        with open(f"{here}/{name}", "w") as f:
             f.write(text)
-    sftp([f"put {made}/{n} compare/w/{n}" for n in SOURCES])
+    sftp([f"put {here}/{n} compare/w/{n}" for n in SOURCES])
 
 
 def compilers():
@@ -786,7 +845,9 @@ def installed():
 
 def seconds_up():
     m = re.search(r"up (\d+)d (\d+):(\d+):(\d+)", root("uptime"))
-    return sum(int(x) * y for x, y in zip(m.groups(), (86400, 3600, 60, 1))) if m else -1
+    if not m:
+        raise Stop("uptime: no time in its answer")
+    return sum(int(x) * y for x, y in zip(m.groups(), (86400, 3600, 60, 1)))
 
 
 def resets():
@@ -807,19 +868,28 @@ for v in BOTH:
     with open(f"{KIT}/{v}/hello", "rb") as f:
         print(f"{v}: " + ("ELF" if f.read(4) == b"\x7fELF" else "YAFF") + " files")
 
-cleaners, ran, end = [], [], ""
-version = root("version").splitlines()
-print(version[0] if version else "no answer")
-if args.image and args.image[:12] not in version[0]:
-    sys.exit(f"the board doesn't run {args.image}")
-if rows():
-    sys.exit(f"something runs on core 1: {rows()}")
-if ex("ls compare").code == 0:
-    sys.exit("~/compare is there already: from a run that was stopped? Look, and remove it first")
-start = {"up": seconds_up(), "clock": time.monotonic(), "resets": resets(), "installed": installed(), "mem": memory()}
-print("before:", " | ".join(start["mem"][1]))
+ran, end = [], ""
 try:
-    cleaners.append(lambda: ex("rm -r compare", timeout=200))
+    version = root("version").splitlines() or [""]
+    print(version[0])
+    if args.image and args.image[:12] not in version[0]:
+        sys.exit(f"the board doesn't run {args.image}")
+    if rows():
+        sys.exit(f"something runs on core 1: {rows()}")
+    if "compare" in home():
+        sys.exit("~/compare is there already: from a run that was stopped? Look, and remove it first")
+    start = {"up": seconds_up(), "clock": time.monotonic(), "resets": resets(), "installed": installed(), "mem": memory()}
+except Stop as e:
+    sys.exit(f"nothing was done: {e}")
+print("before:", " | ".join(start["mem"][1]))
+
+
+def no_restart():
+    return seconds_up() - start["up"] >= time.monotonic() - start["clock"] - 6
+
+
+def copy():
+    will_make("~/compare", lambda: ex("rm -r compare", timeout=200), lambda: "compare" in home())
     files = {v: sorted(set(os.listdir(f"{KIT}/{v}")) - {"MISSING", "SHA256SUMS"}) for v in BOTH}
     sftp(["mkdir compare", "mkdir compare/w", "mkdir compare/want", "mkdir compare/want/mime", *(f"mkdir compare/{v}" for v in BOTH),
           *(x for v in BOTH for n in files[v] for x in (f"put {KIT}/{v}/{n} compare/{v}/{n}", f"chmod 755 compare/{v}/{n}")),
@@ -831,11 +901,17 @@ try:
             sums = dict(x.split()[::-1] for x in f)
         got = {}
         for i in range(0, len(files[v]), 8):
-            got.update((n.split("/")[-1], h) for h, n in re.findall(r"^([0-9a-f]{64}) +(\S+)", ex(f"cd compare/{v}; sha256sum " + " ".join(files[v][i:i + 8])).out, re.M))
+            some = ex(f"cd compare/{v}; sha256sum " + " ".join(files[v][i:i + 8])).out
+            got.update((n.split("/")[-1], h) for h, n in re.findall(r"^([0-9a-f]{64}) +(\S+)", some, re.M))
         say(got == sums, f"{len(sums)} programs of {v} are there, bit for bit", {n for n in sums if got.get(n) != sums[n]})
-    for step in STEPS:
+
+
+def run():
+    global bad
+    copy()
+    for i, step in enumerate(STEPS):
         if time.monotonic() - began > args.limit:
-            print(f"NOT RUN for want of time: {' '.join(STEPS[STEPS.index(step):])}")
+            print(f"NOT RUN for want of time: {' '.join(STEPS[i:])}")
             bad += 1
             break
         at = time.monotonic()
@@ -847,38 +923,116 @@ try:
             if not args.next:
                 raise
             print(f"       {step} ENDED at: {masked(str(e))}", flush=True)
+            ended.append(step)
             for n in rows():
                 root(f"kill {n}")
             nothing()
             ex("rm -r compare/w; mkdir compare/w")
-        say(seconds_up() - start["up"] >= time.monotonic() - start["clock"] - 6, f"{step}: {time.monotonic() - at:.0f} s, no restart")
-except Stop as e:
-    end = f"STOPPED at: {masked(str(e))}"
-except Exception as e:                  # a fault of this script, or the board is gone: cleaned up all the same
-    end = f"STOPPED by {type(e).__name__}: {masked(str(e))[-300:]}"
-    bad += 1
-finally:
-    args.go_on = True
-    print("== clean-up", flush=True)
-    for n in rows():
-        root(f"kill {n}")
-    for c in reversed(cleaners):            # the last first: a directory after what was put into it
+        say(no_restart(), f"{step}: {time.monotonic() - at:.0f} s, no restart")
+
+
+class Deaf:
+    """The output once its reader may be gone (a closed terminal): that is no reason to leave things on the board."""
+
+    def __init__(self, to):
+        self.to = to
+
+    def write(self, text):
         try:
-            c()
-        except Exception as e:
-            say(False, "a step of the clean-up", masked(repr(e)))
-    say(ex("ls compare").code != 0, "~/compare is gone")
-    r = ex(f"ls {mail_dir()} {mail_dir()}/_accounts")
-    say("cmp-mail" not in r.out and "cmp-login" not in r.out, "no mail of this run is left", tuple(r))
-    say(installed() == start["installed"], f"the {len(start['installed'])} installed programs are as before", installed())
-    say(resets() == start["resets"], f"core 1 was reset as often as before ({start['resets']})", resets())
-    say(seconds_up() - start["up"] >= time.monotonic() - start["clock"] - 6, "the board didn't restart")
+            return self.to.write(text)
+        except OSError:
+            return len(text)
+
+    def flush(self):
+        try:
+            self.to.flush()
+        except OSError:
+            pass
+
+
+def stopped(number, _):
+    for x in SIGNALS:
+        signal.signal(x, signal.SIG_IGN)
+    raise Ended(signal.Signals(number).name)
+
+
+def deaf():
+    for x in SIGNALS:
+        signal.signal(x, signal.SIG_IGN)            # for ssh in the clean-up, too
+    if not isinstance(sys.stdout, Deaf):
+        sys.stdout = Deaf(sys.stdout)
+
+
+def tidy(what, do):
+    """One thing of the clean-up. Whatever comes of it, the next one has its turn."""
+    try:
+        return do()
+    except Exception as e:
+        say(False, f"clean-up: {what}", masked(str(e) or repr(e)))
+    return None
+
+
+def answers(s=60):
+    """The board may be busy with what was stopped, or gone."""
+    end = time.monotonic() + s
+    while True:
+        try:
+            return bool(root("version"))
+        except Stop:
+            if time.monotonic() > end:
+                return False
+
+
+def clean_up():
+    args.go_on = True
+    unused.clear()                                  # --known is for the steps
+    print("== clean-up", flush=True)
+    if not answers():
+        say(False, "the board doesn't answer. LEFT ON IT, perhaps: " + ", ".join(what for what, *_ in reversed(made)))
+        return
+    tidy("what still runs", lambda: [root(f"kill {n}") for n in rows()])
+    for what, remove, _ in reversed(made):          # the last first: a directory after what was put into it
+        tidy(what, remove)
+    for what, _, is_there in reversed(made):
+        tidy(what, lambda what=what, is_there=is_there: say(not is_there(), f"{what} is gone"))
+    tidy("nothing runs", lambda: say(nothing(), "nothing is left on core 1", rows()))
+    tidy("installed programs", lambda: say(installed() == start["installed"], f"the {len(start['installed'])} installed programs are as before"))
+    if start["resets"] is None:
+        print("       NOT MEASURED: how often core 1 was reset (an image without the test commands)")
+    else:
+        tidy("core 1", lambda: say(resets() == start["resets"], f"core 1 was reset as often as before ({start['resets']})"))
+    tidy("uptime", lambda: say(no_restart(), "the board didn't restart"))
     if not STANDIN:
-        time.sleep(32)                  # core 1 keeps its stack for 30 s after a program
+        time.sleep(32)                              # core 1 keeps its stack for 30 s after a program
+    tidy("memory", same_memory)
+
+
+def same_memory():
     mem = memory()
     print("before:", " | ".join(start["mem"][1]))
     print("after: ", " | ".join(mem[1]))
     more = {k: n - start["mem"][0].get(k, 0) for k, n in mem[0].items()}
     say(len(more) == 2 and max(more.values()) < 4096, f"memory in use, against before: {more}", mem)
-print(end or "to its end", f"| steps: {' '.join(ran)} | {count} checks, {bad} bad, {len(known)} known, {time.monotonic() - began:.0f} s")
-sys.exit(bool(bad or end))
+
+
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+try:
+    for x in SIGNALS:
+        signal.signal(x, stopped)
+    try:
+        run()
+    except Stop as e:
+        end = f"STOPPED at: {masked(str(e))}"
+    except Exception as e:              # a fault of this script: cleaned up all the same
+        end = f"STOPPED by {type(e).__name__}: {masked(str(e))[-300:]}"
+    deaf()
+except Ended as e:
+    end = f"STOPPED by {e}"
+    deaf()
+clean_up()
+for x in ended:
+    print(f"ENDED EARLY: {x}")
+for x in untested:
+    print(f"NOT TESTED: {x}")
+print(end or "to its end", f"| steps: {' '.join(ran)} | {count} checks, {bad} bad, {len(known)} known, {time.monotonic() - began:.0f} s", flush=True)
+sys.exit(1 if bad or end or ended else 3 if known or untested else 0)

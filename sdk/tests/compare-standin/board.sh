@@ -23,7 +23,7 @@ ps() { python3 "$HERE/program.py" ps; }
 kill() { case $1 in %*) builtin kill "$1" ;; *) for n; do builtin kill "$(cut -f1 "$STANDIN/ps/$n")"; done ;; esac; }
 secret() {
     case $1 in
-    add) read -r -s -p "Secret '$2': " _; echo; echo "$2 $3" > "$STANDIN/secret" ;;
+    add) [ -z "${NO_QUESTION:-}" ] || { echo "secret: no"; return 1; }; read -r -s -p "Secret '$2': " _; echo; echo "$2 $3" > "$STANDIN/secret" ;;
     remove) command rm "$STANDIN/secret" ;;
     *) cat "$STANDIN/secret" 2> /dev/null || echo "no secrets" ;;
     esac

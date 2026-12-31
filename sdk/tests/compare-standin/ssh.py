@@ -24,6 +24,10 @@ while argv:
         tty = True
     else:
         words.append(a)
+if os.path.exists(f"{WORK}/gone"):
+    sys.exit(255)
+if os.environ.get("GONE") and os.environ["GONE"] in " ".join(words):
+    open(f"{WORK}/gone", "w").close()
 user = words.pop(0).split("@")[0]
 home = f"{WORK}/home/{user}"
 mapped = lambda t: re.sub(r"\btime (?=\S*cc )", "timed ", re.sub(r"(?<![\w.])/var/(mail|bin)\b", rf"{WORK}/var/\1", t))  # noqa: E731

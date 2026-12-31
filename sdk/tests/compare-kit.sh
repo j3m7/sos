@@ -60,10 +60,9 @@ if [ "${1:-}" = --mail ]; then
     mkdir -p "$box/_accounts"
     printf 'imap = mail.example\nuser = ann\n' > "$box/_accounts/cmp-mail"
     python3 -I "$tree/apps/mail/tests/server.py" "$work/port" "$work/log" AGFubgBzM2NyZXQ= 20 & server=$!
+    trap 'kill "$server" 2> /dev/null || true; rm -rf "$work"' EXIT
     for _ in $(seq 100); do [ -e "$work/port" ] && break; sleep 0.05; done
     NET=$(cat "$work/port") SECRETS="cmp-mail=s3cret" MEM=$((1376 << 10)) "${PYTHON:-python3}" "$tree/sdk/tools/run.py" "$tree" "$work/root" "$program" sync cmp-mail
-    kill "$server"
-    wait "$server" 2> /dev/null || true
     [ "$(find "$box/cmp-mail/cur" -name '*.sos:2,' | wc -l)" = 20 ]
     cp -R "$box/." "$to/"
     echo "a mail folder: $to"
