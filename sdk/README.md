@@ -72,7 +72,7 @@ is needed: `native -m 4M /var/bin/cc ...`.
 A program that says what heap it needs gets that and its code, data and stack, however small; one that doesn't gets 2 MB:
 `cc -heap-size=16384 hello.c -o hello`. Past that heap `malloc()` returns NULL, so leave some room.
 
-`+`, `-` and `*` of doubles use the chip's coprocessor when the firmware opens it to programs, and software otherwise, with the same
+`+`, `-`, `*`, `/` and `sqrt()` of doubles use the chip's coprocessor when the firmware opens it to programs, and software otherwise, with the same
 results to the last bit. The math functions are made of them; those for floats (`sinf`, `sqrtf`) are faster still.
 
 The C library is musl, without threads, wide-character streams, networks, processes and locales other than "C". What differs from Linux:
