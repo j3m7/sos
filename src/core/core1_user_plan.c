@@ -13,11 +13,13 @@ static bool overlap(core1_span_t a, core1_span_t b) {
 bool core1_user_plan(core1_regions_t *t, const core1_user_mem_t *m) {
     *t = (core1_regions_t){0};
     // Each of these must be there: without one the task can't run, and a table with fewer regions
-    // would only fault later. The arena may be missing, the code in RAM and what core 0 tells it.
-    const core1_span_t *must[] = {&m->image, &m->reads, &m->statics, &m->stack, &m->block};
+    // would only fault later. The arena may be missing, the code in RAM, what core 0 tells it, and the statics it writes if it says so.
+    const core1_span_t *must[] = {&m->image, &m->reads, &m->stack, &m->block};
     for (unsigned i = 0; i < sizeof must / sizeof *must; i++)
         if (must[i]->start >= must[i]->end)
             return false;
+    if (m->no_statics != (m->statics.start >= m->statics.end))
+        return false;
     core1_regions_add(t, m->image, CORE1_MAY_USER | CORE1_MAY_RUN);
     core1_regions_add(t, m->code, CORE1_MAY_USER | CORE1_MAY_RUN);
     core1_regions_add(t, m->reads, CORE1_MAY_USER);

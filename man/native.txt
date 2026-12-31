@@ -69,7 +69,10 @@ DESCRIPTION
     compiler's option -heap-size=<bytes>) and its code, data and stack, 8 MB
     at most. If the file doesn't say, it gets 2 MB. The whole piece is taken
     from PSRAM and cleared at the start, so a larger one takes longer to
-    start. A program started by its name gets what it has without -m.
+    start. Beside two Lua scripts there may be no free piece of 2 MB left,
+    though more is free in all: the message says what there is, and a
+    smaller -m helps. A program started by its name gets what it has without
+    -m.
 
     A schedule may start one ('man cron'), the boot script can't.
 

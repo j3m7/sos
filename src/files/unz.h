@@ -37,6 +37,7 @@ typedef struct {
     const char *error;      // what is wrong (static text), or NULL
     // unz.c's own
     gz_t gz;
+    struct unz_apart *apart;    // files/unz_apart.c's: the decoder works on core 1
 } unz_t;
 
 // The SRAM a decoder needs now: what a caller's admission check asks for.
@@ -47,6 +48,12 @@ size_t unz_heap_sram(void);
 bool unz_init(unz_t *u);
 // The same for deflate data with no gzip header or trailer (gz_init_raw()).
 bool unz_init_raw(unz_t *u);
+
+// The same as unz_init(), but on the Plus 2 W the decoder is a service on core 1, without privilege, for `sh`'s command `cmd`
+// (docs/design/service-places.md): whatever a file does to it ends that command alone. On the Pico 2 W it is unz_init().
+struct shell;
+bool unz_init_apart(unz_t *u, const struct shell *sh, const char *cmd);
+size_t unz_heap_apart(void);    // as unz_heap_sram(), for this one
 
 // Give input and take output, as gz_feed(): advances *in and *in_len past what was taken, and sets
 // *out_len to what was made (out_cap at least 1). It may take only part of the input, or all of it and
@@ -63,7 +70,8 @@ bool unz_pending(const unz_t *u);
 bool unz_finish(unz_t *u);
 
 // Start again with a new input, keeping the heap. At any time, after an error too. False if there
-// is no decoder any more (u->error stays) or never was: unz_end(), then unz_init() for a new one.
+// is no decoder any more (u->error stays) or never was, and always for unz_init_apart()'s, which is for one
+// input (what one file did to it must not reach the next): unz_end(), then a new one.
 bool unz_reset(unz_t *u);
 
 // Give the decoder back, at any time. Safe after a failed unz_init() and more than once.

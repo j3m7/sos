@@ -127,6 +127,27 @@ TEST(nothing_is_both_written_and_run) {
     CHECK_EQ(may(&t, m.reads.start), READ);
 }
 
+// A service: no statics of its own, and the runner's record of it and stack lie in its memory's closed part.
+TEST(a_service_has_no_statics) {
+    core1_user_mem_t m = mem();
+    core1_regions_t t;
+    m.statics = (core1_span_t){0, 0};
+    m.no_statics = true;
+    m.told = (core1_span_t){0x20049000, 0x2004a020};
+    m.mem_priv = (core1_span_t){0x20048000, 0x20049000};
+    m.stack_priv = (core1_span_t){0, 0};
+    CHECK(core1_user_plan(&t, &m));
+    CHECK_EQ(t.n, 7);
+    CHECK_EQ(may(&t, 0x2002a620), NOTHING);
+    CHECK_EQ(may(&t, 0x20048ffc), NOTHING);
+    CHECK_EQ(may(&t, 0x20049000), READ);
+    m.no_statics = false;               // one that should have some
+    CHECK(!core1_user_plan(&t, &m));
+    m.no_statics = true;
+    m.told.start -= 32;                 // a region that reaches into the closed part
+    CHECK(!core1_user_plan(&t, &m));
+}
+
 // A script with -s has its arena in SRAM, beside its block.
 TEST(an_arena_in_sram_or_none) {
     core1_user_mem_t m = mem();
@@ -239,6 +260,7 @@ TEST_MAIN(
     RUN(an_arena_is_reached_from_its_start_to_its_end);
     RUN(a_stack_below_the_arena);
     RUN(nothing_is_both_written_and_run);
+    RUN(a_service_has_no_statics);
     RUN(an_arena_in_sram_or_none);
     RUN(a_table_that_reaches_what_privileged_code_keeps_is_refused);
     RUN(what_core_0_tells_a_task_is_read_only);

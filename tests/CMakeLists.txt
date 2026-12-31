@@ -2937,6 +2937,22 @@ target_compile_definitions(test_gz PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
 target_compile_options(test_gz PRIVATE -O2)         # thousands of decodes, the sanitizers still on
 target_link_libraries(test_gz PRIVATE zlib_host)
 add_test(NAME gz COMMAND test_gz)
+
+# The exchange with the decoder on core 1, both sides against each other (docs/design/service-places.md §2.1).
+add_executable(test_unz_pair test_unz_pair.c ${SOS_ROOT}/src/files/unz_pair.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_unz_pair PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_unz_pair PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
+target_compile_options(test_unz_pair PRIVATE -O2)
+target_link_libraries(test_unz_pair PRIVATE zlib_host)
+add_test(NAME unz_pair COMMAND test_unz_pair)
+# And the service as gunzip has it, as built for the Plus 2 W, with a coroutine for core 1.
+add_executable(test_unz_apart test_unz_apart.c ${SOS_ROOT}/src/files/unz_wrong.c ${SOS_ROOT}/src/files/unz_apart.c ${SOS_ROOT}/src/files/unz_pair.c ${SOS_ROOT}/src/files/unz.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_unz_apart PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core1_runner/include ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_unz_apart PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}")
+target_compile_options(test_unz_apart PRIVATE -USOS_BOARD_PLUS2 -DSOS_BOARD_PLUS2=1 -DSOS_BOX_TEST=1)
+target_link_libraries(test_unz_apart PRIVATE zlib_host)
+add_test(NAME unz_apart COMMAND test_unz_apart)
 # src/files/unz.c: what stands in front of it, against gz.c itself.
 add_executable(test_unz test_unz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/gz.c
     ${SOS_ROOT}/src/core/heaptag.c)
@@ -3939,6 +3955,9 @@ function(sos_late_twin t)
     string(REGEX REPLACE "^test_" "" name ${t})
     add_test(NAME ${name}_late COMMAND ${t}_late ${ARGN})
 endfunction()
+foreach(t test_gzip_psram test_tar_psram)       # as the Plus 2 W, but without a core 1
+    target_sources(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub_unz_apart.c)
+endforeach()
 sos_late_twin(test_unz)
 target_compile_definitions(test_unz_late PRIVATE UNZ_LATE_NO_WAIT)
 sos_late_twin(test_gzip)

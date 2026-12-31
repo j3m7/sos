@@ -252,6 +252,10 @@ bool core1_stack_take(void) {
 bool core1_places_stack_take(void) {
     return stack_take(CORE1_PLACES_STACK);
 }
+
+bool core1_places_has_stack(void) {
+    return stack && stack_all == CORE1_PLACES_STACK;
+}
 #endif
 
 static bool stack_take_for(const core1_kind_t *k) {

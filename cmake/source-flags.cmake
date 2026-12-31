@@ -12,7 +12,7 @@ function(sos_check_source_flags target)
     # The first seeds the guard. The others are test builds' programs for the box on core 1, most of which
     # can't read the guard there.
     set(no_canary src/core/stackguard.c
-        src/native/box.c src/native/box_progs.c src/native/box_user.c)
+        src/native/box.c src/native/box_progs.c src/native/box_user.c src/files/unz_wrong.c)
     # Upstream's code, included or copied: not SOS's to warn about.
     set(no_warnings src/ssh/sftp_wolf.c src/lua/lstrlib_sos.c)
 
