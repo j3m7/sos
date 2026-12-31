@@ -32,11 +32,10 @@ CORE1_STATIC core1_pulse_t core1_pulse;
 #if SCRIPT_IN_PIECE
 CORE1_STATIC_SCRIPT script_told_t *script_me;
 static script_told_t **const me_at = &script_me;
-void script_core1_told(script_told_t *told) { script_me = told; }
+const void *script_core1_me(void) { return &script_me; }
 #else                                   // the Pico 2 W's form
 CORE1_STATIC_SCRIPT script_own_t script_own_static;
 static char *const me_at[1];            // nothing there
-void script_core1_told(script_told_t *told) { (void)told; }
 #endif
 
 // Lua's own part, which only Lua uses: here for the scribbles and the check at a start.
@@ -99,6 +98,14 @@ bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars) {
     (void)t, (void)vars;
     return mem == &memory;
 }
+// One script at a time here: its values are the variables themselves.
+size_t core1_user_priv(void) { return sizeof(core1_user_t); }
+void core1_user_vars(core1_place_t *p, const core1_mem_t *mem, int vars) {
+    (void)p, (void)vars;
+    assert(mem == &memory);
+    core1_statics_clear_scripts();
+}
+void *core1_user_var(const core1_place_t *p, const void *var) { (void)p; return (void *)(uintptr_t)var; }
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     check_start();
     assert(j->name[0] && j->kind->stays && j->kind->doubles && !script_me->stop && p->stop_word == &script_me->stop);

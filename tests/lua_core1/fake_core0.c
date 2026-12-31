@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "core/core1.h"
+#include "core/core1_user.h"
 #include "core/core1_statics.h"
 #include "core/core1_tick.h"
 #include "core/loopwake.h"
@@ -85,7 +86,6 @@ bool script_host_row(unsigned i, struct core1_row *r) { (void)i, (void)r; return
 const char *script_host_kill(uint32_t id) { (void)id; return NULL; }
 bool script_host_at_prompt(void) { return false; }
 const script_job_t *script_host_job(void) { return &the_told.job; }
-void fault_test(const char *how);
 void fault_test(const char *how) { (void)how; abort(); }
 void fault_test_canary(void);
 void fault_test_canary(void) { abort(); }
@@ -94,7 +94,7 @@ void fault_test_canary(void) { abort(); }
 size_t lua_fp_size(void) { return 64; }
 void lua_fp_begin(void *mem) { memset(mem, 0, 64); }
 void lua_fp_end(void) {}
-void lua_fp_forget(void) {}
+size_t core1_user_priv(void) { return sizeof(core1_user_t); }
 size_t lua_fp_peak(void) { return 0; }
 double sos_lua_fp_strtod(const char *restrict s, char **restrict end) { return strtod(s, end); }
 
@@ -737,7 +737,9 @@ unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
     core1_statics_clear_scripts();              // as script_host.c's start_job()
     memset(&the_own, 0, sizeof(the_own));
     the_told = (script_told_t){.own = &the_own};
-    script_core1_told(&the_told);
+#if SCRIPT_IN_PIECE
+    script_me = &the_told;
+#endif
     asked = 0;
     memset(&core1_pulse, 0, sizeof(core1_pulse));
     memset(&core1_task, 0, sizeof(core1_task));

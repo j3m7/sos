@@ -47,6 +47,11 @@ struct core1_place {
     meter_id_t line;                    // whose time it is (core/meter.h)
     bool stays;                         // a stop is news for it and no reason to leave: a script ends by its own code
     bool doubles;                       // the double coprocessor is open to it, in its turns
+    // Variables at fixed addresses that others of its sort use too, whole regions' lines, and where its values of them are while another
+    // one's are in place, with the coprocessor's state behind them (core1_place_kept()). They are swapped in before its code goes on, and only
+    // if another one's are there. NULL: it has none.
+    core1_span_t vars;
+    uint32_t *kept;
     // Core 0: IDLE -> START, DONE -> IDLE. Core 1: the rest. It is over once no slot has it (core1_place_out()), and not at DONE.
     volatile int state;
     volatile bool stop;                 // core 0 asks it to stop
@@ -74,6 +79,12 @@ extern core1_place_t core1_place[CORE1_PLACES];
 extern core1_place_t *volatile core1_slot[CORE1_SLOTS];
 // Core 0's alone: none from this one on is filled. Core 1 looks through them at each call of a program, so it stops there.
 extern volatile uint32_t core1_slots_to;
+
+// The bytes of `kept` for variables of this length.
+#define CORE1_DOUBLES_WORDS 6u
+static inline size_t core1_place_kept(size_t vars) {
+    return vars + CORE1_DOUBLES_WORDS * sizeof(uint32_t);
+}
 
 // Core 0. False: they are all taken.
 static inline bool core1_place_put(core1_place_t *p) {

@@ -208,6 +208,7 @@ core1_place_t *core1_place_take(const core1_mem_want_t *want) {
             memset(m->told, 0, m->told_len);
         if (m->priv)
             memset(m->priv, 0, m->priv_len);
+        core1_place[i].kept = NULL;     // the last one's
         return &core1_place[i];
     }
     core1_memory_give();                // the stack, if it was taken for this one

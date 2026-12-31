@@ -82,6 +82,8 @@ const char *script_run_start(script_run_t *r, const core1_kind_t *k, const char 
     *u = (core1_user_t){
         .entry = k->entry, .tick = k->tick, .mem = mem, .line = k->line, .answered = k->answered, .taken = k->taken,
     };
+    core1_user_vars(p, mem, (int)k->vars);
+    *(script_told_t **)core1_user_var(p, script_core1_me()) = told;
     r->kind = k;
     r->end_noted = false;
     r->as = (core1_place_kind_t){

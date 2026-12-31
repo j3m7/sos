@@ -254,6 +254,26 @@ void box_doubles_new(void) {
                    "mcrr p4, #0, %0, %0, c2\n" : : "r"(0));
 }
 
+// As the SDK does it for an interrupt that computes doubles (pico_double's double_fma_dcp.S): two looks, and the last
+// read takes the engaged flag along.
+void CORE1_FAST(box_doubles_out)(uint32_t *to) {
+    __asm volatile("mrrc2 p4, #0, r2, r3, c8\n"
+                   "strd r2, r3, [%0]\n"
+                   "mrrc2 p4, #0, r2, r3, c9\n"
+                   "strd r2, r3, [%0, #8]\n"
+                   "mrrc p4, #0, r2, r3, c10\n"
+                   "strd r2, r3, [%0, #16]\n" : : "r"(to) : "r2", "r3", "memory");
+}
+
+void CORE1_FAST(box_doubles_in)(const uint32_t *from) {
+    __asm volatile("ldrd r2, r3, [%0]\n"
+                   "mcrr p4, #0, r2, r3, c0\n"
+                   "ldrd r2, r3, [%0, #8]\n"
+                   "mcrr p4, #0, r2, r3, c1\n"
+                   "ldrd r2, r3, [%0, #16]\n"
+                   "mcrr p4, #0, r2, r3, c2\n" : : "r"(from) : "r2", "r3");
+}
+
 void box_switch_init(bool doubles) {
     current = going = NULL;
     // Both cores use one vector table; core 0 makes no supervisor call.

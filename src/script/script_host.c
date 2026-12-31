@@ -1343,7 +1343,6 @@ static const core1_mem_t *take_memory(job_t *j, uint32_t limit, bool psram, size
     j->ans = &j->told->ans;
     j->req = &j->own->req;
     j->left = &j->own->left;
-    script_core1_told(j->told);         // after core1_statics_clear_scripts()
     j->job->data = j->lang->req_data(mem);
     j->job->out = j->lang->out_buf(mem);
     *at = (char *)mem->block + own;
@@ -2173,9 +2172,10 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     }
 #endif
     j->lang = l;
-    // Nothing of the last script's, on either side: every script's statics and each language's, the
-    // other one's too (its last script's state is not this one's to read).
+    // Nothing of the last script's, on either side.
+#if !SCRIPT_IN_PIECE                    // else it starts with values of its own (core1_user_vars())
     core1_statics_clear_scripts();
+#endif
     j->taken = 0;
     j->unanswered = false;
     j->net_again_us = 0;

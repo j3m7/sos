@@ -42,8 +42,11 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
     local src=$root/src elf=$out/$2.elf more=() file=$3
     if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
         file=script_end
-        more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" "-Wl,--wrap=box_doubles_new" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u)
+        more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u)
         [ "$3" = script_end ] || more+=(-DBESIDE=1 -DCORE1_TURN_US=300u)
+    elif [ "$3" = several_scripts ]; then
+        more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c"
+              "-Wl,--wrap=box_doubles_out,--wrap=box_doubles_in" -DCORE1_TURN_US=150u)
     elif [ "$3" = two_programs ]; then
         more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles,--wrap=fault_contain")
     elif [ "$3" = several_programs ]; then
@@ -104,12 +107,12 @@ jobs=()
 case "${1:-}" in
 '')
     bad=0
-    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots programs; do
+    for t in program_end script_end script_beside several_scripts two_programs several_programs one_that_stays slots programs; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
     [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
-    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,programs}.log
+    cat "$out"/{program_end,script_end,script_beside,several_scripts,two_programs,several_programs,one_that_stays,slots,programs}.log
     exit $bad
     ;;
 repairs)
@@ -118,7 +121,7 @@ repairs)
     room() { while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done; }
     w() { room; without "$@" & jobs+=($!); }
     # First each image as it is, so that what follows says something.
-    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots; do
+    for t in program_end script_end script_beside several_scripts two_programs several_programs one_that_stays slots; do
         room
         build_and_run "$root/src/core" "whole-$t" $t > "$out/whole-$t.log" 2>&1 || { echo "FAILS AS IT IS: $t"; exit 1; } & jobs+=($!)
     done
@@ -152,6 +155,12 @@ repairs)
     w the-ticks-frame core1_user.c 'memcpy((void *)(uintptr_t)u->psp, u->was, sizeof u->was);' ''
     w one-tick-at-a-time core1_user.c $'if (!u->busy)\n        tick_enter(u);' 'tick_enter(u);'
     w the-arena-cleared core1_user.c 'memset(mem->arena + at, 0, n < CLEAR_STEP ? n : CLEAR_STEP);' '(void)n;'
+    test=several_scripts
+    w the-variables-kept core1_turns.c 'copy(was->kept, (const uint32_t *)(uintptr_t)was->vars.start, len);' ''
+    w the-variables-of-each core1_turns.c 'copy((uint32_t *)(uintptr_t)p->vars.start, p->kept, len);' ''
+    w the-coprocessor-kept core1_turns.c 'box_doubles_out(was->kept + len / 4);' ''
+    w the-coprocessor-of-each core1_turns.c 'box_doubles_in(p->kept + len / 4);' ''
+    w the-variables-of-one-that-is-over core1_turns.c $'    if (loaded == p)\n        loaded = NULL;\n' ''
     test=two_programs
     w the-other-half core1_box.c $'"stmia r0, {r4-r11}\\n"\n        "mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim' $'"mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim'
     w the-table-of-each core1_turns.c 'if (ready != p) {' 'if (!ready) {'

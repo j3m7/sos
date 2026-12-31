@@ -1890,9 +1890,6 @@ static void lua_entry(void *arg) {
 
 // The script was ended from outside; on core 0.
 static void lua_cut(const char *why) {
-#if LUA_ARENA
-    lua_fp_forget();
-#endif
     script_host_cut(why);
 }
 

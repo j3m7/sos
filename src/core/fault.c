@@ -184,11 +184,6 @@ static void __attribute__((naked, no_instrument_function)) __not_in_flash_func(h
 static uint32_t *fault_stack_end[2] __attribute__((used)) = {
     fault_stack[0] + FAULT_STACK_WORDS, fault_stack[1] + FAULT_STACK_WORDS};
 
-void fault_says_nothing(void) {
-    trap.kind = FAULT_TRAP_NONE;
-    trap.at = trap.arg = 0;
-}
-
 void fault_contain(const void *stack, size_t len, bool program, bool leaves, bool says) {
     task_lo = (uintptr_t)stack;
     task_hi = task_lo + len;

@@ -339,8 +339,8 @@ extern script_told_t *script_me;        // script_core1.c
 #define script_mine (script_me->own)
 #endif
 
-// Core 0, before a start and once the scripts' statics are cleared: where the script finds its memory.
-void script_core1_told(script_told_t *told);
+// Where the variable script_me is, for core 0 to set the script's own value of it before the start.
+const void *script_core1_me(void);
 
 // The names the script's side uses (script_core1.c, a language's files).
 #define script_job      (script_me->job)
