@@ -481,16 +481,24 @@ const char *cron_port_user_log(const fs_cred_t *who, const char *home, const cha
 
 // --- the rest ----------------------------------------------------------------------------------------
 
+unsigned stub_logged;
 void log_msg(int priority, const char *fmt, ...) {
     (void)priority;
+    stub_logged++;
     va_list ap;
     va_start(ap, fmt);
     read_all(fmt, ap);
     va_end(ap);
 }
 bool log_quota_take(log_quota_t *q, unsigned per_sec) {
-    if (q->count++ % (per_sec + 1) < per_sec)
+    if (clock_us - q->window_us >= 1000000) {
+        q->window_us = clock_us;
+        q->count = 0;
+    }
+    if (q->count < per_sec) {
+        q->count++;
         return true;
+    }
     q->dropped++;
     return false;
 }

@@ -10,6 +10,7 @@
 #include "script/script_host.h"
 #include "script/script_mem.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -875,6 +876,18 @@ static bool serve_file(job_t *j) {
 }
 #endif
 
+// A refused sos.reboot() in the log: under the script's limit, since it can ask again and again.
+static void __attribute__((format(printf, 2, 3))) reboot_refused(job_t *j, const char *fmt, ...) {
+    if (!log_quota_take(&j->quota, SCRIPT_LOG_PER_SEC))
+        return;
+    char why[LOG_LINE_MAX];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(why, sizeof(why), fmt, ap);
+    va_end(ap);
+    log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot%s", j->tag, why);
+}
+
 // sos.reboot([why]). Refused in the first SCRIPT_REBOOT_MIN_S after boot: a normal restart runs
 // /var/lua/autorun.lua again (only a crash or watchdog reset skips it), so a script that
 // reboots at once would otherwise loop. A script whose shell has gone changes nothing more, this included.
@@ -886,8 +899,7 @@ static void serve_reboot(job_t *j) {
     }
     if (!j->sched_started) {
         req_error(j, "not allowed: only a script started by root's schedule or the boot may reboot");
-        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot: refused, not started by "
-                "root's schedule or the boot", j->tag);
+        reboot_refused(j, ": refused, not started by root's schedule or the boot");
         return;
     }
     if (up_s < SCRIPT_REBOOT_MIN_S) {
@@ -895,15 +907,14 @@ static void serve_reboot(job_t *j) {
         snprintf(msg, sizeof(msg), "refused: up %u s, reboot needs %u", (unsigned)up_s,
                  (unsigned)SCRIPT_REBOOT_MIN_S);
         req_error(j, msg);
-        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot after %u s up: refused",
-                j->tag, (unsigned)up_s);
+        reboot_refused(j, " after %u s up: refused", (unsigned)up_s);
         return;
     }
 #ifdef SOS_UPDATE_INSTALL
     const char *no = updrun_no_restart();
     if (no) {
         req_error(j, no);
-        log_msg(SOS_LOG_KERN | SOS_LOG_WARNING, "%s asked for a reboot: refused: %s", j->tag, no);
+        reboot_refused(j, ": refused: %s", no);
         return;
     }
 #endif
@@ -1460,11 +1471,13 @@ static void bg_drain(job_t *j) {
         loop_due_now();
 }
 
-// The error on its own line (WARNING); its traceback, if any, a line at a time (INFO).
+// The error on its own line (WARNING); its traceback, if any, a line at a time (INFO), as many as a script may
+// log in a second, whatever it logged itself before.
 static void bg_log_error(job_t *j, unsigned secs) {
     const char *e = left_error(j), *nl = strchr(e, '\n');
     log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "%s: %s failed after %u s: %.*s", j->lang->name, j->desc, secs,
             nl ? (int)(nl - e) : (int)strlen(e), e);
+    j->quota = (log_quota_t){0};
     while (nl) {
         e = nl + 1;
         nl = strchr(e, '\n');
@@ -1474,9 +1487,10 @@ static void bg_log_error(job_t *j, unsigned secs) {
         if (len) {
             char text[LOG_LINE_MAX + 8];
             snprintf(text, sizeof(text), "  %.*s", len, e);
-            job_line(j, SOS_LOG_INFO, text);
+            script_log(j, SOS_LOG_INFO, text);
         }
     }
+    script_log_dropped(j);
 }
 
 static void bg_poll(job_t *j) {
