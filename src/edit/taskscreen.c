@@ -34,7 +34,7 @@ typedef struct lscr {
     uint64_t key_until;
     bool closing;                       // the task closed it, or it ended
     int ended_by;                       // the key that ends the task (taskscreen_ended_by())
-    bool ctrl_c;                        // one came, and the task hasn't asked for keys since
+    bool ctrl_c;                        // one came, and the task hasn't taken it
     uint64_t ctrl_c_at, ctrl_c_served;  // ... when, and ops->served_us() then
     uint32_t dropped;                   // bytes printed while it was open
 } lscr_t;
@@ -112,6 +112,13 @@ static void end_by(fshost_t *h, lscr_t *s, int key) {
     fshost_close(h, 0);
 }
 
+// The time that the task has for it begins.
+static void ctrl_c_waits(lscr_t *s) {
+    s->ctrl_c = true;
+    s->ctrl_c_at = time_us_64();
+    s->ctrl_c_served = s->ops->served_us(s->job);
+}
+
 static void lscr_key(fshost_t *h, void *self, int key) {
     lscr_t *s = self;
     bool own_ctrl_c = s->ops->served_us;
@@ -119,11 +126,8 @@ static void lscr_key(fshost_t *h, void *self, int key) {
         end_by(h, s, key);
         return;
     }
-    if (key == 0x03 && !s->ctrl_c && s->ops->there(s->job)) {
-        s->ctrl_c = true;
-        s->ctrl_c_at = time_us_64();
-        s->ctrl_c_served = s->ops->served_us(s->job);
-    }
+    if (key == 0x03 && !s->ctrl_c && s->ops->there(s->job))
+        ctrl_c_waits(s);
     if (key == 0x0c) {                  // Ctrl-L: drawn again, the size asked again
         screen_invalidate(&s->scr);
         fshost_ask_size(h);
@@ -183,10 +187,13 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
         if (!lsv_has_keys(&s->v) && !due && r.ms != 0)
             return s->key_until ? s->key_until : FSHOST_NONE;
         s->key_asked = false;
-        s->ctrl_c = false;
         uint32_t keys[SOS_SCREEN_KEYS_MAX];
         uint32_t fit = (uint32_t)((r.room - SIZE_BYTES) / sizeof(uint32_t));
         int n = lsv_take(&s->v, keys, fit < SOS_SCREEN_KEYS_MAX ? (int)fit : SOS_SCREEN_KEYS_MAX);
+        if (s->ctrl_c && !lsv_has_key(&s->v, 0x03))
+            s->ctrl_c = false;
+        else if (s->ctrl_c && n)                // it is behind those: the task is at its keys
+            ctrl_c_waits(s);
         screen_size_out(s, r.data);
         memcpy(r.data + SIZE_BYTES, keys, (size_t)n * sizeof(uint32_t));
         s->ops->answer(s->job, n, (uint32_t)(SIZE_BYTES + (uint32_t)n * sizeof(uint32_t)));

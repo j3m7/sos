@@ -147,7 +147,7 @@ one() (
     rm "$drafts"/draft-1*
 
     # Ctrl-C at any moment ends it: what was written is on the card, to the last key.
-    keys 130 "m ?Ctrl-Q $(text bo@example.org) ctrl-c x"
+    keys 130 "m ?Ctrl-Q $(text bo@example.org) ctrl-c x"       # typed in one go
     in_file "$drafts/draft-1" "To: bo@example.org"
     rm "$drafts/draft-1"
     keys 130 "r ?Bo $(text kept) ctrl-q ?Send? ctrl-c"      # at a question: the draft stays

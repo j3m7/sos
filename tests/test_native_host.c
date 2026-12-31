@@ -276,6 +276,8 @@ void shell_ewrite(shell_t *s, const char *buf, size_t len) {
     }
 }
 void shell_job_failed(shell_t *s) { (void)s; failed = true; }
+static int dropped_rest;
+void shell_drop_rest(shell_t *s) { (void)s; dropped_rest++; }
 const void *shell_job_owner(shell_t *s) { return &s->cwd; }
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
 
@@ -2363,7 +2365,7 @@ static int both_got(void) {
 static bool ctrl_c_ends(void) {
     if (view())
         return false;
-    CHECK(place.stop && !job && strstr(said, "^C"));
+    CHECK(place.stop && !job && strstr(said, "^C") && dropped_rest == 1);
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -2406,8 +2408,24 @@ TEST(ctrl_c_is_a_key) {
             got_c += k[i] == 0x03;
     }
     CHECK_EQ(got_c, 1);
+    // Behind more keys than are asked for: it waits still, and has 5 s from then.
+    for (int i = 0; i < 16; i++)
+        key('x');
+    key(0x03);
+    now += 4000000;
+    screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * 16, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 16);
+    now += 4900000;
+    CHECK(view());
+    screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * 16, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    now += 60000000;
+    CHECK(view());
     // Never taken: not before 5 s, and more presses don't put it off.
     said[0] = '\0';
+    dropped_rest = 0;
     key(0x03);
     for (int i = 0; i < 4; i++) {
         now += 1200000;
@@ -2449,6 +2467,7 @@ TEST(ctrl_c_and_a_slow_call) {
     now += 3900000;
     CHECK(view());
     now += 200000;
+    dropped_rest = 0;
     CHECK(ctrl_c_ends());
     // A wait for a connection that never answers, without the keys in it.
     connects();

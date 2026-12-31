@@ -802,11 +802,13 @@ script doesn't: there it ends the script, as before.
 - **One that takes its keys and ignores Ctrl-C** is ended by Ctrl-\, as on Linux, at once and whatever it does. The
   program never sees that key. `kill` from another session does the same.
 - **`ssh` to another machine** isn't such a program. There both keys go to the other side, and `~.` leaves.
-- **Nothing typed before a Ctrl-C is dropped,** since it may be a key like the others. When the 64 keys that wait
+- **SOS drops nothing that was typed before a Ctrl-C,** since it may be a key like the others. When the 64 keys that wait
   leave no room, it takes the last one's place.
+- **The rest of the typed line doesn't run** (`tetris; rm x`) when Ctrl-\ or the 5 s end a program, or when it ends itself
+  with 130, as one does that answers Ctrl-C by it.
 - **A program built before this** ignores the key, so its own way to quit or Ctrl-\ ends it.
 
-### 13.5 What it costs
+### 13.6 What it costs
 
 - **Without a screen in use:** no memory but two or three words. The code is there already for
   scripts; what programs add is measured in step 2. If scripts are left out of a build, programs bring it in.
