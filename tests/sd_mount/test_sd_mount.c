@@ -90,6 +90,7 @@ uint32_t get_rand_32(void) { return 4; }
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_alloc_in(heap_tag_t tag, heap_class_t cls, size_t n) { (void)tag; (void)cls; return malloc(n); }
 static void *zallocs[8];                // the last ones: a card job is among them (format_start())
+static size_t zalloc_size[8];
 static unsigned n_zallocs;
 static bool no_job_memory;              // no memory for a card job
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
@@ -97,6 +98,7 @@ void *heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     if (no_job_memory)
         return NULL;
     void *p = calloc(1, n);
+    zalloc_size[n_zallocs % 8] = n;
     zallocs[n_zallocs++ % 8] = p;
     return p;
 }
@@ -914,7 +916,7 @@ TEST(a_short_wait_after_a_write_that_never_ends) {
 static void psram_goes_through_sram(void) {
     enum { MAX = 65 };                          // over the SRAM buffers' size, and not a multiple
     static uint8_t pool[(MAX + 2) * 512], want[MAX * 512];
-    static const uint32_t counts[] = { 1, 2, 7, 8, 9, MAX };
+    static const uint32_t counts[] = { 1, 2, 3, 4, 5, 7, 8, 9, MAX };
     static const size_t offs[] = { 0, 4, 333 };
     psram = pool;
     psram_len = sizeof(pool);
@@ -939,6 +941,52 @@ static void psram_goes_through_sram(void) {
 }
 TEST(psram_goes_through_sram_on_a_plain_card) { plain_card(); psram_goes_through_sram(); }
 TEST(psram_goes_through_sram_on_an_encrypted_card) { encrypted_card(); psram_goes_through_sram(); }
+
+// The layer's memory has the board's write buffer: 4 sectors, on the Plus 2 W 8 (tests/CMakeLists.txt).
+TEST(an_encrypted_cards_buffer_has_the_boards_size) {
+    encrypted_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    unsigned found = 0;
+    for (unsigned i = 0; i < 8; i++)
+        found += zallocs[i] && zalloc_size[i] == sizeof(sdcrypt_t) + TEST_CRYPT_SECTORS * 512u;
+    CHECK_EQ(found, 1);
+}
+// A write to an encrypted card is one write command whatever its length, though it's encrypted a
+// chunk at a time: no single sector is left over for the end.
+TEST(an_encrypted_write_of_any_length_is_one_command) {
+    static uint8_t out[33 * 512], in[33 * 512];
+    encrypted_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    for (uint32_t n = 1; n <= 33; n++) {
+        for (size_t i = 0; i < n * 512u; i++)
+            out[i] = (uint8_t)(i * 3 + i / 512 + n);
+        unsigned before = sd.writes;
+        CHECK(sdcard_volume_write(SB_SECTOR + 1000, n, out));
+        CHECK_EQ(sd.writes - before, 1);
+        CHECK(sdcard_volume_sync());
+        CHECK(sdcard_volume_read(SB_SECTOR + 1000, n, in));
+        CHECK(!memcmp(in, out, n * 512u));
+    }
+}
+// And a long one goes on with the command of the one before it.
+TEST(a_long_encrypted_write_is_one_command) {
+    enum { SECTORS = 64 };
+    static uint8_t out[SECTORS * 512], in[SECTORS * 512];
+    encrypted_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    for (size_t i = 0; i < sizeof(out); i++)
+        out[i] = (uint8_t)(i * 5 + i / 512);
+    unsigned before = sd.writes;
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, SECTORS / 2, out));
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000 + SECTORS / 2, SECTORS / 2, out + sizeof(out) / 2));
+    CHECK_EQ(sd.writes - before, 1);
+    CHECK(sdcard_volume_sync());
+    CHECK(sdcard_volume_read(SB_SECTOR + 1000, SECTORS, in));
+    CHECK(!memcmp(in, out, sizeof(in)));
+}
 
 // Constants, in flash on the board: a block of zeros at the end of an archive, or in a hole.
 TEST(a_constant_goes_through_sram_on_a_plain_card) {
@@ -1959,6 +2007,9 @@ int main(int argc, char **argv) {
     RUN(a_format_of_a_card_that_stops_answering_leaves_it_unmounted_by_hand);
     RUN(psram_goes_through_sram_on_a_plain_card);
     RUN(psram_goes_through_sram_on_an_encrypted_card);
+    RUN(an_encrypted_cards_buffer_has_the_boards_size);
+    RUN(an_encrypted_write_of_any_length_is_one_command);
+    RUN(a_long_encrypted_write_is_one_command);
     RUN(a_constant_goes_through_sram_on_a_plain_card);
     RUN(shred_takes_a_mounted_encrypted_card);
     RUN(shred_erases_a_card);

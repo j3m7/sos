@@ -4144,22 +4144,29 @@ if (TARGET wolfcrypt_host)
         ${SDCARD_DIR}/src/crc.c)
     set_source_files_properties(${SDCARD_DIR}/sd_driver/sd_card.c PROPERTIES COMPILE_OPTIONS
         "-w;-funsigned-char")
-    add_executable(test_sd_mount sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
+    set(SD_MOUNT_TEST sd_mount/test_sd_mount.c sd_mount/stubs_generic.c
         ${SOS_ROOT}/src/files/sdcard_shred.c ${SOS_ROOT}/src/files/card_erase.c
         ${SOS_ROOT}/src/files/bounce.c
-        ${SOS_ROOT}/src/files/sdcard.c ${SOS_ROOT}/src/core/loophold.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
+        ${SOS_ROOT}/src/core/loophold.c ${SOS_ROOT}/src/files/card_job.c ${SOS_ROOT}/src/core/runid.c ${SOS_ROOT}/src/core/core1.c
         ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/files/sdcrypt.c ${SOS_ROOT}/src/files/cardid.c
         ${SOS_ROOT}/src/files/readahead.c ${SOS_ROOT}/src/files/sdstat.c
         ${SOS_ROOT}/src/files/sdfail.c
         ${SOS_ROOT}/src/core/countcheck.c ${SOS_ROOT}/src/fs/ext4_card.c ${SD_MOUNT_DRIVER})
-    target_include_directories(test_sd_mount PRIVATE sd_mount/stubs ${CMAKE_CURRENT_SOURCE_DIR}
-        ${SOS_ROOT}/src)
-    target_include_directories(test_sd_mount SYSTEM PRIVATE ${SDCARD_DIR}/include
-        ${SDCARD_DIR}/sd_driver ${SDCARD_DIR}/sd_driver/SPI)
-    target_link_libraries(test_sd_mount PRIVATE sos_ext4_host wolfcrypt_host)
-    target_compile_definitions(test_sd_mount PRIVATE NDEBUG USE_DBG_PRINTF=1 SOS_WATCHDOG_MS=8000
-        SD_ERASE_BUSY_LIMIT_MS=60000u)
-    target_compile_options(test_sd_mount PRIVATE -funsigned-char -fno-sanitize=shift)
+    # Twice: an encrypted card's write buffer (CRYPT_SECTORS) has another size on the Plus 2 W.
+    add_executable(test_sd_mount ${SD_MOUNT_TEST} ${SOS_ROOT}/src/files/sdcard.c)
+    add_executable(test_sd_mount_plus2 ${SD_MOUNT_TEST} sd_mount/sdcard_plus2.c)
+    foreach(t test_sd_mount test_sd_mount_plus2)
+        target_include_directories(${t} PRIVATE sd_mount/stubs ${CMAKE_CURRENT_SOURCE_DIR}
+            ${SOS_ROOT}/src)
+        target_include_directories(${t} SYSTEM PRIVATE ${SDCARD_DIR}/include
+            ${SDCARD_DIR}/sd_driver ${SDCARD_DIR}/sd_driver/SPI)
+        target_link_libraries(${t} PRIVATE sos_ext4_host wolfcrypt_host)
+        target_compile_definitions(${t} PRIVATE NDEBUG USE_DBG_PRINTF=1 SOS_WATCHDOG_MS=8000
+            SD_ERASE_BUSY_LIMIT_MS=60000u)
+        target_compile_options(${t} PRIVATE -funsigned-char -fno-sanitize=shift)
+    endforeach()
+    target_compile_definitions(test_sd_mount PRIVATE TEST_CRYPT_SECTORS=4)
+    target_compile_definitions(test_sd_mount_plus2 PRIVATE TEST_CRYPT_SECTORS=8)
     foreach(case a_good_card_mounts_in_milliseconds
         an_encrypted_card_mounts_in_milliseconds
         no_data_at_boot
@@ -4244,6 +4251,9 @@ if (TARGET wolfcrypt_host)
         a_format_of_a_card_that_stops_answering_leaves_it_unmounted_by_hand
         psram_goes_through_sram_on_a_plain_card
         psram_goes_through_sram_on_an_encrypted_card
+        an_encrypted_cards_buffer_has_the_boards_size
+        an_encrypted_write_of_any_length_is_one_command
+        a_long_encrypted_write_is_one_command
         a_constant_goes_through_sram_on_a_plain_card
         shred_takes_a_mounted_encrypted_card
         shred_erases_a_card
@@ -4252,6 +4262,9 @@ if (TARGET wolfcrypt_host)
         shred_waits_for_a_busy_card
         shred_without_a_card_or_an_erase)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
+        if (case MATCHES "encrypted|format|psram|refus|shred_(takes|erases)")     # with an encrypted card
+            add_test(NAME sd_mount_plus2_${case} COMMAND test_sd_mount_plus2 ${case})
+        endif()
     endforeach()
 
     # A mounted card with one bad block: the log writer over the file layer, lwext4 and the driver
