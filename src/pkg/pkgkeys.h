@@ -45,6 +45,11 @@ void pkgkeys_judge(const pkgkeys_t *k, const char *sig, size_t sig_len, const ch
 // As ssh-keygen -l shows it.
 void pkgkeys_fingerprint(const uint8_t key[32], char *out, size_t cap);
 
+// files_say() for what may come from a package, a repository or a key's file: each piece is text of
+// one line, letters of every language as they are (shell/termtext.h). A piece that is "\n" alone is
+// a new line.
+void pkg_say(shell_t *sh, int err, ...) __attribute__((sentinel));
+
 // `pkg key [add <file> | remove <name>]`; argv[0] is "key". False: not one of these, and nothing was done.
 bool pkgkeys_command(shell_t *sh, int argc, char **argv);
 

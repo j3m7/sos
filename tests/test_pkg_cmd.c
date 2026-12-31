@@ -1214,6 +1214,43 @@ static void serve_index(void) {
     serve("index", index_text, strlen(index_text));
 }
 
+// What a package says of itself is text: letters of every language stay, what steers a terminal or turns the text goes.
+TEST(what_a_package_says_is_text) {
+    // The first two-byte character of the tail lies over the end of a piece (63 bytes).
+#define TAIL " and a tail of some more words, here \xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4"
+    static const char about[] = "about: Fl\xc3\xbcgel \xe7\xbf\xbc a\xc2\x9b" "2Jb\xe2\x80\xae" "c\x9b" "d" TAIL "\n";
+    static const char shown[] = "Fl\xc3\xbcgel \xe7\xbf\xbc a.2Jb.c.d" TAIL;
+#undef TAIL
+    char want[200];
+    setup();
+    index_text[0] = '\0';
+    offer("foil", "1.0", about, foil1, &key_mine);
+    serve_index();
+    run("pkg available");
+    CHECK_EQ(failed_calls, 0);
+    snprintf(want, sizeof(want), "foil             1.0.0    %s  [1 KB]\n", shown);
+    HAS(want);
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", about, foil1, &key_mine);
+    run("pkg info /p/foil-1.0.tgz");
+    snprintf(want, sizeof(want), "about:    %s\n", shown);
+    HAS(want);
+}
+
+// A key's name is its file's: text, before the question and in the list.
+TEST(a_keys_name_is_text) {
+    char line[300];
+    setup();
+    snprintf(line, sizeof(line), "%.*s J\xc3\xbcrgen\xe2\x80\xae" "a\xc2\x9b" "2J\n",
+             (int)(strrchr(pub_other, ' ') - pub_other), pub_other);
+    fs_mem_put("/p/k.pub", line, strlen(line));
+    run("pkg key add /p/k.pub");
+    HAS("  J\xc3\xbcrgen.a.2J\n");
+    answer("yes");
+    HAS("packages signed by J\xc3\xbcrgen.a.2J can be installed");
+    run("pkg key");
+    HAS("  J\xc3\xbcrgen.a.2J\n");
+}
+
 TEST(downloads) {
     setup_repository();
     serve_index();
@@ -2315,6 +2352,7 @@ TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c
           RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(a_removal_of_two_stopped);
           RUN(an_update_with_an_io_error); RUN(an_update_short_of_memory);
           RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(a_need_that_cannot_be_read); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);
-          RUN(downloads); RUN(a_download_is_written_in_blocks); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
+          RUN(what_a_package_says_is_text);
+    RUN(a_keys_name_is_text); RUN(downloads); RUN(a_download_is_written_in_blocks); RUN(a_repository_that_lies); RUN(an_index_that_adds_a_need); RUN(indexes_refused); RUN(another_repository);
           RUN(a_download_stopped); RUN(keys); RUN(the_apps_as_packed);
           serve_nothing();)
