@@ -66,7 +66,7 @@ static void ask_now(shell_t *sh) {
 // In the job: hold the prompt back until not_before (said, so a long wait doesn't look hung).
 static void start_wait(shell_t *sh) {
     waiting = true;
-    shell_printf(sh, "next try in %u s\n", secs_left());
+    shell_eprintf(sh, "next try in %u s\n", secs_left());
 }
 
 // A wrong answer, in the job. False when the job ends (a command's check goes back to the
@@ -296,6 +296,7 @@ void login_lock(shell_t *console) {
     if (!hooks->has_password()) {
         shell_eprintf(console, "no console password is set, so the console can't be locked "
                                "(`passwd` sets one)\n");
+        shell_job_failed(console);
         return;
     }
     if (!locked) {

@@ -463,7 +463,7 @@ TEST(a_size_past_four_gigabytes_is_too_big) {
     CHECK_EQ(fs_mem_set_size("/big", (uint64_t)4 * 1024 * 1024 * 1024 + 5), FS_OK);
     CHECK(!edit("/big"));
     CHECK(strstr(said, "too big to edit") != NULL);
-    CHECK(strstr(out, "changed while opening") == NULL);
+    CHECK(strstr(said, "changed while opening") == NULL);
 }
 
 static const char *message(void) {
@@ -1233,7 +1233,7 @@ TEST(the_room_is_the_pools_for_a_plain_file) {
     CHECK_EQ(heap_pool_of(text_block()), HEAP_POOL_PSRAM);
     quit();
     CHECK(!edit("/var/conf/a.conf"));
-    CHECK(strstr(out, "not enough free memory to edit it") != NULL);
+    CHECK(strstr(said, "not enough free memory to edit it") != NULL);
     psheap_reset_for_test();
 }
 
@@ -1259,7 +1259,7 @@ TEST(a_full_pool_falls_back_to_sram) {
     // And with SRAM short too: refused, in the same words as without a pool.
     heap_free_now = heap_reserve() + 512;
     CHECK(!edit("/notes.txt"));
-    CHECK(strstr(out, "not enough free memory to edit it") != NULL);
+    CHECK(strstr(said, "not enough free memory to edit it") != NULL);
     pool_empty();
     psheap_reset_for_test();
 }

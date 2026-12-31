@@ -2917,7 +2917,7 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
     if (!mount(sh)) {                           // the mount's own refusal or failure, said
         say_card(sh, CARD_SAY_INFO, false);
         if (refused_kind)
-            shell_eprintf(sh, REFUSED_INFO, refused_kind);
+            shell_printf(sh, REFUSED_INFO, refused_kind);
         if (card_kind != KIND_LOCKED && card_kind != KIND_UNSUPPORTED &&
             card.state.sectors)                     // there is a card
             shell_eprintf(sh, "sd check: 'sd check force' checks an ext4 volume that can't be "

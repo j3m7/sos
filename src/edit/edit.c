@@ -411,7 +411,7 @@ static bool stat_file(shell_t *sh, const char *path, bool quiet_missing, bool *e
 static __attribute__((noinline)) void refuse(shell_t *sh, const char *path,
                                             const fsedit_why_t *why) {
     char words[128];
-    shell_printf(sh, "edit: %s: %s\n", path, fsedit_why_text(why, words, sizeof(words)));
+    shell_eprintf(sh, "edit: %s: %s\n", path, fsedit_why_text(why, words, sizeof(words)));
 }
 
 // Open the editor on `size` bytes read from `path` (0 bytes and no path: a new file), straight
