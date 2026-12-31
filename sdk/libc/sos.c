@@ -90,21 +90,26 @@ static struct {
 static unsigned clock_;
 
 static int put_aside(void) {
-    int old = -1;
-    for (int i = 3; i < FILES; i++)
-        if (files[i].open && files[i].path && !files[i].gone && files[i].number != ASIDE &&
-            (old < 0 || clock_ - files[i].used > clock_ - files[old].used))
-            old = i;
-    if (old < 0)
-        return 0;
-    files[old].at = 0;
-    if (call(SOS_CALL_LSEEK, files[old].number, (int)&files[old].at, SEEK_CUR, 0) < 0 ||
-        call(SOS_CALL_FSTAT, files[old].number, (int)&files[old].was, sizeof files[old].was, 0) < 0)
-        return 0;
-    call(SOS_CALL_CLOSE, files[old].number, 0, 0, 0);
-    files[old].number = ASIDE;
-    return 1;
+    for (uint64_t failed = 0;;) {               // files SOS says nothing of any more (another user took them over): not these
+        int old = -1;
+        for (int i = 3; i < FILES; i++)
+            if (files[i].open && files[i].path && !files[i].gone && files[i].number != ASIDE && !(failed >> i & 1) &&
+                (old < 0 || clock_ - files[i].used > clock_ - files[old].used))
+                old = i;
+        if (old < 0)
+            return 0;
+        files[old].at = 0;
+        if (call(SOS_CALL_LSEEK, files[old].number, (int)&files[old].at, SEEK_CUR, 0) < 0 ||
+            call(SOS_CALL_FSTAT, files[old].number, (int)&files[old].was, sizeof files[old].was, 0) < 0) {
+            failed |= (uint64_t)1 << old;
+            continue;
+        }
+        call(SOS_CALL_CLOSE, files[old].number, 0, 0, 0);
+        files[old].number = ASIDE;
+        return 1;
+    }
 }
+_Static_assert(FILES <= 64, "a bit for each");
 
 static int open_number(const char *path, int flags, int mode) {
     int r;
@@ -201,7 +206,13 @@ __attribute__((visibility("hidden"))) int __dup3(int fd, int to, int flags) {
     return to;
 }
 
+// A connection's handle (net/progconn_abi.h), which read(), write() and close() take as they take a file's number.
+static int is_connection(int fd) { return fd >= SOS_CONN_FIRST && fd < SOS_CONN_FIRST + SOS_CONN_MAX; }
+_Static_assert(FILES <= SOS_CONN_FIRST, "no file has a connection's number");
+
 int close(int fd) {
+    if (is_connection(fd))
+        return result(call(SOS_CALL_CLOSE, fd, 0, 0, 0));
     if (fd >= 0 && fd < 3 && !files[fd].open && files[fd].number != ASIDE) {
         files[fd].number = ASIDE;       // SOS doesn't close these: from here on they are closed for this program
         return 0;
@@ -230,13 +241,60 @@ __attribute__((visibility("hidden"))) int __gone_at_close(const char *path) {
 }
 
 static int on_file(int number, int fd, int b, int c, int d) {
-    int n = number_of(fd);
+    int n = is_connection(fd) && (number == SOS_CALL_READ || number == SOS_CALL_WRITE) ? fd : number_of(fd);
     return n < 0 ? n : call(number, n, b, c, d);
+}
+
+// Is file i the one that `is` tells of? `aside`: only one that was put aside is asked for, which costs no call.
+static int same_file(int i, const sos_stat_t *is, int aside) {
+    if (!files[i].open || !files[i].path || files[i].gone)
+        return 0;
+    sos_stat_t its = files[i].was;
+    if (files[i].number != ASIDE && (aside || call(SOS_CALL_FSTAT, files[i].number, (int)&its, sizeof its, 0) < 0))
+        return 0;
+    return its.ino == is->ino && its.gen == is->gen;
+}
+
+// Before a file is removed or another takes its name: when it was put aside it is opened again, so that SOS knows that it is
+// open and decides. -1: it can't be, and is in use all the same. Files below a directory that gets another name aren't found.
+static int open_again(const char *path) {
+    int i = 3;
+    while (i < FILES && !(files[i].open && files[i].number == ASIDE))
+        i++;
+    sos_stat_t is = {0};
+    if (i == FILES || call(SOS_CALL_STAT, (int)path, (int)strlen(path), (int)&is, sizeof is) < 0)
+        return 0;
+    for (; i < FILES; i++)
+        if (same_file(i, &is, 1) && number_of(i) == -EMFILE) {
+            errno = EBUSY;
+            return -1;
+        }
+    return 0;
+}
+
+// After a rename: the name by which a file is opened again when it was put aside.
+static void has_name(const char *path) {
+    int i = 3, e = errno;
+    while (i < FILES && !(files[i].open && files[i].path))
+        i++;
+    sos_stat_t is = {0};
+    if (i == FILES || call(SOS_CALL_STAT, (int)path, (int)strlen(path), (int)&is, sizeof is) < 0)
+        return;
+    for (; i < FILES; i++) {
+        char *name = same_file(i, &is, 0) ? strdup(path) : NULL;
+        if (name) {
+            free(files[i].path);
+            files[i].path = name;
+        }
+    }
+    errno = e;
 }
 
 int fsync(int fd) { return result(on_file(SOS_CALL_FSYNC, fd, 0, 0, 0)); }
 int isatty(int fd) { return on_file(SOS_CALL_ISATTY, fd, 0, 0, 0) > 0; }
-int unlink(const char *path) { return on_path(SOS_CALL_UNLINK, path, 0, 0); }
+int unlink(const char *path) {
+    return open_again(path) < 0 ? -1 : on_path(SOS_CALL_UNLINK, path, 0, 0);
+}
 int rmdir(const char *path) { return on_path(SOS_CALL_RMDIR, path, 0, 0); }
 int mkdir(const char *path, mode_t mode) { return on_path(SOS_CALL_MKDIR, path, (int)mode, 0); }
 int chmod(const char *path, mode_t mode) { return on_path(SOS_CALL_CHMOD, path, (int)mode, 0); }
@@ -402,7 +460,12 @@ char *realpath(const char *path, char *to) {
 }
 
 int rename(const char *old, const char *new) {
-    return result(call(SOS_CALL_RENAME, (int)old, (int)strlen(old), (int)new, (int)strlen(new)));
+    if (open_again(new) < 0)
+        return -1;
+    int r = result(call(SOS_CALL_RENAME, (int)old, (int)strlen(old), (int)new, (int)strlen(new)));
+    if (r >= 0)
+        has_name(new);
+    return r;
 }
 
 // --- directories ---
@@ -439,6 +502,7 @@ struct dirent *readdir(DIR *dir) {
     dir->entry.d_type = e->kind == SOS_DT_DIR ? DT_DIR : e->kind == SOS_DT_REG ? DT_REG
                       : e->kind == SOS_DT_LNK ? DT_LNK : DT_UNKNOWN;
     dir->entry.d_reclen = sizeof dir->entry;
+    dir->entry.d_ino = 1;                   // SOS doesn't say it here, and 0 is an entry that isn't one
     strlcpy(dir->entry.d_name, (const char *)e + e->name_at, sizeof dir->entry.d_name);
     return &dir->entry;
 }

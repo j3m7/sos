@@ -212,7 +212,32 @@ How much slower, on dev-4 (2026-12-30, PR 5): one image with test commands and P
 | calls of functions (fib) | 70 ms | 80 ms | +14 % |
 
 **Strings can cost much more than the 5 % there.** PR 6 measured another loop, `("%d"):format(i):rep(2)` 5,000 times into a table and one `table.concat()`: 541 ms with the stack in SRAM, 886 in PSRAM, so 1.64 times as long. That is over the 1.5 of §10. The user
-decided on 2026-12-30 to keep PSRAM stacks all the same, as the other way is a refusal, and to add an option with which a script refuses to start without a fast stack (`-f`, also in a script's first line). Whether another place for the stack in the cache helps is still to be tried.
+decided on 2026-12-30 to keep PSRAM stacks all the same, as the other way is a refusal, and to add an option with which a script refuses to start without a fast stack (`-f`, also in a script's first line).
+
+**Another place for the stack was tried and not taken** (dev-4, 2026-12-31). The first stack frame began right below the arena, as today, or 2 to 8 KB further down. Release settings with test commands, times against a stack in SRAM. A, B and C are three link orders, medians of five rounds.
+D has C's code at the same places and only another test script, medians of three. 8 KB is one way of the cache, so it is the same place as 0 and shows the spread.
+
+| | Past the cache | 0 (today) | 2 KB | 4 KB | 6 KB | 8 KB |
+|---|---|---|---|---|---|---|
+| Strings: A, B, C | | 1.17, 1.39, 1.43 | 1.08, 1.22, 1.21 | 1.26, 1.41, 1.37 | 1.10, 1.19, 1.19 | 1.12, 1.40, 1.51 |
+| D | 3.49 | 1.56 | 1.29 | 1.35 | 1.19 | 1.52 |
+| Strings in `gsub`, 4 deep: A, B, C | | 1.47, 1.41, 1.42 | 1.41, 1.21, 1.28 | 1.34, 1.37, 1.43 | 1.23, 1.27, 1.36 | 1.51, 1.44, 1.44 |
+| D | 3.15 | 1.30 | 1.28 | 1.33 | 1.32 | 1.29 |
+| `math.sin()` loop: A, B, C | | 2.26, 2.72, 2.17 | 1.34, 1.01, 0.98 | 1.03, 1.02, 0.96 | 1.02, 1.04, 1.08 | 2.11, 2.58, 2.11 |
+| D | 4.37 | 1.03 | 1.14 | 1.01 | 1.02 | 1.02 |
+| Integer loop: D | 2.38 | 1.01 | 1.01 | 1.01 | 1.01 | 1.01 |
+| Strings beside a second script: A, B, C | | 1.20, 1.40, 1.57 | 1.18, 1.23, 1.35 | 1.27, 1.35, 1.37 | 1.27, 1.18, 1.28 | 1.25, 1.44, 1.58 |
+| D | 3.15 | 1.46 | 1.27 | 1.36 | 1.17 | 1.46 |
+
+- **The place stays:** the user decided on 2026-12-31 to leave it. The rule, fixed before B and C were timed: no slower than today beyond the spread in any case, and clearly faster in the strings 4 deep every time. 6 KB met it in A, B and C and not in D. In plain strings it was faster than today all four times, by 6 to 23 %.
+- **Between C and D only the script differs,** and the sines go from 2.17 to 1.03 times. So where a script's own objects lie probably counts as much as where the code does. That isn't proven.
+- **The cache's counters explain the times.** In D strings had 416,000 more misses with the stack at 0 than with it in SRAM, and 123,000 more at 6 KB: 0.40 and 0.47 µs for each.
+- **Past the cache** (PSRAM's address at 0x15000000) an access takes about 0.29 µs, each time. A stack there is no way out.
+- **What lies there.** The interpreter's loop, 12 KB, covers every place of the 8 KB at least once, and lay at the same place in every order, since the hot code is pinned. The stack's topmost 1 KB meets it twice at 0 and 2 KB, so in both ways of the cache, and once at 4 and 6 KB. At 4 KB `gsub` and `find` are there too, at 6 KB
+the pattern matcher. That is a part of the reason only: 2 KB did nearly as well as 6.
+- **Measure again after the hot code has moved** (#1883): then all of this lies elsewhere.
+- **How the counters are read.** `xip_ctrl_hw->ctr_acc` counts accesses to flash and PSRAM, `ctr_hit` the hits, both for the two cores together; writing clears them, and they stop at 2^32. Misses are the difference, less what core 0 adds: 370 a ms, from a script that only sleeps. Accesses past the cache seem to
+count as hits: a stack there raised both by the same number.
 
 **Nested calls between C and the script are the one bad case (+78 %).** The stack is what C code uses; Lua's own calls are in the arena. So it shows where a C function calls the script back: a little in a sort, much when that call goes into C again, and so on, 12 deep in the test. What helps then:
 

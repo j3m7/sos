@@ -94,9 +94,9 @@ lwext4 ─► sdcard.c layer ──► driver          physical sector 0     hea
   older firmware) is recognised and refused.
 - **The layer** sits in `sdcard.c`'s existing block hooks (`card.read_blocks` etc.), so the file
   system and everything above it don't change. Reads are decrypted in place; writes are
-  encrypted into a 4 KB buffer a chunk at a time, since the caller's buffer must stay as it is.
+  encrypted into a small buffer a chunk at a time, since the caller's buffer must stay as it is.
   The sector count the file system sees is 8192 smaller.
-- **Memory:** the layer's state and its 4 KB write buffer (7.5 KB together) are allocated
+- **Memory:** the layer's state and its write buffer (4 KB, on the Pico 2 W 2 KB; 7.5 or 5.5 KB together) are allocated
   from the heap (`files` in `mem`) only while needed: for the moment it takes to look at a
   card's header, and from then on while an encrypted card is in use, until it is unmounted,
   taken out or reformatted. A board with a plain card or none doesn't hold it. If the memory
