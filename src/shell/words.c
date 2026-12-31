@@ -7,6 +7,7 @@
 #include "shell/words.h"
 
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -21,9 +22,15 @@ static bool home_start(const char *p) {
     return p[0] == '~' && (p[1] == '/' || !p[1] || word_break(p[1]));
 }
 
-// Inside "...", is the backslash at p an escape: the next byte " or \ ?
+// Inside "...", is the backslash at p an escape: is a ", a \ or a $? behind it? Reads no more than `left` bytes
+// from p on; SIZE_MAX for text that ends in a NUL.
+static bool dq_escape_in(const char *p, size_t left) {
+    return left > 1 && p[0] == '\\' &&
+           (p[1] == '"' || p[1] == '\\' || (left > 2 && p[1] == '$' && p[2] == '?'));
+}
+
 static bool dq_escape(const char *p) {
-    return p[0] == '\\' && (p[1] == '"' || p[1] == '\\' || (p[1] == '$' && p[2] == '?'));
+    return dq_escape_in(p, SIZE_MAX);
 }
 
 // The bytes of the 2>, 2>> or 2>&1 at p, where a word would start; 0: none.
@@ -481,7 +488,7 @@ void words_at(const char *line, size_t len, char *text, word_at_t *at) {
         } else if (quote == '"') {
             if (c == '"')
                 quote = '\0';
-            else if (i + 1 < len && dq_escape(line + i))
+            else if (dq_escape_in(line + i, len - i))
                 text[n++] = line[++i];
             else
                 text[n++] = c;      // a backslash at the cursor too: literal for now

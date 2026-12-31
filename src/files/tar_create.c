@@ -166,13 +166,12 @@ static void pass(shell_t *sh, tarc_t *j, const char *name, const char *why) {
     j->skipped++;
 }
 
-// An entry that was to go in and doesn't: the command fails, and the archive is still made. Not
-// for an archive that goes to the output: there a failure tells the next command that its input
-// failed, and it would drop an archive that is whole but for this entry.
+// An entry that was to go in and doesn't: the command fails, and the archive is still made, whole but
+// for this entry. So the next command of a pipe reads it to its normal end, and a `>` file isn't said
+// to be cut. One that stops later (stopped()) is.
 static void skip(shell_t *sh, tarc_t *j, const char *name, const char *why) {
     pass(sh, j, name, why);
-    if (!j->to_out)
-        shell_job_failed(sh);
+    shell_job_failed_whole(sh);
 }
 
 // Bytes for the .part, or (to the output) for the queue. False (j->stop set) on a write error

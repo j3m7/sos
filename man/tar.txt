@@ -71,9 +71,13 @@ RESULT
     one from a directory entry doesn't); for 'tar cf', links, devices
     and FIFOs (SOS archives none), the archive itself and its .part.
 
-    'tar c' to its output (a pipe or '>') succeeds with entries skipped:
-    failing would make the next command drop the archive. Read what it
-    says.
+    'tar c' to its output (a pipe or '>') fails the same way, and what it
+    writes is still a whole archive of the rest: a '>' file has all of it,
+    and in a pipe the next command reads it to its end. 'tar cz data >
+    /b.tgz && rm -r data' then doesn't run the 'rm'. But of a pipe the last
+    command counts, as on Linux ('man intro'): in 'tar c data | gzip >
+    /b.tgz && rm -r data' that is gzip, and the 'rm' runs. Use 'tar cz' and
+    '>' there, or 'tar czf'.
 
 WRITING
     Each file is written to '<name>.part' and renamed at its end, so an

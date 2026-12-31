@@ -7,7 +7,7 @@
 //   /sys        system data, which SOS manages: the logs, the manual pages, the time zone bundle.
 //               Everyone can read it; only root writes it (files/path.h).
 //   /var        the owner's settings and data. /var/conf (settings: trusted roots, mail
-//               accounts) is root's; /var/mail/<uid> is each user's own; /var/lua and /var/inbox are
+//               accounts) and /var/lua are root's; /var/mail/<uid> is each user's own; /var/inbox is
 //               writable from any shell. `--from` installs take their file from /sys or /var/conf only.
 //
 // Everything else on the card is root's to hand out: each user has a home, /home/<name>,

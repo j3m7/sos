@@ -14,6 +14,7 @@
 
 #define WHY_FILE "isn't root's, or group or others can write it"
 #define WHY_DIR "is in a directory that isn't root's alone"
+#define WHY_ABOVE "is below a directory that isn't root's alone"
 #define WHY_DEEP "is in a directory whose path is too long to check"
 
 // The fs_stat_t (296 bytes) and the directory's path (256) are this frame's alone.
@@ -25,7 +26,8 @@ __attribute__((noinline)) const char *files_untrusted_why(const fs_cred_t *who, 
     if ((st.uid != 0 && st.uid != owner) || (st.mode & 022u))
         return WHY_FILE;
     // Its directory: whoever may change the directory may rename another file over this one
-    // before it is read, unless the directory is sticky (as /var/inbox is).
+    // before it is read, unless the directory is sticky (as /var/inbox is). So with each directory on the
+    // way to it, and the directory in it.
     const char *slash = strrchr(path, '/');
     if (!slash)
         return NULL;
@@ -35,11 +37,16 @@ __attribute__((noinline)) const char *files_untrusted_why(const fs_cred_t *who, 
         return WHY_DEEP;                // or SFTP makes such places, no command names a file there
     memcpy(dir, path, n);
     dir[n] = '\0';
-    if (fs_stat(who, dir, &st) != FS_OK)
-        return NULL;
-    if ((st.uid != 0 && st.uid != owner) || ((st.mode & 022u) && !(st.mode & 01000u)))
-        return WHY_DIR;
-    return NULL;
+    for (const char *why = WHY_DIR;; why = WHY_ABOVE) {
+        if (fs_stat(who, dir, &st) != FS_OK)
+            return NULL;
+        if ((st.uid != 0 && st.uid != owner) || ((st.mode & 022u) && !(st.mode & 01000u)))
+            return why;
+        char *up = strrchr(dir, '/');
+        if (!up || !up[1])                  // the top was the last
+            return NULL;
+        up[up == dir] = '\0';
+    }
 }
 
 bool files_warn_untrusted(shell_t *sh, const char *cmd, const char *path) {
