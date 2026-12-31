@@ -64,7 +64,8 @@ static size_t launched_with;
 static unsigned resets_ever, launched_after, resets_at_give;
 void multicore_reset_core1(void) { resets++; resets_ever++; }
 void multicore_launch_core1_with_stack(void (*entry)(void), uint32_t *stack, size_t len) { (void)entry, (void)stack; launched_with = len; launched_after = resets_ever; }
-bool multicore_lockout_ready(void) { return true; }
+static bool comes_up = true;
+bool multicore_lockout_ready(void) { return comes_up; }
 bool flash_safe_execute_core_init(void) { return true; }
 bool is_spin_locked(unsigned lock) { return lock_held && lock == 7; }
 bool heap_lock_held(void) { return false; }
@@ -764,6 +765,29 @@ TEST(a_fault_that_core_1_doesnt_leave) {
     CHECK_EQ(core1_task.state, CORE1_IDLE);
 }
 
+// Core 1 doesn't come up: the place is as it was before, and the next start may work.
+TEST(a_first_start_that_fails) {
+    multicore_reset_core1();
+    now += (uint64_t)CORE1_PARK_S * 1000000u;
+    core1_poll();                       // parked: the next one launches core 1
+    gives = 0;
+    comes_up = false;
+    core1_place_t *p = core1_place_take(&(core1_mem_want_t){0});
+    CHECK(p);
+    const char *why = core1_place_start(p, &(core1_place_job_t){ .kind = &placed, .name = "/prog", .id = next_id++, .of = cut_text });
+    CHECK(why && strstr(why, "didn't start"));
+    CHECK(p->state == CORE1_IDLE && !core1_place_running(p));
+    for (unsigned i = 0; i < CORE1_SLOTS; i++)
+        CHECK(!core1_slot[i]);
+    core1_place_give(p);
+    CHECK_EQ(gives, 1);
+    comes_up = true;
+    p = begin_place("/prog", cut_text);
+    core1_done_with(p);
+    core1_place_give(p);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
+}
+
 TEST(no_slot_left) {
     static core1_place_t others[CORE1_SLOTS];
     core1_place_t *p = begin_place("/prog", cut_text);
@@ -786,6 +810,7 @@ TEST_MAIN(
     RUN(done_but_still_in_its_slot);
     RUN(a_reset_empties_the_slots);
     RUN(no_slot_left);
+    RUN(a_first_start_that_fails);
     RUN(a_fault_that_core_1_doesnt_leave);
     RUN(a_kind_that_is_no_program);
     RUN(two_sizes_of_stack);
