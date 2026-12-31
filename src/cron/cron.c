@@ -1675,9 +1675,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                          strcmp(bad_path, NO_HOME) ? ": " : "", bad_path);
                 return why;
             }
-            // A program of root's runs as "nobody" (native.md §5).
-            const fs_cred_t *as = program && probe ? cron_port_cred(shell_user_is_root(uid) ? SHELL_UID_NOBODY : uid) : who;
-            const char *no = probe ? as ? cron_port_may_run(as, path) : "no credential record" : NULL;
+            const char *no = probe ? who ? cron_port_may_run(who, path) : "no credential record" : NULL;
             if (no) {
                 snprintf(why, size, "%.64s: %s", w.v[at], no);
                 return why;

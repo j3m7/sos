@@ -33,6 +33,10 @@ uint16_t script_uid(const shell_t *sh);
 // The same for a starter known only by its uid (a Lua task of cron's): root's turned into "nobody".
 uint16_t script_uid_of(uint16_t uid);
 
+// Whose credential a native program that `sh` starts gets: its user's, root's too, as on Linux (native.md §10).
+// "Nobody" for no shell and one bound to no channel, as above.
+uint16_t program_uid(const shell_t *sh);
+
 // Whose credential the gate of Lua (/sys/bin/lua, docs/design/groups.md §5) is tested with: the
 // STARTER's, never the script's. `sh`: the shell that starts the script, its user's whatever the
 // channel (root's over SSH too), or "nobody" for a shell bound to no channel; none, for a task of

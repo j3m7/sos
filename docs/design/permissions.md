@@ -484,6 +484,7 @@ mount).
 |---|---|
 | A shell, and every job it starts | Its user's (as built: `files_cred()`) |
 | An SFTP session | Its user's (as built) |
+| A native program | Its starter's, root's too, as in Unix (native.md §10, question 1); "nobody" until 2026-12-31 |
 | A Lua script a user starts | That user's, without root's flag (decision 3) |
 | A Lua script root or the console starts; the boot script | "Nobody" (uid 65534), as today |
 | A user's scheduled task, a command line or a Lua task | That user's (§8.1) |

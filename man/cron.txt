@@ -133,7 +133,7 @@ WHAT RUNS
     on with other entries.
 
     'native [-m <size>] <file> [<arg>...]' runs a compiled program as the
-    entry's user ("nobody" for root's), also after a '|' (Pico Plus 2 W;
+    entry's user (root's with root's rights), also after a '|' (Pico Plus 2 W;
     'man native'), beside what runs already. While all four places on core 1
     are taken, or a card job has the core, the entry is skipped, and the log
     and your list say so; in an 'sh' script the 'native' line fails instead. One
@@ -160,7 +160,7 @@ WHAT RUNS
         cron: entry 4 of alice 'native bin/mail sync work' ended: ok after 12 s
 
     Its working directory is its user's home (/root for root's). A shell
-    script of root's runs from there. A Lua script or a program doesn't:
+    script or a program of root's runs from there. A Lua script doesn't:
     root's run as "nobody", who can't enter /root, so keep them in /var/bin
     and give the whole path.
 

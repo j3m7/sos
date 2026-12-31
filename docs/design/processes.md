@@ -110,6 +110,8 @@ directories 720, a working directory of up to 512, the rest its names and figure
 
 ### 3.2 Whose rights
 
+*Since 2026-12-31 root's native programs have root's rights (native.md §10). What follows is from before.*
+
 The user decided that root's scripts and native programs run as "nobody" (native.md, permissions.md §8). With "a child has its parent's
 user" alone, all of them would become root's, since the shell is a program too. With "nobody" for all, root's `cp` couldn't write root's files. So the kernel decides at the start:
 

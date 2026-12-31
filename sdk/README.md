@@ -76,7 +76,7 @@ The math functions work out doubles in software; those for floats (`sinf`, `sqrt
 
 The C library is musl, without threads, wide-character streams, networks, processes and locales other than "C". What differs from Linux:
 
-- `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted, 16 files each time. Without `$HOME`, as in root's programs, which run as `nobody`, both fail.
+- `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted, 16 files each time. Without `$HOME` both fail.
 - SOS opens no file twice while it is being written: the second `open()` fails with `EBUSY`. `freopen()` of a stream's own file works, as the stream closes it first; when it then can't be opened, the file is closed all the same.
 - A program may have 64 files open, though SOS gives it six: those only read are closed and opened again as needed. When their directory gets another name meanwhile, they aren't found any more.
 - `clock()` begins again after 35.8 minutes of a run, as its microseconds have 32 bits.

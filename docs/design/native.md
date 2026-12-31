@@ -179,8 +179,8 @@ its own frame resumed with the runner's privilege.
   mailbox before core 0 sees them. Core 0 never follows a pointer of the program's.
 - **Core 0 trusts the runner, not the values.** Lengths, handles and flags are checked there too.
 - **Every file call carries the starter's credential**, held by core 0, and the file layer tests
-  owners and modes with it, as for a script's. Root's programs run as "nobody",
-  as root's scripts do (question 1).
+  owners and modes with it, as for a script's. A program that root starts has root's (question 1), and its
+  first change to a protected path (`/sys`, `/var/conf`) is recorded in the log, as a command's is.
 
 **The calls**, sized by what a compiler and ordinary command-line programs use:
 
@@ -362,7 +362,11 @@ host like the rest of SOS.
 ## 10. Questions for the user, all answered
 
 1. **Who does a program run as?** *Decided 2026-12-22:* as scripts do: a user's as the user, root's
-   as "nobody". Root then compiles in a directory "nobody" may write, or as a user.
+   as "nobody". *Changed 2026-12-31:* a program that root starts has root's rights, as on Linux, whatever program it
+   is: from a root shell, with `sudo`, in root's schedule and in root's `sh` scripts. Commands such as `tar` and
+   `edit` are to become programs, and as "nobody" root couldn't use them on root's files. Such a program can take over
+   the board through the card, by root's schedule for one; the box keeps it from memory, settings and keys only. Lua
+   and Python scripts of root's stay "nobody".
 2. **Does a secured board run native programs?** *Decided 2026-12-22:* yes, behind the gate, root
    only by default, and not before phase 2's escape tests have all passed.
 3. **The compiler:** *Decided 2026-12-22:* the TinyCC fork, pinned to one commit, without its
@@ -385,7 +389,7 @@ host like the rest of SOS.
    it may make one, and `chmod` one that is there, as the user it runs as may from the shell. That
    is what a compiler is for. It means any program can, as a Lua script can't today, so one can
    leave a runnable file among its user's own. Run later, its rights come from who runs it, as for
-   any script: a shell script root runs has root's, a program or Lua script root starts runs as
+   any script: a shell script or a program root runs has root's, a Lua script root starts runs as
    "nobody".
 
 ## 11. Not verified
@@ -571,7 +575,7 @@ way to a DMA channel, so what was checked stays as it was.
 
 - **Who:** `/sys/bin/native` is made `root:root` 0700, with the record of a later `chmod` that groups.md §5
   describes. Nobody but root starts a program until root gives the gate to a group. The program runs as
-  its starter, root's as "nobody" (question 1). Core 0 keeps a pointer to that user's credential, no copy: `user del`
+  its starter, root included (question 1). Core 0 keeps a pointer to that user's credential, no copy: `user del`
   makes it "nobody"'s, for a program that still runs too.
   Starting by name tests the same gate.
 - **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is

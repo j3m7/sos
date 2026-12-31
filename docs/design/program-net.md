@@ -113,14 +113,14 @@ isn't given it, but a hostile one can still get it from the server: see "What is
     secret remove <name>
 
 - **On the card:** `/var/conf/secrets/<uid>/<name>`, the directory root's, 0700, as the mail
-  accounts' is. A program can't read it: no program runs as root.
+  accounts' is. Only a program that root starts can read the files, and what is in them is sealed.
 - **Sealed** as those are: AES-256-GCM, a key from the same base with a use of its own
   (`mailkey_derive()`), bound to the owner, the name and the servers. A file that is edited, renamed or
   moved to another user no longer opens. `config reset` ends all of them; the files stay, as mail's do, and
   `secret list` says that they don't open: to whoever has the number then, with their names and servers.
 - **Up to four servers**, since a mail account's IMAP and SMTP servers take one password. A secret has up to 255
   bytes, a user up to 32 of them.
-- **Root has none**, since its programs run as "nobody" (§5): `secret` says so.
+- **Root has none** (§5): `secret` says so.
 - **Programs only send it.** There is no call that gives it, lists the names or adds one.
 
 ```c
@@ -182,7 +182,8 @@ is set aside for it. Files, connections and secrets each have one place on core 
 | `CONNECT` from a program | whoever may start one. A right of its own comes with the capabilities |
 | `secret` | every user, for their own |
 
-- **Root's programs run as "nobody"** and so have no secrets. That stays.
+- **Root has no secrets,** though its programs have root's rights since 2026-12-31 (native.md §10). Any program can learn the secrets of who
+  starts it ([secret](../../man/secret.txt)), so logging in elsewhere is for ordinary users.
 - **No address is refused**, the local network's neither: `http` and `ssh` have it so. The filter of
   [firewall.md](firewall.md) is for what comes in.
 
@@ -192,7 +193,7 @@ is set aside for it. Files, connections and secrets each have one place on core 
 (permissions.md §8.1), and a mail sync needs it. Built as follows (`cron.c`):
 
 - An entry of a user's may start a program, as that user, if the gate lets them.
-- Root's entry starts it as "nobody", as root's shell does. The boot script stays refused.
+- Root's entry starts it as root, as root's shell does ("nobody" until 2026-12-31). The boot script stays refused.
 - **Core 1 is taken:** the run is skipped and logged, as for an entry that comes due while another runs.
   Only for a line that starts the program itself: inside an `sh` script `native` fails with its reason. A program that
   was just stopped is waited for.

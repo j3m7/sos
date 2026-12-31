@@ -85,8 +85,9 @@ THE SAVED SETTINGS
     file is used, unless the server's name is longer than 63 characters.
 
     Without a home directory there is no place to save them: give the server
-    and the nickname each time. Root's programs run as "nobody", so root has
-    neither saved settings nor secrets.
+    and the nickname each time. Root has no secrets, so a server that wants a
+    password needs an ordinary user. Don't chat as root in any case: a program
+    that root starts can change every file.
 
 NOTES
     What you type is shown on the screen, a password sent with /msg too.

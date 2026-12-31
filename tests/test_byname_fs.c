@@ -650,7 +650,11 @@ TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     CHECK(!strcmp(said, "cc: /var/bin/cc (native)\n"));
     CHECK_EQ(names(""), 2);
     CHECK(has("cc") && has("plot"));
-    as(SHELL_UID_ROOT, "root");                         // root's runs as "nobody", as root's Lua does
+    as(SHELL_UID_ROOT, "root");                         // root's runs as root
+    which_("closed", NULL);
+    CHECK(!strcmp(said, "closed: /var/bin/closed (native)\n"));
+    CHECK_EQ(names(""), 3);
+    put("/var/bin/closed", 0640, 0, "YAFF\x06");         // but not without a mark, as on Linux
     which_("closed", NULL);
     CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\n"));
     CHECK_EQ(names(""), 2);

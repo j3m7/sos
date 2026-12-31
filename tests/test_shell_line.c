@@ -10127,7 +10127,7 @@ TEST(sudo_is_refused_before_it_asks) {
     type("time sudo who\r");
     CHECK(!sh.ask.fn);
     // In quotes it passes that look, and the dispatch refuses it when the line runs. A script's line may
-    // `cd`: it has a directory of its own. A program is told it isn't root.
+    // `cd`: it has a directory of its own. A Lua script is told it isn't root.
     static char fg_word[] = "fg", cd_word[] = "cd", lua_word[] = "lua", file[] = "x.lua";
     char *fg_argv[] = {fg_word, NULL}, *cd_argv[] = {cd_word, NULL}, *lua_argv[] = {lua_word, file, NULL};
     sh.job.elevated = SHELL_ELEVATED;
@@ -10139,9 +10139,9 @@ TEST(sudo_is_refused_before_it_asks) {
     CHECK(shell_dispatch(&sh, sudo_tables, 1, cd_argv));
     sh.job.route = NULL;
     CHECK_EQ(sudo_ran, 1);
-    CHECK_LACKS("sudo: a program");
+    CHECK_LACKS("\"nobody\"");
     CHECK(shell_dispatch(&sh, sudo_tables, 2, lua_argv));
-    CHECK_HAS("sudo: a program runs as \"nobody\", not as root\n");
+    CHECK_HAS("sudo: a Lua script runs as \"nobody\", not as root\n");
     sh.job.elevated = 0;
     clear_out();
     CHECK(shell_dispatch(&sh, sudo_tables, 1, fg_argv));
