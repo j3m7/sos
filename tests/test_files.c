@@ -357,7 +357,8 @@ const char *make_cwd_nth(unsigned i, const shell_t **s) {
 }
 
 // ... nor a Lua script's (script_host.c).
-const char *script_host_cwd(const shell_t **s) {
+const char *script_host_cwd(unsigned i, const shell_t **s) {
+    (void)i;
     *s = NULL;
     return NULL;
 }
@@ -3597,6 +3598,38 @@ TEST(cp_r_ends_when_directories_are_renamed_meanwhile) {
         }
 }
 
+// The mode a made directory gets at the end is for that one, not for another that has its name by then.
+static void swap_dir(int step) {
+    if (step != rename_at)
+        return;
+    (void)fs_rename(&FS_SYSTEM, "/t/s/d", "/t/gone", 0);
+    (void)fs_rename(&FS_SYSTEM, "/t/s/own", "/t/s/d", 0);
+}
+
+TEST(cp_r_gives_no_other_directory_the_mode) {
+    int refused = 0;
+    for (rename_at = 1; rename_at < 40; rename_at++) {
+        cp_tree_card();
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/s/d", 0555), FS_OK);
+        card_add("/t", true, NULL);
+        card_add("/t/s", true, NULL);
+        card_add("/t/s/own", true, NULL);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/t/s/own", 0700), FS_OK);
+        tick = 30000;                               // one thing a step
+        between = swap_dir;
+        cp("cp -r s t");
+        between = NULL;
+        const bool made = card_has("/t/gone"), left = card_has("/t/s/own");
+        if (made && !left) {
+            CHECK_EQ(mode_of("/t/s/d"), 0700);
+            refused += strstr(out, "t/s/d: changed meanwhile: its mode is left as it is") != NULL && failed_calls;
+        } else {
+            CHECK_EQ(mode_of("/t/s/d"), left ? 0555 : 0700);
+        }
+    }
+    CHECK(refused > 0);
+}
+
 TEST(cp_r_says_what_it_leaves_out_and_goes_on) {
     cp_tree_card();
     card_add("/s/zz", true, NULL);
@@ -3835,6 +3868,7 @@ TEST_MAIN(
     RUN(cp_r_merges_and_replaces);
     RUN(cp_r_never_copies_a_directory_into_itself);
     RUN(cp_r_ends_when_directories_are_renamed_meanwhile);
+    RUN(cp_r_gives_no_other_directory_the_mode);
     RUN(cp_r_says_what_it_leaves_out_and_goes_on);
     RUN(cp_r_keeps_what_it_made_after_many_files);
     RUN(cp_r_stopped_at_any_step_leaves_whole_files);

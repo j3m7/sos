@@ -37,7 +37,6 @@ typedef struct {
 
 // Both every script's: Python uses the wrappers below too, and Lua's own part is out of its reach.
 CORE1_STATIC_SCRIPT static lua_fp_t *volatile fp;       // the running script's; NULL while none runs
-CORE1_STATIC_SCRIPT static size_t last_peak;
 // For a boxed task without such a state: Python's maths. Among the scripts' statics, which are cleared
 // before each script: the last one's error number is not the next one's to read.
 CORE1_STATIC_SCRIPT static int core1_errno;
@@ -62,18 +61,11 @@ void lua_fp_begin(void *mem) {
 }
 
 void lua_fp_end(void) {
-    if (fp)
-        last_peak = fp->pool.peak;
-    fp = NULL;
-}
-
-void lua_fp_forget(void) {
     fp = NULL;
 }
 
 size_t lua_fp_peak(void) {
-    const lua_fp_t *f = fp;             // core 1's word: looked at before it is followed
-    return f && script_host_owns(f, sizeof(*f)) ? f->pool.peak : last_peak;
+    return fp ? fp->pool.peak : 0;
 }
 
 int sos_lua_snprintf(char *restrict out, size_t cap, const char *restrict fmt, ...) {

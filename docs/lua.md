@@ -4,9 +4,9 @@ Lua 5.5 runs on the second core (core 1), so a script can compute flat out witho
 console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap
 (its stack, shown by `mem` under `lua`) and parked again 30 s after the last script ends, so an
 idle board doesn't pay for it (#657). On a Pico Plus 2 W that stack is 12 KB, and each script has
-one of its own beside it, 32 KB, given back as it ends. One script runs at a
-time; there it shares core 1 with up to three compiled programs (`man native`). Scripts live on
-the SD card:
+one of its own beside it, 32 KB, given back as it ends. A Pico 2 W
+runs one script at a time, a Pico Plus 2 W up to four at once, together with compiled programs
+(`man native`); with the default 2 MB each, three scripts fit. Scripts live on the SD card:
 
 ```sh
 lua -e 'print(1 + 1)'            # a one-liner
@@ -55,7 +55,8 @@ history never offers a Lua line. The prompt's history holds about 1 KB of recent
 as long as the prompt does, a detach and attach included, and is wiped when the prompt ends.
 
 The script's output goes to the shell that started it; Ctrl-C stops it, as does ending the SSH
-session. One script runs at a time, on a Pico Plus 2 W beside up to three compiled programs.
+session. How many run at once: one on a Pico 2 W, up to four scripts and compiled programs together
+on a Pico Plus 2 W.
 
 ## Who may start Lua
 
@@ -124,7 +125,7 @@ plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' w
   `plot`, not `plot.lua`.
 - **The file** must be readable and marked to run for whoever runs it (`chmod +x`), as `lua
   <file>` needs (`man lua`; a new file is 0644). It runs as `lua <file>` does, with everything
-  that means: `arg`, Ctrl-C, one script at a time, the script's own directory first in
+  that means: `arg`, Ctrl-C, how many run at once, the script's own directory first in
   `package.path`.
 - **Lua skips the line.** A file whose first line starts with `#!` is loaded with that line as
   a comment, so error messages keep the file's line numbers. This holds for `lua <file>` too.
@@ -295,7 +296,7 @@ for root either ("permission denied"): keep root's scripts where "nobody" can re
 | `sos.stdin.read([n])` | after a `\|` (`<command> \| lua <file>`): up to `n` bytes (1 to 4096, 4096 by default) of what the command before wrote, as soon as there are any; `nil` at the end, and at once when nothing is piped in or the script runs in the background; `nil, "input failed"` when the command before failed or was stopped (#336) |
 | `sos.stdin.lines()` | an iterator over the lines piped in, each without its `"\n"` (a `"\r"` before it is kept); a last line without `"\n"` counts. A failed input raises `input failed` as an error, so a loop never ends as if the data were complete |
 | `sos.input([prompt])` | a line typed by the person at the shell that started the script, without its newline (see [Asking a question](#asking-a-question)): `nil` at Ctrl-D on an empty line; `nil` and why when there is nobody to ask (a background script, a script in a pipe or a shell script, the `lua` prompt). `prompt` is at most 80 bytes, on one line |
-| `sos.screen.open()` | the whole terminal for the script, drawn by rows, with keys by name (see [A full screen](#a-full-screen)): the screen, or `nil` and why (another is open, nobody's terminal: a background script, a pipe, a shell script, the `lua` prompt) |
+| `sos.screen.open()` | the whole terminal for the script, drawn by rows, with keys by name (see [A full screen](#a-full-screen)): the screen, or `nil` and why (another is open, nobody's terminal: a background script, a pipe, a shell script, the schedule, `ssh <board> <command>`, the `lua` prompt) |
 | `sos.random(n)` | `n` random bytes (up to 128 KB) from the chip's random number generator, through wolfCrypt's DRBG on core 0 |
 | `sos.sleep(ms)`, `sos.log(msg [, level])` | wait `ms` milliseconds, any length (0 or less: none; Ctrl-C still works), write a line to the system log: facility `user`, tagged with the script's path (`lua -e` for code given with `-e`, `lua prompt` at the prompt), at `"notice"` unless a level (`"err"`, `"warning"`, `"notice"`, `"info"`, `"debug"`) is given. Shares the background output's limit of 10 lines a second |
 | `sos.every(s, fn)`, `sos.after(s, fn)` | call `fn(id)` every `s` seconds (at least 0.01) / once after `s`; returns the timer's id. Timers run once the script's main code has returned: the script then keeps going until no timers are left, it's stopped, or a callback fails. Not at the prompt |
@@ -1175,9 +1176,10 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   the heap when the first script runs, and keeps it until 30 s after the last. On a Pico Plus 2 W
   it is 12 KB, for the turns that scripts and programs take, and each script's own stack of 32 KB
   is taken when it starts and given back when it ends. It is in the heap if 64 KB above the reserve
-  are left then, and else in PSRAM, where the script runs slower: `ps` says `slow stack`. Mostly that is 1 to 8 %; much more only
+  are left then, and else in PSRAM, where the script runs slower: `ps` says `slow stack`. Mostly that is 1 to 8 %. It is more
+  for a script that makes strings all the time (`string.format()` and `rep()` in a loop: up to 1.65 times as long), and
   where C functions and the script call each other nested deep, as a `gsub()` whose function calls
-  `gsub()` again (a loop with `string.find()` avoids that). With `-s`
+  `gsub()` again (1.8 times; a loop with `string.find()` avoids that). With `-s`
   it is always in the heap. Core 1 pauses while core 0 writes flash.
 - **Where a script's memory is, and its limit** ([design/lua-arena.md](design/lua-arena.md) §5):
 

@@ -21,28 +21,32 @@
 #include "pico/stdlib.h"
 #include "script/script_bridge.h"
 #include "script/script_http_ask.h"
+#include "script/script_run.h"
+
+uint32_t runid_next(void) { static uint32_t n; return ++n; }
 
 // --- the runner --------------------------------------------------------------------------------
 
-const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, .cut = script_host_cut,
-                               .row = script_host_row, .kill = script_host_kill, .at_prompt = script_host_at_prompt};
+const core1_kind_t lua_kind = {.name = "lua", .boxed = true, .patience_s = 10, SCRIPT_KIND_CORE0};
 core1_task_t core1_task;
 CORE1_STATIC core1_pulse_t core1_pulse;
 // Core 1's half of the mailbox (script_core1.c's on the board).
 #if SCRIPT_IN_PIECE
 CORE1_STATIC_SCRIPT script_told_t *script_me;
 static script_told_t **const me_at = &script_me;
-void script_core1_told(script_told_t *told) { script_me = told; }
+const void *script_core1_me(void) { return &script_me; }
 #else                                   // the Pico 2 W's form
 CORE1_STATIC_SCRIPT script_own_t script_own_static;
 static char *const me_at[1];            // nothing there
-void script_core1_told(script_told_t *told) { (void)told; }
 #endif
 
 // Lua's own part, which only Lua uses: here for the scribbles and the check at a start.
 CORE1_STATIC_LUA uint32_t fake_core1_lua_part[16];
 
-static core1_mem_t memory;
+// Each script's, and which of them the calls of fake_core1.h are about: the last one started, or as fake_core1_who() said.
+static core1_mem_t memories[SCRIPT_RUNS];
+static unsigned cur;
+#define memory memories[cur]
 // Core 1's side goes by the memory it was given: script_me is one of a script's statics, and what
 // fake_core1_scribble() leaves in it must not matter to core 0.
 #if SCRIPT_IN_PIECE
@@ -53,10 +57,12 @@ static unsigned every, barriers;
 static bool in_turn;
 bool fake_core1_not_waiting;                // the runner's word on a script without privilege
 unsigned fake_core1_news;
+unsigned fake_core1_starts;
 
 // Whatever the last script wrote, a new one finds none of it (script_host.c's start_job()): only where its
 // own memory is.
 static void check_start(void) {
+    fake_core1_starts++;
 #if SCRIPT_IN_PIECE
     assert(*me_at == script_me);
     // The script reads its own memory and no more of core 0's: what it is pointed at must lie there.
@@ -74,48 +80,68 @@ static void check_start(void) {
 #if SCRIPT_IN_PIECE                         // the Plus 2 W's form: a place, with the real script_run.c over it
 #define script_stack memory.stack
 #define STACK_LEN memory.stack_len
-static core1_place_t place;
-static const char *cut_why;
+static core1_place_t places[SCRIPT_RUNS];
+static core1_place_job_t place_jobs[SCRIPT_RUNS];
+static const char *cut_whys[SCRIPT_RUNS];
+static int in_slots[SCRIPT_RUNS];           // done, but core 1's loop still has the place: for so many looks
+#define mine places[cur]
+#define NO(p) ((unsigned)((p) - places))
 
-static int state(void) { return place.state; }
-static int in_its_slot;                     // done, but core 1's loop still has the place: for so many looks
+static int state(void) { return mine.state; }
 
 bool box_chip_ok(shell_t *sh) { (void)sh; return true; }
-uint32_t runid_next(void) { static uint32_t n; return ++n; }
 bool core1_places_stack_take(void) { return true; }
-const char *core1_places_refusal(bool script) { (void)script; return place.state == CORE1_IDLE ? NULL : "core 1 has no place"; }
+static unsigned free_place(void) {
+    unsigned i = 0;
+    while (i < SCRIPT_RUNS && (places[i].state != CORE1_IDLE || memories[i].block))
+        i++;
+    return i;
+}
+const char *core1_places_refusal(bool script) { (void)script; return free_place() < SCRIPT_RUNS ? NULL : "core 1 has no place"; }
 void core1_memory_give(void) {}
 core1_place_t *core1_place_take(const core1_mem_want_t *want) {
-    if (place.state != CORE1_IDLE || memory.block || !core1_mem_take(want, &memory))
+    unsigned i = free_place();
+    if (i == SCRIPT_RUNS || !core1_mem_take(want, &memories[i]))
         return NULL;
+    cur = i;
     assert(want->stack && want->priv >= sizeof(core1_user_t));
     memset(memory.block, 0, memory.block_len);
     memset(memory.told, 0, memory.told_len);
     memset(memory.priv, 0, memory.priv_len);
-    return &place;
+    return &mine;
 }
-const core1_mem_t *core1_place_memory(const core1_place_t *p) { (void)p; return &memory; }
+const core1_mem_t *core1_place_memory(const core1_place_t *p) { return &memories[NO(p)]; }
 bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars) {
     (void)t, (void)vars;
     return mem == &memory;
 }
+// Nothing swaps them here: a new script's values are the variables themselves, and what the others have in them is lost.
+size_t core1_user_priv(void) { return sizeof(core1_user_t); }
+void core1_user_vars(core1_place_t *p, const core1_mem_t *mem, int vars) {
+    (void)p, (void)vars;
+    assert(mem == &memory);
+    core1_statics_clear_scripts();
+}
+void *core1_user_var(const core1_place_t *p, const void *var) { (void)p; return (void *)(uintptr_t)var; }
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     check_start();
     assert(j->name[0] && j->kind->stays && j->kind->doubles && !script_me->stop && p->stop_word == &script_me->stop);
+    assert(p == &mine);
     p->stop = false;
-    cut_why = NULL;
+    cut_whys[cur] = NULL;
+    place_jobs[cur] = *j;
     p->state = CORE1_RUNNING;
     return NULL;
 }
 void core1_place_give(core1_place_t *p) {
-    assert(p->state != CORE1_RUNNING && !in_its_slot);
+    assert(p->state != CORE1_RUNNING && !in_slots[NO(p)]);
     p->state = CORE1_IDLE;
-    core1_mem_give(&memory);
+    core1_mem_give(&memories[NO(p)]);
 }
 bool core1_place_running(const core1_place_t *p) {
-    p->state == CORE1_RUNNING ? (void)(place.waiting = fake_core1_not_waiting ? CORE1_WAIT_NONE : CORE1_WAIT_LINE) : (void)0;
-    if (p->state == CORE1_DONE && in_its_slot) {
-        in_its_slot--;
+    p->state == CORE1_RUNNING ? (void)(places[NO(p)].waiting = fake_core1_not_waiting ? CORE1_WAIT_NONE : CORE1_WAIT_LINE) : (void)0;
+    if (p->state == CORE1_DONE && in_slots[NO(p)]) {
+        in_slots[NO(p)]--;
         return true;
     }
     return p->state == CORE1_RUNNING;
@@ -135,18 +161,30 @@ void core1_place_bad_text(const core1_place_t *p, const char *what, char *why, s
     snprintf(why, cap, "%s", what);
 }
 void core1_place_cut_text(const core1_place_t *p, char *why, size_t cap) {
-    (void)p;
-    snprintf(why, cap, "%s", cut_why);
+    snprintf(why, cap, "%s", cut_whys[NO(p)]);
 }
 void core1_user_entry(core1_place_t *p) { (void)p; }
-void fake_core1_stop(bool on) { on ? core1_place_stop(&place) : core1_place_stop_clear(&place); }
-bool fake_core1_stopping(void) { return place.stop; }
+void fake_core1_stop(bool on) { on ? core1_place_stop(&mine) : core1_place_stop_clear(&mine); }
+bool fake_core1_stopping(void) { return mine.stop; }
 static void task_over(const char *why) {    // by its own code, or taken off core 1
-    cut_why = why;
-    ((core1_user_t *)place.arg)->end = why ? CORE1_USER_CUT : CORE1_USER_FINE;
-    in_its_slot = 1;
-    place.state = CORE1_DONE;
+    cut_whys[cur] = why;
+    ((core1_user_t *)mine.arg)->end = why ? CORE1_USER_CUT : CORE1_USER_FINE;
+    in_slots[cur] = 1;
+    mine.waiting = CORE1_WAIT_NONE;     // as the runner says before the end (core1_turns.c)
+    mine.state = CORE1_DONE;
 }
+bool fake_core1_row(struct core1_row *r) {
+    if (state() != CORE1_IDLE)
+        place_jobs[cur].kind->row(place_jobs[cur].of, r);
+    return state() != CORE1_IDLE;
+}
+void fake_core1_kill(void) {
+    if (state() == CORE1_IDLE)
+        return;
+    place_jobs[cur].kind->kill(place_jobs[cur].of);
+    core1_place_stop(&mine);
+}
+bool fake_core1_at_prompt(void) { return state() != CORE1_IDLE && place_jobs[cur].kind->at_prompt(place_jobs[cur].of); }
 #else                                       // the Pico 2 W's: core 1's only task
 static uint8_t core1_stack[256];            // a body may lie there
 #define script_stack core1_stack
@@ -189,6 +227,9 @@ bool core1_owns(const void *p, size_t len) {
     return core1_mem_owns(&memory, p, len) || (a >= st && a - st <= STACK_LEN && len <= STACK_LEN - (a - st));
 }
 void fake_core1_stop(bool on) { on ? core1_stop() : core1_stop_clear(); }
+bool fake_core1_row(struct core1_row *r) { return lua_kind.row(0, r); }
+void fake_core1_kill(void) { (void)lua_kind.kill(0); }
+bool fake_core1_at_prompt(void) { return lua_kind.at_prompt(); }
 bool fake_core1_stopping(void) { return core1_task.stop; }
 static void task_over(const char *why) {
     if (why)
@@ -205,8 +246,23 @@ void fake_core1_reset(fake_core1_source_fn s) {
     fake_core1_not_waiting = false;
 }
 
+void fake_core1_who(unsigned i) {
+    cur = i % SCRIPT_RUNS;
+}
+unsigned fake_core1_current(void) { return cur; }
+
 bool fake_core1_quiet(void) {
-    return !every && (!fake_core1_alive() || script_req.seq == script_ans.seq);
+    bool quiet = !every;
+    unsigned was = cur;
+    for (cur = 0; cur < SCRIPT_RUNS; cur++)
+        quiet &= !fake_core1_alive() || script_req.seq == script_ans.seq;
+    cur = was;
+    return quiet;
+}
+
+script_told_t *fake_core1_told(void) { return script_me; }
+const script_job_t *fake_core1_job(void) {
+    return memory.block ? &script_job : NULL;
 }
 
 bool fake_core1_alive(void) {
@@ -449,6 +505,15 @@ void fake_core1_end(void) {
     if (!fake_core1_alive())
         return;
     leave();
+    task_over(NULL);
+}
+
+void fake_core1_fail(const char *error) {
+    if (!fake_core1_alive())
+        return;
+    leave();
+    script_left.ok = false;
+    snprintf(script_left.error, sizeof(script_left.error), "%s", error);
     task_over(NULL);
 }
 

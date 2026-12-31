@@ -570,8 +570,8 @@ decodes keys. A Lua script has only `sos.input`, a whole line at a time. So:
    geom runs on both, as foil and vlm do (`tui/tui_ansi.lua`).
 4. **geom** on the widgets.
 
-SOS runs one Lua script at a time: while geom is open no other Lua script runs (C tools such as
-`edit` still do).
+A Pico 2 W runs one Lua script at a time: while geom is open no other Lua script runs there (C tools such as
+`edit` still do). A Pico Plus 2 W runs others beside it.
 
 **Installing on a board:** `pkg install geom` (README.md) puts geom in the user's
 `~/apps/geom`, tui and airfoils beside it, and the launcher `geom` in `~/bin`. The

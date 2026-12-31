@@ -15,6 +15,7 @@
 
 extern shell_t stub_sh;
 extern bool stub_piped_in, stub_piped_out;
+extern unsigned stub_line;             // the number of the shell's line: a job of `&` has another than what follows it
 extern bool stub_failed_whole;          // ... from shell_job_failed_whole()
 extern bool stub_failed;                // shell_job_failed() was called
 extern uint8_t stub_http_step;          // what an HTTP request does next
@@ -29,6 +30,7 @@ extern const char *stub_no_restart;     // why a restart is refused; NULL: it is
 // statics of its own from one script to the next, as on the board: when it last synced, say.) It starts past
 // SCRIPT_REBOOT_MIN_S.
 void stub_reset(void);
+extern unsigned stub_logged;                    // lines, whatever their level
 void stub_pass_us(uint64_t us);
 
 // The shell's job, or its full screen, one step on. False when there is none.
@@ -53,8 +55,8 @@ extern unsigned stub_syncs;
 // The network: requests started, one under way, and with stub_net_waits one that isn't answered.
 extern bool stub_net_waits;
 extern unsigned stub_net_starts, stub_http_starts;
+unsigned stub_net_busy(void);           // so many scripts have one under way
 extern bool stub_http_root;                    // the last one is root's
-bool stub_net_busy(void);
 int stub_http_open(void);
 bool stub_http_connecting(void);
 extern char stub_asked[SHELL_LINE_MAX + 1];     // the last question's prompt
