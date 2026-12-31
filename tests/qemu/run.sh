@@ -185,6 +185,8 @@ repairs)
     w each-ones-arena-cleared core1_user.c 'core1_clear(mem->arena + at, n < CLEAR_STEP ? n : CLEAR_STEP);' '(void)n;'
     w only-its-own-arena-cleared core1_user.c 'core1_clear(mem->arena + at, n < CLEAR_STEP ? n : CLEAR_STEP);' 'core1_clear(mem->arena + at - 32, n + 32);'
     w the-variables-kept core1_turns.c $'    if (was)\n        copy(was->kept, (const uint32_t *)(uintptr_t)was->vars.start, was->vars.end - was->vars.start);\n' '    (void)was;'
+    w the-span-of-the-one-before core1_turns.c 'was->vars.start, was->vars.end - was->vars.start' 'p->vars.start, p->vars.end - p->vars.start'
+    w the-span-of-the-one-that-comes core1_turns.c 'copy((uint32_t *)(uintptr_t)p->vars.start,' 'copy((uint32_t *)(uintptr_t)(was ? was : p)->vars.start,'
     w the-variables-of-each core1_turns.c 'copy((uint32_t *)(uintptr_t)p->vars.start, p->kept, p->vars.end - p->vars.start);' ''
     w the-variables-of-one-that-is-over core1_turns.c $'    if (loaded == p)\n        loaded = NULL;\n' ''
     w the-coprocessor-kept core1_turns.c 'box_doubles_out(was->doubles_kept);' '(void)was;'
