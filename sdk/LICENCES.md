@@ -20,13 +20,20 @@ Changed here: `stdio.c` (the digits of `%f` and `%g` come from `libc/fmt_float.c
 don't exist), `scanf.c` (`setbuf()`, `fgets()` with no room, streams in memory; its `scanf()` family is in `scan.c`), `stdio.h` (the list of open streams), `stdlib.c`
 (`strtod`, `strtof`, `strtold` and `atof` moved to `libc/strtod.c`; `exit()` flushes every stream; `itoa()`, `srandom()`, 32 `atexit()`
 handlers), `limits.h` (`PATH_MAX`, `CHAR_MIN`, `CHAR_MAX`), `noos/malloc.c` (`realloc()` at the heap's end),
-`string.c` (`strrchr()`, `strerror()`), `stringc.c` (`strncpy()`, `strstr()`), `strings.c` (`strncasecmp`),
+`string.c` (`strerror()`),
 `math_runtime.c` (`ilogb()`), `setjmp.h` (the size of `jmp_buf`; its code is `libc/setjmp.S`). Left out, because they
 don't say where they are from: `localtime.c` and `strftime.c`.
 
 `libc/musl/` is from musl 1.2.5 (https://musl.libc.org), its `src/math`, `acosh.c` and `acoshf.c` from commit 35ae119d
 (2026-12-21): MIT, with parts by Sun Microsystems, David Schultz, Stephen L. Moshier and Arm under licences like it, as each file and `libc/musl/COPYRIGHT` say. The files are
 unchanged; what they ask of musl's own headers is in `libc/musl/private/`.
+
+`libc/musl/string/`, `libc/musl/ctype/` and `libc/musl/stdlib/` are from musl's `src/` at the same commit 35ae119d, under
+musl's MIT licence (`libc/musl/COPYRIGHT`), all unchanged. `libc/musl/private/atomic.h` has one function of musl's
+`src/internal/atomic.h`, `private/ctype.h` the macros of its `<ctype.h>`. They took the place of the functions of those names
+in `libc/yasos/`: its `ctype.c`, `qsort.c`, `stringc.c` and `strings.c` are gone, `string.c` keeps `strerror()`, `string_safe.c`
+`memset_explicit()`, `atoi.c` the `strtol()` family. In its headers `memchr()`, `strncpy()` and `qsort()` have the types of the
+C standard, and `strchrnul()` and `qsort_r()` were added.
 
 Not in this repository, but fetched by `tools/build-tcc.sh` from https://github.com/j3m7/tinycc: the TinyCC fork
 https://github.com/matgla/tinycc, commit c79fd485c2daab3c70707d5b20f49447d809d3e0, GNU Lesser General
