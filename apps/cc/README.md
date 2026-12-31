@@ -13,6 +13,12 @@ cc hello.c -o hello
 The options are TinyCC's: `cc -h` and `cc -hh` list them. `cc -ar rcs libx.a a.o b.o` makes a library, and `cc -ar r libx.a b.o` puts a new
 `b.o` into it.
 
+**Copies of a program share its code** in memory when its file can be changed by nobody but root (`man lslib`). `cc` makes every
+program so that this works, with code and data apart; there is no option to give. `-mno-fdpic` makes one in one part, which never
+shares. The two can't be mixed: object files and libraries made with `-mno-fdpic`, or by a `cc` that didn't know the form yet, are refused with `the
+object file was made without -mfdpic`. Make them again, with `make -B` where there is a Makefile, as `make` doesn't look at which
+compiler made a file. A program built so needs firmware that knows the form; an older one says `the program isn't built for SOS`.
+
 `examples/` has a few programs to try. What the compiler can do, and the memory it takes, is in
 `sdk/README.md`.
 
