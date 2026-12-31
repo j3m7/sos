@@ -360,6 +360,8 @@ Nothing in the files, the loader or `lslib` may take libc for the only one, even
 **Where they lie:** `/lib/<name>.so.<number>`, root's, as libc. The number changes when old programs no longer work with it, and both files can be there. Each library is a package of its own, and a program's package names those it needs.
 An update replaces the file by a rename, and `lslib` shows who still runs with the old one.
 
+**When `/lib` is missing or damaged,** no program that needs a library starts. So what repairs an installation doesn't need one: getting files onto the board and installing a package stay in the firmware, as a static program lies on the card as well. An editor for such a case can be static, about 40 KB more on the card.
+
 **What each library costs:**
 
 | | libc | Screen: `view.c` and what it is built from | zlib |
