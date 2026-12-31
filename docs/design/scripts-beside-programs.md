@@ -177,11 +177,13 @@ SRAM for each script, from the sizes in the code:
 |---|---|
 | stack | 32 |
 | payload 4, output 2, Lua's allocator 2.4, reserve for printing numbers 8.5 | 17 |
-| answers, request, private part, core 0's record (1.5, estimated) | 4 |
+| answers, request, private part, core 0's record (1.5) | 4 |
 | **with its stack in SRAM** | **53** |
 | **with its stack in PSRAM** | **21** |
 
 Core 1's own 12 KB come on top, once. dev-4 has 245 KB free with nothing running, of which 64 must stay free for logins and TLS (`heap_reserve()`).
+
+Core 0's record is from the heap while a script runs: its name, its open question or line, and the file it reads on in. Without a script a place keeps 264 bytes. All of it was static at first, 7.1 KB for the four places.
 
 **The stack stays 32 KB:** `LUAI_MAXCCALLS`, how deep a script may nest calls in C, is set for it. A smaller one would break scripts that run today.
 
