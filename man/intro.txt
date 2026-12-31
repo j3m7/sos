@@ -236,6 +236,15 @@ SEVERAL COMMANDS IN A LINE
     checked first, and nothing of it runs if a quote isn't closed or a part
     is missing ('a &&').
 
+    '$?' is how the last command went: 0 it worked, 1 it failed, 2 a wrong
+    option or word, 127 there is no such command. 'ssh <device-ip> <command>'
+    gives the same numbers. After a pipe it is that of its last command:
+
+        fetch https://example.org/a.txt; echo "fetch gave $?"
+
+    'echo $?' is a command too, so a second one shows 0. In '...' and after a
+    \ it is only the two characters. There are no other variables.
+
     Unlike on Linux, a command that doesn't exist here, or that is typed
     wrong (an option it doesn't have), ends the line, after '||' and ';' too:
     a line written for Linux doesn't go on with half of it missing. The

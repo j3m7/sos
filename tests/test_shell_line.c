@@ -12053,6 +12053,86 @@ TEST(a_list_runs_the_parts_sh_would) {
         CHECK(list_ran(t[i].line, t[i].ran, t[i].status));
 }
 
+// The line typed after others in the same session: what ran of it.
+static bool then_ran(const char *before, const char *line, const char *ran) {
+    start(&io_plain);
+    job_steps = 2;
+    job_partial = false;
+    job_ask_step = 0;
+    if (*before)
+        feed(before);
+    idle(30);
+    n_executed = 0;
+    feed(line);
+    type("\r");
+    idle(30);
+    char got[400];
+    what_ran(got, sizeof(got));
+    const bool ok = !strcmp(got, ran) && !sh.list && !sh.job.fn;
+    if (!ok)
+        fprintf(stderr, "  %s, %s: ran %s\n%s\n", before, line, got, fake.out);
+    shell_end(&sh);
+    return ok && !heap_tag_used(HEAP_SHELL);
+}
+
+// $?: how the last command went, by the numbers `ssh board <command>` gives.
+TEST(the_last_status) {
+    static const struct { const char *before, *line, *ran; } t[] = {
+        {"", "say $?", "say 0"},
+        {"say a\r", "say $?", "say 0"},
+        {"fails\r", "say $?", "say 1"},
+        {"wrong\r", "say $?", "say 2"},
+        {"nosuch\r", "say $?", "say 127"},
+        {"say 'b\r", "say $?", "say 2"},                        // a line that is wrong as typed
+        {"fails\rsay $?\r", "say $?", "say 0"},                 // say's own
+        {"fails\r\r  \r", "say $?", "say 1"},                   // an empty line is no command
+        {"fails\r# note\r", "say $?", "say 1"},                // nor is a comment
+        {"job\r", "say $?", "say 0"}, {"job | grep zz\r", "say $?", "say 1"},
+        {"fails | wc\r", "say $?", "say 0"},                    // of a pipe, the last one
+        {"fails && say a\r", "say $?", "say 1"},                // the last that ran
+        {"fails || say a\r", "say $?", "say 0"},
+        {"say a && fails || fails\r", "say $?", "say 1"},
+        {"fails; say a\r", "say $?", "say 0"},
+        {"nosuch || say a\r", "say $?", "say 127"},
+        {"", "fails; say $? $?; say $?", "fails|say 1 1|say 0"},
+        {"", "fails || say $?", "fails|say 1"},
+        {"", "say a && say $? || say b", "say a|say 0"},
+        {"", "job && fails; say $?", "job|fails|say 1"},
+        {"fails\r", "say '$?' \"$?\" \\$? \"\\$?\" x$?y", "say $? 1 $? $? x1y"},
+        {"fails\r", "$?", "1"},                                 // the number is the command's name, as in sh
+        {"fails\r", "say $? &", "say 1"},                       // in the background: as it was then
+        {"fails\r", "say $? && fails || say $? &", "say 1|fails|say 1"},
+        {"job &\r", "say $?", "say 0"},
+        {"fails\r", "time say $?", "say 1"},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+        CHECK(then_ran(t[i].before, t[i].line, t[i].ran));
+    // watch's line, each time it runs.
+    static const struct { const char *line, *ran; } w[] = {
+        {"say $?", "say 0"}, {"fails || say $? && say $?", "fails|say 1|say 0"}, {"say '$?'", "say $?"},
+    };
+    for (size_t i = 0; i < sizeof(w) / sizeof(w[0]); i++) {
+        start(&io_plain);
+        feed("fails\r");
+        n_executed = 0;
+        char *text, got[100];
+        size_t len;
+        bool failed;
+        const char *why;
+        CHECK_EQ(capture(w[i].line, 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+        heap_release(HEAP_EDIT, text);
+        what_ran(got, sizeof(got));
+        CHECK(!strcmp(got, w[i].ran));
+        shell_end(&sh);
+    }
+    // The line has no room for the number: nothing of it runs.
+    char line[SHELL_LINE_MAX + 1];
+    memset(line, 'x', sizeof(line));
+    memcpy(line, "say ", 4);
+    memcpy(line + SHELL_LINE_MAX - 2, "$?", 3);
+    CHECK(then_ran("nosuch\r", line, ""));
+}
+
 // `text` run as a script: what ran, joined with '|', and whether the script failed.
 static bool script_ran(const char *text, const char *ran, bool failed) {
     n_executed = 0;
@@ -12093,6 +12173,13 @@ TEST(a_list_in_a_script) {
         {"wrong || say b\nsay c\n", "wrong", true},               // decision 7
         {"-wrong || say b\nsay c\n", "wrong|say c", false},
         {"say a # b; say c\nsay d # e\n", "say a|say d", false},
+        // $?: the script's own lines and parts.
+        {"say $?\n", "say 0", false},
+        {"-fails\nsay $?\nsay $?\n", "fails|say 1|say 0", false},
+        {"- wrong\n\n# note\nsay \"$?\" '$?'\n", "wrong|say 2 $?", false},
+        {"fails || say $?\nsay $?\n", "fails|say 1|say 0", false},
+        {"say a | grep zz || say none$?\n", "say a|say none1", false},
+        {"-job | grep zz\nsay $?\n", "job|say 1", false},
         {"say 'a;b' \\&\\& c\n", "say a;b && c", false},
         // Checked before the first line runs: every part.
         {"say a\nsay b && nosuch\n", "", true},
@@ -16423,6 +16510,7 @@ TEST_MAIN(
     RUN(home_keeps_the_lines_limit);
     RUN(home_stays_in_a_line_kept_for_later);
     RUN(home_with_sudo_and_in_a_script);
+    RUN(the_last_status);
     RUN(a_list_runs_the_parts_sh_would);
     RUN(a_list_in_a_script);
     RUN(a_list_in_a_script_ends_with_it);

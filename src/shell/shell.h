@@ -247,7 +247,7 @@ typedef struct {
     bool whole;                 // ... from shell_job_failed_whole(), now
     bool misused;               // ... from shell_job_misused()
     unsigned char status;       // SHELL_OK and its like: what && and || go by
-    unsigned char before;       // the status of the part before this one (`false ; exit`)
+    unsigned char before;       // $?: the status of the part or line before this one (`false ; exit`)
     bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
                                 // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
@@ -1224,6 +1224,7 @@ typedef struct shell_sub {
     char part[24];              // the command of the part that runs, or ran last, for messages
     bool typed;                 // the caller's: someone typed the line, so a ~ in it is their home, `sudo` or not
     bool log_names;             // the caller's: what a pattern of `sudo`'s part named goes to the log
+    unsigned char last;         // $? for the next part or line: how the last one went; the caller may set it
     bool goes_on;               // the caller's: a part that failed before a ';' doesn't end the line
     bool asks;                  // the caller's: a part that asks as it ends waits (SHELL_SUB_WAITS)
     bool wrote;                 // some of the line's output went where the outer job's goes

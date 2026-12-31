@@ -349,10 +349,10 @@ const char *words_split_any(char *line, words_t *w) {
     return NULL;
 }
 
-// The next $? of `line` from *at on that is no text, or NULL. *quote: the quote open at *at ('\0': none), kept
+// The next $? from `c` on, before `end`, that is no text, or NULL. *quote: the quote open at `c` ('\0': none), kept
 // for the next call.
-static char *status_at(char *line, char *quote) {
-    for (char *c = line; *c; c++) {
+static char *status_at(char *c, const char *end, char *quote) {
+    for (; c < end && *c; c++) {
         if (*quote == '\'') {
             if (*c == '\'')
                 *quote = '\0';
@@ -369,17 +369,18 @@ static char *status_at(char *line, char *quote) {
     return NULL;
 }
 
-bool words_put_status(char *line, size_t size, unsigned status) {
+bool words_put_status(char *line, size_t len, size_t size, unsigned status) {
     char digits[12];
     const size_t n = (size_t)snprintf(digits, sizeof(digits), "%u", status);
     size_t need = strlen(line) + 1;
+    const char *end = line + (len < need ? len : need - 1);
     char quote = '\0';
-    for (char *c = line; (c = status_at(c, &quote)); c += 2)
-        need += n + (!quote && c[2] == '>' ? 2 : 0) - 2;
+    for (char *c = line; (c = status_at(c, end, &quote)); c += 2)
+        need = need - 2 + n + (!quote && c[2] == '>' ? 2 : 0);
     if (need > size)
         return false;
     quote = '\0';
-    for (char *c = line; (c = status_at(c, &quote));) {
+    for (char *c = line; (c = status_at(c, end, &quote));) {
         const bool apart = !quote && c[2] == '>';
         const size_t put = n + (apart ? 2 : 0);
         memmove(c + put, c + 2, strlen(c + 2) + 1);
@@ -387,6 +388,7 @@ bool words_put_status(char *line, size_t size, unsigned status) {
             *c = c[n + 1] = '\'';
         memcpy(c + apart, digits, n);
         c += put;
+        end = end - 2 + put;
     }
     return true;
 }

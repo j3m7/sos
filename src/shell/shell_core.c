@@ -1862,6 +1862,8 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
         p->call = false;
         return no;
     }
+    if (!words_put_status(line, SIZE_MAX, strlen(line) + 1, SHELL_OK))  // nothing ran before it
+        return "put a space before the > behind $?";
     bool amp = shell_line_amp(line);        // from the text: a quoted '&' is a word
     words_t w;
     const char *why = words_split(line, &w);
@@ -2615,8 +2617,10 @@ static bool list_begin(shell_t *sh, char *cmd) {
         cmd[len] = '\0';
         words_trim(cmd);
     }
-    if (!cmd[strspn(cmd, " ")])
+    if (!cmd[strspn(cmd, " ")]) {
+        sh->job.status = sh->job.before;    // a comment alone: $? stays
         return false;
+    }
     const char *why = words_list_check(cmd);
     if (why) {
         shell_eprintf(sh, "%s\n", why);
@@ -2660,6 +2664,7 @@ static bool plain_refuses(shell_t *sh) {
     return one;
 }
 
+static const char NO_ROOM_STATUS[] = "line too long with the number for $?";
 static void run_part(shell_t *sh, char *cmd, bool elevated);
 
 // A line as typed, or `sudo`'s own once the password was right.
@@ -2685,8 +2690,18 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
 
 // One part of the line, or all of it.
 static void run_part(shell_t *sh, char *cmd, bool elevated) {
-    const char *rest = elevated ? NULL : sudo_rest(cmd);
     const bool list = shell_line_amp(cmd) && words_many(cmd);   // `a && b &`: one job
+    if (!elevated) {                            // $?: before `sudo` keeps the line; a list's later parts have their own
+        size_t end = strlen(cmd), next;
+        if (list)
+            words_part(cmd, 0, &end, &next);
+        if (!words_put_status(cmd, end, sizeof(sh->line) - (size_t)(cmd - sh->line), sh->job.before)) {
+            shell_eprintf(sh, "%s\n", NO_ROOM_STATUS);
+            line_wrong(sh);
+            return;
+        }
+    }
+    const char *rest = elevated ? NULL : sudo_rest(cmd);
     char said[128];
     if (elevated)
         sh->job.elevated = SHELL_ELEVATED;
@@ -4954,9 +4969,12 @@ static void sub_list_end(shell_sub_t *s) {
 // last one's result that counts, as in sh.
 static shell_sub_result_t sub_part_over(shell_t *sh, shell_sub_t *s, shell_sub_result_t r) {
     struct shell_list *l = s->list;
-    if (!l || r == SHELL_SUB_RUNS || r == SHELL_SUB_WAITS)
+    if (r == SHELL_SUB_RUNS || r == SHELL_SUB_WAITS)
         return r;
-    const bool failed = sh->job.status != SHELL_OK;
+    s->last = sh->job.status;
+    if (!l)
+        return r;
+    const bool failed = s->last != SHELL_OK;
     words_op_t op;
     size_t at;
     if (r == SHELL_SUB_ASKED || r == SHELL_SUB_SCREEN) {
@@ -4996,7 +5014,8 @@ static shell_sub_result_t sub_part_start(shell_t *sh, shell_sub_t *s) {
     snprintf(sh->job.pipe.name, sizeof(sh->job.pipe.name), "%.*s",
              (int)sizeof(sh->job.pipe.name) - 1, s->line);
     words_t w;
-    const char *why = words_split(s->line, &w);
+    const bool numbered = strstr(s->line, "$?");
+    const char *why = words_put_status(s->line, SIZE_MAX, sizeof(s->line), s->last) ? words_split(s->line, &w) : NO_ROOM_STATUS;
     if (!why)
         shell_words_alias(&w);
     int argc = 0;
@@ -5010,8 +5029,8 @@ static shell_sub_result_t sub_part_start(shell_t *sh, shell_sub_t *s) {
             fileform_rewrite(&w, &argc);
         if (!why && named && s->log_names && sh->job.elevated && !shell_user_is_root(shell_login_uid(sh)))
             log_names(sh, &w);
-        // The check before the start saw the pattern only, and no path behind a `cd`.
-        if (!why && (named || (s->list && s->list->later)))
+        // The check before the start saw the pattern only, or $?, and no path behind a `cd`.
+        if (!why && (named || numbered || (s->list && s->list->later)))
             why = names_checked(sh, &w);
     }
     if (why) {                          // a pattern's limit (the split's can't be: checked)

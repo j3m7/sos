@@ -36,7 +36,7 @@ with `2>` is still refused and nothing of it runs (`words_unsupported()`, [shell
 | `echo a 2> /nosuch/f && b` | says why, `a` doesn't run, `b` doesn't either | same |
 | `a > /full/f && b` | the file is opened first: `a` doesn't run if that fails | same |
 | `a \| head -1 && b` | `b` runs: `head` had enough, and `a` was ended for it | same |
-| `echo $?` | the last status | 0 or 1 (decision 4) |
+| `echo $?` | the last status | the same: 0, 1, 2 or 127 (decision 4) |
 | `(a; b)`, `{ a; b; }`, `! a`, `a \|& b`, `<`, `if`, `for`, `$(a)`, `[ -f x ]` | work | left out: a line that has one is refused whole |
 | `$x`, backquotes | replaced | left out: ordinary characters, as today |
 
@@ -196,7 +196,7 @@ the rest of its line, and each session one byte for `$?`. Without memory the lin
 3. **The same in the background, scripts, cron, `watch` and `make`**, in two or three PRs.
 4. **Messages on the right side** (§4), without any new operator.
 5. **`2>`, `2>>`, `2>&1` and `/dev/null`.** Done.
-6. `$?`: small, after step 2.
+6. **`$?`.** Done.
 
 `ssh board <command>` isn't part of this: SOS refuses it today. When it is built, the list's result is its exit
 status, and this note is what it needs first.
@@ -210,7 +210,11 @@ status, and this note is what it needs first.
 3. **A script stops at the first failure** (the user's decision), also at a `;` inside a line. On Linux it goes on
    unless it says `set -e`, and even then goes on after `a && b` whose `a` failed. `|| true` allows a failure;
    `true` and `false` become commands.
-4. **`$?` is the last status**, 0 or 1, and there is no other variable. `echo '$?'` prints the characters.
+4. **`$?` is the last status**, by the numbers `ssh board <command>` gives (the user's decision): 0 worked, 1 failed, 2 a
+   wrong option or word, 127 no such command. There is no other variable. It is that of the last command that ran, of a pipe
+   its last one's; an empty line or a comment changes nothing. `echo '$?'` and `echo \$?` print the characters, `echo "$?"` the
+   number. The number is put in as a part starts, before anything reads its words. A script, a line of cron's, each
+   line of a recipe and each run of `watch` start with 0.
 5. **Ctrl-Z during `a; b` or `a || b`:** on Linux `b` starts at once. Here the rest of the line ends with it (the user's
    decision), as `b` may delete what `a` was still writing. The notice says what was left out:
    `[1] stopped: tar cf big.tar x; not run: rm -r x`.

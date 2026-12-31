@@ -3,6 +3,7 @@
 //
 // Unit tests for src/shell/words.c: the shell's tokenizer and the join for flat-string handlers.
 
+#include <stdint.h>
 #include <stdbool.h>
 
 #include "shell/words.h"
@@ -521,22 +522,24 @@ TEST(puts_the_status_in_a_line) {
     for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
         char line[64];
         snprintf(line, sizeof(line), "%s", t[i].line);
-        CHECK(words_put_status(line, sizeof(line), 7));
+        CHECK(words_put_status(line, SIZE_MAX, sizeof(line), 7));
         if (strcmp(line, t[i].with))
             fprintf(stderr, "  %s -> %s\n", t[i].line, line);
         CHECK(!strcmp(line, t[i].with));
         const size_t n = strlen(t[i].with) + 1;         // to the byte, and not one less
         snprintf(line, sizeof(line), "%s", t[i].line);
-        CHECK(words_put_status(line, n > strlen(t[i].line) ? n : sizeof(line), 7));
+        CHECK(words_put_status(line, SIZE_MAX, n > strlen(t[i].line) ? n : sizeof(line), 7));
         if (n > strlen(t[i].line) + 1) {
             snprintf(line, sizeof(line), "%s", t[i].line);
-            CHECK(!words_put_status(line, n - 1, 7) && !strcmp(line, t[i].line));
+            CHECK(!words_put_status(line, SIZE_MAX, n - 1, 7) && !strcmp(line, t[i].line));
         }
     }
     char line[16] = "a $? $?";
-    CHECK(words_put_status(line, sizeof(line), 127) && !strcmp(line, "a 127 127"));
+    CHECK(words_put_status(line, SIZE_MAX, sizeof(line), 127) && !strcmp(line, "a 127 127"));
     snprintf(line, sizeof(line), "a $? $?");
-    CHECK(!words_put_status(line, 9, 127) && !strcmp(line, "a $? $?"));
+    CHECK(!words_put_status(line, SIZE_MAX, 9, 127) && !strcmp(line, "a $? $?"));
+    snprintf(line, sizeof(line), "$? $?;$?");           // the first bytes only
+    CHECK(words_put_status(line, 5, sizeof(line), 127) && !strcmp(line, "127 127;$?"));
     words_t w;                                          // the characters, where they are quoted
     char esc[] = "echo \"\\$?\" '$?' \\$? \"\\$a\"";
     CHECK(!words_split(esc, &w) && w.n == 5 && !strcmp(w.v[1], "$?") && !strcmp(w.v[2], "$?") && !strcmp(w.v[3], "$?") &&

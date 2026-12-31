@@ -67,6 +67,11 @@ DESCRIPTION
     A command given a wrong option ends the line, before '||' too, and with
     it the script, unless the line starts with '-'.
 
+    '$?' is how the last command went ('man intro'). As a failure stops the
+    script, it is of use after '||' and behind a line that starts with '-':
+
+        cp a.txt /backup || echo "cp failed: $?"
+
     A command that asks a question (a confirmation, a password, 'lua'
     without a file) stops the script: "asks a question; stopped". Nothing
     typed while the script runs answers it. Where a command asks for a

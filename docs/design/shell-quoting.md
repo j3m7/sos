@@ -88,7 +88,7 @@ Rules, a subset of POSIX sh word splitting with nothing that SOS has no use for:
   wherever a line runs, and a `sudo` line asks it before the password. `sftp>` is no shell and
   splits without it. A stored cron line that holds one isn't loaded: the log says why, and the file
   keeps it.
-- No variables, `#` comments, backquotes or `$(...)`. Those characters are ordinary. `*` and `?` are copied as they are, and an unquoted one marks its
+- No variables (but `$?`, [shell-operators.md](shell-operators.md) §7), `#` comments, backquotes or `$(...)`. Those characters are ordinary. `*` and `?` are copied as they are, and an unquoted one marks its
   word as a pattern, which the shell expands in every word of the line, as sh does
   ([globbing.md](globbing.md), #970).
 - An unmatched quote or a line ending in an unescaped backslash is an error and nothing runs
