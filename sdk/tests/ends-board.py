@@ -33,6 +33,7 @@ ap.add_argument("--user", default="claude")
 ap.add_argument("--runs", type=int, default=1000)
 ap.add_argument("--resets", type=int, default=0, help="how many resets of core 1 are right; -1: don't look")
 ap.add_argument("--stop", action="store_true", help="end at the first line that isn't as it must be")
+ap.add_argument("--programs", help="the directory they are in, if not sdk/out: those of another form, or another compiler")
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
 STEPS = args.steps or ["hostile", "ways", "spins", "two", "scripts", "screen", "after", "flash", "many", "time"]
@@ -41,10 +42,10 @@ why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
     sys.exit(why)
 KEY = [os.path.expanduser(x) for x in KEYS.get(args.user, [])]
-OUT = os.path.join(ROOT, "sdk/out")
+OUT = args.programs or os.path.join(ROOT, "sdk/out")
 made = lambda n: f"{OUT}/{n}.elf" if n == "ways" else f"{OUT}/{n}-O2"      # GCC's, and our compiler's  # noqa: E731
-PROGRAMS = ["hello", "dirty", "read_sram", "run_data", "write_code", "write_flash", "deep_stack", "loop", "flood", "sleeps",
-            "bad_calls", "bad_spans", "forged_return", "in_screen", "ways"]
+PROGRAMS = ["hello", "dirty", "read_sram", "run_data", "write_code", "write_constant", "write_flash", "deep_stack", "loop", "flood",
+            "sleeps", "bad_calls", "bad_spans", "forged_return", "in_screen", "ways"]
 bad = 0
 
 
@@ -172,7 +173,7 @@ class Beside:
 
 
 def hostile():
-    for name, want in (("read_sram", FAULT), ("run_data", FAULT), ("write_code", FAULT), ("write_flash", FAULT),
+    for name, want in (("read_sram", FAULT), ("run_data", FAULT), ("write_code", FAULT), ("write_constant", FAULT), ("write_flash", FAULT),
                        ("deep_stack", FAULT), ("bad_calls", r"^held$"), ("bad_spans", None), ("forged_return", r"^held$")):
         out = p.run(f"time native {name}", 60)
         failed = "(failed)" in out

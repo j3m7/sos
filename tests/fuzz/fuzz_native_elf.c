@@ -80,7 +80,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (part)
         f.data = part;
     int rc = load_fix(&f);
-    must(rc == 0 || rc == 1);
+    must(rc == 0 || rc == 1 || (rc == 2 && l.elf.two));
     must(!memcmp(was, m, code));
     if (part && !rc)
         must(f.r9 % 4 == l.elf.data_base % 4 && f.r9 >= data_at && f.r9 <= data_at + rest);
