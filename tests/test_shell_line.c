@@ -1128,6 +1128,49 @@ static const shell_cmd_t t_gated[] = {{"gated", NULL, gated_run, NULL, SHELL_ROO
                                       {"gatedw", NULL, gated_run, gated_words, 0}, {0}};
 static const shell_cmd_t *const gated_tables[] = {t_gated, NULL};
 
+// Output and a message, in turn: `both` at once, `bothjob` in three steps, `bothask` with a question between
+// the first two and a job after it.
+static int both_steps;
+
+static void both_say(shell_t *sh, int i) {
+    shell_printf(sh, "out %d\n", i);
+    shell_eprintf(sh, "msg %d\n", i);
+}
+
+static bool both_step(shell_t *sh, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel)
+        return false;
+    both_say(sh, ++both_steps);
+    return both_steps < 3;
+}
+
+static void both_answer(shell_t *sh, char *answer, void *arg) {
+    if (!answer) {
+        shell_eprintf(sh, "msg: no answer\n");
+        return;
+    }
+    both_say(sh, ++both_steps);
+    shell_run_job(sh, both_step, arg);
+}
+
+static bool both_command(shell_t *sh, const char *cmd) {
+    for (int n = !strncmp(cmd, "sayerr ", 7) ? atoi(cmd + 7) : 0; n > 0; n -= 100)
+        shell_eprintf(sh, "%99d\n", n);
+    if (!strncmp(cmd, "sayerr ", 7))
+        return true;
+    both_steps = 0;
+    if (!strcmp(cmd, "both") || !strcmp(cmd, "bothask"))
+        both_say(sh, ++both_steps);
+    else if (strcmp(cmd, "bothjob"))
+        return false;
+    if (!strcmp(cmd, "bothask"))
+        shell_ask(sh, "Really? ", false, both_answer, NULL);
+    if (!strcmp(cmd, "bothjob"))
+        shell_run_job(sh, both_step, NULL);
+    return true;
+}
+
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strncmp(argv[0], "gated", 5))
         return shell_dispatch(sh, gated_tables, argc, argv);
@@ -1239,6 +1282,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_job(sh, endless_step, name);
         return true;
     }
+    if (!strcmp(argv[0], FILEFORM_CAT) && argc >= 3 && !strcmp(argv[2], "/nocard")) {   // it ends before its job
+        shell_eprintf(sh, "no card in the slot\n");
+        shell_job_failed(sh);
+        return true;
+    }
     if (!strcmp(argv[0], FILEFORM_CAT) && argc >= 3) {  // files.c's: each file marked (#986)
         size_t len = 0;                     // logged without words_join(), which would clobber
         cmd[0] = '\0';                      // the names: a runv command's words stay as they are
@@ -1250,7 +1298,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         for (int i = 2; i < argc; i++) {
             if (!strcmp(argv[i], "/gone")) {
                 shell_eprintf(sh, "%s: %s: no such file\n", argv[1], argv[i]);
-                shell_job_failed(sh);
+                shell_job_failed_whole(sh);         // as files.c: the others' output is all there
                 continue;
             }
             shell_file_mark(sh, argv[i], argc > 3);
@@ -1482,6 +1530,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_job_failed(sh);
         return true;
     }
+    if (both_command(sh, cmd))
+        return true;
     if (!strcmp(cmd, "wrong")) {            // typed wrong: its usage
         shell_eprintf(sh, "usage: wrong\n");
         shell_job_misused(sh);
@@ -1566,7 +1616,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static void flat_run(shell_t *s, char *args) { (void)s, (void)args; }     // shell_execute() runs it
 static const shell_cmd_t t_script[] = {
     {"sudo", NULL, sudo_command, NULL, SHELL_PREFIX | SHELL_SCREEN | SHELL_HIDDEN},
-    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("wrong"), H("ask"), H("askdeny"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("wrong"), H("both"), H("bothjob"), H("bothask"), H("ask"), H("askdeny"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("msgroom"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"flat", flat_run, NULL, NULL, SHELL_HIDDEN},
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -12973,13 +13023,342 @@ TEST(a_list_ends_with_its_session) {
     CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
 }
 
+// --- 2>, 2>>, 2>&1 and /dev/null ---------------------------------------------------------------------
+
+#define OUTS "out 1\nout 2\nout 3\n"
+#define GOTS "got 6\ngot 6\ngot 6\nrd: 18 bytes\n"
+#define MSGS "msg 1\nmsg 2\nmsg 3\n"
+#define BOTHS "out 1\nmsg 1\nout 2\nmsg 2\nout 3\nmsg 3\n"
+
+static void err_clean(void) {
+    CHECK(!tee_open_now && !sh.job.pipe.err && !sh.job.pipe.err_file && !sh.job.pipe.pending);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0u);
+}
+
+TEST(messages_go_where_the_line_says) {
+    static const struct { const char *line, *shown, *file; } t[] = {
+        {"bothjob", BOTHS, ""},
+        {"bothjob 2> f", OUTS, MSGS},
+        {"bothjob 2>> f", OUTS, "was\n" MSGS},
+        {"bothjob 2>/dev/null", OUTS, ""},
+        {"bothjob 2>&1", BOTHS, ""},
+        {"bothjob > f", MSGS, OUTS},
+        {"bothjob > /dev/null", MSGS, ""},
+        {"bothjob >> /dev/null 2>&1", "", ""},
+        {"bothjob > f 2>&1", "", BOTHS},
+        {"bothjob 2>&1 > f", MSGS, OUTS},               // the messages where the output went before
+        {"bothjob > f 2>/dev/null", "", OUTS},
+        {"bothjob 2>/dev/null > f", "", OUTS},
+        {"bothjob > /good 2> f", "", MSGS},
+        {"bothjob 2> f > /dev/null", "", MSGS},
+        {"bothjob 2>&1 | grep 2", "out 2\nmsg 2\n", ""},
+        {"bothjob 2>/dev/null | grep 2", "out 2\n", ""},
+        {"bothjob 2> f | wc -l", "3\n", MSGS},
+        {"bothjob | grep 2 2>/dev/null", "msg 1\nout 2\nmsg 2\nmsg 3\n", ""},  // grep's: it has none
+        {"bothjob 2>&1 | grep 2 > f", "", "out 2\nmsg 2\n"},
+        {"bothjob 2>&1 | rdecho", "got 12\ngot 12\ngot 12\nrd: 36 bytes\n", ""},    // what comes into the pipe
+        {"bothjob 2> f | rdecho", GOTS, MSGS},
+        {"bothjob 2>/dev/null | rdecho 2> f", GOTS, ""},
+        {"both 2> f", "out 1\n", "msg 1\n"},
+        {"both 2>&1 | wc -l", "2\n", ""},
+        {"both 2> f; say b", "out 1\n<say b>\n", "msg 1\n"},     // of its own part only
+        {"both 2>/dev/null && both", "out 1\nout 1\nmsg 1\n", ""},
+        {"fails 2>/dev/null || say no", "<say no>\n", ""},
+        {"grep one /gone /a 2>/dev/null", "/a:one\n", ""},     // a command, though it runs as a filter
+        {"grep one /gone 2> f", "", "grep: /gone: no such file\n"},
+        {"grep one /gone 2>&1", "grep: /gone: no such file\n", ""},        // not through its own filter
+        {"grep one /gone /a > f 2>&1", "", "grep: /gone: no such file\n/a:one\n"},
+        {"grep one /gone /a 2>&1 | grep such", "grep: /gone: no such file\n", ""},
+        {"grep one /gone /a 2>&1 | rd", "rd: 33 bytes\n", ""},
+        {"grep one /nocard 2>&1 | rd", "rd: 20 bytes\n", ""},
+        {"grep one /nocard 2>&1", "no card in the slot\n", ""},
+        {"wc -l /gone 2>&1", "wc: /gone: no such file\n0\n", ""},
+        {"nosuch 2>/dev/null || say b", "nosuch: unknown command (try 'help')\nnot run: say b\n", ""}, // ends all: it is seen
+        {"needadmin 2>/dev/null", "", ""},
+        {"quiet 2> f", "", ""},                             // empty, but there
+        {"fails > f 2>&1", "", "fails: no\n"},              // all of what there was: no "incomplete"
+        {"fails 2>&1 | grep no > f", "", "fails: no\n"},
+        {"fails 2>&1 | rd", "rd: 10 bytes\n", ""},          // it is read, though the first command failed at once
+        {"srcno 2>&1 | rd", "rd: 15 bytes\n", ""},
+        {"say '2>' \"2>&1\" /dev/null", "<say 2> 2>&1 /dev/null>\n", ""},
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]) * 2; i++) {
+        const unsigned k = i / 2;
+        const bool script = i % 2;
+        if (script && (strstr(t[k].line, "nosuch") || strstr(t[k].line, "bothjob > f") || strstr(t[k].line, "needadmin") || strstr(t[k].line, "/gone") || strstr(t[k].line, "/nocard") ||
+                       (!strstr(t[k].line, "||") && (strstr(t[k].line, "fails") || strstr(t[k].line, "srcno")))))
+            continue;                       // what the script says of a line that failed, or can't run
+        tee_fails(TEE_OK);
+        start_alice();
+        tee_path[0] = '\0';
+        memcpy(tee_card, "was\n", 5);
+        tee_len = strstr(t[k].line, "2>>") ? 4 : 0;
+        if (script) {
+            ff_reset();
+            ff_put("/x.sh", t[k].line);
+            type("sh x.sh\r");
+        } else {
+            feed(t[k].line);
+            type("\r");
+        }
+        idle(20);
+        char want[400];
+        snprintf(want, sizeof(want), "%s\n%s", script ? "sh x.sh" : t[k].line, t[k].shown);
+        tee_card[tee_len] = '\0';
+        const char *at = strstr(fake.out, want);
+        const bool ok = at && !strncmp(at + strlen(want), "alice@", 6) && !strcmp(tee_card, t[k].file);
+        if (!ok)
+            fprintf(stderr, "  %s%s\n    file: %s\n    shown: %s\n", script ? "script: " : "", t[k].line, tee_card, fake.out);
+        CHECK(ok);
+        CHECK(!!tee_path[0] == (strstr(t[k].line, " f") != NULL));
+        err_clean();
+        shell_end(&sh);
+    }
+}
+
+TEST(a_place_for_messages_is_checked_before_anything_runs) {
+    static const struct { const char *line, *why; } t[] = {
+        {"say a 2>", "usage: <command> 2> <path>"}, {"say a 2>> | grep x", "usage: <command> 2>> <path>"},
+        {"say a 2> f g", "2>: one path"}, {"say a 2>&1 b", "2>&1: the command's words go before it"},
+        {"say a 2> f 2>&1", "2>&1: one for the messages"}, {"say a 2>&1 2>&1", "2>&1: one for the messages"},
+        {"say a > f 2> f", "the same file as the output's"}, {"say a 2>> /f > f", "the same file as the output's"},
+        {"say a | grep x 2> f", "2>: grep has no messages to keep"}, {"say a | more 2> f", "2>: more has no messages"},
+        {"say a > f 2>&1 | grep x", ">: only at the end"}, {"say a | more 2>/dev/null > f", "more: only at the end"},
+        {"say a > f 2>&1 > g", ">: one in a line"}, {"say a 2>/dev/null b", "2>: one path"},
+        {"fg 2>&1", "fg: alone on its line"},
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        tee_fails(TEE_OK);
+        start_alice();
+        tee_path[0] = '\0';
+        feed(t[i].line);
+        type("\r");
+        idle(5);
+        if (!strstr(fake.out, t[i].why))
+            fprintf(stderr, "  %s: %s\n", t[i].line, fake.out);
+        CHECK_HAS(t[i].why);
+        CHECK_LACKS("<say a>");
+        CHECK(!tee_path[0]);
+        err_clean();
+        shell_end(&sh);
+    }
+}
+
+// The file of `2>` fails: that and every message is on the terminal, the command goes on, the line has failed.
+TEST(a_file_for_messages_that_fails) {
+    for (tee_fail_t how = TEE_NO_OPEN; how <= TEE_NO_CLOSE; how++)
+        for (int chain = 0; chain < 2; chain++) {
+            start_alice();
+            tee_fails(how);
+            tee_full_at = how == TEE_FULL ? 7 : 0;
+            feed(chain ? "bothjob 2> /f | rdecho || say failed\r" : "bothjob 2> /f || say failed\r");
+            idle(20);
+            const char *once = strstr(fake.out, tee_says[how]);
+            CHECK(once && !strstr(once + 1, tee_says[how]));
+            CHECK_HAS("<say failed>\n");
+            CHECK(!strstr(fake.out, chain ? "rd: 18" : "out 3\n") == (how == TEE_NO_OPEN));    // it didn't start
+            CHECK_LACKS("msg 1\n");
+            CHECK(!strstr(fake.out, "msg 2\nout 3\nmsg 3\n") == (how != TEE_FULL || chain));
+            CHECK(!strstr(fake.out, "msg 3\n") == (how != TEE_FULL));
+            CHECK_LACKS("incomplete");
+            tee_fails(TEE_OK);
+            err_clean();
+            shell_end(&sh);
+        }
+    // What is said of the output's file is seen, wherever the messages go.
+    static const char *const lines[] = {"bothjob > f 2>&1\r", "bothjob > f 2>/dev/null\r"};
+    for (int i = 0; i < 2; i++) {
+        start_alice();
+        tee_fails(TEE_FULL);
+        tee_full_at = 7;
+        feed(lines[i]);
+        idle(20);
+        CHECK_HAS("tee: f: card full\n");
+        tee_fails(TEE_OK);
+        err_clean();
+        shell_end(&sh);
+    }
+}
+
+// More than a pipe holds, all of it messages: said once, not into the pipe again.
+TEST(messages_that_overflow_a_pipe) {
+    start_alice();
+    type("sayerr 40000 2>&1 | rd\r");
+    idle(20);
+    CHECK_HAS("sayerr: output over 32 KB for a pipe\n");
+    err_clean();
+    shell_end(&sh);
+}
+
+// A command that asks keeps the place of its messages; the question is on the terminal.
+TEST(a_question_keeps_the_place_for_messages) {
+    enum { ANSWERED, BY_CTRL_C, FG, STOPPED, KILLED, ENDED, PART, CASES };
+    for (int how = 0; how < CASES; how++) {
+        tee_fails(TEE_OK);
+        start_alice();
+        feed(how == FG || how == KILLED ? "bothask 2> f &\r" : how == PART ? "bothask 2> f && say b &\r" : "bothask 2> f\r");
+        idle(5);
+        CHECK(tee_open_now);
+        if (how == FG || how == PART)
+            type("fg\r");
+        idle(2);
+        if (how == KILLED)
+            type("kill %1\r");
+        else if (how == ENDED)
+            shell_end(&sh);
+        else {
+            CHECK_HAS("Really? ");
+            feed(how == BY_CTRL_C ? "\x03" : "y\r");
+        }
+        if (how == STOPPED) {
+            shell_poll(&sh);
+            type("\x1a");
+            type("fg\r");
+        }
+        idle(20);
+        tee_card[tee_len] = '\0';
+        const bool all = how == ANSWERED || how == FG || how == STOPPED || how == PART;
+        if (strncmp(tee_card, all ? MSGS : "msg 1\n", all ? 18 : 6))
+            fprintf(stderr, "  %d: %s\n%s\n", how, tee_card, fake.out);
+        CHECK(!strncmp(tee_card, all ? MSGS : "msg 1\n", all ? 18 : 6));
+        CHECK_LACKS("msg 1\n");
+        CHECK(!all || strstr(fake.out, "out 3\n"));
+        CHECK(how != PART || strstr(fake.out, "<say b>\n"));
+        err_clean();
+        if (how != ENDED)
+            shell_end(&sh);
+        err_clean();
+    }
+}
+
+// What the shell refuses before it starts: said on the terminal, and no file is touched, as for `>`.
+TEST(a_refused_command_leaves_the_files_for_messages) {
+    static const char *const lines[] = {
+        "gated > f 2>&1\r", "gated 2> f\r", "gated 2>/dev/null\r", "gated 2>&1 > f\r", "gated > f 2>/dev/null\r",
+        "gated 2> f | rd\r", "gated 2>&1 | rd > f\r",
+    };
+    for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        tee_fails(TEE_OK);
+        start_alice();
+        tee_path[0] = '\0';
+        feed(lines[i]);
+        idle(5);
+        if (!strstr(fake.out, "gated: "))
+            fprintf(stderr, "  %s\n%s\n", lines[i], fake.out);
+        CHECK_HAS("gated: ");
+        CHECK(!tee_path[0]);
+        err_clean();
+        shell_end(&sh);
+    }
+}
+
+// Under watch: into its frame where they aren't sent elsewhere, never over it.
+TEST(messages_of_a_watched_line) {
+    static const struct { const char *line, *frame, *file; } t[] = {
+        {"both 2>&1 > f", "msg 1\n", "out 1\n"}, {"both 2>/dev/null", "out 1\n", ""}, {"both 2> f", "out 1\n", "msg 1\n"},
+        {"both 2>&1", "out 1\nmsg 1\n", ""}, {"both > /dev/null", "msg 1\n", ""},
+        {"nosuch 2>/dev/null", "nosuch: unknown command (try 'help')\n", ""},
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        tee_fails(TEE_OK);
+        start_alice();
+        tee_card[0] = '\0';
+        clear_out();
+        char *text;
+        size_t len;
+        bool failed;
+        const char *why = NULL;
+        CHECK_EQ(capture(t[i].line, 4096, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+        CHECK(text && len == strlen(t[i].frame) && !memcmp(text, t[i].frame, len));
+        heap_release(HEAP_EDIT, text);
+        tee_card[tee_len] = '\0';
+        CHECK(!strcmp(tee_card, t[i].file));
+        CHECK_OUT("");
+        err_clean();
+        shell_end(&sh);
+    }
+}
+
+// Ctrl-C and `kill` alike: what the command says as it ends goes where its messages go.
+TEST(what_a_stopped_command_says_goes_with_its_messages) {
+    for (int i = 0; i < 4; i++) {
+        tee_fails(TEE_OK);
+        start_alice();
+        feed(i == 0 ? "gen 100000 2> f\r" : i == 1 ? "gen 100000 2> f &\r" : i == 2 ? "gen 100000 2>/dev/null\r"
+                                                                                  : "gen 100000 2> f | grep zzz\r");
+        idle(2);
+        feed(i == 1 ? "kill %1\r" : "\x03");
+        idle(2);
+        tee_card[tee_len] = '\0';
+        CHECK_LACKS("gen: stopped");
+        CHECK(i == 2 || strstr(tee_card, "gen: stopped"));
+        CHECK(!tee_open_now);
+        shell_end(&sh);                     // with the output a background job held
+        err_clean();
+    }
+}
+
+// Not a command's messages: ^C, a job's notice, what others say, and the next line's.
+TEST(what_the_shell_says_stays_on_the_terminal) {
+    tee_fails(TEE_OK);
+    start_alice();
+    job_steps = 1000;
+    type("job 2> f\r");
+    idle(2);
+    shell_hide_input(&sh);
+    shell_eprintf(&sh, "MSG from outside\n");
+    shell_show_input(&sh);
+    type("\x1a");
+    CHECK_HAS("stopped");
+    type("fails\rfg\r");
+    idle(2);
+    type("\x03");
+    idle(2);
+    CHECK_HAS("MSG from outside\n");
+    CHECK_HAS("fails: no\n");
+    CHECK_HAS("^C\n");
+    CHECK_EQ(tee_len, 0u);
+    CHECK_LACKS("incomplete");
+    err_clean();
+    for (int i = 0; i < SHELL_BG_MAX; i++)  // no room for another: it can't be stopped
+        type("job &\r");
+    type("job 2>/dev/null\r");
+    type("\x1a");
+    CHECK_HAS("background jobs already");
+    type("\x03");
+    for (int i = 0; i < SHELL_BG_MAX; i++) {
+        char kill[16];
+        snprintf(kill, sizeof(kill), "kill %%%d\r", i + 1);
+        feed(kill);
+    }
+    idle(5);
+    type("bothask 2>/dev/null\r");         // a line that is too long for an answer
+    for (int i = 0; i < SHELL_LINE_MAX + 10; i++)
+        type("x");
+    type("\r");
+    CHECK_HAS("not used\n");
+    type("\x03");
+    err_clean();
+    // The question is taken back while someone types: the line is over with it.
+    type("bothask 2> f\rab");
+    CHECK(shell_question_cancel(&sh, both_answer, "taken back"));
+    CHECK_HAS("Enter goes on");
+    err_clean();
+    type("\r");
+    type("raw 2> f\r");                    // a program with the screen keeps none
+    CHECK(!tee_open_now);
+    shell_end(&sh);
+    job_steps = 3;
+    err_clean();
+}
+
 // An operator of sh's that isn't here: nothing of the line runs, wherever it would (words.h).
 TEST(a_line_with_an_operator_we_dont_have_runs_nothing) {
     start_alice();
     n_executed = 0;
     type("cp a b & cp c d\r");
     CHECK_HAS("& works only at the end of a line");
-    type("cp a b 2>/dev/null\rcp < a\rcp a b; cp c d 2>&1\r");
+    type("cp a b 3>/dev/null\rcp < a\rcp a b; cp c d >&2\r");
     CHECK_EQ(n_executed, 0);
     type("cp 'a;b' 'c&&d'\r");
     CHECK(n_executed == 1 && !strcmp(executed[0], "cp a;b c&&d"));
@@ -12998,8 +13377,8 @@ TEST(a_line_with_an_operator_we_dont_have_runs_nothing) {
     shell_end(&sh);
     start_sudo(&io_sudo);                       // before the password
     n_executed = 0;
-    type("sudo cp a b 2> c\r");
-    CHECK_HAS("a number before >");
+    type("sudo cp a b 3> c\r");
+    CHECK_HAS("the only number that goes before >");
     CHECK_LACKS("password");
     CHECK_EQ(n_executed, 0);
 }
@@ -15489,6 +15868,12 @@ TEST(exec_has_messages_apart) {
     APART("nosuch", SHELL_NO_COMMAND, "", "nosuch: unknown command (try 'help')\n");
     APART("ask", SHELL_FAILED, "before the question\nanswered <(cancelled)>\n", "needs a terminal: use ssh -t\n");
     APART("job &", SHELL_MISUSED, "", "&: a background job would end with this connection: run it without &\n");
+    // A place given on the line comes first; what the shell says itself stays with the messages.
+    APART("fails 2>&1", SHELL_FAILED, "fails: no\n", "");
+    APART("fails 2>/dev/null", SHELL_FAILED, "", "");
+    APART("both 2>&1 > /dev/null", SHELL_OK, "msg 1\n", "");
+    APART("nosuch 2>&1", SHELL_NO_COMMAND, "", "nosuch: unknown command (try 'help')\n");
+    APART("ask 2>/dev/null", SHELL_FAILED, "before the question\nanswered <(cancelled)>\n", "needs a terminal: use ssh -t\n");
     APART("hello", SHELL_OK, "<hello>\n", "");
 }
 
@@ -16169,6 +16554,15 @@ TEST_MAIN(
     RUN(time_without_a_meter);
     RUN(time_keeps_the_commands_wildcards);
     RUN(time_tab_completes_the_command);
+    RUN(messages_go_where_the_line_says);
+    RUN(a_place_for_messages_is_checked_before_anything_runs);
+    RUN(a_file_for_messages_that_fails);
+    RUN(messages_that_overflow_a_pipe);
+    RUN(a_question_keeps_the_place_for_messages);
+    RUN(a_refused_command_leaves_the_files_for_messages);
+    RUN(messages_of_a_watched_line);
+    RUN(what_a_stopped_command_says_goes_with_its_messages);
+    RUN(what_the_shell_says_stays_on_the_terminal);
     RUN(exec_prints_the_output_alone);
     RUN(exec_gives_the_lines_status);
     RUN(exec_refuses_what_needs_a_terminal);

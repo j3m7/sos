@@ -79,6 +79,8 @@ static void sink(shell_t *s, const char *buf, size_t len) {
     out[out_len] = '\0';
 }
 
+void shell_ewrite(shell_t *s, const char *buf, size_t len) { sink(s, buf, len); }
+
 // Messages (tee's errors and notes): the real shell sends them to the terminal, which in these
 // tests is the sink.
 void shell_eprintf(shell_t *s, const char *fmt, ...) {

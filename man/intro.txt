@@ -276,8 +276,8 @@ QUOTING
     script or program opens take '..' off as text instead: there 'x/../a' is
     'a', whether or not there is an x.
 
-    '|', '>' and '>>' are always the shell's (a pipe, a redirect) unless they
-    are quoted or after a backslash. So quote text that holds them, or an
+    '|', '>', '>>' and '2>' are always the shell's (a pipe, a redirect) unless
+    they are quoted or after a backslash. So quote text that holds them, or an
     apostrophe, or repeated spaces:
 
         lua -e 'print("hi")'
@@ -290,7 +290,7 @@ QUOTING
     special but '~' (HOME), wildcards (PATTERNS), a '#' (a comment, below)
     and what joins commands (next): no variables.
 
-    '<', '2>', '>&' and '(' or ')' aren't supported. A line with one outside
+    '<', '>&' and '(' or ')' aren't supported. A line with one outside
     quotes is refused and nothing of it runs. '&' works only as the last
     word of a line, after a space ('man jobs'). In a text, a web address or
     Lua code, quote them, and ';' too:

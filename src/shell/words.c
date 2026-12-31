@@ -26,12 +26,28 @@ static bool dq_escape(const char *p) {
     return p[0] == '\\' && (p[1] == '"' || p[1] == '\\');
 }
 
-// The operator at `in` (|, > or >>) is word i: note it, and return the bytes it takes.
+// The bytes of the 2>, 2>> or 2>&1 at p, where a word would start; 0: none.
+static size_t err_operator(const char *p) {
+    if (p[0] != '2' || p[1] != '>')
+        return 0;
+    if (p[2] == '&')
+        return p[3] == '1' && (!p[4] || word_break(p[4]) || p[4] == ';' || p[4] == '&') ? 4 : 0;
+    return p[2] == '>' ? 3 : 2;
+}
+
+// The operator at `in` is word i: note it, and return the bytes it takes.
 static size_t take_operator(const char *in, words_t *w, int i) {
-    w->kind[i] = in[0] == '|' ? WORD_PIPE : in[1] == '>' ? WORD_APPEND : WORD_REDIRECT;
     w->v[i] = NULL;
+    const size_t err = err_operator(in);
+    if (err) {
+        w->kind[i] = err == 4 ? WORD_ERR_OUT : err == 3 ? WORD_ERR_APPEND : WORD_ERR;
+        return err;
+    }
+    w->kind[i] = in[0] == '|' ? WORD_PIPE : in[1] == '>' ? WORD_APPEND : WORD_REDIRECT;
     return w->kind[i] == WORD_APPEND ? 2 : 1;
 }
+
+#define NUMBER_WHY "the only number that goes before > is 2 (2>, 2>>, 2>&1); quote it if it's text"
 
 const char *words_unsupported(const char *line) {
     char quote = '\0';
@@ -63,7 +79,7 @@ const char *words_unsupported(const char *line) {
             break;
         case '>':
             if (in_word && digits)
-                return "a number before > isn't supported (2>, 2>&1); quote it if it's text";
+                return NUMBER_WHY;
             if (p[1] == '&')
                 return ">& isn't supported; quote it if it's text";
             in_word = false;
@@ -72,6 +88,10 @@ const char *words_unsupported(const char *line) {
             in_word = false;
             break;
         default:
+            if (!in_word && err_operator(p)) {
+                p += err_operator(p) - 1;
+                break;
+            }
             digits = c >= '0' && c <= '9' && (digits || !in_word);
             in_word = true;
             if (c == '\'' || c == '"')
@@ -220,7 +240,7 @@ const char *words_list_check(const char *line) {
         }
         if (c == '|' || c == '>') {
             if (c == '>' && in_word && digits)
-                return "a number before > isn't supported (2>, 2>&1); quote it if it's text";
+                return NUMBER_WHY;
             if (c == '>' && p[1] == '&')
                 return ">& isn't supported; quote it if it's text";
             if (c == '|' && last == NOTHING && later)
@@ -228,6 +248,12 @@ const char *words_list_check(const char *line) {
             last = OPEN;
             in_word = false;
             p += c == '>' && p[1] == '>' ? 2 : 1;
+            continue;
+        }
+        const size_t err = in_word ? 0 : err_operator(p);
+        if (err) {
+            last = err == 4 ? WORD : OPEN;
+            p += err;
             continue;
         }
         if (!in_word && last == NOTHING && sh_word(p))
@@ -266,7 +292,7 @@ const char *words_split_any(char *line, words_t *w) {
         if (w->n == SHELL_WORDS_MAX)
             return "too many words";
         int i = w->n++;
-        if (*in == '|' || *in == '>') {
+        if (*in == '|' || *in == '>' || err_operator(in)) {
             in += take_operator(in, w, i);
             continue;
         }

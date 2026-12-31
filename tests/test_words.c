@@ -22,8 +22,8 @@ static const char *split(const char *line) {
     out[0] = '\0';
     CHECK(w.n >= 0 && w.n <= SHELL_WORDS_MAX && w.v[w.n] == NULL);
     for (int i = 0; i < w.n; i++) {
-        const char *op = w.kind[i] == WORD_PIPE ? "|" : w.kind[i] == WORD_REDIRECT ? ">"
-                         : w.kind[i] == WORD_APPEND ? ">>" : NULL;
+        static const char *const ops[] = {NULL, "|", ">", ">>", "2>", "2>>", "2>&1"};
+        const char *op = ops[word_kind(&w, i)];
         CHECK((op == NULL) == (w.v[i] != NULL));
         CHECK(!w.v[i] || (w.v[i] >= buf && w.v[i] + strlen(w.v[i]) < buf + strlen(line) + 1));
         n += (size_t)snprintf(out + n, sizeof(out) - n, op ? "<%s>" : "[%s]", op ? op : w.v[i]);
@@ -38,8 +38,9 @@ TEST(refuses_the_operators_it_doesnt_have) {
         {"a || b", "||"}, {"a||b", "||"}, {"a | b || c", "||"},
         {"rm a; rm b", ";"}, {"a;b", ";"}, {"a ;", ";"}, {";", ";"}, {"'a';b", ";"}, {"a \\;;", ";"},
         {"wc < f", "<"}, {"wc <f", "<"}, {"a<<b", "<"}, {"i <3 you", "<"},
-        {"a 2>/dev/null", "a number before >"}, {"a 2>&1", "a number before >"},
-        {"a 12>>f", "a number before >"}, {"2>f", "a number before >"}, {"a|2>f", "a number before >"},
+        {"a 12>>f", "the only number"}, {"a 1>f", "the only number"}, {"a 3>&1", "the only number"},
+        {"a 2>&2", "the only number"}, {"a 2>&-", "the only number"}, {"a 2>&12", "the only number"},
+        {"a 2>&", "the only number"}, {"a 22>f", "the only number"},
         {"a >&2", ">&"}, {"a>&f", ">&"}, {"a >>&f", ">&"},
         {"rm a & cp b c", "& "}, {"rm a& cp b", "& "}, {"rm a &cp b", "& "}, {"a&", "& "}, {"a&b", "& "},
         {"a & ", "& "}, {"a &>f", "& "}, {"a |& b", "& "}, {"a >f&", "& "}, {"a\\ &", "& "},
@@ -60,6 +61,11 @@ TEST(refuses_the_operators_it_doesnt_have) {
         {"echo a2 >f", "[echo][a2]<>>[f]"}, {"echo a2>f", "[echo][a2]<>>[f]"},
         {"echo 2 >f", "[echo][2]<>>[f]"}, {"echo '2'>f", "[echo][2]<>>[f]"},
         {"echo 2a>f", "[echo][2a]<>>[f]"}, {"echo \\2>f", "[echo][2]<>>[f]"},
+        {"a 2>/dev/null", "[a]<2>>[/dev/null]"}, {"a 2>>f", "[a]<2>>>[f]"}, {"a 2>&1", "[a]<2>&1>"},
+        {"2>f", "<2>>[f]"}, {"a|2>f", "[a]<|><2>>[f]"}, {"a 2>f>g", "[a]<2>>[f]<>>[g]"},
+        {"a >f 2>&1", "[a]<>>[f]<2>&1>"}, {"a 2>&1|b", "[a]<2>&1><|>[b]"}, {"a 2>&1 &", "[a]<2>&1>[&]"},
+        {"a 2>&1>f", "[a]<2>&1><>>[f]"}, {"a \"2>f\" '2>&1'", "[a][2>f][2>&1]"}, {"a 2\\>f", "[a][2>f]"},
+        {"a 2 2>f", "[a][2]<2>>[f]"}, {"a b2>f", "[a][b2]<>>[f]"},
     };
     for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
         const char *got = split(good[i].line);
@@ -477,6 +483,7 @@ TEST(what_a_list_may_be) {
     static const char *const good[] = {
         "", "a", "a;", "a && b", "a||b", "a; b &", "a | b && c > d", "a > b; c", "echo '(' \\) \"if\"", "echo if ! {",
         "a &", "&", "iffy; testing; !x", "a '&& ||' b", "a \"it\\\"s\"; b", "a 2 > b", "echo done; ls",
+        "a 2>&1; b", "a 2>&1&& b", "a 2>f || b", "a 2>/dev/null | b 2>>f && c",
     };
     static const struct { const char *line, *why; } bad[] = {
         {";", "; needs"}, {"a ;; b", "; needs"}, {"; a", "; needs"}, {"a &&", "each side"}, {"&& a", "each side"},
@@ -484,7 +491,7 @@ TEST(what_a_list_may_be) {
         {"a >; b", "after it"}, {"a > && b", "after it"}, {"(a; b)", "( and )"}, {"echo x (y)", "( and )"},
         {"a & b", "only at the end"}, {"a&", "only at the end"},
         {"if a; then b", "if, for"}, {"a || { b; }", "if, for"}, {"! a", "if, for"}, {"a; [ -f x ]", "if, for"},
-        {"a; test -f x", "if, for"}, {"a < b", "< isn't"}, {"a 2> b", "a number"}, {"a >&2", ">& isn't"},
+        {"a; test -f x", "if, for"}, {"a < b", "< isn't"}, {"a 3> b", "the only number"}, {"a 2>; b", "after it"}, {"a 2>&2", "the only number"}, {"a >&2", ">& isn't"},
         {"a 'b", "unmatched"}, {"a \"b\\\"", "unmatched"}, {"a; b '", "unmatched"}, {"a \\", "ends in"},
         {"a | &", "after it"},
     };

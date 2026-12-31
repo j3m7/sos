@@ -287,7 +287,7 @@ static char prompt[128];
 static bool prompt_here;                // shell_ask_here(): the program printed it
 static const char *piped_in;            // what a pipe gives, a byte string at a time; NULL: nothing yet
 static int pipe_over;                    // once that is taken: SHELL_IN_END, SHELL_IN_FAILED or 0
-static bool in_pipe, out_pipe, terminal, session_terminal = true, clock_set;
+static bool in_pipe, out_pipe, errors_kept, terminal, session_terminal = true, clock_set;
 char shell_eof[] = "";
 void shell_ask_eof(shell_t *s, const char *p, shell_answer_fn answer, void *arg) {
     asked_shells[cur] = s;
@@ -318,6 +318,7 @@ void shell_show_input(shell_t *s) { (void)s; }
 bool shell_has_terminal(shell_t *s) { (void)s; return terminal; }
 bool shell_session_terminal(shell_t *s) { (void)s; return session_terminal; }
 bool shell_input_piped(const shell_t *s) { (void)s; return in_pipe; }
+bool shell_errors_kept(shell_t *s) { (void)s; return errors_kept; }
 bool shell_output_piped(const shell_t *s) { (void)s; return out_pipe; }
 int shell_read_in(shell_t *s, void *buf, size_t len) {
     (void)s;
@@ -529,7 +530,7 @@ static void fresh(void) {
     question = NULL;
     piped_in = NULL;
     pipe_over = 0;
-    in_pipe = out_pipe = false;
+    in_pipe = out_pipe = errors_kept = false;
     terminal = clock_set = true;
     tick = 20000;                       // a pass loads one part, so the tests see each
 }
@@ -1310,6 +1311,17 @@ static void map_arena(void) {
         perror("the arena's address");
         exit(1);
     }
+}
+
+TEST(its_messages_kept_in_a_file_have_no_terminal) {
+    fresh();
+    errors_kept = true;                         // `native /prog 2> f`: it may ask, and show it
+    native("native /prog");
+    loaded();
+    CHECK(t->tty[0] && t->tty[1] && !t->tty[2]);
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
 }
 
 TEST(lines_from_a_person) {
@@ -2741,6 +2753,7 @@ TEST_MAIN(
     RUN(files_of_a_stopped_one);
     RUN(messages);
     RUN(much_output);
+    RUN(its_messages_kept_in_a_file_have_no_terminal);
     RUN(lines_from_a_person);
     RUN(a_question_waits_for_the_output);
     RUN(what_is_in_front_of_the_line);
