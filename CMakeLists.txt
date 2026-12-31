@@ -1031,6 +1031,8 @@ if (SOS_FEATURE_PYTHON)
         get_source_file_property(own ${f} COMPILE_OPTIONS)
         set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS};${own}")
     endforeach()
+    # wipe_stack() clears 2 KB on purpose. These files run on a script's own stack of 32 KB.
+    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/python/py_files.c APPEND PROPERTY COMPILE_OPTIONS -Wstack-usage=2200)
     target_link_libraries(sos micropython)
 endif()
 
