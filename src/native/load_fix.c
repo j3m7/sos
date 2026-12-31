@@ -27,7 +27,10 @@ uint32_t address(const load_fix_t *f, uint32_t section, uint32_t offset) {
 
 // ELF's: the base is added to each word the relocations name (program-file.md §5). All that is read of the file's
 // numbers is read before the first word is written, which could change them.
-enum { NEEDED = 1, PLT_BYTES = 2, RELA = 7, REL = 17, REL_BYTES = 18, REL_SIZE = 19, IN_CODE = 22, FLAGS = 30 };
+enum { NEEDED = 1, PLT_BYTES = 2, RELA = 7, REL = 17, REL_BYTES = 18, REL_SIZE = 19, IN_CODE = 22, FLAGS = 30, RELR = 36 };
+// Android's packed tables: four numbers from each.
+#define ANDROID_REL  0x6000000fu
+#define ANDROID_RELR 0x6fffe000u
 #define FLAG_IN_CODE   4u
 #define R_ARM_RELATIVE 23u              // with no symbol
 
@@ -56,7 +59,8 @@ int fix_elf(const load_fix_t *f) {
             bytes = v;
         if (again(tag) == REL_SIZE)
             size = v;
-        if (again(tag) == NEEDED || again(tag) == RELA || again(tag) == IN_CODE || (again(tag) == PLT_BYTES && v) ||
+        if (again(tag) == NEEDED || again(tag) == RELA || again(tag) == IN_CODE || again(tag) == RELR ||
+            again(tag) - ANDROID_REL < 4 || again(tag) - ANDROID_RELR < 4 || (again(tag) == PLT_BYTES && v) ||
             (again(tag) == FLAGS && (v & FLAG_IN_CODE)))
             return 1;
     }

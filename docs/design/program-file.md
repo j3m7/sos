@@ -74,7 +74,7 @@ built with each program (`sdk/start/note.c`) and takes it as `-DSOS_HEAP=N`; `sd
 link doesn't work there: GNU ld takes its value for an address, and refuses an address in a part that can't be written.
 
 **Refused**: another machine or kind of file; a library (`PT_INTERP`; `DT_NEEDED`); thread-local data
-(`PT_TLS`); relocations in code (`DT_TEXTREL`); `DT_RELA`, a table for calls to a library (`DT_PLTRELSZ`) and any other relocation; a segment both writable and
+(`PT_TLS`); relocations in code (`DT_TEXTREL`); `DT_RELA`, packed tables (`DT_RELR`, Android's), a table for calls to a library (`DT_PLTRELSZ`) and any other relocation; a segment both writable and
 executable; an unknown version or way to find data; numbers that don't fit the file, the arena or each other ("damaged").
 Each has its own message, except what only the routine in the box sees (`DT_NEEDED`, `DT_TEXTREL`, the relocations): that is "damaged" too.
 

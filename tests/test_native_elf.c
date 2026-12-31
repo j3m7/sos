@@ -325,6 +325,8 @@ TEST(tables) {
         { tag[18] + 4, 0xfffffff8, 1 }, { tag[18] + 4, 12, 1 }, { tag[18] + 4, text - rel + 8, 1 }, { tag[18] + 4, 0, 0 },
         { tag[19] + 4, 12, 1 }, { tag[19] + 4, 0, 1 },
         { tag[21], 1, 1 }, { tag[21], 7, 1 }, { tag[21], 22, 1 },       // DT_DEBUG made another
+        { tag[21], 36, 1 }, { tag[21], 0x6000000f, 1 }, { tag[21], 0x60000012, 1 }, { tag[21], 0x60000013, 0 },    // packed tables
+        { tag[21], 0x6fffe000, 1 }, { tag[21], 0x6fffe003, 1 }, { tag[21], 0x6fffe004, 0 },
         { tag[21] + 4, 77, 0 },
         { rel + 4, 2, 1 }, { rel + 4, 23 | 1 << 8, 1 }, { rel + 4, 0, 1 }, { rel + 4, 21, 1 },
         { rel, 0, 1 }, { rel, data - 1, 1 }, { rel, data - 4, 1 }, { rel, end - 3, 1 }, { rel, 0xfffffffc, 1 },
