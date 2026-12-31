@@ -69,7 +69,7 @@ This is how the package's own program is made: with the compiler and the C libra
 files put into it:
 
 ```
-apps/mail/build.sh ../tcc -O2 sdk/out/mail
+apps/mail/build.sh ../sos-cc -O2 sdk/out/mail
 ```
 
 The licences of the C library and of the compiler's runtime, parts of which are in the program, are in `sdk/LICENCES.md`.

@@ -1843,6 +1843,18 @@ TEST(screen_refusals) {
     CHECK(!view());
     step(false);
     nothing_held();
+    // Cron's, and a command given to ssh.
+    static const shell_io_t unattended = { .unattended = true };
+    fresh();
+    sh.io = &unattended;
+    native("native /prog");
+    loaded();
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && !fs.ops);
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
     // Its input or output is a pipe.
     for (int i = 0; i < 2; i++) {
         fresh();
@@ -2067,6 +2079,29 @@ static void waits_for(uint32_t ms) {
     t->mail = NATIVE_ASKED;
     polls(5);
     CHECK_EQ(t->mail, NATIVE_ASKED);
+}
+
+// Whose a program's connection is: its starter's.
+TEST(roots_connections) {
+    for (int root = 0; root < 2; root++) {
+        fresh();
+        fake_tls_reset();
+        if (root) {
+            sh.login_uid = 0;
+            strcpy(sh.login_user, "root");
+        }
+        native("native /prog");
+        loaded();
+        sos_connect_t a = { .bytes = sizeof a, .port = 80, .flags = SOS_CONN_TLS, .timeout_ms = 1000, .host = "h" };
+        CHECK_EQ(call_in(1, SOS_CALL_CONNECT, 0, 0, (const char *)&a, sizeof a).value, SOS_CONN_FIRST);
+        CHECK_EQ(fake_tls_use, root ? TLS_ROOT : TLS_USER);
+        a.flags = SOS_CONN_PLAIN;
+        CHECK_EQ(call_in(1, SOS_CALL_CONNECT, 0, 0, (const char *)&a, sizeof a).value, SOS_CONN_FIRST + 1);
+        CHECK_EQ(fake_tls_use, root ? TLS_ROOT : TLS_USER);
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false));
+        nothing_held();
+    }
 }
 
 TEST(connections) {
@@ -2733,6 +2768,7 @@ TEST_MAIN(
     RUN(calls_are_timed);
     RUN(calls_of_the_job_are_timed);
 #endif
+    RUN(roots_connections);
     RUN(connections);
     RUN(a_secret);
     RUN(connections_of_a_stopped_one);

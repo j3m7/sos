@@ -63,7 +63,7 @@ typedef struct {
     // The time in which the certificates that vouch for the server are valid, for the system's
     // connection (NTS-KE) only; both 0 if unknown. A time sync stays inside it.
     int64_t chain_from, chain_until;
-    // The names here are one line each: an ASCII control character in one is '?' (tls_name_text()).
+    // The names here are one line each: what a terminal could act on is '.' (tls_name_text()).
     char cert_subject[64];      // its common name ("letsencrypt.org")
     char cert_issuer[128];      // the issuer's name, as wolfSSL writes it ("/C=US/O=.../CN=R11",
                                 // a slash, plus or backslash in a name after a backslash), cut at 127
@@ -126,8 +126,8 @@ typedef struct {
     bool over_wifi;
 } tls_opts_t;
 
-// Start a connection. alpn may be NULL. `use` says whose it is: TLS_USER connections (requests
-// someone started) may hold all but one of the slots, so the system's (NTS) always finds one
+// Start a connection. alpn may be NULL. `use` says whose it is: ordinary users' connections (TLS_USER)
+// leave one of the slots to root's (TLS_ROOT), and all of these one to the system's (NTS)
 // (tls_admit.h). Returns NULL if out of memory; otherwise check tls_poll() for progress, which
 // may fail at once if the connection isn't admitted. timeout_ms covers DNS, connect and
 // handshake together.

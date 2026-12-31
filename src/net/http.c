@@ -54,6 +54,7 @@ struct http_req {
     uint32_t timeout_ms;
     uint32_t rx_window;                 // http_opts_t's: each connection's (redirects too)
     tls_conn_t *tls;
+    tls_use_t use;
 
     char *out;                  // request headers and body; freed once sent
     size_t out_len, out_sent;
@@ -207,8 +208,8 @@ static const char *begin(http_req_t *r, const char *content_type, const char *co
     // No ALPN: HTTP/1.1 is the default without it, and tls/ would refuse a server that
     // doesn't do ALPN at all.
     tls_opts_t to = {.rx_window = r->rx_window};
-    r->tls = r->url.plain ? tls_open_plain(r->url.host, r->url.port, &to, r->timeout_ms, TLS_USER)
-                          : tls_open_ex(r->url.host, r->url.port, &to, r->timeout_ms, TLS_USER);
+    r->tls = r->url.plain ? tls_open_plain(r->url.host, r->url.port, &to, r->timeout_ms, r->use)
+                          : tls_open_ex(r->url.host, r->url.port, &to, r->timeout_ms, r->use);
     if (!r->tls) {
         heap_release(HEAP_HTTP, r->out);
         r->out = NULL;
@@ -234,6 +235,7 @@ http_req_t *http_start(const http_opts_t *o, const char **err) {
     }
     r->allow_plain = o->allow_plain;
     r->want_gzip = o->gzip;
+    r->use = o->root ? TLS_ROOT : TLS_USER;
     *err = http_url_parse_any(o->url, &r->url, r->allow_plain);
     if (*err) {
         heap_release(HEAP_HTTP, r);
@@ -765,6 +767,7 @@ void http_command(shell_t *sh, char *args) {
         .content_type = text ? "text/plain; charset=utf-8" : NULL,
         .body = text,
         .body_len = text ? strlen(text) : 0,
+        .root = shell_is_root(sh),
     };
     const char *err;
     j->req = http_start(&o, &err);

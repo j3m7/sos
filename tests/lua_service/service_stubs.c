@@ -125,6 +125,7 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     read_all(fmt, ap);
     va_end(ap);
 }
+bool stub_http_root;
 static unsigned reads;
 int shell_read_in(shell_t *sh, void *buf, size_t len) {
     (void)sh;
@@ -351,6 +352,7 @@ http_req_t *http_start(const http_opts_t *o, const char **err) {
     r->resp.hdr_len = stub_http_step & 1 ? HTTP_HEADERS_MAX : 0;
     http_open++;
     stub_http_starts++;
+    stub_http_root = o->root;
     unsigned i = 0;
     while (i < SCRIPT_RUNS && https[i])
         i++;

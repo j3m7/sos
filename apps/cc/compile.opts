@@ -1,0 +1,10 @@
+-w
+-Dmain=compiler_main
+-DONE_SOURCE=1
+-DTCC_TARGET_ARM
+-DTCC_ARM_VFP
+-DTCC_ARM_EABI
+-DTCC_TARGET_THUMB
+-DCONFIG_TCC_STATIC
+-DCONFIG_TCCDIR=\"/var/cc/lib\"
+-Itinycc

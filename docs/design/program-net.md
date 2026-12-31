@@ -50,8 +50,8 @@ typedef struct {
 
 - **One set of numbers.** A connection's handle is never a file's number, so `read()` and `close()` need
   no second form. Programs take it as it is and calculate nothing from it.
-- **Two connections at most** for a program. That is also all that users have on the whole board
-  (`TLS_MAX_USER_CONNS`), whoever holds them.
+- **Two connections at most** for a program. That is also all that ordinary users have on the whole
+  board (`TLS_MAX_USER_CONNS`), whoever holds them; root may open one more.
 - **It is `tls_open_ex()` underneath**, with its admission (64 KB free for TLS), its check of the
   host name, roots and dates, and the routes of every other client. A program can't turn a check off.
 - **The three kinds:** TLS from the start; in the clear until `START_TLS`; plain for good.
@@ -272,7 +272,7 @@ from ftp.gnu.org over TLS, by `sdk/tests/net/get.c`, which drops it, and by `fet
   the bytes**, not the download.
 - **Half the speed:** most likely the receive window, 8 segments as for most connections, where `fetch` asks for more. Not tried with
   a larger one. Enough for mail (§12); a downloader would want a field for it in `sos_connect_t`, which can grow.
-- `sdk/tests/hostile/bad_net.c`: the wrong calls it had then were refused (with a few more since, tried on no board), Ctrl-C ends a wait
+- `sdk/tests/hostile/bad_net.c`: the wrong calls it had then were refused (those added since too, on 2026-12-31), Ctrl-C ends a wait
   without end (with its server changed to one that leaves a silent client alone), and `mem` shows no memory left behind.
 
 ## 11. The user's answers, 2026-12-27

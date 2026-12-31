@@ -167,7 +167,24 @@ TEST(a_name_makes_no_row_of_its_own) {
     fresh(0);
     row(104, ALICE, "alice", "/home/a\n105  root\x1b[2J\t\x7f\xc3\xa4");
     ps(1);
-    CHECK(strstr(out, "/home/a?105  root?[2J??\xc3\xa4\n"));
+    CHECK(strstr(out, "/home/a 105  root.[2J .\xc3\xa4\n"));
+}
+
+// What a session without a terminal would pass on (`ssh board ps`): C1 controls and what turns text around.
+TEST(a_name_moves_no_terminal) {
+    fresh(0);
+    row(104, ALICE, "alice", "/home/a\xc2\x9b" "2J\x9b" "x\xe2\x80\xae" "b");
+    ps(1);
+    CHECK(strstr(out, "  /home/a.2J.x.b\n"));
+    row(105, ALICE, "alice", "/home/\u00e4/\u041f\u0440\u0438\u0432\u0435\u0442 \u65e5\u672c\u8a9e");       // letters stay
+    ps(1);
+    CHECK(strstr(out, "  /home/\u00e4/\u041f\u0440\u0438\u0432\u0435\u0442 \u65e5\u672c\u8a9e\n"));
+    goes_on = "why";
+    char k[] = "kill", id[] = "104", *argv[] = {k, id};
+    err[0] = 0;
+    kill_command(&me, 2, argv);
+    goes_on = NULL;
+    CHECK(!strcmp(err, "kill: 104 /home/a.2J.x.b goes on: why\n"));
 }
 
 TEST(where) {
@@ -368,7 +385,7 @@ TEST(what_cannot_be_stopped_goes_on) {
     row(104, 0, "", "sd\nformat");
     goes_on = "it can't be stopped part way";
     kill_("104", NULL, NULL);
-    CHECK(failed == 1 && !strcmp(err, "kill: 104 sd?format goes on: it can't be stopped part way\n"));
+    CHECK(failed == 1 && !strcmp(err, "kill: 104 sd format goes on: it can't be stopped part way\n"));
     goes_on = NULL;
 }
 
@@ -385,6 +402,7 @@ TEST_MAIN(
     RUN(who_may_kill);
     RUN(a_number_is_never_a_job);
     RUN(wrong_words_kill_nothing);
+    RUN(a_name_moves_no_terminal);
     RUN(what_cannot_be_stopped_goes_on);
     RUN(the_number_of_a_job);
     RUN(the_list_as_the_note_has_it);

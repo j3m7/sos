@@ -29,7 +29,7 @@ This is how the package's own program is made: with the compiler and the C libra
 says (its first two steps), from the top of the repository or of cc's source package:
 
 ```
-sdk/tools/cc.sh ../tcc --libc -O2 -heap-size=16384 apps/tetris/rules.c apps/tetris/tetris.c -o sdk/out/tetris
+sdk/tools/cc.sh ../sos-cc --libc -O2 -heap-size=16384 apps/tetris/rules.c apps/tetris/tetris.c -o sdk/out/tetris
 ```
 
 `-heap-size` says how much heap the game needs, so that the board gives it 112 KB in all and not the 2 MB of a program
@@ -39,4 +39,4 @@ Tetris's source package has only this directory: move it to `apps/tetris` in cc'
 the parts of the compiler's runtime that are in the program have their source there, and their licences in
 `sdk/LICENCES.md`. Tetris's own is the GNU GPL, version 3 or later.
 
-`tests/test.sh ../tcc`, once it is there, tests the rules and plays a game in an emulator.
+`tests/test.sh ../sos-cc`, once it is there, tests the rules and plays a game in an emulator.

@@ -98,28 +98,6 @@ void chat_who(const shell_t *sh, char *out, size_t len) {
         snprintf(out, len, "%s", p->name);
 }
 
-// Outside text (a key comment, typed text) made safe for every terminal it's shown on, on one
-// line, cut to at most `max` bytes without splitting a UTF-8 character.
-static void clean(char *out, size_t max, const char *in) {
-    char buf[SHELL_LINE_MAX + 8];       // termtext_filter() + termtext_flush() add up to 6
-    size_t len = strlen(in);
-    if (len > SHELL_LINE_MAX)
-        len = SHELL_LINE_MAX;
-    termtext_t t = TERMTEXT_INIT;
-    size_t n = termtext_filter(&t, (const uint8_t *)in, len, buf);
-    n += termtext_flush(&t, buf + n);
-    for (size_t i = 0; i < n; i++)
-        if (buf[i] == '\n' || buf[i] == '\t')
-            buf[i] = ' ';
-    if (n > max) {
-        n = max;
-        while (n > 0 && ((unsigned char)buf[n] & 0xc0) == 0x80)    // inside a character
-            n--;
-    }
-    memcpy(out, buf, n);
-    out[n] = '\0';
-}
-
 // --- the ring ------------------------------------------------------------------------------
 
 static bool for_peer(const msg_t *m, const peer_t *p) {
@@ -194,7 +172,7 @@ void chat_poll(void) {
     idle = false;
 }
 
-// `from`: the sender's peer id, 0 for a script; `slot` -1 then. `name` is clean()'s.
+// `from`: the sender's peer id, 0 for a script; `slot` -1 then. `name` is termtext_line()'s.
 // The ring is held: ring_take() said so, or the sender is in the room (ring_held()).
 static void post(uint32_t from, int slot, const char *name, int kind, const char *text) {
     assert(ring);                       // a caller that breaks the rule above
@@ -221,7 +199,7 @@ static void post(uint32_t from, int slot, const char *name, int kind, const char
         hooks->stamp(m->stamp, sizeof(m->stamp));
     snprintf(m->name, sizeof(m->name), "%s", name);
     m->slot = slot;
-    clean(m->text, SHELL_LINE_MAX, text ? text : "");
+    termtext_line(m->text, SHELL_LINE_MAX, text ? text : "");
     loop_wake(WAKE_LOOP);               // every other shell delivers it in the next pass
 }
 
@@ -400,8 +378,8 @@ bool chat_register(shell_t *sh, unsigned slot, const char *name, const char *fro
     p->id = next_id++;
     p->slot = slot;
     // Messages show the slot with the name (who_of()), so names may be alike (#538).
-    clean(p->name, CHAT_NAME_MAX, name && *name ? name : "?");
-    clean(p->from, CHAT_FROM_MAX, from ? from : "");
+    termtext_line(p->name, CHAT_NAME_MAX, name && *name ? name : "?");
+    termtext_line(p->from, CHAT_FROM_MAX, from ? from : "");
     p->since_us = now_us();
     p->next = head;
     p->sh = sh;
@@ -481,7 +459,7 @@ void chat_cmd_wall(shell_t *sh, char *args) {
 }
 
 // Tab at the chat prompt, on the last word: the room's commands, and the names of the others in
-// the room. Names are already filtered for the terminal (clean()); one with a space can't be
+// the room. Names are already filtered for the terminal (termtext_line()); one with a space can't be
 // completed as a word and isn't offered (shell/complete.h).
 static bool chat_complete(shell_t *sh, shell_value_fn fn, void *arg) {
     fn("/who", "list the room", arg);
@@ -706,7 +684,7 @@ int chat_wall_from(const char *name, const char *text) {
     if (!ring_take())
         return -2;
     char sender[CHAT_NAME_MAX + 1];
-    clean(sender, CHAT_NAME_MAX, name);
+    termtext_line(sender, CHAT_NAME_MAX, name);
     post(0, -1, sender, MSG_WALL, text);
     return (int)shells;
 }

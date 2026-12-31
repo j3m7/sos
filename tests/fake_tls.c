@@ -13,6 +13,7 @@
 tls_conn_t fake_tls[3];
 unsigned fake_tls_opened, fake_tls_closed;
 bool fake_tls_none;
+tls_use_t fake_tls_use;
 
 void fake_tls_reset(void) {
     memset(fake_tls, 0, sizeof fake_tls);
@@ -46,12 +47,12 @@ static tls_conn_t *opens(const char *host, uint16_t port, uint32_t ms, bool plai
 }
 
 tls_conn_t *tls_open_ex(const char *host, uint16_t port, const tls_opts_t *o, uint32_t ms, tls_use_t use) {
-    return use == TLS_USER ? opens(host, port, ms, false, o && o->clear_first) : NULL;
+    return (fake_tls_use = use) != TLS_SYSTEM ? opens(host, port, ms, false, o && o->clear_first) : NULL;
 }
 
 tls_conn_t *tls_open_plain(const char *host, uint16_t port, const tls_opts_t *o, uint32_t ms, tls_use_t use) {
     (void)o;
-    return use == TLS_USER ? opens(host, port, ms, true, false) : NULL;
+    return (fake_tls_use = use) != TLS_SYSTEM ? opens(host, port, ms, true, false) : NULL;
 }
 
 bool tls_is_plain(const tls_conn_t *c) { return c->plain; }

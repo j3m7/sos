@@ -724,10 +724,11 @@ and the archive itself.
   does, and said; the archive is made, and the command fails
   (in a pipe the next command is told that its input failed). Paths that don't exist: said and skipped. Nothing added: `nothing to archive`,
   nothing installed.
-- With `f <archive>`, every entry that was to go in and doesn't (those above, one too deep or
-  too long) makes the command fail; the archive is still made, and replaced with `-f`. Not the
-  archive itself and its `.part`. To the output (a pipe or `>`) a skipped entry is said and the
-  command succeeds: a failure there makes the next command drop the archive.
+- Every entry that was to go in and doesn't (those above, one too deep or too long) makes the
+  command fail; the archive is still made, and replaced with `-f`. Not the archive itself and its
+  `.part`. To the output (a pipe or `>`) too: `shell_job_failed_whole()`, so the next command reads
+  the whole archive to its normal end, and `&&` after `tar c ... > <file>` stops. The status of a
+  pipe is its last command's (shell-operators.md §7).
 - Output to `<archive>.part`, renamed at the end (`files_install_part()`). Not replaced without
   `-f`; with it, by that one rename. Ctrl-C or an error deletes the `.part`. Summary:
   `<archive>: <n> files, <n> directories, <n> skipped: <size> read in <time> (<n> KB/s, <n>

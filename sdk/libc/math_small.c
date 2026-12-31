@@ -104,3 +104,5 @@ int __sos_fpclassify(double x, int is_float) {
     // A float below its normal numbers is a normal double.
     return fabs(x) < (is_float ? 0x1p-126 : 0x1p-1022) ? FP_SUBNORMAL : FP_NORMAL;
 }
+
+long double ldexpl(long double x, int n) { return ldexp((double)x, n); }

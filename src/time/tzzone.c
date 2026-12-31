@@ -947,7 +947,7 @@ static void install(shell_t *sh) {
         heap_release(HEAP_FILES, j);
         return;
     }
-    http_opts_t o = {.method = "GET", .url = j->url};
+    http_opts_t o = {.method = "GET", .url = j->url, .root = shell_is_root(sh)};
     const char *err = "";
     j->req = http_start(&o, &err);
     if (!j->req) {
