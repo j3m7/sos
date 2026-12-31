@@ -711,7 +711,18 @@ __attribute__((noreturn)) void __chk_fail(void) {
 }
 #endif
 
-void _start(int argc, char **argv, char **envp) {
+#ifdef SOS_ELF
+// In the compiler's run time library, for the routines that compute doubles: only in programs that have those.
+extern void __thumb_has(unsigned what) __attribute__((weak));
+#endif
+
+void _start(int argc, char **argv, char **envp, unsigned has) {
+#ifdef SOS_ELF
+    if (__thumb_has)
+        __thumb_has(has);
+#else
+    (void)has;
+#endif
     __environ = envp;
     started_at = since_start();
     begin_all(argc, argv, envp);

@@ -63,7 +63,13 @@ void core1_tick_stop(void) { alarm_at = 0; }
 void core1_tick_start(void (*fn)(void)) { alarm_at = 1; alarm_fn = fn; }
 void core1_tick_at(uint64_t at, void (*fn)(void)) { alarm_at = at ? at : 1; alarm_fn = fn; }
 void core1_sleep(uint64_t until) { (void)until; naps++; __wfe(); }
-// This machine has no double coprocessor and its access bits stay 0: what the switch asks for is kept here.
+// This machine has no double coprocessor and its access bits stay 0: what the switch asks for is kept here,
+// and so is its state.
+static uint32_t dcp[CORE1_DOUBLES_WORDS];
+void __wrap_box_doubles_out(uint32_t *to);
+void __wrap_box_doubles_in(const uint32_t *from);
+void __wrap_box_doubles_out(uint32_t *to) { memcpy(to, dcp, sizeof dcp); }
+void __wrap_box_doubles_in(const uint32_t *from) { memcpy(dcp, from, sizeof dcp); }
 static bool doubles_open;
 void __real_box_doubles(bool open);
 void __wrap_box_doubles(bool open);
@@ -358,9 +364,11 @@ static void start_later(unsigned i, void (*fn)(void), bool now) {
 static void start(unsigned i, void (*fn)(void)) { start_later(i, fn, true); }
 
 // One whose own code sees to a stop, as a script's does.
+static uint32_t doubles_of[CORE1_SLOTS][CORE1_DOUBLES_WORDS];
 static void start_staying(unsigned i, void (*fn)(void), uint32_t every) {
     start_later(i, fn, false);
     PLACE(i).stays = PLACE(i).doubles = true;
+    PLACE(i).doubles_kept = doubles_of[i];
     job[i].every = every;
     put(i);
 }
@@ -478,10 +486,10 @@ static void run(void) {
     for (unsigned i = 0; i < HAVE; i++)
         job[i].used = 0;
     ticks = 0;
+    REG(0xe000e014) = look_every - 1;
+    REG(0xe000e018) = 0;                // before the first look at the time: a count left from longer looks would make it stand still
     begun = time_us_64();
     used_before = 0;
-    REG(0xe000e014) = look_every - 1;
-    REG(0xe000e018) = 0;
     REG(0xe000e010) = 7;
     __asm volatile("mrs %0, msp" : "=r"(msp));
     __asm volatile("mrs %0, msplim" : "=r"(lim));
@@ -803,6 +811,7 @@ static void slots(void) {
     CHECK(job[0].end == FAULTED && fault.program && fault.pc && job[1].end == STOPPED);
 
     doing = "every slot in use";
+    look_every = 1800;                  // or core 0 has nearly all of the instructions, as it has more to look at
     for (unsigned i = 0; i < HAVE; i++)
         start(i, p_work);
     static core1_place_t one_more;
@@ -810,6 +819,8 @@ static void slots(void) {
     run();
     for (unsigned i = 0; i < HAVE; i++)
         CHECK(job[i].end == EXITED && is_right(i));
+
+    look_every = 600;
 
     doing = "all compute, in every slot";
     fine = true;

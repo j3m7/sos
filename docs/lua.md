@@ -206,7 +206,7 @@ which plot ls nox y
 
 `lua -b <file>` runs a script with no shell: its output goes to
 the log, a line at a time (`dmesg`; INFO, so not on the console), and its end is logged
-(finished, stopped, or failed with the error). `ps` shows the running script (its path and arguments only to whoever started it, and to root), and `kill`
+(finished, stopped, or failed with the error). `ps` shows the running script (its name to everybody, its path and arguments only to whoever started it, and to root), and `kill`
 stops it, wherever it runs. What the script had printed has a second to reach its shell; if that
 shell's client has stopped reading, it is lost, and another script can start. At most 10 lines a second of a script's log lines (a background
 script's output and `sos.log`, together) reach the log; the rest are counted ("... N lines

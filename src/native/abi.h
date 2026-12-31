@@ -15,6 +15,10 @@
 
 #define SOS_ABI_VERSION 1
 
+// A program starts with argc, argv and the environment in r0 to r2, and in r3 what the chip has that it may use, one bit
+// each. The others are 0: a program doesn't rely on what it doesn't know. Firmware from before this gives 0.
+#define SOS_HAS_DOUBLES 1u              // the double-precision coprocessor, number 4
+
 // `svc 0` with the number in r12 and the words in r0 to r3; the answer in r0, below 0 an error's
 // number negated. "path" is an address and a length without a zero byte's.
 enum {

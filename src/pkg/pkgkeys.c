@@ -3,6 +3,7 @@
 
 #include "pkg/pkgkeys.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -13,6 +14,7 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #include "pkg/pkgarea.h"
+#include "shell/termtext.h"
 #include "ssh/sshd.h"
 
 // --- judging -------------------------------------------------------------------------------------
@@ -61,8 +63,24 @@ void pkgkeys_judge(const pkgkeys_t *k, const char *sig, size_t sig_len, const ch
 
 // --- the command ---------------------------------------------------------------------------------
 
+void pkg_say(shell_t *sh, int err, ...) {
+    void (*put)(shell_t *, const char *, size_t) = err ? shell_ewrite : shell_write;
+    va_list ap;
+    va_start(ap, err);
+    for (const char *p; (p = va_arg(ap, const char *));) {
+        char piece[64];
+        if (!strcmp(p, "\n"))
+            put(sh, p, 1);
+        else
+            while (termtext_piece(piece, sizeof(piece), &p))
+                put(sh, piece, strlen(piece));
+    }
+    va_end(ap);
+    put(sh, "\n", 1);
+}
+
 static void refuse(shell_t *sh, const char *what, const char *why) {
-    files_say(sh, 1, "pkg key: ", what, ": ", why, NULL);
+    pkg_say(sh, 1, "pkg key: ", what, ": ", why, NULL);
     shell_job_failed(sh);
 }
 
@@ -83,10 +101,10 @@ static void list(shell_t *sh) {
         char print[64];
         if (key.ok) {
             pkgkeys_fingerprint(key.key, print, sizeof(print));
-            files_say(sh, 0, print, "  ", key.name[0] ? key.name : "(no name)", NULL);
+            pkg_say(sh, 0, print, "  ", key.name[0] ? key.name : "(no name)", NULL);
         } else {
             snprintf(print, sizeof(print), "line %u", key.line);
-            files_say(sh, 1, CARD_PKG_KEYS ": ", print, ": not an ssh-ed25519 key; passed over", NULL);
+            pkg_say(sh, 1, CARD_PKG_KEYS ": ", print, ": not an ssh-ed25519 key; passed over", NULL);
         }
     }
     if (!n)
@@ -168,7 +186,7 @@ static void add(shell_t *sh, const adding_t *a) {
         memcpy(text + k.len + end, a->line, a->len);
         if (save(sh, text, len)) {
             shell_log_change(sh, "pkg: key %s trusted: %s", a->print, a->name);
-            files_say(sh, 1, "packages signed by ", a->name, " can be installed", NULL);
+            pkg_say(sh, 1, "packages signed by ", a->name, " can be installed", NULL);
         }
         heap_release(HEAP_FILES, text);
     }
@@ -244,7 +262,7 @@ static void ask_add(shell_t *sh, const char *arg) {
         return;
     }
     a->card = files_card();
-    files_say(sh, 1, a->print, "  ", a->name, NULL);
+    pkg_say(sh, 1, a->print, "  ", a->name, NULL);
     shell_eprintf(sh, "Whoever has this key can give this board programs, root's too.\n");
     shell_ask(sh, "Trust it? Type 'yes': ", false, on_answer, a);
 }

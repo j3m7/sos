@@ -83,6 +83,7 @@ typedef struct {
     volatile int32_t status;
     fault_info_t fault;                 // NATIVE_FAULTED: what is known of it
     box_regs_t regs;
+    uint32_t doubles[CORE1_DOUBLES_WORDS];  // the double coprocessor's state while another one's is in it
     volatile uint32_t head;             // bytes ever put into `out`
     volatile bool err;                  // what is in it went to file 2; changes only while it is empty
     volatile uint32_t tail;             // ... and taken: core 0's

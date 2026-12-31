@@ -522,8 +522,10 @@ bool card_job_row(unsigned i, core1_row_t *r) {
     (void)i;                            // root's, as every card job: uid 0
     r->shell = owner;
     r->line = owner ? line_id : NULL;
-    if (job)
+    if (job) {
         card_job_progress(r->what, sizeof r->what);
+        core1_row_name(r, 0, strlen(job->ops->name));
+    }
     return true;
 }
 

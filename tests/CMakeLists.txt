@@ -1043,13 +1043,13 @@ add_test(NAME sensors COMMAND test_sensors)
 
 # src/core/health.c: the health check framework (registry, results, scheduling, gates, text, the
 # Lua record) and the seed checks' judging, with the log, the clock and the Lua writer stood in for.
-add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_ROOT}/src/core/health.c
+add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/script/script_health_table.c)
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
 # src/shell/health_job.c: `health run` as a shell job, over the real checks' framework
 add_executable(test_health_job test_health_job.c ${SOS_ROOT}/src/shell/health_job.c
-    ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/core/loopwake.c)
+    ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/loopwake.c)
 target_include_directories(test_health_job PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/httpd
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME health_job COMMAND test_health_job)
@@ -1064,7 +1064,7 @@ add_test(NAME rngmaster COMMAND test_rngmaster)
 # in the main loop (#936), over the real health framework and master DRBG rules, with a stand-in
 # trng check, TRNG, wolfCrypt and log.
 add_executable(test_rngkeys ${SOS_ROOT}/src/core/loopwake.c test_rngkeys.c ${SOS_ROOT}/src/core/rngkeys.c
-    ${SOS_ROOT}/src/core/rngmaster.c ${SOS_ROOT}/src/core/health.c)
+    ${SOS_ROOT}/src/core/rngmaster.c ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_rngkeys PRIVATE ${SOS_ROOT}/src)
 add_test(NAME rngkeys COMMAND test_rngkeys)
 
@@ -1512,7 +1512,7 @@ add_test(NAME mkconfig COMMAND test_mkconfig)
 # The `user`, `key`, `group` and `id` commands (src/ssh/ssh_cmd.c, group_cmd.c) over the real
 # configuration code, in a stand-in shell: forms, gates, refusals, the key lists, the groups
 # (docs/design/users.md §9, groups.md §7).
-add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS_ROOT}/src/ssh/group_cmd.c
+add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/ssh/group_cmd.c
     ${SOS_ROOT}/src/shell/rights.c
     ${SOS_ROOT}/src/shell/record.c
     ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
@@ -2384,7 +2384,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     # sos.health()'s pages (#1120): a full registry with long texts, through the real writer.
     add_executable(test_health_page ${SOS_ROOT}/src/core/loopwake.c test_health_page.c ${SOS_ROOT}/src/lua/lua_info.c
         ${SOS_ROOT}/src/script/script_info.c
-        ${SOS_ROOT}/src/script/script_health_table.c ${SOS_ROOT}/src/core/health.c)
+        ${SOS_ROOT}/src/script/script_health_table.c ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c)
     target_include_directories(test_health_page PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_health_page PRIVATE lua_host)
     add_test(NAME health_page COMMAND test_health_page)
@@ -2743,7 +2743,7 @@ add_test(NAME stage COMMAND test_stage)
 # src/files/owners.c: whose the card is (/sys/owners), the layout's modes, the repair at mount,
 # the homes and the sweep per user (docs/design/permissions.md §5, §6), over the card in memory
 # and over ext4 as its twin.
-add_executable(test_owners test_owners.c ${SOS_ROOT}/src/files/owners.c ${SOS_ROOT}/src/files/stage.c
+add_executable(test_owners test_owners.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/owners.c ${SOS_ROOT}/src/files/stage.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_owners PRIVATE ${SOS_ROOT}/src)
@@ -3209,7 +3209,7 @@ if (TARGET wolfcrypt_host)
     sos_fuzz(pkg ${PKG_SRC})
     # The command itself, over the file layer's backend in memory and over ext4 as its twin, with a scripted
     # HTTP client: archives made and signed by the test.
-    add_executable(test_pkg_cmd test_pkg_cmd.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
+    add_executable(test_pkg_cmd test_pkg_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
         ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/pkg/pkgsign.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
         ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
         ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c
@@ -3414,12 +3414,12 @@ endif()
 if (TARGET wolfcrypt_host)
     # sshd.c, included, behind stand-ins for pico-sshd's functions, lwIP and wolfSSH's
     # header (tests/stubs/sshd), with the real pico-sshd.h.
-    sos_fuzz(sshd_auth ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c ${SOS_ROOT}/src/ssh/ssh_login.c
+    sos_fuzz(sshd_auth ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
     sos_fuzz_use(sshd_auth INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
         ${SOS_ROOT}/src/ssh/pico-sshd/include LINK wolfcrypt_host)
     # `key del` ends that key's live sessions (#497): sshd.c behind sshd_auth's stand-ins.
-    add_executable(test_sshd_keydel test_sshd_keydel.c ${SOS_ROOT}/src/core/config.c
+    add_executable(test_sshd_keydel test_sshd_keydel.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
         ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
@@ -3429,7 +3429,7 @@ if (TARGET wolfcrypt_host)
     target_link_libraries(test_sshd_keydel PRIVATE wolfcrypt_host)
     add_test(NAME sshd_keydel COMMAND test_sshd_keydel)
     # The Plus 2 W's six sessions: places for shells and for SFTP (ssh/ssh_limits.h).
-    add_executable(test_sshd_places test_sshd_places.c ${SOS_ROOT}/src/core/config.c
+    add_executable(test_sshd_places test_sshd_places.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/config.c
         ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
     target_include_directories(test_sshd_places BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sshd
@@ -3440,7 +3440,7 @@ if (TARGET wolfcrypt_host)
     add_test(NAME sshd_places COMMAND test_sshd_places)
     # Who may attach to, list and see the command of a detached shell or another session: the
     # same user with the same key (docs/design/users.md §5.4), over the same stand-ins.
-    add_executable(test_sshd_attach test_sshd_attach.c ${SOS_ROOT}/src/core/config.c
+    add_executable(test_sshd_attach test_sshd_attach.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/config.c
     ${SOS_ROOT}/src/core/pins.c ${SOS_ROOT}/src/ssh/detach.c
         ${SOS_ROOT}/src/ssh/ssh_login.c
         ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c)
