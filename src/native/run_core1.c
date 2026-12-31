@@ -12,6 +12,7 @@
 #include "pico/time.h"
 
 #include "core/core1.h"
+#include "core/core1_clear.h"
 #include "core/core1_places.h"
 #include "core/fault.h"
 
@@ -171,7 +172,7 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     // this code too. The beats say that it goes on; once the program runs there are none.
     for (uint32_t at = l->mem.data.start; at < l->mem.data.end; at += CLEAR_STEP) {
         uint32_t n = l->mem.data.end - at;
-        memset((void *)(uintptr_t)at, 0, n < CLEAR_STEP ? n : CLEAR_STEP);
+        core1_clear((void *)(uintptr_t)at, n < CLEAR_STEP ? n : CLEAR_STEP);
         core1_pulse.beats++;
         p->beats++;
         if (core1_place_leaves(p))

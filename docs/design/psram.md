@@ -869,6 +869,7 @@ uncached 519.1 and 513.6 ns. What this means:
 - PSRAM reads stream at about 27 MB/s either way, a ninth of SRAM.
 - **Writes through the cached window are a third of the uncached speed.** The likely cause: a
   write miss fills the line from PSRAM first, and each line written goes back to PSRAM later.
+  The memory of core 1's programs and scripts is cleared past it for that reason (`src/core/core1_clear.c`).
 - A random read misses the cache either way, so it costs more cached (a whole line) than uncached
   (one word).
 - For phase 1, the pool could hand out its blocks through the uncached window (`0x15000000`)

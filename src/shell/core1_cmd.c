@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "core/core1.h"
+#include "core/core1_clear.h"
 #include "core/core1_places.h"
 #include "core/core1_user.h"
 #ifdef SOS_BOX_TEST
@@ -49,6 +50,16 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         return;
     }
 #endif
+#if defined(CORE1_USER) && defined(SOS_BOX_TEST)
+    static const char *const clears[] = {"as-it-is", "after-a-fill", "without-the-drop"};     // core1_clear_test_t
+    if (argc == 3 && !strcmp(argv[1], "clear")) {
+        for (unsigned i = 0; i < sizeof clears / sizeof *clears; i++)
+            if (!strcmp(argv[2], clears[i])) {
+                core1_clear_test = (core1_clear_test_t)i;
+                return;
+            }
+    }
+#endif
 #if defined(SOS_TEST_COMMANDS) && defined(CORE1_MPU)
     if (argc == 2 && !strcmp(argv[1], "places")) {      // for tools/board/beside.py
         core1_part_t part;
@@ -80,6 +91,6 @@ void core1_command(shell_t *sh, int argc, char **argv) {
     }
 #endif
     (void)argc, (void)argv;
-    shell_eprintf(sh, "usage: core1 resets|places|arena|box|user  (testing; what runs: 'ps')\n");
+    shell_eprintf(sh, "usage: core1 resets|places|arena|box|user|clear  (testing; what runs: 'ps')\n");
     shell_job_misused(sh);
 }
