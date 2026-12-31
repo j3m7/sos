@@ -730,7 +730,7 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
 
 static void usage(shell_t *sh) {
     shell_eprintf(sh, "usage: tls roots add <host>[:port] [<root-url>]\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 // "<host>[:port]": a DNS name and a port (443 if none). An IP address parses, and is then

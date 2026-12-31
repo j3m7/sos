@@ -1,0 +1,12 @@
+NAME
+    false - do nothing, and fail
+
+SYNOPSIS
+    false [<word> ...]
+
+DESCRIPTION
+    Does nothing and fails, to try a line with '&&' or '||'. Any words are
+    taken and ignored.
+
+SEE ALSO
+    true, intro

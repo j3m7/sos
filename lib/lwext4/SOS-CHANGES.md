@@ -81,8 +81,22 @@ the changes:
 - `ext4_extent_get_blocks()` refuses, with `EIO`, an extent covering the block asked for that isn't
   where a file's blocks can be (`ext4_balloc_can_be_files()`: inside the volume, and no superblock
   or group descriptor among them). The block map of a file without extents is held to the same, its
-  indirect blocks too. Not covered: bitmaps and inode tables (finding them takes a read), the
-  journal's blocks, and the pointers in an extent tree's index blocks.
+  indirect blocks too, and so are the pointers in an extent tree's index blocks. An extent is asked
+  again before its blocks are freed: `ext4_balloc_free_block()` and `ext4_balloc_free_blocks()` hold
+  every block to the rule, an attribute block and a block map's own too.
+- `ext4_fs_can_be_blocks()` adds the bitmaps, the inode tables and, for every inode but the
+  journal's own, the log's blocks (`jbd_holds()`: the first `JBD_RUNS` pieces
+  of the log, and the indirect blocks its inode names; a log in more pieces isn't covered past them). It
+  reads nothing: `ext4_fs_learn_layout()` reads each group's descriptor once, when the journal
+  is started, and sets `plain_layout` if every group begins with its superblock and descriptors,
+  the two bitmaps and the inode table, in that order, as each mkfs without flex_bg lays it out. On another
+  layout, or with one damaged descriptor, bitmaps and inode tables aren't covered.
+- From then on `ext4_fs_get_block_group_ref()` refuses, with `EIO`, a descriptor whose bitmaps or
+  inode table can't be where it says: outside its group, on the superblock or the descriptors, or
+  on one another. Not with flex_bg, and not in the recovery before it, so such a card still mounts.
+- `ext4_block_group_cnt()` and `ext4_blocks_in_group_cnt()` (`src/ext4_super.c`) count from
+  `first_data_block`. At 1 KB blocks, where it is 1, a volume whose last group is whole had one group
+  more than it has descriptors. Offer upstream.
 - `ext4_num_base_meta_clusters()` (`src/ext4_super.c`) counts all of a group's first blocks; at 4 KB
   it gave a quarter of them.
 
@@ -107,13 +121,21 @@ two sizes, holes included. With the changes:
   removal with `EIO`, rather than stepping down from that block a megabyte at a time.
 - `ext4_fs_truncate_inode()` counts blocks in 64 bits (found by fuzzing,
   `tests/fuzz/corpus/ext4/slow-trunc-wrap`). In 32, a damaged size wrapped the old count below
-  the new one, and the block map's release loop ran for about 4 billion blocks.
+  the new one, and the block map's release loop ran for about 4 billion blocks. Nor does it add to
+  the size: within a block of 2^64 the sum wrapped to no blocks, and none were freed.
 A sparse file SOS made (none so far) is removed in fewer transactions the same way.
 
 A file's blocks may also reach past its size: another system preallocated them (`fallocate -n`). A
 truncation, an emptying open and a removal cut from where they end (`ext4_fs_cut_from()`), in the same
 steps; the size stays the smaller of the old and the new one. For a directory it is the size, as
 before. `tests/test_ext4_alloc.c`.
+
+### `src/ext4_fs.c`: a directory shorter than its blocks gets no new one
+
+A directory's new block goes after its size. With a size below its blocks (a damaged card: SOS writes
+both in one transaction) that was a block it had, and the new, empty one was written over the names in
+it. `ext4_fs_append_inode_dblk()` now asks where a directory's blocks end (`ext4_fs_mapped_end()`) and
+returns `EIO` if that is past the size. Offer upstream. `tests/test_ext4_alloc.c`.
 
 ### `src/ext4_dir.c`: a linear walk of a directory stops at 64 blocks
 

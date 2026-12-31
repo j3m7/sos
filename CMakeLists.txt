@@ -548,6 +548,7 @@ set(SOS_SOURCES_FILES
     src/files/rm.c
     src/files/rm_cwd.c
     src/files/du.c
+    src/files/find.c
     src/files/cmp.c
     src/files/modes.c
     src/files/tail.c

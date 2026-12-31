@@ -893,7 +893,7 @@ void psram_command(shell_t *sh, char *args) {
         c1_mode_t m = !strcmp(w2, "stream") ? C1_STREAM : !strcmp(w2, "chase") ? C1_CHASE : C1_STOP;
         if (m == C1_STOP && strcmp(w2, "off")) {
             shell_eprintf(sh, "usage: psram load stream|chase|off\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         if (running) {
@@ -920,7 +920,7 @@ void psram_command(shell_t *sh, char *args) {
                : !strcmp(w2, "m3") ? 4 : !strcmp(w2, "m4") ? 8 : 0;
     if (!want) {
         shell_eprintf(sh, "usage: psram [test m1|m2|m3|m4|all | load stream|chase|off]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (running || c1_mode != C1_STOP) {

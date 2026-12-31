@@ -1,0 +1,32 @@
+NAME
+    find - the paths in directory trees, by name and kind
+
+SYNOPSIS
+    find [<dir>...] [-name <pattern>] [-type f|d]
+
+DESCRIPTION
+    Prints a line for each file and directory in the tree, the starting path
+    first, depth first and in no order: 'find /var -name "*.log" -type f'.
+    Without a path it starts at '.', the working directory, and the lines
+    begin with './'.
+
+    -name takes those whose name, the last part of the path, matches the
+    pattern: '*' is any text, also none, '?' one character. Put a pattern in
+    quotes, or the shell puts the names that match in the working directory
+    in its place (man intro, PATTERNS). As on Linux '*' takes names that
+    begin with a '.' here too. '[ab]' isn't a pattern on SOS.
+
+    -type f takes files only, -type d directories. A link, a device or a
+    pipe is neither. Links are listed and not followed.
+
+    With both, a path must meet both. No other option of Linux's find is
+    here (-exec, -maxdepth, -o ...): it is refused, and nothing is done. The
+    options come after the paths.
+
+    A directory that can't be read is reported ('permission denied'), the
+    rest is still searched, and the command fails. So is a name whose path
+    would be longer than 511 bytes ('path too long') and a directory more
+    than 128 levels down ('too many directories deep'). Ctrl-C stops it.
+
+SEE ALSO
+    ls, du, grep, rm

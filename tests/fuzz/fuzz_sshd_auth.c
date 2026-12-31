@@ -211,6 +211,30 @@ void shell_set_user(shell_t *sh, uint16_t uid, const char *name) {
     snprintf(sh->login_user, sizeof(sh->login_user), "%s", name);
 }
 void shell_greet(shell_t *sh) { (void)sh; }
+// `ssh board <command>`: the line it was given, and whether it has ended, with which status.
+__attribute__((unused)) static const char *stub_command;
+static char stub_exec_line[300], stub_exec_refused[128];
+static bool stub_exec_over;
+static unsigned stub_exec_status;
+__attribute__((unused)) static unsigned stub_given_up;
+void ssh_session_give_up(ssh_session_t *ss) {
+    stub_given_up += ss->wait_reader;
+    ss->wait_reader = false;
+}
+const char *ssh_session_command(ssh_session_t *ss) { (void)ss; return stub_command; }
+void shell_exec(shell_t *sh, const char *line) {
+    (void)sh;
+    snprintf(stub_exec_line, sizeof(stub_exec_line), "%s", line);
+}
+void shell_exec_refuse(shell_t *sh, const char *why) {
+    (void)sh;
+    snprintf(stub_exec_refused, sizeof(stub_exec_refused), "%s", why);
+}
+bool shell_exec_over(const shell_t *sh, unsigned *status) {
+    (void)sh;
+    *status = stub_exec_status;
+    return stub_exec_over;
+}
 __attribute__((unused)) static void (*stub_shell_poll)(shell_t *sh);   // a test's: what a shell does
 void shell_poll(shell_t *sh) {
     if (stub_shell_poll)

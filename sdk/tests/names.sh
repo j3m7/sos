@@ -3,7 +3,8 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # names.sh <compiler's directory>: what patches/ changes in the compiler. A program's own function is called although
-# the library has one of that name (names.c, by what the PC's compiler makes of it), and a file that couldn't be
+# the library has one of that name (names.c, by what the PC's compiler makes of it), its own functions, as __builtin_ffs(),
+# are there at each level (builtins.c), what a call's arguments do isn't lost (arguments.c), and a file that couldn't be
 # written in full is an error and doesn't stay. $PYTHON has the `unicorn` package.
 set -euo pipefail
 tcc=$(cd "${1:?usage: names.sh <compiler\'s directory>}" && pwd)
@@ -35,6 +36,19 @@ for how in 1 2 3 5 6; do
         "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "$work/names" > "$work/got" 2>&1 || true
         if diff "$work/want" "$work/got"; then
             echo "names, $how, $level: $(wc -l < "$work/want") lines agree"
+        else
+            failed=1
+        fi
+    done
+done
+for test in builtins arguments; do
+    gcc -w -O0 -fno-builtin tests/$test.c -lm -o "$work/pc"
+    "$work/pc" > "$work/want"
+    for level in -O0 -O1 -O2 -Os; do
+        tools/cc.sh "$tcc" --libc $level tests/$test.c -o "$work/$test"
+        "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "$work/$test" > "$work/got" 2>&1 || true
+        if diff "$work/want" "$work/got"; then
+            echo "$test, $level: $(wc -l < "$work/want") lines agree"
         else
             failed=1
         fi

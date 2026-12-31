@@ -220,7 +220,7 @@ static ssh_admit_t admit(uint16_t uid, unsigned self) {
         const ssh_session_t *o = server ? ssh_server_session(server, k) : NULL;
         bool has_cred_k = true;
         bool held = o && (o->cstate == CS_ACCEPT || o->cstate == CS_CONNECT ||
-                          (o->cstate == CS_CLOSING && !o->exit_sent));
+                          (o->cstate == CS_CLOSING && !ssh_session_given_up(o)));
         ordinary[k] = held && o->auth_key_len && !user_cred(o->auth_user, &has_cred_k);
     }
     return ssh_login_admit_slots(ordinary, SOS_SSH_MAX_SESSIONS, self, root, has_cred);
@@ -503,7 +503,10 @@ static bool session_line_waits(void *ctx) {
 }
 
 static void session_logout(void *ctx) {
-    ssh_session_disconnect((ssh_session_t *)ctx);
+    ssh_session_t *ss = ctx;
+    if (!ss->pty)                       // lines piped in, with `exit` as the last
+        ss->wait_reader = true;
+    ssh_session_disconnect(ss);
 }
 
 // Line editing's width (shell_io_t.columns): the client's terminal from its pty-req and
@@ -549,6 +552,48 @@ static ssh_shell_t *slot_shell[SOS_SSH_MAX_SESSIONS];
 static int attach_request[SOS_SSH_MAX_SESSIONS];
 // The session of each slot that root ended (`logout <n>`), by its session_id; 0 = none. end_asked().
 static uint32_t end_request[SOS_SSH_MAX_SESSIONS];
+
+// `ssh board <command>` (docs/design/ssh-exec.md §4): what the client sends isn't read by anyone yet, and is dropped.
+static int exec_read(void *ctx, char *buf, int len) {
+    while (ssh_session_read(ctx, buf, len) > 0)
+        ;
+    return 0;
+}
+
+static int exec_columns(void *ctx) {
+    (void)ctx;
+    return -1;
+}
+
+static void exec_write(void *ctx, const char *buf, int len) {
+    ssh_session_t *ss = ctx;
+    session_poll_output[ss->index] += (uint32_t)len;
+    if (ssh_session_write(ss, buf, len) < len)
+        ss->output_lost = true;
+}
+
+static void exec_logout(void *ctx) {        // `ssh board 'false ; exit'`: the status before it, as on Linux
+    ssh_session_t *ss = ctx;
+    const ssh_shell_t *s = slot_shell[ss->index];
+    ss->exit_status = s && !ss->output_lost ? s->sh.job.before : SHELL_FAILED;
+    session_logout(ctx);
+}
+
+static const shell_io_t exec_io = {
+    .name = "ssh",
+    .read = exec_read,
+    .write = exec_write,
+    .logout = exec_logout,
+    .write_space = session_write_space,
+    .out_backlog = session_out_backlog,
+    .line_waits = session_line_waits,
+    .room_wake = session_room_wake,
+    .columns = exec_columns,
+    .identity = session_identity,
+    .may_sudo = session_may_sudo,
+    .unattended = true,
+    .plain = true,
+};
 
 static ssh_shell_t *shell_of(const shell_t *sh) {
     for (unsigned i = 0; i < SOS_SSH_MAX_SESSIONS; i++)
@@ -791,6 +836,17 @@ static bool session_login_ok(unsigned i, ssh_session_t *ss) {
     return false;
 }
 
+// The command of `ssh board <command>`: its line starts, or it was said why not.
+static void exec_start(shell_t *sh, ssh_session_t *ss) {
+    const char *line = ssh_session_command(ss);
+    if (ss->pty)
+        shell_exec_refuse(sh, "ssh -t with a command: not yet; log in with ssh and type it there");
+    else if (!line)
+        shell_exec_refuse(sh, "a control character in the command");
+    else
+        shell_exec(sh, line);
+}
+
 // A new shell login on slot i: allocate its shell and start it. If there is no memory for it,
 // say so and end the session.
 static void session_start(unsigned i, ssh_session_t *ss) {
@@ -816,13 +872,18 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     slot_shell[i] = s;
     // The login was valid a moment ago (session_login_ok()): its user is in the configuration.
     const char *user = config_user_name(settings(), ss->auth_user);
-    shell_bind(&s->sh, &session_io, ss);
+    s->exec = ss->exec;
+    shell_bind(&s->sh, s->exec ? &exec_io : &session_io, ss);
     shell_set_user(&s->sh, ss->auth_user, user ? user : "");
 #if SOS_HAVE_FILES
     // The user's home, or "/" (no card, a card that isn't adopted: files_home_dir()).
     files_home_dir(shell_login_uid(&s->sh), shell_login_user(&s->sh), s->sh.cwd, sizeof(s->sh.cwd));
 #endif
     set_who(s, i);
+    if (s->exec) {                          // no greeting, and no messages from others
+        exec_start(&s->sh, ss);
+        return;
+    }
     // "(key laptop)" with a comment, "(key 2)" without one: the label is already "key 2" then.
     char label[CONFIG_KEY_COMMENT_MAX + 16];
     key_label(s->key, s->key_len, label, sizeof(label));
@@ -847,7 +908,9 @@ static void session_start(unsigned i, ssh_session_t *ss) {
 // freed. A full-screen program's terminal goes back to its own screen first.
 static void session_dismiss(ssh_session_t *ss, const shell_t *sh, const char *why) {
     ss->busy = false;                       // its closing waits for no shell of ours
-    if (sh) {
+    if (ss->exec) {                         // its output is the command's alone; 255: as a lost connection
+        ss->exit_status = 255;
+    } else if (sh) {
         char msg[128];
         int n = snprintf(msg, sizeof(msg), "%s\r\n[%s]\r\n",
                          sh->job.key ? "\x1b[?1049l\x1b[?25h\x1b[?7h" : "", why);
@@ -975,6 +1038,8 @@ static void end_asked(void) {
         const ssh_shell_t *s = slot_shell[i];
         if (ss->session_id == id && ss->cstate == CS_CONNECT)
             session_dismiss(ss, s ? &s->sh : NULL, "root ended this session");
+        else if (ss->session_id == id)
+            ssh_session_give_up(ss);
         if (session_ids[i] == id)
             session_end(i);
     }
@@ -988,6 +1053,8 @@ bool sshd_end_all(const char *why) {
         const ssh_shell_t *s = slot_shell[i];
         if (ss->cstate == CS_CONNECT)
             session_dismiss(ss, s ? &s->sh : NULL, why);
+        else
+            ssh_session_give_up(ss);
     }
     ssh_server_service(server);
     for (unsigned i = 0; i < server->max_sessions; i++) {
@@ -1007,8 +1074,12 @@ void sshd_poll(void) {
     free_over_shells();
     for (unsigned i = 0; i < server->max_sessions; i++) {
         ssh_session_t *ss = ssh_server_session(server, i);
-        if (ss->cstate != CS_CONNECT)
+        if (ss->cstate != CS_CONNECT) {
+            if (ss->cstate == CS_CLOSING && ss->wait_reader &&      // its key is no longer listed, as below
+                !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len))
+                ssh_session_give_up(ss);
             continue;
+        }
         if (ss->auth_key_len && !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len)) {
             // Its key is no longer listed for its user (`key del`, `key del <n> <user>`, `user
             // del`, `config reset`): the session ends now, shell or SFTP, and the shell is freed,
@@ -1079,6 +1150,29 @@ void sshd_poll(void) {
         if (!s) {                           // no memory for it, or taken over: being disconnected
             ss->busy = false;
             continue;
+        }
+        if (s->exec) {
+            if (ss->cstate != CS_CONNECT) {     // `exit`: it ends with the status exec_logout() gave
+                loop_due_now();
+                continue;
+            }
+            unsigned status;
+            if (shell_exec_over(&s->sh, &status)) {
+                if (status == SHELL_OK && ss->output_lost)
+                    status = SHELL_FAILED;      // a cut file isn't a whole one
+                ss->exit_status = (uint8_t)status;
+                ss->wait_reader = true;
+                ss->busy = false;
+                ssh_session_disconnect(ss);     // once what it wrote has gone out
+                loop_due_now();
+                continue;
+            }
+            char drop[64];
+            exec_read(ss, drop, sizeof(drop));
+            ssh_session_send_output(ss);
+            if (session_ready(ss, i))
+                loop_wake(WAKE_SSH_ROOM(i));
+            continue;                           // `busy` stays: its EOF ends nothing
         }
         chat_deliver(&s->sh);               // messages from the others, as far as they fit
         // The client's input is over (`ssh -T` with a script) and a question is open: nobody will
@@ -1193,7 +1287,7 @@ void sshd_logout(shell_t *sh, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    if (ss && ss->cstate != CS_CONNECT) {
+    if (ss && ss->cstate != CS_CONNECT && !(ss->cstate == CS_CLOSING && ss->wait_reader)) {
         shell_eprintf(sh, "logout: session %lu %s\n", n, ss->cstate == CS_CLOSING
                       ? "is ending already" : "hasn't logged in yet; it has 30 s at most");
         shell_job_failed(sh);

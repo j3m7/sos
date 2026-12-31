@@ -357,11 +357,10 @@ char *strpbrk(const char *str1, const char *str2) {
 
 char *strrchr(const char *str, int c) {
   const char *last = NULL;
-  while (*str != 0) {
+  do { /* SOS: the NUL is part of the string */
     if (*str == (char)c)
       last = str;
-    ++str;
-  }
+  } while (*str++);
   return (char *)last;
 }
 
@@ -403,6 +402,11 @@ char *strerror(int errnum) {
     case EDOM: return "Math argument out of domain of func";
     case ERANGE: return "Math result not representable";
     case ELOOP: return "Too many symbolic links encountered";
+    case ENAMETOOLONG: return "File name too long"; /* SOS: these five */
+    case ENOSYS: return "Function not implemented";
+    case ENOTEMPTY: return "Directory not empty";
+    case EOVERFLOW: return "Value too large for defined data type";
+    case ESTALE: return "Stale file handle";
     // Add more error codes as needed
     default: return "Unknown error";
   }

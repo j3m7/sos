@@ -265,7 +265,7 @@ pasted are left out.
 | `cd [<dir>]` | any | change the working directory ([page](../man/cd.txt)) |
 | `pwd` | any | show the working directory ([page](../man/pwd.txt)) |
 | `cat <file>...`<br>`<command> \| cat [-] [<file>...]` | any | print files ([page](../man/cat.txt)) |
-| `cp <from> <to>`<br>`cp <from>... <dir>` | any | copy files ([page](../man/cp.txt)) |
+| `cp [-r] <from> <to>`<br>`cp [-r] <from>... <dir>` | any | copy files and directories ([page](../man/cp.txt)) |
 | `mv [-fn] <from> <to>`<br>`mv [-fn] <from>... <dir>` | any | move or rename files and directories ([page](../man/mv.txt)) |
 | `rm [-fv] <path>...`<br>`rm -r [-fv] <path>...` | any | delete files, empty directories, or with -r directory trees ([page](../man/rm.txt)) |
 | `mkdir [-p] <dir>...` | any | create directories ([page](../man/mkdir.txt)) |
@@ -274,8 +274,11 @@ pasted are left out.
 | `chown [-R] <user>[:<group>] <path>...` *(root)* | root | give files and directories on the SD card another owner ([page](../man/chown.txt)) |
 | `du [-shb] [<path>...]` | any | the size of directory trees on the card ([page](../man/du.txt)) |
 | `df [-h \| -k] [<path>...]` | any | the card's size, what is used and what is free ([page](../man/df.txt)) |
+| `find [<dir>...] [-name <pattern>] [-type f\|d]` | any | the paths in directory trees, by name and kind ([page](../man/find.txt)) |
 | `cmp [-s] <file> <file>`<br>`<command> \| cmp [-s] <file>` | any | do two files have the same bytes? ([page](../man/cmp.txt)) |
 | `echo [-n] <text>` | any | print text ([page](../man/echo.txt)) |
+| `true [<word> ...]` | any | do nothing, successfully ([page](../man/true.txt)) |
+| `false [<word> ...]` | any | do nothing, and fail ([page](../man/false.txt)) |
 | `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |
 | `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
 | `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]`<br>`<command> \| sha1sum -c [--ignore-missing] [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |
@@ -305,9 +308,9 @@ pasted are left out.
 |---|---|---|
 | `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
 | `watch [-n <seconds>] <command line>` | any | run a command line every few seconds, full screen ([page](../man/watch.txt)) |
-| `grep [-v] [-i] [-n] <text> <file>...`<br>`<command> \| grep [-v] [-i] [-n] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
-| `head [-n <n>] <file>...`<br>`<command> \| head [-n <n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
-| `tail [-n <n>] <file>...`<br>`tail -f [-n <n>] <file>`<br>`<command> \| tail [-n <n>]` | any | the last lines of a file or a command's output; follow a file ([page](../man/tail.txt)) |
+| `grep [-vinq] <text> <file>...`<br>`<command> \| grep [-vinq] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
+| `head [-n <n> \| -c <n>] <file>...`<br>`<command> \| head [-n <n> \| -c <n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
+| `tail [-n [+]<n> \| -c [+]<n>] <file>...`<br>`tail -f [-n [+]<n> \| -c [+]<n>] <file>`<br>`<command> \| tail [-n [+]<n> \| -c [+]<n>]` | any | the last lines of a file or a command's output; follow a file ([page](../man/tail.txt)) |
 | `<command> \| tee [-a] <path>` | any | write a command's output to a file and pass it on ([page](../man/tee.txt)) |
 | `wc [-lwc] <file>...`<br>`<command> \| wc [-lwc]` | any | count the lines, words and bytes of a command's output ([page](../man/wc.txt)) |
 

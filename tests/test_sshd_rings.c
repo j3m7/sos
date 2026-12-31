@@ -296,6 +296,97 @@ TEST(an_sftp_session_closes_cleanly_after_growing) {
     sh_end();
 }
 
+// --- a command: `ssh host <command>` ----------------------------------------------------------
+
+static void exec_request(uint32_t ch, const void *cmd, size_t n) {
+    uint8_t b[64], *p = b;
+    *p++ = 98;
+    p = put32(p, ch);
+    p = putstr(p, "exec", 4);
+    *p++ = 1;                                       // want reply
+    p = putstr(p, cmd, n);
+    msg(b, (size_t)(p - b));
+}
+
+// The client's end of its input, as `ssh -n` sends it at once.
+static void channel_eof(uint32_t ch) {
+    uint8_t b[8], *p = b;
+    *p++ = 96;
+    p = put32(p, ch);
+    msg(b, (size_t)(p - b));
+}
+
+// Is this sequence of bytes among what the server sent?
+static bool was_sent(const void *what, size_t n) {
+    size_t len = 0;
+    const uint8_t *out = fake_conn_output(sh_conn(0), &len);
+    return out && memmem(out, len, what, n) != NULL;
+}
+
+// "exit-status", no reply wanted, then the status.
+static bool status_sent(uint8_t status) {
+    const uint8_t want[] = {'e', 'x', 'i', 't', '-', 's', 't', 'a', 't', 'u', 's', 0, 0, 0, 0, status};
+    return was_sent(want, sizeof(want));
+}
+
+// The harness writes the command as its output and ends the session with status 7.
+TEST(a_command_gets_its_output_and_status) {
+    for (int eof = 0; eof < 2; eof++) {
+        nmsgs = 0;
+        sh_begin(SH_LOGGED_IN);
+        channel_open(0);
+        exec_request(0, "help me", 7);
+        if (eof)                                    // doesn't end it before the command ran
+            channel_eof(0);
+        send_all();
+        CHECK(was_sent("help me", 7));
+        CHECK(status_sent(7));
+        CHECK(!was_sent("onnected", 8));            // no greeting in the output
+        sh_end();
+    }
+}
+
+TEST(a_command_with_a_nul_in_it_is_none) {
+    nmsgs = 0;
+    sh_begin(SH_LOGGED_IN);
+    channel_open(0);
+    exec_request(0, "ls\0rm", 5);
+    send_all();
+    CHECK(was_sent("(none)", 6));
+    sh_end();
+}
+
+TEST(an_sftp_session_cant_become_a_command) {
+    nmsgs = 0;
+    sh_begin(SH_LOGGED_IN);
+    channel_open(0);
+    channel_request(0, true);
+    exec_request(0, "help me", 7);              // before the client's INIT: still logging in
+    sftp_init();
+    send_all();
+    CHECK(session0()->sftp);
+    CHECK(!session0()->exec);
+    CHECK(!was_sent("help me", 7));
+    sh_end();
+}
+
+// A shell that is logged in can't be turned into a command, on its channel or a second one.
+TEST(a_shell_asking_for_a_command_stays_a_shell) {
+    for (uint32_t ch = 0; ch < 2; ch++) {
+        nmsgs = 0;
+        sh_begin(SH_LOGGED_IN);
+        channel_open(0);
+        channel_request(0, false);
+        if (ch)
+            channel_open(1);
+        exec_request(ch, "help me", 7);
+        send_all();
+        CHECK(!was_sent("help me", 7));
+        CHECK(!session0()->exec);
+        sh_end();
+    }
+}
+
 TEST_MAIN(
     RUN(a_shell_keeps_the_initial_windows);
     RUN(an_sftp_session_grows_both_windows);
@@ -305,4 +396,8 @@ TEST_MAIN(
     RUN(an_sftp_sessions_traffic_isnt_typing);
     RUN(an_sftp_session_asking_for_a_shell_stays_sftp);
     RUN(a_second_channel_on_an_sftp_connection_ends_it);
+    RUN(a_command_gets_its_output_and_status);
+    RUN(a_command_with_a_nul_in_it_is_none);
+    RUN(an_sftp_session_cant_become_a_command);
+    RUN(a_shell_asking_for_a_command_stays_a_shell);
 )

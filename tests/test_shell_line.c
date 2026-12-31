@@ -1112,6 +1112,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strncmp(argv[0], "bn-", 3) || !strncmp(argv[0], "pn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
+    if (strcmp(argv[0], "nosuch") && !shell_redirect_open(sh))     // as shell_dispatch()
+        return true;
     int file = 1;                           // past `lua`'s options, as lua_command() goes
     script_opts_t lo;
     if (!strcmp(argv[0], "lua"))
@@ -1217,6 +1219,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
             strcpy(executed[n_executed], cmd);
         n_executed++;
         for (int i = 2; i < argc; i++) {
+            if (!strcmp(argv[i], "/gone")) {
+                shell_eprintf(sh, "%s: %s: no such file\n", argv[1], argv[i]);
+                shell_job_failed(sh);
+                continue;
+            }
             shell_file_mark(sh, argv[i], argc > 3);
             shell_write(sh, "one\ntwo\nthree\nfour\n", 19);
             shell_file_mark(sh, NULL, argc > 3);
@@ -1530,7 +1537,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static void flat_run(shell_t *s, char *args) { (void)s, (void)args; }     // shell_execute() runs it
 static const shell_cmd_t t_script[] = {
     {"sudo", NULL, sudo_command, NULL, SHELL_PREFIX | SHELL_SCREEN | SHELL_HIDDEN},
-    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("wrong"), H("ask"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"flat", flat_run, NULL, NULL, SHELL_HIDDEN},
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -4255,7 +4262,7 @@ TEST(pipe_stage_that_does_not_parse_runs_nothing) {
     start(&io_plain);
     type("x | grep\r");
     CHECK_EQ(n_executed, 0);
-    CHECK_OUT("x | grep\nusage: <command> | grep [-v] [-i] [-n] <text>\nsos> ");
+    CHECK_OUT("x | grep\nusage: <command> | grep [-vinq] <text>\nsos> ");
     clear_out();
     type("job | head x | more\r");
     CHECK_EQ(n_executed, 0);
@@ -4272,12 +4279,12 @@ TEST(pipe_stage_that_does_not_parse_runs_nothing) {
     type("x | grep usage | head y\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("x | grep usage | head y\n"
-              "usage: <command> | head [-n <lines>]\nsos> ");
+              "usage: <command> | head [-n <lines> | -c <bytes>]\nsos> ");
     clear_out();
     type("x | grep zzz | tail 0\r");
     CHECK_EQ(n_executed, 0);
     CHECK_OUT("x | grep zzz | tail 0\n"
-              "usage: <command> | tail [-n <lines>]\nsos> ");
+              "usage: <command> | tail [-n <lines> | -c <bytes>]\nsos> ");
     CHECK(!piped_now());
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
@@ -6066,16 +6073,17 @@ TEST(write_space_into_a_file_and_the_ticks) {
     job_steps = 3;
     tee_ticks = 0;
     type("job > /j\r");
-    type("");                               // step 1: the file opens on its output
+    CHECK(tee_open_now);                    // before the command starts
+    type("");                               // the tick, then step 1
     CHECK_EQ(job_space, SHELL_FILE_SPACE);
-    CHECK_EQ(tee_ticks, 0);
-    type("");                               // the tick, then step 2
     CHECK_EQ(tee_ticks, 1);
-    type("");                               // the tick, then step 3: the line ends
+    type("");                               // the tick, then step 2
     CHECK_EQ(tee_ticks, 2);
+    type("");                               // the tick, then step 3: the line ends
+    CHECK_EQ(tee_ticks, 3);
     CHECK(!tee_open_now);
     type("");
-    CHECK_EQ(tee_ticks, 2);                 // no more ticks
+    CHECK_EQ(tee_ticks, 3);                 // no more ticks
     job_calls = 0;
     type("job | tee /j\r");
     type("");
@@ -6661,7 +6669,7 @@ TEST(tab_completes_pipeline_stages_and_their_options) {
     type("cat docs/x | gr\t");                       // after a path command too
     CHECK(line_is("cat docs/x | grep "));
     type("-\t\t");
-    CHECK(strstr(fake.out, "-i  -n  -v") != NULL);
+    CHECK(strstr(fake.out, "-i  -n  -q  -v") != NULL);
     type("v\t");
     CHECK(line_is("cat docs/x | grep -v "));
     type("fox | w\t");
@@ -7277,7 +7285,7 @@ TEST(tab_matches_earlier_words_de_quoted) {
     CHECK(line_is("ti\\mectl s\"y\"nc "));
     start(&io_plain);
     type("ls | \"grep\" -\t\t");
-    CHECK(strstr(fake.out, "-i  -n  -v") != NULL);
+    CHECK(strstr(fake.out, "-i  -n  -q  -v") != NULL);
     start(&io_plain);
     type("\"ti me\" \t");                            // not a command
     CHECK_OUT("\"ti me\" \a");
@@ -8838,6 +8846,8 @@ TEST(the_other_file_of_a_line_whose_file_cant_be_written) {
                 run_out(60);
                 CHECK_HAS(tee_says[how]);
                 bool said = strstr(fake.out, "/good: incomplete") != NULL;
+                if (!good_len && how == TEE_NO_OPEN)
+                    whole = 0;                  // the line's `> /f`: opened first, and nothing ran
                 if (said != (good_len < whole))
                     fprintf(stderr, "%s (%d): /good has %zu of %zu\n", l[i].line, how, good_len, whole);
                 CHECK_EQ(said, good_len < whole);
@@ -8847,7 +8857,7 @@ TEST(the_other_file_of_a_line_whose_file_cant_be_written) {
 
 // A line at the prompt that couldn't start has failed; the next one starts afresh.
 TEST(a_line_that_cant_start_has_failed) {
-    static const char *const bad[] = {"nosuch\r", "nosuch > /f\r", "say 'a\r", "say a && say b\r", "| wc\r",
+    static const char *const bad[] = {"nosuch\r", "nosuch > /f\r", "say 'a\r", "say a &&\r", "| wc\r",
                                       "say a | nosuch\r", "say a | head x\r", "time time x\r", "time nosuch\r",
                                       "say a | tee /no\r", "nosuch | rd\r"};
     start(&io_plain);
@@ -8917,9 +8927,9 @@ TEST(a_failed_line_of_a_script_and_the_scripts_file) {
 }
 
 // A question refused in a chain (a_question_refused_in_a_chain_hears_cancel): what its callback
-// says then goes to the terminal, not into the line's stages. A `>` or `>>` file of a line that
-// did nothing is never opened (#878: it was truncated to the callback's "answered
-// <(cancelled)>"), in the foreground, in the background and in a script's line, chain or not.
+// says then goes to the terminal, not into the line's stages. A `>` file is
+// empty then, as in sh, and a `>>` file as it was: neither gets the callback's "answered
+// <(cancelled)>" (#878), in the foreground, in the background and in a script's line, chain or not.
 TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
     static const char *const lines[] = {"ask | rd > /keep.txt\r", "ask | rd >> /keep.txt\r",
                                         "ask | rd | rd > /keep.txt\r", "ask | rd > /keep.txt &\r"};
@@ -8933,8 +8943,8 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
         idle(3);
         CHECK(strstr(fake.out, "ask: not in a pipeline") != NULL);
         CHECK_EQ(fake_answer_cancels, 1);
-        CHECK(tee_path[0] == '\0' && !tee_open_now);          // never opened
-        CHECK(!strcmp(tee_card, "PRECIOUS"));
+        CHECK(!tee_open_now);
+        CHECK_EQ(tee_len, strstr(lines[i], ">>") ? strlen("PRECIOUS") : 0);
         CHECK(strstr(fake.out, "incomplete") == NULL);
         if (i < 3)
             CHECK(strstr(fake.out, "answered <(cancelled)>") != NULL);   // said on the terminal
@@ -8955,7 +8965,7 @@ TEST(a_question_refused_in_a_chain_leaves_the_lines_file_alone) {
     type("sh x.sh\r");
     idle(60);
     CHECK(strstr(fake.out, "ask: not in a pipeline") != NULL);
-    CHECK(tee_path[0] == '\0' && !strcmp(tee_card, "PRECIOUS"));
+    CHECK(!tee_open_now && tee_len == 0);
     shell_end(&sh);
     // A script's line that is the question alone (sub_settle()): what the command printed
     // before it asked is the file's, the cancelled callback's text is not.
@@ -11527,7 +11537,7 @@ TEST(kill_stops_a_background_job) {
 TEST(script_line_keeps_its_stages_while_the_foreground_asks) {
     start(&io_plain);
     ff_reset();
-    ff_put("/s", "job\ngen 60 | grep nothing-matches\nsay counted | wc\n");
+    ff_put("/s", "job\n-gen 60 | grep nothing-matches\nsay counted | wc\n");
     job_steps = 6;                              // line 1 runs for a few passes
     job_silent = 100;
     type("sh /s &\r");
@@ -11744,15 +11754,555 @@ TEST(a_chain_refused_before_it_starts_is_a_failed_line) {
     }
 }
 
+// The commands that ran, joined with '|', cut at the room.
+static void what_ran(char *to, size_t size) {
+    size_t n = 0;
+    for (int i = 0; i < n_executed; i++) {
+        if (i && n + 1 < size)
+            to[n++] = '|';
+        for (const char *p = executed[i]; *p && n + 1 < size; p++)
+            to[n++] = *p;
+    }
+    to[n] = '\0';
+}
+
+// `line` typed: what ran, joined with '|', and the status it leaves.
+static bool list_ran(const char *line, const char *ran, int status) {
+    start(&io_plain);
+    job_steps = 2;
+    job_partial = false;
+    job_ask_step = 0;
+    n_executed = 0;
+    feed(line);
+    type("\r");
+    idle(30);
+    char got[400];
+    what_ran(got, sizeof(got));
+    const bool ok = !strcmp(got, ran) && sh.job.status == status && !sh.list && !sh.job.fn;
+    if (!ok)
+        fprintf(stderr, "  %s: ran %s, status %u\n", line, got, sh.job.status);
+    shell_end(&sh);
+    return ok && !heap_tag_used(HEAP_SHELL);
+}
+
+// ;, && and || at the prompt, as sh has them (docs/design/shell-operators.md).
+TEST(a_list_runs_the_parts_sh_would) {
+    static const struct { const char *line, *ran; int status; } t[] = {
+        {"say a && say b", "say a|say b", 0},
+        {"fails && say b", "fails", 1},
+        {"fails || say b", "fails|say b", 0},
+        {"say a || say b", "say a", 0},
+        {"say a; say b;", "say a|say b", 0},
+        {"fails; say b", "fails|say b", 0},
+        {"say a;", "say a", 0},
+        {"say a ||say b&&say c", "say a|say c", 0},
+        {"fails && say b || say c", "fails|say c", 0},
+        {"fails && say b && say c; say d", "fails|say d", 0},
+        {"say a && fails || fails", "say a|fails|fails", 1},
+        {"job && say b", "job|say b", 0},
+        {"job;job;say c", "job|job|say c", 0},
+        {"say 'a && b' && say \"c;\" \\; d", "say a && b|say c; ; d", 0},
+        {"fails | wc && say b", "fails|say b", 0},              // a pipe's status is its last command's
+        {"head -n 1 /gone && say b", "cat-files head /gone", 1},   // the filter's own file
+        {"wc /a.txt /gone && say b", "cat-files wc /a.txt /gone", 1},
+        {"wc /gone > /f && say b", "cat-files wc /gone", 1},
+        {"wc /gone || say b", "cat-files wc /gone|say b", 0},
+        {"wc /gone | wc && say b", "cat-files wc /gone|say b", 0},
+        {"wc /a.txt && say b", "cat-files wc /a.txt|say b", 0},
+        {"grep o /a.txt && say b", "cat-files grep /a.txt|say b", 0},       // a line, or none: failed
+        {"grep zz /a.txt && say b", "cat-files grep /a.txt", 1},
+        {"grep zz /a.txt || say b", "cat-files grep /a.txt|say b", 0},
+        {"grep -v o /a.txt > /f && say b", "cat-files grep /a.txt|say b", 0},
+        {"grep zz /a.txt > /f && say b", "cat-files grep /a.txt", 1},
+        {"grep -q two /a.txt && say b", "cat-files grep /a.txt|say b", 0},
+        {"grep -q zz /a.txt && say b", "cat-files grep /a.txt", 1},
+        {"grep o /a.txt /gone && say b", "cat-files grep /a.txt /gone", 1},
+        {"grep -q o /gone /a.txt && say b", "cat-files grep /gone /a.txt|say b", 0},
+        {"grep -q zz /gone /a.txt && say b", "cat-files grep /gone /a.txt", 1},
+        {"grep -x o /a.txt || say b", "", 2},
+        {"say a | grep zz && say b", "say a", 1},
+        {"say a | grep a && say b", "say a|say b", 0},
+        {"say a | grep zz | wc && say b", "say a|say b", 0},    // wc's is the line's
+        {"say a | grep zz | tee /f && say b", "say a|say b", 0},
+        {"job | grep zz && say b", "job", 1},
+        {"job | grep -q step && say b", "job|say b", 0},
+        {"say a | grep zz | rd && say b", "rd|say a|say b", 0},
+        {"fails > /f && say b", "fails", 1},                    // a > is none
+        {"say a # b; say c", "say a", 0},
+        {"say a;# b", "say a", 0},
+        {"say a#b", "say a#b", 0},
+        {"say a\\  # b", "say a ", 0},                         // an escaped space stays
+        {"say a\\ && say b", "say a |say b", 0},
+        {"say a\\\\  && say b", "say a\\|say b", 0},
+        {"# say a", "", 0},
+        // Wrong for SOS: what follows doesn't run, whatever the operator (decision 7).
+        {"nosuch || say b", "", 127},
+        {"nosuch; say b", "", 127},
+        {"wrong || say b", "wrong", 2},
+        {"wrong; say b", "wrong", 2},
+        {"say a; nosuch x; say b", "say a", 127},
+        // Nothing of a line that is wrong as a whole runs.
+        {"say a &&", "", 2}, {"say a ;; say b", "", 2}, {"say a; say 'b", "", 2}, {"say a; (say b)", "", 2},
+        {"say a || { say b; }", "", 2}, {"say a; if say b", "", 2}, {"say a && say b &", "", 2}, {"fg; say b", "", 2},
+        {"say (a)", "", 2}, {"say a; &", "", 2},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+        CHECK(list_ran(t[i].line, t[i].ran, t[i].status));
+}
+
+// `text` run as a script: what ran, joined with '|', and whether the script failed.
+static bool script_ran(const char *text, const char *ran, bool failed) {
+    n_executed = 0;
+    job_partial = false;
+    job_ask_step = 0;
+    script_run(&io_plain, text);
+    idle(30);
+    char got[400];
+    what_ran(got, sizeof(got));
+    const bool ok = !strcmp(got, ran) && sh.job.failed == failed && !sh.job.fn;
+    if (!ok)
+        fprintf(stderr, "  %s  ran %s, failed %d\n  %s\n", text, got, sh.job.failed, fake.out);
+    shell_end(&sh);
+    return ok && !heap_tag_used(HEAP_SHELL);
+}
+
+// The same in a script's line, which stops at a failure before a ';' too (decision 3).
+TEST(a_list_in_a_script) {
+    static const struct { const char *text, *ran; bool failed; } t[] = {
+        {"say a && say b\nsay c\n", "say a|say b|say c", false},
+        {"fails && say b\nsay c\n", "fails", true},
+        {"fails || say b\nsay c\n", "fails|say b|say c", false},
+        {"say a || say b\nsay c\n", "say a|say c", false},
+        {"say a; say b;\nsay c\n", "say a|say b|say c", false},
+        {"fails; say b\nsay c\n", "fails", true},
+        {"fails && say a; say b\n", "fails", true},
+        {"fails || say a; say b\n", "fails|say a|say b", false},
+        {"say a || fails; say b\n", "say a|say b", false},
+        {"say a && fails || say b; say c\n", "say a|fails|say b|say c", false},
+        {"-fails; say b\nsay c\n", "fails|say b|say c", false},   // the '-' is for all of them
+        {"- say a && fails\nsay c\n", "say a|fails|say c", false},
+        {"job && job; say b\nsay c\n", "job|job|say b|say c", false},
+        {"fails | wc\nsay b\n", "fails", true},                   // any command of a pipe,
+        {"fails | wc; say b\n", "fails", true},
+        {"fails | wc && say b\n", "fails|say b", false},          // but not before && or ||
+        {"fails | wc || say b\nsay c\n", "fails|say c", false},
+        {"say a | grep zz || say none\nsay c\n", "say a|say none|say c", false},
+        {"wrong || say b\nsay c\n", "wrong", true},               // decision 7
+        {"-wrong || say b\nsay c\n", "wrong|say c", false},
+        {"say a # b; say c\nsay d # e\n", "say a|say d", false},
+        {"say 'a;b' \\&\\& c\n", "say a;b && c", false},
+        // Checked before the first line runs: every part.
+        {"say a\nsay b && nosuch\n", "", true},
+        {"say a\nsay b &&\n", "", true},
+        {"say a\nsay b; more\n", "", true},
+        {"say a\nsay b || { say c; }\n", "", true},
+        {"say a\nsay b && time say c\n", "", true},
+        {"say a\nsay b; say c &\n", "", true},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
+        CHECK(script_ran(t[i].text, t[i].ran, t[i].failed));
+    script_run(&io_plain, "say a && fails > /f; say b\n");
+    CHECK_HAS("sh: x.sh:1: fails failed; stopped\n");             // the part's name
+    clear_out();
+    type("sh x.sh &\r");
+    idle(20);
+    CHECK_HAS("[1] failed: sh x.sh\n");
+    shell_end(&sh);
+    script_run(&io_plain, "say a; wrong; say b\n");
+    CHECK_HAS("not run: say b\n");
+    shell_end(&sh);
+    // Its output goes where the script's goes.
+    start(&io_plain);
+    ff_reset();
+    ff_put("/x.sh", "say one; say two && say three\n");
+    type("sh x.sh | wc\r");
+    idle(20);
+    CHECK_HAS("\n3 6 32\n");
+    shell_end(&sh);
+}
+
+// Ctrl-C, `kill`, a question and the screen end a script inside a list, whatever its operator.
+TEST(a_list_in_a_script_ends_with_it) {
+    static const char *const ops[] = {"&&", "||", ";"};
+    for (size_t i = 0; i < 3; i++) {
+        char text[64];
+        start(&io_plain);
+        ff_reset();
+        snprintf(text, sizeof(text), "-say a; job %s say b\nsay c\n", ops[i]);
+        ff_put("/x.sh", text);
+        job_steps = 1000;
+        type("sh x.sh\r");
+        idle(8);
+        CHECK(job_calls > 0);
+        type("\x03");
+        idle(5);
+        CHECK_HAS("sh: x.sh:1: stopped (Ctrl-C)\n");
+        CHECK_LACKS("<say b>");
+        CHECK_LACKS("<say c>");
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+        snprintf(text, sizeof(text), "-ask %s say b\nsay c\n", ops[i]);
+        ff_put("/x.sh", text);
+        clear_out();
+        type("sh x.sh\r");
+        idle(10);
+        CHECK_HAS("sh: x.sh:1: ask asks a question; stopped\n");
+        CHECK_LACKS("<say b>");
+        snprintf(text, sizeof(text), "say a; raw %s say b\nsay c\n", ops[i]);
+        ff_put("/x.sh", text);
+        clear_out();
+        type("sh x.sh\r");
+        idle(10);
+        CHECK_HAS("sh: x.sh:1: raw needs the screen; stopped\n");
+        CHECK_LACKS("<say b>");
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    }
+    for (int passes = 1; passes < 9; passes++) {        // wherever it is: between two parts too
+        start(&io_plain);
+        ff_reset();
+        ff_put("/x.sh", "say a; say b; say c; say d; say e; say f; say g; say h\n");
+        type("sh x.sh\r");
+        idle(passes);
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    }
+}
+
+// A script stops at a `grep` that found nothing; `|| true` or a '-' in front allows it.
+TEST(a_script_stops_at_a_grep_without_a_match) {
+    script_run(&io_plain, "say a | grep zz\nsay b\n");
+    CHECK_LACKS("<say b>");
+    CHECK_HAS("x.sh:1");
+    shell_end(&sh);
+    script_run(&io_plain, "- say a | grep zz\nsay a | grep zz | wc\nsay a | grep a\nsay b\n");
+    CHECK_HAS("<say b>");
+    shell_end(&sh);
+}
+
+// One prompt at the end, no newline of the shell's between two parts, and the line once in the history.
+TEST(a_list_is_one_line) {
+    start(&io_plain);
+    type("say a; say b && say c\r");
+    idle(5);
+    CHECK_HAS("<say a>\n<say b>\n<say c>\nsos> ");
+    CHECK_EQ(count_in_out("sos> "), 1);
+    CHECK(!strcmp(shell_last_command(&sh), "say a; say b && say c"));
+    clear_out();
+    type("wrong || say b; say c\r");
+    idle(5);
+    CHECK_HAS("not run: say b; say c\n");
+    clear_out();
+    type("nosuch && say b\r");                      // sh wouldn't run it either: nothing to say
+    idle(5);
+    CHECK_LACKS("not run");
+    CHECK_EQ(count_in_out("sos> "), 1);
+    shell_end(&sh);
+}
+
+// One part a pass, and what is typed or pasted behind the line comes after its last part, in order.
+TEST(a_list_keeps_what_is_typed_behind_it) {
+    start(&io_plain);
+    n_executed = 0;
+    feed("say a; say b; say c\rsay d; say e\rsay f\r");
+    CHECK_EQ(n_executed, 1);
+    CHECK(hurry_take());
+    CHECK(shell_fg_busy(&sh));
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, 2);
+    feed("say g\r");
+    idle(10);
+    static const char *const want[] = {"say a", "say b", "say c", "say d", "say e", "say f", "say g"};
+    CHECK_EQ(n_executed, 7);
+    for (int i = 0; i < 7; i++)
+        CHECK(!strcmp(executed[i], want[i]));
+    shell_end(&sh);
+}
+
+// Ctrl-C ends the line: in a part's job, between two parts, at a question.
+TEST(ctrl_c_ends_a_list) {
+    start(&io_plain);
+    job_steps = 100;
+    type("job; say b\r");
+    type("\x03");
+    idle(5);
+    CHECK_EQ(n_executed, 1);
+    CHECK(!sh.list && !sh.job.fn);
+    n_executed = 0;
+    feed("say a; say b; say c\r");
+    type("\x03say d\r");
+    idle(5);
+    CHECK(n_executed == 2 && !strcmp(executed[1], "say d"));
+    CHECK_HAS("^C\n");
+    n_executed = 0;
+    type("ask || say b\r");
+    CHECK(sh.ask.fn != NULL);
+    type("\x03");
+    idle(5);
+    CHECK(n_executed == 1 && !sh.ask.fn && !sh.list);
+    shell_end(&sh);
+}
+
+// ... in a program that reads its own keys too (`watch`): if Ctrl-C was the last one it got.
+TEST(ctrl_c_in_a_full_screen_part_ends_a_list) {
+    static const struct { const char *keys; int ran; } t[] = {{"\x03", 1}, {"\x03\x11", 2}, {"x\x11", 2}};
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start(&io_plain);
+        n_executed = 0;
+        type("raw; say b\r");
+        feed(t[i].keys);
+        raw_quit = true;                            // the program ends on it
+        idle(5);
+        CHECK_EQ(n_executed, t[i].ran);
+        CHECK(!sh.list && !sh.job.fn);
+        shell_end(&sh);
+    }
+}
+
+// Nobody answered: another shell took the question, or the connection went. The rest doesn't run.
+TEST(a_question_taken_away_ends_a_list) {
+    static const char *const lines[] = {"ask && say b\r", "ask || say b\r", "ask; say b\r"};
+    for (size_t i = 0; i < 3; i++) {
+        start(&io_plain);
+        n_executed = 0;
+        feed(lines[i]);
+        CHECK(sh.ask.fn && shell_question_cancel(&sh, sh.ask.fn, "taken over"));
+        idle(5);
+        CHECK_EQ(n_executed, 1);
+        CHECK(!sh.list);
+        CHECK_EQ(count_in_out("sos> "), 1);
+        shell_end(&sh);
+    }
+    for (size_t i = 0; i < 3; i++) {                // the input's end
+        start(&io_plain);
+        n_executed = 0;
+        feed(lines[i]);
+        CHECK(sh.ask.fn != NULL);
+        shell_input_ended(&sh);
+        idle(5);
+        CHECK_EQ(n_executed, 1);
+        CHECK(!sh.list && !sh.ask.fn);
+        shell_end(&sh);
+    }
+    static const char *const sudos[] = {"sudo who && who\r", "sudo who || who\r", "sudo who; who\r"};
+    for (size_t i = 0; i < 9; i++) {
+        start_sudo(&io_sudo);
+        feed(sudos[i % 3]);
+        if (i >= 3)
+            feed("right\r");                        // while the password is checked, ...
+        for (int k = 0; i >= 6 && k < 50 && !sh.root_line; k++)
+            shell_poll(&sh);                        // ... or right before the line starts
+        shell_left(&sh);
+        idle(10);
+        CHECK_ACTED("");
+        CHECK(!sh.list && !sh.root_line);
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    }
+}
+
+// Ctrl-Z stops the part and drops the rest, which the notice names.
+TEST(ctrl_z_leaves_the_rest_of_a_list_out) {
+    static const struct { const char *line, *says; } t[] = {
+        {"job; say b && say c\r", "[1] stopped: job; not run: say b && say c\n"},
+        {"job || say b\r", "[1] stopped: job; not run: say b\n"},
+        {"say a; job\r", "[1] stopped: job\n"},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start(&io_plain);
+        job_steps = 100;
+        feed(t[i].line);
+        idle(2);
+        int ran = n_executed;
+        type("\x1a");
+        idle(5);
+        CHECK_HAS(t[i].says);
+        CHECK_EQ(n_executed, ran);
+        CHECK(!sh.list && !sh.job.fn);
+        job_calls = 1000;
+        type("fg\r");                               // the job alone goes on
+        idle(5);
+        CHECK_LACKS("<say b>");
+        shell_end(&sh);
+    }
+}
+
+// A question works in any part. What was typed before a later part asks is no answer to it.
+TEST(a_part_of_a_list_may_ask) {
+    start(&io_plain);
+    type("ask && say b\r");
+    type("yes\r");
+    idle(5);
+    CHECK_HAS("answered <yes>\n<say b>\nsos> ");
+    CHECK_EQ(count_in_out("sos> "), 1);
+    clear_out();
+    n_executed = 0;
+    job_steps = 3;
+    type("job; ask; say c\r");
+    feed("y\r");                                    // while the job runs
+    idle(6);
+    CHECK(sh.ask.fn != NULL);
+    CHECK_LACKS("answered");
+    fake_now_us += 100000;
+    type("no\r");
+    idle(5);
+    CHECK_HAS("answered <no>\n<say c>\n");
+    clear_out();
+    type("askdeny && say b\r");
+    type("yes\r");
+    idle(5);
+    CHECK_LACKS("<say b>");
+    type("askdeny || say c\r");
+    type("yes\r");
+    idle(5);
+    CHECK_HAS("<say c>");
+    shell_end(&sh);
+}
+
+// A comment behind `&`: that is still the line's last word.
+TEST(a_comment_behind_the_ampersand) {
+    start(&io_plain);
+    job_steps = 100;
+    type("job & # why\r");
+    CHECK_HAS("[1]");
+    CHECK_LACKS("only at the end");
+    shell_end(&sh);
+}
+
+// `time` is its part's alone.
+TEST(time_in_a_list_times_its_part) {
+    start(&io_plain);
+    type("time say a; say b\r");
+    idle(5);
+    CHECK_EQ(count_in_out("time: "), 1);
+    char *said = strstr(fake.out, "time: ");
+    CHECK(said && strstr(said, "<say b>") != NULL);
+    shell_end(&sh);
+}
+
+// `sudo` is its part's alone, asks when that part starts, and a wrong password has failed.
+TEST(sudo_in_a_list_is_its_parts) {
+    start_sudo(&io_sudo);
+    type("sudo who; who\r");
+    CHECK(sh.ask.fn != NULL);
+    type("right\r");
+    idle(10);
+    CHECK_ACTED("ru");
+    CHECK_ALICES();
+    start_sudo(&io_sudo);
+    type("who && sudo who && who\r");
+    idle(3);
+    CHECK(sh.ask.fn != NULL);
+    CHECK_ACTED("u");
+    fake_now_us += 100000;
+    type("right\r");
+    idle(10);
+    CHECK_ACTED("uru");
+    static const struct { const char *line, *keys, *acted; } t[] = {
+        {"sudo who && who\r", "wrong\r", ""}, {"sudo who || who\r", "wrong\r", "u"},
+        {"sudo who || who\r", "\r", "u"}, {"sudo who; who\r", "\x03", ""},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start_sudo(&io_sudo);
+        feed(t[i].line);
+        CHECK(sh.ask.fn != NULL);
+        feed(t[i].keys);
+        idle(10);
+        CHECK_ACTED(t[i].acted);
+        CHECK(!sh.list);
+        CHECK_ALICES();
+    }
+    start_sudo(&io_sudo);                           // Ctrl-C while the password is checked
+    type("sudo who; who\r");
+    feed("right\r");
+    feed("\x03");
+    idle(10);
+    CHECK_ACTED("");
+    CHECK(!sh.list);
+    shell_end(&sh);
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+}
+
+// The file of a `>` is opened just before its command starts: that doesn't run if it can't be. A line
+// that is wrong, or an unknown command, leaves the file as it was.
+TEST(a_redirects_file_is_opened_before_its_command) {
+    static const struct { const char *line; bool opens, ran; int status; } t[] = {
+        {"say a > /f\r", true, true, 0},     {"say a > /f && say b\r", true, true, 0},
+        {"say a > /f\r", false, false, 1},   {"say a > /f && say b\r", false, false, 1},
+        {"say a >> /f\r", false, false, 1},  {"say a | wc > /f\r", false, false, 1},
+        {"say a | rd > /f\r", false, false, 1}, {"job > /f\r", false, false, 1},
+        {"nosuch > /f\r", true, false, 127}, {"say a > /f; say 'b\r", true, false, 2},
+        {"say a | head x > /f\r", true, false, 2},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start(&io_plain);
+        strcpy(tee_card, "PRECIOUS");
+        tee_len = strlen(tee_card);
+        tee_no_open = t[i].opens ? NULL : "in use";
+        n_executed = 0;
+        job_steps = 1;
+        feed(t[i].line);
+        idle(20);
+        tee_no_open = NULL;
+        bool ran = false;                           // beside `rd`, the reader, which starts first
+        for (int k = 0; k < n_executed; k++)
+            ran |= strcmp(executed[k], "rd") != 0;
+        if (sh.job.status != t[i].status || ran != t[i].ran)
+            fprintf(stderr, "  %s: status %u, ran %d\n", t[i].line, sh.job.status, n_executed);
+        CHECK_EQ(sh.job.status, t[i].status);
+        CHECK_EQ(ran, t[i].ran);
+        CHECK_EQ(count_in_out("tee: /f: in use\n"), t[i].opens ? 0 : 1);
+        CHECK_EQ(!strcmp(tee_card, "PRECIOUS"), !t[i].ran);
+        CHECK(!tee_open_now && !sh.job.fn);
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_EDIT), 0u);
+    }
+    start(&io_plain);                               // `|| c` answers a file that can't be opened
+    tee_no_open = "in use";
+    type("say a > /f || say c\r");
+    idle(3);
+    tee_no_open = NULL;
+    CHECK_LACKS("<say a>");
+    CHECK_HAS("<say c>");
+    shell_end(&sh);
+}
+
+// Tab after an operator completes as at the start of a line.
+TEST(tab_completes_each_part_of_a_list) {
+    static const struct { const char *typed, *line; } t[] = {
+        {"say a && ti\t", "say a && timectl "}, {"say a;ti\t", "say a;timectl "}, {"nosuch x || ti\t", "nosuch x || timectl "},
+        {"say 'a && ti\t", "say 'a && ti"},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start(&io_plain);
+        feed(t[i].typed);
+        CHECK(line_is(t[i].line));
+        shell_end(&sh);
+    }
+}
+
+// The end of the session takes the rest along: `logout` in the line, or the connection's end.
+TEST(a_list_ends_with_its_session) {
+    start(&io_plain);
+    n_executed = 0;
+    type("logout; say b\r");
+    idle(5);
+    CHECK_EQ(fake.logouts, 1);
+    CHECK(!sh.list);
+    CHECK_LACKS("<say b>");
+    start(&io_plain);
+    job_steps = 100;
+    type("job; say b\r");
+    shell_end(&sh);
+    CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+}
+
 // An operator of sh's that isn't here: nothing of the line runs, wherever it would (words.h).
 TEST(a_line_with_an_operator_we_dont_have_runs_nothing) {
     start_alice();
     n_executed = 0;
-    type("cp a b && cp c d\r");
-    CHECK_HAS("&& isn't supported: one command a line");
-    type("cp a b; cp c d\rcp a b & cp c d\r");
-    type("cp a b 2>/dev/null\rcp < a\rcp a b || cp c d\r");
-    type("time cp a b; cp c d\r");
+    type("cp a b & cp c d\r");
+    CHECK_HAS("& works only at the end of a line");
+    type("cp a b 2>/dev/null\rcp < a\rcp a b; cp c d 2>&1\r");
     CHECK_EQ(n_executed, 0);
     type("cp 'a;b' 'c&&d'\r");
     CHECK(n_executed == 1 && !strcmp(executed[0], "cp a;b c&&d"));
@@ -11765,14 +12315,14 @@ TEST(a_line_with_an_operator_we_dont_have_runs_nothing) {
     const char *why = NULL;
     CHECK_EQ(capture("cp a b; cp c d", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(why && strstr(why, "; isn't supported"));
-    script_run(&io_plain, "say a\nsay b && say c\n");  // before the script's first line
-    CHECK_HAS("sh: x.sh:2: && isn't supported");
+    script_run(&io_plain, "say a\nsay b && say c < d\n");  // before the script's first line
+    CHECK_HAS("sh: x.sh:2: < isn't supported");
     CHECK_LACKS("<say a>");
     shell_end(&sh);
     start_sudo(&io_sudo);                       // before the password
     n_executed = 0;
-    type("sudo cp a b; cp c d\r");
-    CHECK_HAS("; isn't supported");
+    type("sudo cp a b 2> c\r");
+    CHECK_HAS("a number before >");
     CHECK_LACKS("password");
     CHECK_EQ(n_executed, 0);
 }
@@ -13762,6 +14312,27 @@ TEST(a_relative_path_in_a_script_follows_its_cd) {
     CHECK_LACKS("unknown command");
     CHECK(!strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x|4"));
     shell_end(&sh);
+    // The same behind a `cd` in its own line: it follows it, and is looked at when it starts.
+    bn_script("alice", 1000, "cd /home/alice/tools && ./bn-x 5; say b\n");
+    CHECK_EQ(bn_ran_n, 1);
+    CHECK(!strcmp(bn_ran[0], "lua|/home/alice/tools/bn-x|5"));
+    CHECK_HAS("<say b>\n");
+    shell_end(&sh);
+    bn_script("alice", 1000, "say a; cd /home/alice/tools; ./bn-nope; say b\n");
+    CHECK_HAS("./bn-nope: unknown command\nnot run: say b\nsh: x.sh:1: ./bn-nope failed; stopped\n");
+    CHECK_HAS("<say a>\n");
+    CHECK_LACKS("<say b>");
+    CHECK_EQ(bn_ran_n, 0);
+    shell_end(&sh);
+    // A name that isn't there ends the line behind a `cd` as anywhere (decision 7), a '-' in front or not.
+    static const char *const gone[] = {"cd /home/alice/tools && ./bn-nope || say b\n", "say a; cd / ; ./bn-nope; say b\n",
+                                       "-cd /home/alice/tools && ./bn-nope || say b\n"};
+    for (size_t i = 0; i < 3; i++) {
+        bn_script("alice", 1000, gone[i]);
+        CHECK_HAS("./bn-nope: unknown command\nnot run: say b\n");
+        CHECK_LACKS("<say b>");
+        shell_end(&sh);
+    }
     // A path from the root, and a plain name, don't depend on the directory: checked in the first pass.
     bn_script("alice", 1000, "cd /home/alice/tools\n/var/bin/bn-nope\n");
     CHECK_HAS("sh: x.sh:2: /var/bin/bn-nope: unknown command; nothing ran\n");
@@ -14130,6 +14701,106 @@ TEST(glob_a_program_gets_every_name) {
     stub_glob_fs_set(card);
     type("bn-lua *\r");
     CHECK(strstr(bn_ran[0], "|n00|n01|") && strstr(bn_ran[0], "|n59"));
+}
+
+// --- one line without a terminal: `ssh board <command>` (docs/design/ssh-exec.md) --------------
+
+static const shell_io_t io_exec = {
+    .name = "ssh", .read = fake_read, .write = fake_write, .logout = fake_logout, .columns = no_terminal,
+    .unattended = true, .plain = true,
+};
+
+// The status of `line`, run as a command given to ssh; 999: it hasn't ended.
+static unsigned exec_line(const char *line) {
+    start(&io_exec);
+    fake.in = "";
+    shell_exec(&sh, line);
+    unsigned status;
+    for (int i = 0; i < 1000; i++) {
+        if (shell_exec_over(&sh, &status))
+            return status;
+        shell_poll(&sh);
+    }
+    return 999;
+}
+
+TEST(exec_prints_the_output_alone) {
+    CHECK_EQ(exec_line("hello"), SHELL_OK);
+    CHECK_OUT("<hello>\n");
+    CHECK_EQ(exec_line(""), SHELL_OK);
+    CHECK_OUT("");
+    CHECK_EQ(exec_line("hostile"), SHELL_OK);       // every byte as it is
+    CHECK_EQ(fake.out_len, sizeof(HOSTILE) - 1);
+    CHECK(!memcmp(fake.out, HOSTILE, sizeof(HOSTILE) - 1));
+    CHECK_EQ(exec_line("half"), SHELL_OK);
+    CHECK_OUT("a\xc3");
+    CHECK_EQ(exec_line("ctl"), SHELL_OK);           // no terminal to control
+    CHECK_OUT("x\n");
+    piped_seen = false;
+    exec_line("probe");
+    CHECK(piped_seen);
+}
+
+TEST(exec_gives_the_lines_status) {
+    CHECK_EQ(exec_line("fails"), SHELL_FAILED);
+    CHECK_OUT("fails: no\n");
+    CHECK_EQ(exec_line("wrong"), SHELL_MISUSED);
+    CHECK_EQ(exec_line("nosuch"), SHELL_NO_COMMAND);
+    CHECK_EQ(exec_line("fails || hello"), SHELL_OK);
+    CHECK_OUT("fails: no\n<hello>\n");
+    CHECK_EQ(exec_line("hello && fails"), SHELL_FAILED);
+    CHECK_EQ(exec_line("gen 300 ; hello"), SHELL_OK);   // a job first, then the rest
+    CHECK(strstr(fake.out, "<hello>\n"));
+}
+
+TEST(exec_refuses_what_needs_a_terminal) {
+    CHECK_EQ(exec_line("ask"), SHELL_FAILED);
+    CHECK_OUT("before the question\nanswered <(cancelled)>\nneeds a terminal: log in with ssh and type it there\n");
+    CHECK_EQ(exec_line("askagain ; hello"), SHELL_FAILED);     // the rest doesn't run
+    CHECK(!strstr(fake.out, "<hello>"));
+    CHECK_EQ(exec_line("asksecret"), SHELL_FAILED);
+    CHECK_EQ(exec_line("askend"), SHELL_FAILED);
+    CHECK_EQ(exec_line("raw"), SHELL_FAILED);
+    CHECK_EQ(raw_cancels, 1);                       // it has freed what it held
+    CHECK_EQ(exec_line("job &"), SHELL_MISUSED);
+    CHECK(strstr(fake.out, "without &"));
+}
+
+TEST(exec_adds_no_newline) {
+    CHECK_EQ(exec_line("gen 7"), SHELL_OK);         // a job, as cat's
+    CHECK_OUT("abcdefg");
+    CHECK_EQ(exec_line("gen 3 ; gen 2"), SHELL_OK);
+    CHECK_OUT("abcab");
+}
+
+TEST(exec_logs_out) {
+    exec_line("logout");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(sh.job.before, SHELL_OK);
+    exec_line("fails ; logout");
+    CHECK_EQ(fake.logouts, 1);
+    CHECK_EQ(sh.job.before, SHELL_FAILED);          // what the session ends with
+}
+
+TEST(exec_passes_more_through) {
+    CHECK_EQ(exec_line("gen 4000"), SHELL_OK);
+    const size_t len = fake.out_len;
+    CHECK(len >= 4000);
+    CHECK_EQ(exec_line("gen 4000 | more"), SHELL_OK);
+    CHECK_EQ(fake.out_len, len);                    // all of it, and no bar
+}
+
+TEST(exec_takes_one_line_of_a_lines_length) {
+    static char line[SHELL_LINE_MAX + 2];
+    memset(line, 'a', SHELL_LINE_MAX);
+    CHECK_EQ(exec_line(line), SHELL_OK);
+    line[SHELL_LINE_MAX] = 'a';
+    CHECK_EQ(exec_line(line), SHELL_MISUSED);
+    CHECK(strstr(fake.out, "too long"));
+    CHECK_EQ(exec_line("hello\nhello"), SHELL_MISUSED);
+    CHECK(strstr(fake.out, "more than one line"));
+    CHECK_EQ(exec_line("hello\x1b"), SHELL_MISUSED);
+    CHECK_EQ(n_executed, 0);
 }
 
 TEST_MAIN(
@@ -14556,6 +15227,23 @@ TEST_MAIN(
     RUN(home_keeps_the_lines_limit);
     RUN(home_stays_in_a_line_kept_for_later);
     RUN(home_with_sudo_and_in_a_script);
+    RUN(a_list_runs_the_parts_sh_would);
+    RUN(a_list_in_a_script);
+    RUN(a_list_in_a_script_ends_with_it);
+    RUN(a_script_stops_at_a_grep_without_a_match);
+    RUN(a_list_is_one_line);
+    RUN(a_list_keeps_what_is_typed_behind_it);
+    RUN(ctrl_c_ends_a_list);
+    RUN(ctrl_c_in_a_full_screen_part_ends_a_list);
+    RUN(a_question_taken_away_ends_a_list);
+    RUN(ctrl_z_leaves_the_rest_of_a_list_out);
+    RUN(a_part_of_a_list_may_ask);
+    RUN(a_comment_behind_the_ampersand);
+    RUN(time_in_a_list_times_its_part);
+    RUN(sudo_in_a_list_is_its_parts);
+    RUN(a_redirects_file_is_opened_before_its_command);
+    RUN(tab_completes_each_part_of_a_list);
+    RUN(a_list_ends_with_its_session);
     RUN(a_line_with_an_operator_we_dont_have_runs_nothing);
     RUN(home_tab);
     RUN(sudo_runs_one_line_after_the_password);
@@ -14660,5 +15348,12 @@ TEST_MAIN(
     RUN(time_without_a_meter);
     RUN(time_keeps_the_commands_wildcards);
     RUN(time_tab_completes_the_command);
+    RUN(exec_prints_the_output_alone);
+    RUN(exec_gives_the_lines_status);
+    RUN(exec_refuses_what_needs_a_terminal);
+    RUN(exec_adds_no_newline);
+    RUN(exec_logs_out);
+    RUN(exec_passes_more_through);
+    RUN(exec_takes_one_line_of_a_lines_length);
     POOL_CASES
 )

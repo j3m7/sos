@@ -273,7 +273,7 @@ static __attribute__((noinline)) bool which_one(shell_t *sh, const char *word, c
 void shell_which(shell_t *sh, int argc, char **argv) {
     if (argc < 2 || argc > SHELL_WORDS_MAX) {      // each is looked for on the card, in one go
         shell_eprintf(sh, argc < 2 ? "usage: which <name>...\n" : "which: at most 31 names\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     char *out = fs_files_alloc(HEAP_FILES, BYNAME_WHICH_MAX);

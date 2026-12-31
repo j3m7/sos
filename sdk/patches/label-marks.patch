@@ -1,0 +1,85 @@
+From: Julio Martinez
+Subject: a label that a computed goto can go to doesn't take over a comparison's flags
+
+A comparison whose flags are still there isn't made again. At a label the flags are not known, and the compiler knew that
+of every label but one whose address is taken: `goto *to[i]` could come to a branch with the flags of another comparison.
+Those labels are now marked wherever the others are, and TCC_CHECK_FLAGS follows them.
+
+For commit c79fd485 of the compiler (tools/build-tcc.sh). tests/conditions.c, in flags.sh, tests it.
+
+diff --git a/source/ir/dump.c b/source/ir/dump.c
+index f4eefc4..eb8d734 100644
+--- a/source/ir/dump.c
++++ b/source/ir/dump.c
+@@ -294,6 +294,7 @@ void tcc_ir_check_flags(TCCIRState *ir, const char *after)
+     wanted = getenv("TCC_CHECK_FLAGS") != NULL;
+   if (!wanted || !n)
+     return;
++  tcc_ir_label_sync(ir);
+   c.from = tcc_malloc(n * sizeof *c.from);
+   c.todo = tcc_malloc(n * sizeof *c.todo);
+   c.used = tcc_mallocz(n);
+@@ -329,6 +330,9 @@ void tcc_ir_check_flags(TCCIRState *ir, const char *after)
+           flags_reach(&c, ir->switch_tables[t].targets[k], FLAGS_NONE, 0);
+         flags_reach(&c, ir->switch_tables[t].default_target, FLAGS_NONE, 0);
+       }
++    if (op == TCCIR_OP_IJUMP || (ir->func_has_asm_goto && ir_op_has(op, IR_HZ_ASM)))
++      for (int k = 0; k < ir->label_count; k++)
++        flags_reach(&c, ir->label_pos[IR_LABEL_WORDS * k + 1], FLAGS_NONE, 0);
+     if (op != TCCIR_OP_JUMP && op != TCCIR_OP_SWITCH_TABLE && op != TCCIR_OP_IJUMP && op != TCCIR_OP_RETURNVALUE &&
+         op != TCCIR_OP_RETURNVOID)
+       flags_reach(&c, i + 1, from, used);
+diff --git a/source/opt/flat/dce/compact_nops.c b/source/opt/flat/dce/compact_nops.c
+index ec013eb..91ad4f6 100644
+--- a/source/opt/flat/dce/compact_nops.c
++++ b/source/opt/flat/dce/compact_nops.c
+@@ -207,6 +207,14 @@ int tcc_ir_opt_compact_nops(TCCIRState *ir)
+   ir->next_instruction_index = write_pos;
+   tcc_ir_frame_scope_remap(ir, old_to_new, n, write_pos);
+   tcc_ir_asm_mark_targets(ir);
++  /* A computed goto names its labels nowhere: they have marks as well. */
++  tcc_ir_label_sync(ir);
++  for (int k = 0; k < ir->label_count; k++)
++  {
++    const int target = ir->label_pos[IR_LABEL_WORDS * k + 1];
++    if (target >= 0 && target < write_pos)
++      instr[target].is_jump_target = 1;
++  }
+ 
+   tcc_free(old_to_new);
+ 
+diff --git a/source/opt/util/block_scan.c b/source/opt/util/block_scan.c
+index c9b21c3..77a535b 100644
+--- a/source/opt/util/block_scan.c
++++ b/source/opt/util/block_scan.c
+@@ -234,7 +234,7 @@ static void ir_mark_past_nops_from(TCCIRState *ir, int target)
+ void ir_mark_past_nops(TCCIRState *ir)
+ {
+   const int n = ir->next_instruction_index;
+-  int switches = 0, elsewhere = ir->func_has_label_addr || ir->func_has_asm_goto;
++  int switches = 0, elsewhere = ir->func_has_asm_goto;
+   for (int j = 0; j < n; j++)
+   {
+     const IRQuadCompact *q = &ir->compact_instructions[j];
+@@ -255,10 +255,17 @@ void ir_mark_past_nops(TCCIRState *ir)
+       ir_mark_past_nops_from(ir, table->targets[k]);
+     ir_mark_past_nops_from(ir, table->default_target);
+   }
+-  /* A label whose address is taken has its mark and no jump to see. */
+-  for (int j = 0; elsewhere && j < n; j++)
+-    if (ir->compact_instructions[j].is_jump_target)
+-      ir_mark_past_nops_from(ir, j);
++  /* No instruction names the labels a computed goto or an asm goto can go to. */
++  if (!elsewhere)
++    return;
++  tcc_ir_label_sync(ir);
++  for (int k = 0; k < ir->label_count; k++)
++  {
++    const int target = ir->label_pos[IR_LABEL_WORDS * k + 1];
++    if (target >= 0 && target < n)
++      ir->compact_instructions[target].is_jump_target = 1;
++    ir_mark_past_nops_from(ir, target);
++  }
+ }
+ 
+ int ir_next_straight(TCCIRState *ir, int start, int n)

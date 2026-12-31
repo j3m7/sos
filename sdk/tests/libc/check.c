@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <float.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -54,6 +55,43 @@ static void printing(void) {
     char s[8];
     printf("%d", snprintf(s, sizeof s, "%s", "longer than that"));
     printf(" [%s]\n", s);
+}
+
+// Precision and width together, and what %n says.
+static void precisions(void) {
+    printf("[%.2d] [%.2d] [%.1u] [%.0d] [%.d] [%8.3d] [%-8.3d] [%08.3d]\n", 12345, -12345, 100u, 42, 0, 7, 7, 7);
+    printf("[%#.4x] [%#.3o] [%#o] [%#.0o] [%#x] [%+.0d] [%6.0x] [%-+6d]\n", 5, 8, 0, 0, 0, 0, 0, 7);
+    printf("[%5.*d] [%.*s] [%.*f]\n", -1, 7, -1, "abc", -1, 2.5);
+    printf("[%.f] [%.s] [%-10.3s] [%10.3s] [%-5.9s] [%.0s]\n", 2.75, "abc", "abcdefgh", "abcdefgh", "ab", "ab");
+    printf("[%05.1f] [%06f] [%-6f]\n", 1.0 / 0.0, -1.0 / 0.0, 1.0 / 0.0);
+    char four[4] = {'w', 'x', 'y', 'z'};
+    printf("[%.4s] [%.2s]\n", four, four);
+    int n = 0;
+    signed char c[4] = {9, 9, 9, 9};
+    short h[2] = {9, 9};
+    long long ll = 9;
+    char s[4];
+    snprintf(s, sizeof s, "12345678%n", &n);
+    printf("%s %d", s, n);
+    printf(" ab%hhncd%hnef%lln", &c[0], &h[0], &ll);
+    printf(" %d %d %d %d %lld\n", c[0], c[1], h[0], h[1], ll);
+}
+
+static void floats(void) {
+    static const char *const F[] = {"1.00000005960464477539062500000001", "1.000000059604644775390625",
+                                    "1.00000017881393432617187499999999", "-1.00000005960464477539062500000001",
+                                    "3.4028235677973362e38", "3.4028235677973367e38", "1e39", "-1e39", "1e400", "1e-50",
+                                    "1.5e-45", "7.006492321624085e-46", "7.0064923216240854e-46", "1e-40", "0x1p-149",
+                                    "0x1p-150", "1.1754944e-38", "0x1.000001p0", "0x1.0000010000000000000001p0",
+                                    "0x1.000003p0", "inf", "0", "0.1", "-0", "x"};
+    for (size_t i = 0; i < sizeof F / sizeof *F; i++) {
+        errno = 0;
+        float v = strtof(F[i], NULL);
+        int range = errno == ERANGE;
+        uint32_t b;
+        memcpy(&b, &v, sizeof b);
+        printf("%s: %08x %d\n", F[i], (unsigned)b, range);
+    }
 }
 
 static void numbers(void) {
@@ -114,6 +152,31 @@ static void strings(void) {
     for (int c = 0; c < 128; c++)
         printf("%d", !!isalpha(c) + 2 * !!isdigit(c) + 4 * !!isspace(c) + !!ispunct(c) + !!isupper(c));
     printf("\n%c%c\n", toupper('q'), tolower('Q'));
+}
+
+// The library's own, not the compiler's: a plain call of these goes to the compiler's.
+static void by_address(void) {
+    __typeof__(&strstr) volatile find = (__typeof__(&strstr))strstr;
+    __typeof__(&strrchr) volatile last = (__typeof__(&strrchr))strrchr;
+    __typeof__(&strncpy) volatile copy = strncpy;
+    char hidden[] = "\0needle", d[8] = "-------";
+    const char *ab = "ab";
+    printf("%d %d", find(hidden, "needle") == NULL, find(ab, "b") == ab + 1);
+    printf(" %d %d", (int)(last(ab, 0) - ab), last(ab, 'z') == NULL);
+    copy(d, "xy", 5);
+    printf(" %s %d %d\n", d, d[4], d[5]);
+    static const int E[] = {ENAMETOOLONG, ENOSYS, ENOTEMPTY, EOVERFLOW, ESTALE};
+    for (int i = 0; i < 5; i++)
+        printf("%s. ", strerror(E[i]));
+    printf("\n%d %d\n", CHAR_MIN, CHAR_MAX);
+    srandom(1);
+    long a = random();
+    srandom(7);
+    long b = random();
+    srandom(1);
+    printf("%d", random() == a);
+    srandom(7);
+    printf(" %d %d\n", random() == b, a != b);
 }
 
 static int by_value(const void *a, const void *b) {
@@ -229,14 +292,199 @@ static void files(void) {
     unlink("low");
 }
 
+static long held(const char *path) {
+    struct stat st;
+    return stat(path, &st) ? -1 : (long)st.st_size;
+}
+
+// Moving from where the program is, "x", fgets() with no room, and the buffering it asks for.
+static void streams(void) {
+    FILE *f = fopen("s", "w");
+    fputs("0123456789", f);
+    fclose(f);
+    f = fopen("s", "r+");
+    fgetc(f);
+    printf("%d", fseek(f, 0, SEEK_CUR));
+    printf(" %ld", ftell(f));
+    fputc('X', f);
+    fseek(f, 0, SEEK_SET);
+    fgetc(f);
+    fseek(f, -1, SEEK_CUR);
+    printf(" %c", fgetc(f));
+    int c = fgetc(f);
+    ungetc(c, f);
+    printf(" %c %ld", c, ftell(f));
+    fseek(f, 0, SEEK_CUR);
+    printf(" %ld", ftell(f));
+    printf(" %c", fgetc(f));
+    ungetc('q', f);
+    fseek(f, 2, SEEK_CUR);
+    printf(" %c\n", fgetc(f));
+    rewind(f);
+    char z[16] = "zzz";
+    volatile int room = 0;
+    printf("%d %c", fgets(z, room, f) == NULL, z[0]);
+    room = 1;
+    printf(" %d", fgets(z, room, f) == z);
+    printf(" %s\n", fgets(z, sizeof z, f));
+    fclose(f);
+    f = fopen("s", "w");
+    fputs("12 x", f);
+    fclose(f);
+    f = fopen("s", "r");
+    int n = 0;
+    printf("%d", fscanf(f, "%d", &n));
+    printf(" %d %ld\n", n, ftell(f));
+    fclose(f);
+    f = fopen("s", "wx");
+    printf("%d %d %ld", f == NULL, errno == EEXIST, held("s"));
+    f = fopen("new", "w+x");
+    printf(" %d", f != NULL);
+    fclose(f);
+    unlink("new");
+
+    f = fopen("s", "w");
+    printf(" %d", setvbuf(f, NULL, _IONBF, 0));
+    fputs("ab", f);
+    printf(" %ld", held("s"));
+    fwrite("cd", 1, 2, f);
+    printf(" %ld", held("s"));
+    fclose(f);
+    f = fopen("s", "w");
+    setbuf(f, NULL);
+    fputc('x', f);
+    printf(" %ld", held("s"));
+    fclose(f);
+    f = fopen("s", "w");
+    fputs("ab", f);
+    printf(" %d", setvbuf(f, NULL, 7, 16) != 0);
+    fclose(f);
+    printf(" %ld\n", held("s"));
+    unlink("s");
+}
+
+static void in_memory(void) {
+    char m[16] = "oldoldold", got[16];
+    FILE *f = fmemopen(m, sizeof m, "w");
+    fputs("new", f);
+    printf(" %d", fflush(f));
+    printf(" [%s]", m);
+    printf(" %d", fclose(f));
+    f = fmemopen(NULL, 64, "w+");
+    printf(" %d", f != NULL);
+    fputs("own", f);
+    printf(" %d", fclose(f));
+    static char bytes[] = {'a', 'b', 0, 'c', 'd', '\n'};
+    f = fmemopen(bytes, sizeof bytes, "r");
+    printf(" %d", (int)fread(got, 1, sizeof got, f));
+    printf(" %d %d\n", memcmp(got, bytes, sizeof bytes), fclose(f));
+}
+
+// One position to read and write, moved by fseek(); "a" writes at the end.
+static void moved_in_memory(void) {
+    char m[16] = "one.two.three", got[16];
+    FILE *f = fmemopen(m, strlen(m), "r");
+    printf("%d", fseek(f, 4, SEEK_SET));
+    printf(" %s", fgets(got, 5, f));
+    printf(" %ld", ftell(f));
+    printf(" %d", fseek(f, -5, SEEK_END));
+    printf(" %c", fgetc(f));
+    printf(" %d", ungetc('T', f));
+    printf(" %ld", ftell(f));
+    printf(" %d", fseek(f, 1, SEEK_CUR));
+    printf(" %c", fgetc(f));
+    printf(" %d %d %d", fseek(f, -1, SEEK_SET), fseek(f, 14, SEEK_SET), fseek(f, 0, 9));
+    printf(" %ld", ftell(f));
+    while (fgetc(f) != EOF)
+        ;
+    printf(" %d", !!feof(f));
+    rewind(f);
+    printf(" %d", !!feof(f));
+    printf(" %c", fgetc(f));
+    printf(" %d\n", fclose(f));
+    f = fmemopen(m, sizeof m, "r+");
+    fputs("ONE", f);
+    fflush(f);
+    printf("%c", fgetc(f));
+    fseek(f, 8, SEEK_SET);
+    fputs("3", f);
+    printf(" %d %s", fclose(f), m);
+    f = fmemopen(m, sizeof m, "a");
+    fseek(f, 0, SEEK_SET);
+    fputs("!", f);
+    printf(" %d %s", fclose(f), m);
+    // "r+" has all of the buffer, not only the text in it; what isn't written stays.
+    char all[8] = {'a', 'b', 0, 'c', 'd', 'e', 'f', 'g'};
+    f = fmemopen(all, sizeof all, "r+");
+    fseek(f, 0, SEEK_END);
+    printf(" %ld", ftell(f));
+    rewind(f);
+    printf(" %d", (int)fread(got, 1, sizeof all, f));
+    rewind(f);
+    fputs("XYZ", f);
+    printf(" %d %.8s", fclose(f), all);
+    f = fmemopen(all, sizeof all, "r");
+    printf(" %d", fputc('x', f));
+    printf(" %d", !!ferror(f));
+    printf(" %d", fclose(f));
+    printf("\n");
+}
+
+static int size_of(const char *name) {
+    struct stat st;
+    return stat(name, &st) ? -1 : (int)st.st_size;
+}
+
+// What is written when, by the buffer's kind; a size of 0 leaves it to the library.
+static void buffers(void) {
+    static const int kinds[] = {_IOFBF, _IOLBF, _IONBF};
+    for (int i = 0; i < 3; i++) {
+        FILE *f = fopen("buffered", "w");
+        printf("%d", setvbuf(f, NULL, kinds[i], 0));
+        fputs("ab", f);
+        printf(" %d", size_of("buffered"));
+        fputs("c\n", f);
+        printf(" %d", size_of("buffered"));
+        fputs("d", f);
+        printf(" %d,", size_of("buffered"));
+        fclose(f);
+        printf(" %d; ", size_of("buffered"));
+    }
+    FILE *f = fopen("buffered", "w");
+    printf("%d", fputc(-1, f));
+    printf(" %d", fputc(0x141, f));
+    fclose(f);
+    int fd = open("buffered", O_RDONLY);
+    printf(" %d", dprintf(fd, "no"));
+    errno = 0;
+    printf(" %d", dprintf(-1, "no"));
+    printf(" %d", errno == EBADF);
+    printf(" %d\n", dprintf(fd, "%300d", 1));
+    close(fd);
+    unlink("buffered");
+}
+
 static void last(void) { printf("at the end\n"); }
+
+static void counted(void) {
+    static int n;
+    if (++n == 31)
+        printf("31 more\n");
+}
 
 int main(int argc, char **argv) {
     printing();
+    precisions();
+    floats();
     numbers();
     strings();
+    by_address();
     memory();
     files();
+    streams();
+    in_memory();
+    moved_in_memory();
+    buffers();
     struct timeval a, b;
     struct timespec w = {0, 20000000};
     int bad = gettimeofday(&a, NULL) | nanosleep(&w, NULL) | gettimeofday(&b, NULL);
@@ -246,5 +494,9 @@ int main(int argc, char **argv) {
     setenv("NEW", "1", 1);
     printf("%s\n", getenv("NEW"));
     atexit(last);
+    int taken = 0;
+    for (int i = 0; i < 31; i++)
+        taken += !atexit(counted);
+    printf("%d\n", taken);
     return 3;
 }

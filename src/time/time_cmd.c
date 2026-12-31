@@ -139,7 +139,7 @@ static void cmd_time_set(shell_t *sh, const char *value) {
         value++;
     if (!*value) {
         shell_eprintf(sh, "usage: timectl set <" TIME_SET_FORMS ">\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!shell_require_root(sh))
@@ -202,7 +202,7 @@ static void cmd_time_floor(shell_t *sh, const char *value) {
         value++;
     if (*value && strcmp(value, "reset")) {
         shell_eprintf(sh, "usage: timectl floor [reset]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (*value && !shell_require_root(sh))
@@ -241,7 +241,7 @@ static void cmd_time_rtc_set(shell_t *sh, const char *value) {
     int64_t t;
     if (!timetrust_parse(value, &t)) {
         shell_eprintf(sh, "usage: timectl rtc-set <" TIME_SET_FORMS ">\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!timesync_rtc_set(t)) {
@@ -268,7 +268,7 @@ static void cmd_time_load(shell_t *sh, const char *value) {
                        : !strcmp(value, "12.5") ? RTC_LOAD_12_5PF : 0;
         if (!want) {
             shell_eprintf(sh, "usage: timectl load [7 | 12.5]\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         if (!timesync_set_load(want)) {
@@ -337,7 +337,7 @@ void timectl_command(shell_t *sh, char *args) {
 #else
                           "zone [utc]]\n");
 #endif
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 
@@ -362,7 +362,7 @@ void nts_command(shell_t *sh, char *args) {
     }
     if (strncmp(args, "ke", 2) || (args[2] != ' ' && args[2])) {
         shell_eprintf(sh, "usage: nts [ke [<host>] | query]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *host = args + 2;
