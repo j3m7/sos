@@ -865,6 +865,8 @@ static block_dev_err_t write_volume(sd_card_t *c, const uint8_t *buf, uint32_t s
     // cs->buf, a chunk at a time.
     while (count) {
         uint32_t n = count < CRYPT_SECTORS ? count : CRYPT_SECTORS;
+        if (count - n == 1 && n > 2)
+            n--;                        // not one sector left over: it would be a command of its own
         if (!sdcrypt_encrypt(&cs->crypt, cs->buf, buf, sector, n))
             return SD_BLOCK_DEVICE_ERROR_UNSUPPORTED;
         block_dev_err_t r = write_blocks_fed(c, cs->buf, sector + SDCRYPT_OFFSET, n);

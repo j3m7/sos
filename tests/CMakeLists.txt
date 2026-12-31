@@ -4162,6 +4162,8 @@ if (TARGET wolfcrypt_host)
             SD_ERASE_BUSY_LIMIT_MS=60000u)
         target_compile_options(${t} PRIVATE -funsigned-char -fno-sanitize=shift)
     endforeach()
+    target_compile_definitions(test_sd_mount PRIVATE TEST_CRYPT_SECTORS=4)
+    target_compile_definitions(test_sd_mount_plus2 PRIVATE TEST_CRYPT_SECTORS=8)
     foreach(case a_good_card_mounts_in_milliseconds
         an_encrypted_card_mounts_in_milliseconds
         no_data_at_boot
@@ -4246,6 +4248,8 @@ if (TARGET wolfcrypt_host)
         a_format_of_a_card_that_stops_answering_leaves_it_unmounted_by_hand
         psram_goes_through_sram_on_a_plain_card
         psram_goes_through_sram_on_an_encrypted_card
+        an_encrypted_cards_buffer_has_the_boards_size
+        an_encrypted_write_of_any_length_is_one_command
         a_long_encrypted_write_is_one_command
         a_constant_goes_through_sram_on_a_plain_card
         shred_takes_a_mounted_encrypted_card
@@ -4255,7 +4259,7 @@ if (TARGET wolfcrypt_host)
         shred_waits_for_a_busy_card
         shred_without_a_card_or_an_erase)
         add_test(NAME sd_mount_${case} COMMAND test_sd_mount ${case})
-        if (case MATCHES "encrypted|format|psram|shred_takes")      # the ones that use it
+        if (case MATCHES "encrypted|format|psram|refus|shred_(takes|erases)")     # with an encrypted card
             add_test(NAME sd_mount_plus2_${case} COMMAND test_sd_mount_plus2 ${case})
         endif()
     endforeach()
