@@ -50,7 +50,7 @@ THE MAKEFILE
     $$                    a $
     -include file...      the rules in those files, read here ('HEADERS');
                           one that isn't there is passed over
-    # ...                 a comment
+    # ...                 a comment, behind a recipe's command too
     \ at a line's end     the line goes on in the next
 
     A file made by one pattern rule from what another one makes (a.o from

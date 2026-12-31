@@ -1016,8 +1016,13 @@ const char *mk_shell_line(char *text) {
                 return "$ (but $?), ` and ( ) aren't in SOS's shell";
             if (c == '[')
                 return "[ isn't a pattern in SOS's shell, only * and ? are";
-            if (start && (c == '#' || c == '~'))
-                return "a # or ~ at a word's start isn't taken in a rule: quote it";
+            if (start && c == '#') {                    // a comment: the shell cuts it off
+                if (strstr(p, "\\\n"))                 // /bin/sh runs the next line
+                    return "a comment doesn't go on in the next line: take the \\ at its end away";
+                break;
+            }
+            if (start && c == '~')
+                return "a ~ at a word's start isn't taken in a rule: quote it";
             if (first && !start && c == '=')
                 return "NAME=value before a command isn't in SOS's shell";
             if (c == ' ' || c == '\t') {
