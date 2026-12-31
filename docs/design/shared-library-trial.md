@@ -1,7 +1,7 @@
 # A trial of shared libraries (FDPIC)
 
 **Decided (the user, 2026-12-30), nothing built.** The order: the switch to our own compiler; musl's stdio; the first optimisations; sharing a
-program's own code (§2, last table); then the shared C library, as below. In the user's words: "Let's go with your proposed order. Do stdio before
+program's own code ([shared-code.md](shared-code.md)); then the shared C library, as below. In the user's words: "Let's go with your proposed order. Do stdio before
 then so we can be weaned off the old code. Keep the old loader format so we can do a/b testing while we optimize." So the older file
 format, YAFF, and its loader stay until the optimisations are done, and musl is taken whatever this trial shows.
 
@@ -15,65 +15,50 @@ are for the Pico Plus 2 W, as programs are.
 - **What is new in the loader:** a program's code and data get an address each, a library is a second pair, and a routine in the box
   connects names. The privileged part still reads no symbol and no relocation.
 - **What is new in the compiler:** register r9 holds the address of a module's data, and a function pointer points to a pair of words.
-- **It saves memory only from the third program at once on** (§2); with two it costs some. The reasons for it are repairs in one place, smaller files, and the way to
-  shared program code.
+- **It saves memory only with four programs at once** (§2); with two it costs 15 to 40 KB, with three nothing either way. The reasons for it are repairs in one place and
+  smaller files.
 
 ## 2. What it would save
 
-Bytes of code, all built by our compiler as it is now, without an optimiser. The C library has musl's strings, `stdlib` and time (local
-branch):
+Made again on 2026-12-31 by `sdk/tools/shared-sums.py`: the compiler at 01a27323 with its first two optimisations, musl as on main, today's `mail`, `irc`, Tetris and `cc`. The script's sums for today's programs are within 420 bytes of the files the linker makes.
 
-| | `mail` | `irc` | Tetris | the library without maths |
-|---|---|---|---|---|
-| its own code and constants | 257,979 | 92,542 | 6,379 | 70,641 |
-| taken from the C library today: code | 39,137 | 45,579 | 35,640 | |
-| the same: data | 5,164 | 5,360 | 9,364 | 10,306 |
-| more for r9, reloaded after every call | 22,432 | 8,396 | 548 | 5,356 |
-| **more for r9, the rule of §6** | **12,884** | **4,804** | **380** | **3,708** |
-| functions it names in the library | 55 | 42 | 28 | |
+**Counted** in the object files: code, constants, variables, relocations, each call, each access to a variable. **Worked out** from these counts: all that has to do with r9. **Estimated:** 54 bytes for each function a program names (16 for its jump, 8 for its pair,
+30 for its name), and 30 for each of the 266 names that the library offers.
 
-- **Keeping r9** costs 4 bytes for each call that needs it and 4 for each function with one: about 6 % of the code of `mail` and `irc`. Counted
-  from the calls in today's object files; nothing was built this way yet.
-- **Each function a program names** costs it some 54 bytes: 16 of PLT, 8 of descriptor, about 30 for the name.
-- **Each program gets all of the library's data**, not only what it uses.
-- **Maths would be another 94,154 bytes**, and these programs use none of it. So the trial's library leaves it out; it stays a static
-  library, `libm.a`.
+| | `mail` | `irc` | Tetris | `cc` | the library without maths |
+|---|---|---|---|---|---|
+| its own code and constants | 248,131 | 65,602 | 6,291 | 261,899 | 101,220 |
+| taken from the C library today: code | 40,699 | 49,800 | 40,338 | 64,425 | |
+| the same: data | 7,712 | 7,912 | 10,732 | 6,728 | 12,722 |
+| functions it names in the library | 54 | 42 | 28 | 67 | |
+| the change by r9, the names known (below) | +7,634 | +3,246 | +1,638 | -7,996 | -1,152 |
+| the change by r9, the rule of before | +12,250 | +4,658 | +1,898 | -4,440 | +4,616 |
 
-All of this together, for programs that run at the same time:
+- **r9 gives and takes.** A variable is reached with fewer bytes, and r9 is loaded again after calls that can leave the module. Before, only the second was counted.
+- **Which calls those are,** the compiler learns from the library's headers: only their functions are outside ([shared-code.md](shared-code.md) §4). Before, every call to another file counted. That is 4 KB less in `mail`.
+- **The library has grown** by 31 KB of code with musl's stdio, and its data by 2.
+- **Each program gets all of the library's data,** not only what it uses.
+- **Maths, 92,666 bytes, is left out** and stays a static library, `libm.a`, but for 11 small functions that `printf()` and `strtod()` need.
+
+All of it together, for programs that run at the same time:
 
 | Programs at once | Static | Shared | |
 |---|---|---|---|
-| `mail` and `irc` | 95,240 | 117,887 | **23 KB more** |
-| `irc` and Tetris | 95,943 | 103,925 | **8 KB more** |
-| Tetris twice | 90,008 | 98,745 | **9 KB more** |
-| `mail`, `irc` and Tetris | 140,244 | 130,085 | 10 KB less |
-| `mail`, `irc`, and Tetris twice | 185,248 | 142,283 | 43 KB less |
+| `mail` and `irc` | 432,884 | 472,921 | **40 KB more** |
+| `irc` and Tetris | 192,147 | 222,705 | **31 KB more** |
+| `mail` and `cc` | 645,094 | 660,584 | **15 KB more** |
+| `mail`, `irc` and Tetris | 495,979 | 499,670 | **4 KB more** |
+| `mail`, `irc`, Tetris and `cc` | 837,241 | 775,241 | 62 KB less |
 
-- **So it saves from the third program on.** Four are the most that run at once today.
-- **On the card** `mail` gets 23 KB smaller, `irc` 39 KB, Tetris 34 KB of its 42.
-- **An optimiser changes all of this:** fewer bytes in the library and in the programs, and fewer calls.
-- **Speed:** a call into the library costs four more instructions, and each call of the rule one load. The trial measures it.
+**Said plainly: the figures speak against the shared C library as a way to save memory.** It saves from the fourth program on, and four are the most that run at once. Before, it was the third. The reason is simple: the library is 101 KB, a program uses 40 to 64 of
+it, and each needs all of its data. The most it can lose or win here is under 1 % of the 8 MB, so memory doesn't decide it either way.
 
-**A program's own code shared too**, when it is started twice (program-file.md §8; not in the trial). By calculation only, from the figures above:
+- **What is left as reasons:** a repair in one file, and smaller files: `mail` 32 KB, `irc` 47, Tetris 39, `cc` 72 less on the card.
+- **What would change the sums:** a smaller library. The four programs together use 69 KB of it. If the rest, 24 KB or more (`scanf()`, `strftime()`, `strptime()`), stayed in a static part beside it, three programs would come out ahead by about 20 KB, but then a repair there wouldn't reach every program.
+- **SOS's own code** that is in both `mail` and `irc` (lists, keys, the prompt) is 25 KB: less than the library, and a promise to keep.
+- **Speed:** a call into the library costs four or five instructions more. In "strings", which makes 18,608 of them, that is 5 %.
 
-| Started twice | Static | Its code shared, C library inside it | Its code and the C library shared |
-|---|---|---|---|
-| `mail` twice | 604,560 | 322,382: 282 KB less | 369,234: 235 KB less |
-| `irc` twice | 286,962 | 156,037: 131 KB less | 194,911: 92 KB less |
-| Tetris twice | 102,766 | 62,998: 40 KB less | 103,456: about the same |
-
-- **This needs no shared library:** it is the same loader with two bases, the same count of users and the same compiler's part, without
-  names. It saves with the second copy already, most for large programs.
-- Constants with addresses in them stay per copy and are counted as shared here, so the real gain is a little smaller. The program's own
-  writable data isn't in the sums; it is the same in all three.
-- **Only programs in root's directories**, so that the rule of §4 holds: nothing a user controls goes into a shared part. At every start the open
-  file passes the library's test (§5, step 2), or it is neither looked up in the list nor put into it. A user's own program keeps a copy for each
-  start, also when its bytes are the same.
-- **The right to start it** is checked at each start as today, before the list is asked: a part in memory is no right to run it.
-- **After an update** the old part stays as long as one old copy runs, so two versions can be in memory.
-- **Whose memory limit it counts against** is open: `mail` has 258 KB of code, and a second user's start shouldn't depend on who was first. The
-  proposal is nobody's, as with the firmware's own memory.
-- Whether programs are started twice, by two users or in two sessions, is what decides its worth.
+**A program's own code** is another matter: it saves with the second copy already, and more than with the library shared as well. It comes first and has a note of its own, [shared-code.md](shared-code.md).
 
 ## 3. The files
 
@@ -221,8 +206,8 @@ No variable, option or folder of a user names another library.
 | Assembly in a program | one that names r9 is refused; after any other, r9 is loaded again, as it may hold a call |
 | Runtime helpers | each module has its own, hidden: no call leaves the module for a 64-bit division |
 
-**The rule for r9:** every function gives r9 back as it got it, and loads it again after each call except a direct one to a static function
-of the same file. Giving it back costs nothing: it is right at the start, and right again after each call that could lose it. A static
+**The rule for r9** (changed on 2026-12-31, [shared-code.md](shared-code.md) §4): every function gives r9 back as it got it, and loads it again after each call through a pointer and each to a function of the library, which the headers mark.
+Before, it was each call except a direct one to a static function of the same file. Giving it back costs nothing: it is right at the start, and right again after each call that could lose it. A static
 function called through a pointer, or written in assembly, counts as a call to outside. GCC's functions needn't give r9 back, but they are
 never static in a file of ours. A function that calls only static ones doesn't save r9 at all.
 
@@ -234,7 +219,7 @@ places. Of TinyCC's own linker for shared libraries little is usable: its PLT en
 of the FUNCDESC relocations, and by reading it exports hidden names too.
 
 **The order: GCC and GNU ld first.** Both make such files today, so the loader is proved before our compiler can write one. Then our
-generator with GNU ld, then our linker: each half is tested against a proven other half.
+generator with our linker. (Our generator with GNU ld, planned before, doesn't work with short addresses by r9: GNU ld doesn't subtract the base, shared-code.md §4.)
 
 ## 7. The C library
 
@@ -242,6 +227,7 @@ generator with GNU ld, then our linker: each half is tested against a proven oth
 - **What it offers is a list**, `libc.names`: the names in our headers. All else stays hidden. A name in the list is a promise as long as the
   file is called `libc.so.1`; so are the sizes of `FILE`, `struct tm`, `struct stat` and `jmp_buf`, and `time_t`, which
   gets 64 bits before this for that reason.
+- **The runtime's word on the coprocessor** (#2104): each module has its own runtime, so the library has a second one. `_start` gets the bits in r3 and passes them on by one function that the library offers.
 - **`errno` is a function's result** (`__errno_location()`), done on the local branch. `stdin`, `stdout`, `stderr`, `environ` and `tzname`
   are data that programs name, so they go through the table.
 - **`setjmp`** is the one assembly file. Its two names are hidden today and must be offered. It saves r9 already; the caller loads its own again after the return, as after any call.
@@ -261,7 +247,7 @@ into flash.
 |---|---|---|
 | 1. The idea | A library of one function and one variable, made by GCC and GNU ld, and two programs at once in the emulator script `sdk/tools/run.py`, which has to learn to hold several modules and take turns | one copy of the code, and each program counts in its own variable |
 | 2. The awkward cases | the same with the list below | each prints what the static program prints |
-| 3. Our compiler | first our generator with GNU ld, then our linker: a program by ours with a library by GCC, and the other way round | the same lines in all four pairs |
+| 3. Our compiler | our generator and our linker: a program by ours with a library by GCC, and the other way round | the same lines in all four pairs |
 | 4. The loader in the firmware | loader, routine and list of users behind a build switch: host tests, damaged files and fuzzers as for ELF, then the firmware in the emulator with the cases of step 4 | nothing damaged gets through; the other program goes on; no memory is missing at the end |
 | 5. dev-4 | two programs in the library at once, one of them `irc`; a program that tries to write the shared code and the other's data | both tries fault, the memory comes back after the last user, and the times below |
 | 6. The C library | `libc.so.1` from musl's parts and ours, in the emulator and on dev-4 | the C library's tests print the same as with `libc.a` |
@@ -305,4 +291,5 @@ code, and the Pico 2 W.
 **Decided:** the order at the top. It answers whether a program's own code comes before a library (yes), and whether the compiler's optimisations come
 before the trial (the first ones do). The sums in §2 are made again after them.
 
-**Open:** the limits in §9, and whose memory limit a shared part counts against (§2).
+**Open:** the limits in §9. The one for memory ("`mail`, `irc` and Tetris together need more than their static sum") is passed by today's sums already, by 4 KB: it has to be given up, or the trial stops before it starts. Whose memory limit a shared part counts
+against: shared-code.md §9.
