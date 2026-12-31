@@ -11,7 +11,7 @@ memory protection controllers: whatever still looks at them, privileged or in an
 each kind of end, starts the next one at that very moment, and fills every slot.
 
 `test_programs.c` has whole programs, from their files: the loader (`src/native/load*.c`) and core 1's side (`run_core1.c`) start examples
-and the programs of `sdk/tests/hostile`, made by GCC as ELF files (`sdk/tools/gcc.sh`), and with `SOS_TCC=<directory>` by our compiler too.
+and the programs of `sdk/tests/hostile`, made by GCC as ELF files (`sdk/tools/gcc.sh`), and with `SOS_TCC=<directory>` by our compiler too. `SOS_TCC_TWO=<directory>`: as files in two parts, by a compiler that makes them.
 
 `test_nmi.c` raises the NMI, as the redundancy coprocessor does on the board: in ordinary code, in an interrupt, in a hard
 fault's handler and with a full stack. The record must say where, and the chip must be reset. Then the same, and a bus

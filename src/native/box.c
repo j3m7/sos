@@ -121,7 +121,7 @@ static void box_entry(void *arg) {
 
 static bool box_plan(core1_regions_t *t, const core1_mem_t *mem) {
     (void)mem;
-    return box && box_regions(t, &box->mem);
+    return box && box_regions(t, &box->mem, (core1_span_t){0});
 }
 
 static void box_was_cut(const char *why) {

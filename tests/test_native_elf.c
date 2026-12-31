@@ -14,7 +14,6 @@
 #include "test.h"
 
 #define BASE    0x11200020u             // the arena: on a grain, and on nothing larger
-#define ROUTINE 600u
 #define ARGS    512u
 
 enum { TYPE = 16, MACHINE = 18, ENTRY = 24, SEGMENTS_AT = 28, FLAGS = 36, SEGMENTS = 44 };     // the header's fields
@@ -71,13 +70,14 @@ static const char *lay_in(uint32_t bytes) {
         return why;
     CHECK(len <= sizeof more && (uint64_t)at + len <= file_len);
     memcpy(more, file + at, len);
-    return load_layout(&l, head, more, file_len, (core1_span_t){ BASE, BASE + bytes }, ROUTINE, ARGS);
+    return load_layout(&l, head, more, file_len, (core1_span_t){ BASE, BASE + bytes }, ARGS);
 }
 
 static const char *lay(void) { return lay_in(sizeof arena - 32); }
 
 static uint8_t *place(uint32_t address) { return arena + 32 + (address - BASE); }
 
+static uint32_t r9;                         // as the routine left it
 static int load_all(uint8_t *before) {      // `before`: a copy of it all, just before the routine
     memset(arena, 0, sizeof arena);
     for (int i = 0; i < LOAD_PIECES; i++) {
@@ -90,7 +90,9 @@ static int load_all(uint8_t *before) {      // `before`: a copy of it all, just 
     if (before)
         memcpy(before, arena, sizeof arena);
     load_fix_t f = load_fixes(&l, arena + 32);
-    return load_fix(&f);
+    int rc = load_fix(&f);
+    r9 = f.r9;
+    return rc;
 }
 
 static int load(void) { return load_all(NULL); }
@@ -121,15 +123,18 @@ static unsigned relocations_right(void) {
     CHECK(rel < get(text + S_FILE));
     for (uint32_t i = 0; i < bytes; i += 8) {
         uint32_t at = get(rel + i), was = get(at - get(data + S_AT) + get(data + S_FROM));
-        CHECK_EQ(get(rel + i + 4), 23);
-        CHECK_EQ(word(l.elf.base + at), l.elf.base + was);
+        uint32_t kind = get(rel + i + 4), moved = word(l.elf.data_base + at);
+        CHECK(l.elf.two ? kind == 114 || kind == 115 || kind == 164 : kind == 23);
+        CHECK_EQ(moved, (kind == 115 ? l.elf.data_base : l.elf.base) + was);
+        if (kind == 164)
+            CHECK_EQ(word(l.elf.data_base + at + 4), r9);
     }
     return bytes / 8;
 }
 
-TEST(files_of_gcc) {
+TEST(files) {
     static const struct { const char *name; unsigned relocations, align; } F[] = {
-        { "hello.elf", 0, 32 }, { "args.elf", 0, 32 }, { "tables.elf", 13, 64 },
+        { "hello.elf", 0, 32 }, { "args.elf", 0, 32 }, { "tables.elf", 13, 64 }, { "tables-two.elf", 15, 64 },
     };
     for (unsigned i = 0; i < sizeof F / sizeof *F; i++) {
         read_file(F[i].name);
@@ -138,8 +143,8 @@ TEST(files_of_gcc) {
         CHECK_EQ(l.mem.code.end, l.mem.data.start);
         CHECK_EQ(l.mem.code.end % 32, 0);
         CHECK_EQ(l.mem.data.end, BASE + sizeof arena - 32);
-        CHECK_EQ(l.routine_at, BASE);
-        CHECK(l.elf.base >= BASE + ROUTINE && l.elf.base % F[i].align == 0);
+        CHECK(l.elf.base >= BASE && l.elf.base - BASE < F[i].align && l.elf.base % F[i].align == 0);
+        CHECK(l.elf.data_base % F[i].align == 0 && l.elf.two == (i == 3));
         CHECK_EQ(l.entry, l.elf.base + get(ENTRY));
         CHECK(l.entry & 1);
         CHECK_EQ(l.table_at, 0);
@@ -159,7 +164,8 @@ TEST(headers) {
         { 5, 2, 1, "not a program for this board" },
         { MACHINE, 62, 2, "not a program for this board" },
         { FLAGS, 0x04000000, 4, "not a program for this board" },
-        { 7, 65, 1, NOT_OURS },                 // FDPIC
+        { 7, 65, 1, LOAD_NOT_OUR_TWO },         // in two parts, but its dynamic section is in the second
+        { 8, 1, 1, NOT_OURS },
         { 7, 3, 1, NOT_OURS },
         { TYPE, 2, 2, "the program can't be moved: link it with -pie" },
         { TYPE, 1, 2, "the program can't be moved: link it with -pie" },
@@ -276,23 +282,23 @@ TEST(stacks_and_heaps) {
     put(k + S_MEMORY, 0);
     const uint32_t most = 8u << 20;
     CHECK(says(NULL));
-    CHECK_EQ(load_wish(file, more, file_len, ROUTINE, ARGS, most), 0);     // it asks for nothing
+    CHECK_EQ(load_wish(file, more, file_len, ARGS, most), 0);     // it asks for nothing
     // What it asks for is enough wherever the arena lies, with every alignment, and no more than that costs.
     for (uint32_t align = 1; align <= 4096; align *= 2)
         for (uint32_t heap = 1; heap < 200000; heap = heap * 3 + 5) {
             put(seg(LOAD, 1) + S_ALIGN, align);
             put(n + 20, heap);
             CHECK(says(NULL));
-            uint32_t bytes = load_wish(file, more, file_len, ROUTINE, ARGS, most), step = align < 32 ? 32 : align;
-            CHECK(bytes % 4096 == 0 && bytes <= ROUTINE + step + end + heap + LOAD_STACK + ARGS + 64 + 4096);
+            uint32_t bytes = load_wish(file, more, file_len, ARGS, most), step = align < 32 ? 32 : align;
+            CHECK(bytes % 4096 == 0 && bytes <= step + end + heap + LOAD_STACK + ARGS + 64 + 4096);
             for (uint32_t at = 0x11000000; at < 0x11001000; at += 480) {
-                CHECK(!load_layout(&l, file, more, file_len, (core1_span_t){ at, at + bytes }, ROUTINE, ARGS));
+                CHECK(!load_layout(&l, file, more, file_len, (core1_span_t){ at, at + bytes }, ARGS));
                 CHECK(l.stack_low - l.heap >= heap && l.elf.base % step == 0);
             }
         }
     put(n + 20, 0xffffffff);
     CHECK(says(NULL));
-    CHECK_EQ(load_wish(file, more, file_len, ROUTINE, ARGS, most), most);
+    CHECK_EQ(load_wish(file, more, file_len, ARGS, most), most);
     read_file("tables.elf");
     bool fits = false;                          // from nothing up: refused, then never again
     for (uint32_t bytes = 0; bytes < 64 * 1024; bytes += 32) {
@@ -342,7 +348,7 @@ TEST(tables) {
     // At the routine, at what lies over the program's data (heap, stack with the routine's own description, arguments).
     read_file("tables.elf");
     CHECK(says(NULL));
-    const uint32_t aims[] = { l.routine_at, l.heap, l.stack_low, l.stack_top - 8, l.stack_top - 64, l.stack_top, l.mem.data.end - 4,
+    const uint32_t aims[] = { l.elf.base, l.heap, l.stack_low, l.stack_top - 8, l.stack_top - 64, l.stack_top, l.mem.data.end - 4,
                               l.elf.base + rel, l.elf.base + rel + 8, l.entry & ~1u };
     for (unsigned i = 0; i < sizeof aims / sizeof *aims; i++) {
         put(rel, aims[i] - l.elf.base);
@@ -479,8 +485,154 @@ TEST(other_layouts) {
     CHECK_EQ(load(), 0);
 }
 
+// A file in two parts, of our compiler: the data has a base and r9 of its own, and each address says with which it moves.
+static void two(void) { read_file("tables-two.elf"); }
+
+TEST(two_parts) {
+    two();
+    CHECK(says(NULL));
+    uint32_t t = seg(LOAD, 0), d = seg(LOAD, 1), y = seg(DYNAMIC, 0), from = get(y + S_FROM), text = get(t + S_FILE), data = get(d + S_AT);
+    uint32_t end = data + get(d + S_MEMORY), rel = get(from + 4), got = get(from + 28);
+    CHECK(get(from) == 17 && get(from + 24) == 3);
+    CHECK_EQ(load(), 0);
+    CHECK_EQ(r9, l.elf.data_base + got);
+    CHECK(l.mem.data.start >= l.elf.base + text && l.mem.data.start - (l.elf.base + text) < LOAD_APART + 32 + 64);
+    // The data right behind the code, over it and far away, in the file: in memory it is behind it always.
+    static const uint32_t places[] = { 0, 1, 31, 32, 4096, 0x01000000, 0xf0000000 };
+    for (unsigned i = 0; i < sizeof places / sizeof *places; i++) {
+        two();
+        put(d + S_AT, ((text + 63) & ~63u) + places[i]);
+        CHECK(says(NULL));
+        CHECK(l.mem.data.start >= l.elf.base + text && l.mem.data.start - (l.elf.base + text) < LOAD_APART + 32 + 64);
+        CHECK_EQ(l.piece[1].to, l.elf.data_base + get(d + S_AT));
+        CHECK(l.piece[1].to - l.mem.data.start < 32 && l.heap - l.mem.data.start < 32 + get(d + S_MEMORY) + 8);
+    }
+    put(d + S_AT, text);                // touching, in the middle of a line
+    CHECK(text % 32 && says(NULL));
+    put(d + S_AT, text - 1);
+    CHECK(says(DAMAGED));
+    // What it asks for is enough, with every alignment, and without the distance that the file has.
+    two();
+    uint32_t heap = get(seg(NOTE, 0) + S_FROM) + 20;
+    put(d + S_AT, 0x40000000 + (text & ~31u));      // the worst for an alignment: just before the next
+    put(d + S_ALIGN, 4096);
+    for (uint32_t want = 10000; want < 14096; want += 64) {
+        put(heap, want);
+        memcpy(more, file + get(seg(NOTE, 0) + S_FROM), sizeof more);
+        uint32_t bytes = load_wish(file, more, file_len, ARGS, 8u << 20);
+        CHECK(!load_layout(&l, file, more, file_len, (core1_span_t){ 0x11000020, 0x11000020 + bytes }, ARGS));
+        CHECK(l.stack_low - l.heap >= want);
+    }
+    put(d + S_AT, 0x40000000 + data % 64);
+    put(heap, 10000);
+    for (uint32_t align = 1; align <= 4096; align *= 2) {
+        put(d + S_ALIGN, align);
+        CHECK(says(NULL));
+        uint32_t bytes = load_wish(file, more, file_len, ARGS, 8u << 20), step = align < 32 ? 32 : align;
+        CHECK(bytes && bytes <= LOAD_APART + 2 * step + text + 64 + get(d + S_MEMORY) + 10000 + LOAD_STACK + ARGS + 64 + 4096);
+        for (uint32_t at = 0x11000000; at < 0x11001000; at += 480) {
+            CHECK(!load_layout(&l, file, more, file_len, (core1_span_t){ at, at + bytes }, ARGS));
+            CHECK(l.stack_low - l.heap >= 10000 && l.elf.data_base % step == 0);
+        }
+    }
+    // The dynamic section is in the first part, and is there.
+    two();
+    put(y + S_AT, data);
+    CHECK(says(LOAD_NOT_OUR_TWO));
+    two();
+    put(y + S_TYPE, 0);
+    CHECK(says(LOAD_NOT_OUR_TWO));
+    read_file("gcc-two.elf");           // GCC's, by GNU ld
+    CHECK(says(LOAD_NOT_OUR_TWO));
+    put(seg(DYNAMIC, 0) + S_AT, 0x120);
+    put(seg(DYNAMIC, 0) + S_FILE, 8);
+    CHECK(says(NULL));                  // nothing else is wrong with it
+    // As one that is no such file it is damaged: its kinds of relocations are not known there. And the reverse.
+    two();
+    file[7] = 0;
+    CHECK(says(NULL));
+    CHECK_EQ(load(), 1);
+    const struct { uint32_t at, v; int rc; } E[] = {
+        { rel + 4, 23, 2 }, { rel + 4, 0, 1 }, { rel + 4, 113, 1 }, { rel + 4, 116, 1 }, { rel + 4, 163, 1 }, { rel + 4, 114 | 1 << 8, 1 },
+        { rel, data - 1, 1 }, { rel, data - 4, 1 }, { rel, 0, 1 }, { rel, text - 4, 1 }, { rel, end - 3, 1 }, { rel, 0xfffffffc, 1 },
+        { rel, end - 4, 0 }, { rel, data, 0 }, { rel, data + 1, 0 },
+        { rel + 13 * 8, end - 8, 0 }, { rel + 13 * 8, end - 7, 1 }, { rel + 13 * 8, end - 4, 1 }, { rel + 13 * 8, data - 4, 1 },
+        { from + 28, data - 4, 1 }, { from + 28, data, 0 }, { from + 28, end & ~3u, 0 }, { from + 28, (end & ~3u) + 4, 1 }, { from + 28, got + 2, 1 },
+        { from + 28, 0, 1 }, { from + 28, 0xfffffffc, 1 },
+        { from + 24, 5, 1 },                    // no r9
+        { from + 4, data, 1 }, { from + 4, text, 1 }, { from + 4, text - 8, 1 },     // the relocations are in the first part
+        { from + 24, 1, 1 },                    // a library
+    };
+    CHECK_EQ(get(rel + 13 * 8 + 4), 164);
+    for (unsigned i = 0; i < sizeof E / sizeof *E; i++) {
+        two();
+        put(E[i].at, E[i].v);
+        CHECK(says(NULL));
+        if (load() != E[i].rc)
+            CHECK_EQ(i, 9999u);
+        CHECK(!memcmp(place(l.elf.base), file, text));      // nothing is written there, ever
+    }
+    // A table that is right, but in the data.
+    for (int there = 0; there < 2; there++) {
+        two();
+        put(from + 12, 8);
+        uint32_t at = there ? get(d + S_FROM) : rel;
+        put(at, data + 16);
+        put(at + 4, 114);
+        put(from + 4, there ? data : rel);
+        CHECK(says(NULL));
+        CHECK_EQ(load(), there);
+    }
+    // Less data than a relocation takes.
+    for (uint32_t kind = 114; kind <= 164; kind += kind == 114 ? 1 : 49)
+        for (uint32_t bytes = 1; bytes <= 9; bytes++) {
+            two();
+            put(d + S_FILE, bytes);
+            put(d + S_MEMORY, bytes);
+            put(from + 12, 8);
+            put(from + 28, data);
+            put(rel, data);
+            put(rel + 4, kind);
+            CHECK(says(NULL));
+            CHECK_EQ(load(), bytes < (kind == 164 ? 8u : 4u));
+        }
+    // The kinds of a file in two parts, in one that isn't.
+    static const uint32_t kinds[] = { 23, 114, 115, 164 };
+    for (unsigned i = 0; i < 4; i++) {
+        read_file("tables.elf");
+        uint32_t s = seg(DYNAMIC, 0) + S_FROM, table = 0;
+        for (uint32_t at = get(s); get(at); at += 8)
+            if (get(at) == 17)
+                table = get(at + 4);
+        CHECK(table);
+        put(table + 4, kinds[i]);
+        CHECK(says(NULL));
+        CHECK_EQ(load(), i != 0);
+    }
+}
+
+// An address says with which part it moves, wherever it lies: the end of the first can be the start of the second.
+TEST(edges_of_two_parts) {
+    two();
+    uint32_t t = seg(LOAD, 0), d = seg(LOAD, 1), rel = get(get(seg(DYNAMIC, 0) + S_FROM) + 4);
+    uint32_t text = get(t + S_FILE), data = get(d + S_AT);
+    const uint32_t v[] = { text, data, data - 4, 0, 0xfffffff0, data + get(d + S_MEMORY), 0x20000000 };
+    for (unsigned i = 0; i < sizeof v / sizeof *v; i++)
+        for (uint32_t kind = 114; kind <= 115; kind++) {
+            uint32_t word_at = get(rel);
+            put(word_at - data + get(d + S_FROM), v[i]);
+            put(rel + 4, kind);
+            CHECK(says(NULL));
+            CHECK_EQ(load(), 0);
+            CHECK((l.elf.base != l.elf.data_base) == (LOAD_APART != 0));
+            CHECK_EQ(word(l.elf.data_base + word_at), v[i] + (kind == 114 ? l.elf.base : l.elf.data_base));
+        }
+}
+
 TEST_MAIN(
-    RUN(files_of_gcc);
+    RUN(files);
+    RUN(two_parts);
+    RUN(edges_of_two_parts);
     RUN(headers);
     RUN(notes);
     RUN(segments);

@@ -4,7 +4,8 @@
 """run.py <SOS checkout> <directory> <program> [arguments]: a program for SOS on the PC, in an emulated
 Cortex-M33 (Python's `unicorn` package), loaded by the firmware's own loader. Its files are those of
 <directory>, which is its "/" and where it starts. For trying the C library, not the box: the emulator
-checks no memory protection, and calls the firmware refuses may work here. With MEM_SHOW set it says at the end
+checks no memory protection, and calls the firmware refuses may work here. A file in two parts has them
+36 KB apart, further than on a board, which shows an address taken from the wrong one. With MEM_SHOW set it says at the end
 how much memory was touched.
 With KEYS set there is a full screen of 24 x 80, and time passes only while the program waits. KEYS is what is typed, words with
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
@@ -43,7 +44,7 @@ SHIM = r"""
 #include <stdio.h>
 #include <string.h>
 #include "native/load.h"
-// The arena's image, and what the start needs: entry, table, heap, stack_low, stack_top. NULL, or why not.
+// The arena's image, and what the start needs: entry, r9, heap, stack_low, stack_top. NULL, or why not.
 const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at, uint32_t size, uint32_t args,
                  uint32_t out[6]) {
     const char *why;
@@ -53,14 +54,14 @@ const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at,
     if (!from) return why;
     memcpy(more, file + from, n);
     load_t l;
-    why = load_layout(&l, head, more, len, (core1_span_t){ at, at + size }, 512, args);
+    why = load_layout(&l, head, more, len, (core1_span_t){ at, at + size }, args);
     if (why) return why;
     memset(arena, 0, size);
     for (int i = 0; i < LOAD_PIECES; i++)
         memcpy(arena + (l.piece[i].to - at), file + l.piece[i].from, l.piece[i].len);
     load_fix_t f = load_fixes(&l, arena);
     if (load_fix(&f)) return "damaged";
-    uint32_t v[6] = { l.entry, l.table_at, l.heap, l.stack_low, l.stack_top, l.mem.data.start };
+    uint32_t v[6] = { l.entry, f.r9, l.heap, l.stack_low, l.stack_top, l.mem.data.start };
     memcpy(out, v, sizeof v);
     return NULL;
 }
@@ -72,7 +73,7 @@ def loader(sos):
     with open(f"{d}/shim.c", "w") as f:
         f.write(SHIM)
     src = [f"{sos}/src/{x}" for x in ("native/load.c", "native/load_elf.c", "native/load_fix.c", "native/box_check.c", "core/core1_regions.c")]
-    subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", f"-I{sos}/src", f"{d}/shim.c",
+    subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", "-DLOAD_APART=36864u", f"-I{sos}/src", f"{d}/shim.c",
                     *[s for s in src if os.path.exists(s)], "-o", f"{d}/shim.so"], check=True)
     lib = C.CDLL(f"{d}/shim.so")
     lib.shim.restype = C.c_char_p
@@ -94,7 +95,7 @@ class Program:
         why = loader(sos).shim(image, len(image), arena, C.c_uint32(BASE), SIZE, args, out)
         if why:
             sys.exit(f"refused: {why.decode()}")
-        entry, table, self.heap, self.low, self.top, self.data = out
+        entry, r9, self.heap, self.low, self.top, self.data = out
         top = self.top
         uc = self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         uc.ctl_set_cpu_model(A.UC_CPU_ARM_CORTEX_M33)
@@ -109,7 +110,7 @@ class Program:
         uc.mem_write(top, struct.pack(f"<{words}I", *table_words) + block)
         uc.reg_write(A.UC_ARM_REG_CPACR if hasattr(A, "UC_ARM_REG_CPACR") else A.UC_ARM_REG_FPEXC, 0xF << 20)
         for reg, value in ((A.UC_ARM_REG_R0, len(strings)), (A.UC_ARM_REG_R1, top),
-                           (A.UC_ARM_REG_R2, top + 4 * (len(strings) + 1)), (A.UC_ARM_REG_R9, table),
+                           (A.UC_ARM_REG_R2, top + 4 * (len(strings) + 1)), (A.UC_ARM_REG_R9, r9),
                            (A.UC_ARM_REG_SP, top), (A.UC_ARM_REG_LR, 0xFFFFFFFF)):
             uc.reg_write(reg, value)
         uc.hook_add(UC_HOOK_INTR, self.trap)

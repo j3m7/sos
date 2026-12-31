@@ -5,12 +5,13 @@
 
 #include "native/box_check.h"
 
-bool box_regions(core1_regions_t *t, const box_mem_t *m) {
+bool box_regions(core1_regions_t *t, const box_mem_t *m, core1_span_t routine) {
     *t = (core1_regions_t){0};
     if (m->code.start >= m->code.end || m->data.start >= m->data.end)
         return false;                   // an empty span would add no region without a word
     core1_regions_add(t, m->code, CORE1_MAY_USER | CORE1_MAY_RUN);
     core1_regions_add(t, m->data, CORE1_MAY_USER | CORE1_MAY_WRITE);
+    core1_regions_add(t, routine, CORE1_MAY_USER | CORE1_MAY_RUN);
     return !t->failed;
 }
 

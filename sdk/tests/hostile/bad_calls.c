@@ -8,6 +8,7 @@
 int main(void) {
     static const unsigned at[] = {0, 0x10000000, 0x20000000, 0x40000000, 0xe000ed00, 0xfffffffc};
     static char own[8];
+    static const char fixed[8] = "fixed";
     int bad = 0;
     int f = open("bad_calls.tmp", SOS_O_RDWR | SOS_O_CREAT, 0600);
     if (f < 0 || write(f, "12345678", 8) != 8)
@@ -31,7 +32,13 @@ int main(void) {
         bad |= sos_call(SOS_CALL_CLOCK, a, 0, 0, 0) != -SOS_EFAULT;
     }
     bad |= sos_call(SOS_CALL_READ, f, (int)own, 0x7fffffff, 0) != -SOS_EFAULT;
-    bad |= sos_call(SOS_CALL_READ, f, (int)main & ~3, 8, 0) != -SOS_EFAULT;     // its code: not to be written
+    void *volatile code = &&here;       // not `main`: with -mfdpic that is a descriptor's address, in the data
+    long long start = 0;
+    seek(f, &start, SOS_SEEK_SET);
+here:
+    bad |= sos_call(SOS_CALL_READ, f, (int)((unsigned)code & ~3u), 8, 0) != -SOS_EFAULT;  // its code: not to be written
+    bad |= sos_call(SOS_CALL_READ, f, (int)fixed, 8, 0) != -SOS_EFAULT;         // nor its constants, which it may give to be read
+    bad |= sos_call(SOS_CALL_WRITE, f, (int)fixed, 8, 0) != 8;
     bad |= sos_call(SOS_CALL_OPEN, (int)own, 256, 0, 0) != -SOS_ENAMETOOLONG;
     bad |= sos_call(SOS_CALL_CLOSE, 0x7fffffff, 0, 0, 0) != -SOS_EBADF;
     bad |= sos_call(SOS_CALL_CLOSE, -1, 0, 0, 0) != -SOS_EBADF;

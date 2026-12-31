@@ -220,7 +220,7 @@ static bool read_at(prog_t *p, uint32_t at, void *to, uint32_t n) {
 
 // The arena without -m. What is wrong with the file is prepare()'s to say.
 static uint32_t own_size(const prog_t *p, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE]) {
-    uint32_t n = load_wish(head, more, fs_size(&p->file), native_fix_size(), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
+    uint32_t n = load_wish(head, more, fs_size(&p->file), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
     return n ? n : NATIVE_MEM;
 }
 
@@ -269,7 +269,7 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     uint32_t len = native_args(NULL, 0, argc, argv, envc, env);
     core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena,
                            (uint32_t)((uintptr_t)mem->arena + mem->arena_len) };
-    why = len ? load_layout(&p->task->at, head, more, fs_size(&p->file), arena, native_fix_size(), len)
+    why = len ? load_layout(&p->task->at, head, more, fs_size(&p->file), arena, len)
               : "too many arguments (256 words, 4 KB)";
     if (!why) {
         p->args = heap_alloc(HEAP_NATIVE, len);
@@ -407,7 +407,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         place->frames = p->task->at.mem.data;
         place->table = (core1_regions_t){0};
         place->doubles_kept = p->task->doubles;     // zeros: the whole task is
-        why = box_regions(&place->table, &p->task->at.mem)
+        why = box_regions(&place->table, &p->task->at.mem, native_fix_at())
                   ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = short_name(p), .id = p->gen, .of = p })
                   : "its memory can't be protected (a bug)";
     }
@@ -473,7 +473,6 @@ static bool load_part(prog_t *p) {
         return true;
     }
     file_done(p);
-    native_fix_copy(arena + (l->routine_at - l->mem.code.start));
     memcpy(arena + (l->stack_top - l->mem.code.start), p->args, p->args_len);
     heap_release(HEAP_NATIVE, p->args);
     p->args = NULL;
@@ -905,6 +904,7 @@ static void report(prog_t *p, shell_t *sh) {
         shell_eprintf(sh, "native: %s: %s\n", p->desc,
                       p->task->end == NATIVE_STOPPED   ? "stopped"
                       : p->task->end == NATIVE_DAMAGED ? "the program file is damaged"
+                      : p->task->end == NATIVE_NOT_OUR_TWO ? LOAD_NOT_OUR_TWO
                       : p->task->end == NATIVE_BAD_CHIP
                           ? "core 1's security settings aren't as SOS expects: not started"
                                                     : "a call from a stack that isn't its own");

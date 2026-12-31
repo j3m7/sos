@@ -15,8 +15,8 @@
 
 bool elf_is(const uint8_t *head);
 uint32_t elf_note_at(const uint8_t *head, uint64_t file, const char **why);
-uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t routine, uint32_t args, uint32_t most);
+uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t args, uint32_t most);
 const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint64_t file, core1_span_t arena,
-                       uint32_t routine, uint32_t args);
+                       uint32_t args);
 
 #endif
