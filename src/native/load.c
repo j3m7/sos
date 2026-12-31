@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The layout of a native program: see load.h. Every number of the file's may be a lie, so all sums are
+// The layout of a native program: see load.h. This is YAFF's; ELF's is in load_elf.c. Every number of the file's may be a lie, so all sums are
 // in 64 bits, where none of them can wrap: each term is 32 bits, and there are few.
 
 #include "native/load.h"
 
 #include <string.h>
+
+#include "native/load_elf.h"
+
+#define LOAD_ARCH 12u                   // of the architecture section, the bytes that count
 
 // The compiler's YaffHeader, 144 bytes without gaps, little-endian as we are.
 typedef struct __attribute__((packed)) {
@@ -28,7 +32,7 @@ typedef struct __attribute__((packed)) {
     uint32_t data_align, data_phase;    // of what follows them
     uint32_t memory, debug_at, debug;
 } yaff_t;
-_Static_assert(sizeof(yaff_t) == LOAD_HEAD, "the header of version 6");
+_Static_assert(sizeof(yaff_t) == LOAD_HEAD_YAFF, "the header of version 6");
 
 typedef struct __attribute__((packed)) {
     uint16_t size;
@@ -49,11 +53,11 @@ static uint64_t up(uint64_t v, uint32_t step) {
     return (v + step - 1) & ~(uint64_t)(step - 1);
 }
 
-uint32_t load_arch_at(const uint8_t head[LOAD_HEAD], uint64_t file, const char **why) {
+static uint32_t arch_at(const uint8_t *head, uint64_t file, const char **why) {
     yaff_t h;
     memcpy(&h, head, sizeof h);
     *why = NULL;
-    if (file < LOAD_HEAD || memcmp(h.magic, "YAFF", 4))
+    if (file < LOAD_HEAD_YAFF || memcmp(h.magic, "YAFF", 4))
         *why = "not a program file";
     else if (file > UINT32_MAX)
         *why = "the program file is too large";
@@ -65,13 +69,22 @@ uint32_t load_arch_at(const uint8_t head[LOAD_HEAD], uint64_t file, const char *
         *why = "the program needs a library that isn't in it";
     else if (h.exports != 1 || h.symbol_relocs)
         *why = "the program file has names in it: compile with -fvisibility=hidden";
-    else if (h.init || h.got_plt || h.align != 4 || h.arch_at < LOAD_HEAD ||
+    else if (h.init || h.got_plt || h.align != 4 || h.arch_at < LOAD_HEAD_YAFF ||
              (uint64_t)h.arch_at + LOAD_ARCH > file)
         *why = DAMAGED;
     return *why ? 0 : h.arch_at;
 }
 
-uint32_t load_wish(const uint8_t head[LOAD_HEAD], uint32_t routine, uint32_t args, uint32_t most) {
+uint32_t load_more_at(const uint8_t head[LOAD_HEAD], uint64_t file, uint32_t *len, const char **why) {
+    bool elf = file >= LOAD_HEAD_YAFF && elf_is(head);
+    *len = elf ? ELF_NOTE : LOAD_ARCH;
+    return elf ? elf_note_at(head, file, why) : arch_at(head, file, why);
+}
+
+uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t routine,
+                   uint32_t args, uint32_t most) {
+    if (elf_is(head))
+        return elf_wish(head, more, file, routine, args, most);
     yaff_t h;
     memcpy(&h, head, sizeof h);
     if (memcmp(h.magic, "YAFF", 4) || h.version != 6 || h.heap == UINT32_MAX)
@@ -87,16 +100,20 @@ uint32_t load_wish(const uint8_t head[LOAD_HEAD], uint32_t routine, uint32_t arg
     return n < most ? (uint32_t)n : most;
 }
 
-const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t arch[LOAD_ARCH],
+const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
                         uint64_t file, core1_span_t arena, uint32_t routine, uint32_t args) {
     memset(l, 0, sizeof *l);
     const char *why;
-    if (!load_arch_at(head, file, &why))
+    if (arena.start % CORE1_REGION_STEP || arena.end % CORE1_REGION_STEP)
+        return "the program's memory isn't aligned";
+    if (elf_is(head))
+        return elf_layout(l, head, more, file, arena, routine, args);
+    if (!arch_at(head, file, &why))
         return why;
     yaff_t h;
     yaff_arch_t a;
     memcpy(&h, head, sizeof h);
-    memcpy(&a, arch, sizeof a);
+    memcpy(&a, more, sizeof a);
     if (a.size < LOAD_ARCH || a.arch != ARMV8M || !(a.flags & EXACT_THUMB))
         return DAMAGED;
     if (a.needs & ~NEEDS_FLOAT)
@@ -108,7 +125,7 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
     uint64_t data_from = h.text_at + text, table_from = data_from + h.data;
     uint64_t relocs = ((uint64_t)h.local_relocs + h.data_relocs) * 8;
     uint64_t end = h.debug_at ? h.debug_at : file;
-    if (end > file || h.relocs_at < LOAD_HEAD || h.relocs_at + relocs > h.text_at ||
+    if (end > file || h.relocs_at < LOAD_HEAD_YAFF || h.relocs_at + relocs > h.text_at ||
         table_from + h.got > end || h.got % 8 || h.constants > h.data ||
         !(h.entry & 1) || h.entry >= h.code)
         return DAMAGED;
@@ -121,8 +138,6 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
     // The arena: code, the routine; then data, .bss, table, heap, stack, arguments. The constants stay
     // with the data, though they are never written: the format can't tell the address after the last
     // constant (a loop's end) from that of the first datum, so the two must stay neighbours.
-    if (arena.start % CORE1_REGION_STEP || arena.end % CORE1_REGION_STEP)
-        return "the program's memory isn't aligned";
     uint64_t routine_at = up(arena.start + text, 8);
     uint64_t data_region = up(routine_at + routine, CORE1_REGION_STEP);
     // The first address whose data after the constants gets the alignment it was linked with.
@@ -156,6 +171,8 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
 
 load_fix_t load_fixes(const load_t *l, uint8_t *arena) {
     uint32_t start = l->mem.code.start;
+    if (l->elf.base)
+        return (load_fix_t){ .image = arena + (l->elf.base - start), .elf = l->elf };
     return (load_fix_t){
         .table = (uint32_t *)(void *)(arena + (l->table_at - start)),
         .data = arena + (l->piece[LOAD_DATA].to - start),

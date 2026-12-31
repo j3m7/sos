@@ -43,7 +43,7 @@ static void read_file(const char *name) {
     file_len = f ? fread(file, 1, sizeof file, f) : 0;
     if (f)
         fclose(f);
-    CHECK(file_len > LOAD_HEAD && file_len < sizeof file);
+    CHECK(file_len > LOAD_HEAD_YAFF && file_len < sizeof file);
 }
 
 static bool says(const char *why, const char *want) {
@@ -65,7 +65,7 @@ static uint32_t at(uint32_t address) {  // a word of the program's
 
 static const char *lay_in(uint32_t bytes) {
     const char *why;
-    uint32_t arch_at = load_arch_at(file, file_len, &why);
+    uint32_t len, arch_at = load_more_at(file, file_len, &len, &why);
     if (!arch_at)
         return why;
     return load_layout(&l, file, file + arch_at, file_len, (core1_span_t){ BASE, BASE + bytes }, ROUTINE, ARGS);
@@ -236,7 +236,8 @@ TEST(each_field_spoiled) {
     }
     read_file("tables-O2");
     const char *why;
-    CHECK_EQ(load_arch_at(file, 1ull << 32, &why), 0);
+    uint32_t len;
+    CHECK_EQ(load_more_at(file, 1ull << 32, &len, &why), 0);
     CHECK(says(why, "the program file is too large"));
     // Data off its words, and a length that puts the table on one again.
     put32(DATA_PHASE, 2);
@@ -345,29 +346,29 @@ TEST(heap_wishes) {
         for (size_t i = 0; i < sizeof HEAPS / sizeof *HEAPS; i++)
             for (int k = 0; k < 4; k++) {
                 read_file(FILES[f]);
-                CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), 0);       // it asks for nothing
+                CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), 0);       // it asks for nothing
                 put32(HEAP, HEAPS[i]);
                 put32(STACK, k & 1 ? 10001 : 0xFFFFFFFF);
                 if (k & 2) {
                     put32(DATA_ALIGN, 4096);
                     put32(DATA_PHASE, 8);
                 }
-                uint32_t n = load_wish(file, ROUTINE, ARGS, MB8);
+                uint32_t n = load_wish(file, file, file_len, ROUTINE, ARGS, MB8);
                 CHECK(n && n % 4096 == 0 && n <= sizeof arena);
                 CHECK(!lay_in(n));
                 CHECK(l.stack_low - l.heap >= HEAPS[i] && l.stack_low - l.heap < HEAPS[i] + 16384);
             }
     read_file("hello-O2");
     put32(HEAP, 0xFFFFFFFE);
-    CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), MB8);
+    CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), MB8);
     put32(CODE, 0xFFFFFFFF);
     put32(BSS, 0xFFFFFFFF);
     put32(DATA_RELOCS, 0xFFFFFFFF);
-    CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), MB8);
+    CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), MB8);
     file[VERSION] = 5;
-    CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), 0);
+    CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), 0);
     file[0] = 'Z';
-    CHECK_EQ(load_wish(file, ROUTINE, ARGS, MB8), 0);
+    CHECK_EQ(load_wish(file, file, file_len, ROUTINE, ARGS, MB8), 0);
 }
 
 // Constants followed by data that asks for an alignment: data gets it, and stays their neighbour.

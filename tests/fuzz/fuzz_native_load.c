@@ -26,14 +26,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     memcpy(head, data, size < sizeof head ? size : sizeof head);
     // The arena's size from the minor version, which nothing looks at: 0, the compiler's, for plenty.
     uint32_t bytes = head[34] ? head[34] * 1024u : 256 * 1024u;
-    uint32_t arch_at = load_arch_at(head, size, &why);
+    uint32_t len, arch_at = load_more_at(head, size, &len, &why);
     must(!arch_at == (why != NULL));
     if (!arch_at)
         return 0;
-    must(arch_at >= LOAD_HEAD && (uint64_t)arch_at + LOAD_ARCH <= size);
+    if (head[0] != 'Y')                 // ELF: fuzz_native_elf.c
+        return 0;
+    must(arch_at >= LOAD_HEAD_YAFF && (uint64_t)arch_at + len <= size && len <= LOAD_MORE);
+    uint8_t more[LOAD_MORE] = { 0 };
+    memcpy(more, data + arch_at, len);
     load_t l;
     core1_span_t arena = { BASE, BASE + bytes };
-    if (load_layout(&l, head, data + arch_at, size, arena, ROUTINE, 512))
+    if (load_layout(&l, head, more, size, arena, ROUTINE, 512))
         return 0;
 
     must(l.mem.code.start == BASE && l.mem.code.end == l.mem.data.start && l.mem.data.end == arena.end);

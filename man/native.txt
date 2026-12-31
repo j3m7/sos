@@ -15,8 +15,9 @@ DESCRIPTION
     or runs what isn't code, is stopped, and nothing else is harmed. It asks
     SOS for all it needs: files, the terminal, the time.
 
-    <file> is a program in the format YAFF version 6, as the project's
-    compiler on a PC writes it. It must be readable and marked to run
+    <file> is a program built for SOS: in the format YAFF version 6, as
+    'cc' writes it, or an ELF file that GCC made with the project's
+    sdk/tools/gcc.sh. It must be readable and marked to run
     ('chmod +x <file>') for the user it runs as. The words after it are the
     program's arguments, 256 with its own name at most; options for 'native'
     come before the file.
