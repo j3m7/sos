@@ -144,6 +144,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
    - **No part of the same length is there:** the code goes into a new part at once. One reading.
    - **There is one:** the code is only hashed. At the end the part is looked up by the hash, and the reference is taken in the same pass of the main loop. What was seen at the beginning doesn't count: it may be gone, and another may lie in its place.
    - **It wasn't the same, or it is gone:** the start begins again with a part of its own, and reads **code and data** anew. So both are always from one reading, also when the file was replaced in between.
+   - **A new part that turns out to be there already,** as another start made the same one meanwhile: this start takes the other and frees its own. That is safe, as the hash covers the data too, and the addresses are put in only in step 4.
    - **Two starts at once:** one that finds a part of its length still being loaded waits. If that loading fails or is killed, it begins again.
    The hash is over bytes that core 0 has read itself. So a mistake in the check of step 2 still can't put a user's byte into another program's part.
 4. The routine relocates the data. The program starts with r9 set.
@@ -200,7 +201,7 @@ So this plan neither helps the services nor waits for them. It would be otherwis
 | B. Nobody | variables, heap, stack | the code comes on top: the first copy of `mail` with `-m 2M` takes 2 MB and 289 KB | a start that just fits today would fail |
 | C. The first one | the code, for the first only | the heap depends on who else is there | no |
 
-- **Recommended: A.** `-m` keeps its meaning, and the limits of all programs add up to more than is really taken. `ps` shows each program's own memory, and a line of its own for a shared part, with its size and users.
+- **Recommended: A.** `-m` keeps its meaning, and the limits of all programs add up to more than is really taken. `ps` shows for each program its own piece, which is its size less the code, and a line of its own for a shared part, with its size and users. So the column adds up to what is really taken.
 - **With A a start never needs more memory than today:** as much if the code isn't there yet, in two pieces and not one, else less. (The second piece has some 32 bytes for its alignment.) With B that isn't so, and it matters: with the usual 2 MB, a third copy is refused now and then today, for want of 0.1 MB.
 - **Nobody can hold more by it than by running the program today:** a part lives only as long as a copy runs.
 - **After an update** programs that run keep the old part, new ones get the new one. Both are there until the last old copy ends. Today each old copy keeps its code too, so that isn't new. The log of a fault should name the part's hash, or nobody knows which version it was.
