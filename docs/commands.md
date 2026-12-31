@@ -190,6 +190,7 @@ pasted are left out.
 | `reboot` *(root)* | root | restart the device ([page](../man/reboot.txt)) |
 | `crash fault \| stack \| panic \| hang` *(root)*<br>`crash brownout \| canary                 (root, test builds)`<br>`crash [core1] run-heap \| run-stack \| run-static \| run-psram`<br>`\| write-vectors \| write-code \| write-image`<br>`crash unguard \| handlers \| dma`<br>`(root, test builds)` | any (marked forms: root) | stop the firmware on purpose, to test the reset reporting ([page](../man/crash.txt)) |
 | `psram` *(root)*<br>`psram test m1 \| m2 \| m3 \| m4 \| all` *(root)*<br>`psram load stream \| chase \| off` *(root)* | root | measure the Plus 2 W's PSRAM (test builds) ([page](../man/psram.txt)) |
+| `sample` *(root)*<br>`sample <us> [<count>]` *(root)*<br>`sample dump` *(root)*<br>`sample off` *(root)* | root | note where both cores are, by a timer (test builds) ([page](../man/sample.txt)) |
 
 ## Messages
 
