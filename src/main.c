@@ -163,8 +163,7 @@ static int console_read(void *ctx, char *buf, int len) {
 static void console_write(void *ctx, const char *buf, int len) {
     (void)ctx;
     console_gate_set(false);
-    fwrite(buf, 1, (size_t)len, stdout);
-    fflush(stdout);
+    stdio_put_string(buf, len, false, true);    // not stdout: newlib would keep a 1 KB buffer for it
     console_gate_set(login_locked());
 }
 

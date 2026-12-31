@@ -1,6 +1,6 @@
 # Lua and Python scripts beside programs, and several at once
 
-Status (2026-12-30): **approved by the user; PR 1 to PR 4 of §9 are built, the rest isn't:** one script runs beside up to three programs. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
+Status (2026-12-30): **approved by the user; PR 1 to PR 5 of §9 are built, the last isn't:** one script runs beside up to three programs, with its stack in PSRAM when SRAM is short. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
 with the same Lua from the same source. Read for it: main with four places for programs ([two-programs.md](two-programs.md) §11), at e79de80a6. One independent review is worked in.
 
 This is step 3 of [multitasking.md](multitasking.md) and what follows from it. A study on the PC came first (§11). It compared an interpreter that is a program on the card with the firmware's own
@@ -99,16 +99,16 @@ Core 1's protection unit has 8. The table in use is that of whoever has the turn
 | shared variables: read | 1 | 1 | 1 | |
 | its answers: read | 1 | 1 | 1 | |
 | its variables: read, write | 1 | 1 | 1 | |
-| stack: read, write | 1 | with the arena | 1 | |
+| stack: read, write | 1 | 1 | 1 | |
 | payload, output, request: read, write | 1 | 1 | 1 | |
 | arena: read, write | 1 | 1 | with the payload | |
 | a program's code, a program's data | | | | 2 |
-| **Sum** | **8** | **7** | **7** | **2** |
+| **Sum** | **8** | **8** | **7** | **2** |
 
 **Eight of eight leaves nothing spare,** but no case here needs a ninth. A table with more than 8 is refused, and the script doesn't start: a region is never left out quietly. Should a later feature need one more, for instance memory that
 two of them share, this gives way, in this order:
 
-1. **Stack and payload come from one piece of the heap,** 54 KB. If no such piece is free, the stack goes into PSRAM, which frees a region as well. The price is speed or a refused start, never protection.
+1. **Stack and payload come from one piece of the heap,** 54 KB. In PSRAM the stack lies right below the arena with the same rights, so those two can be one region as well. The price is speed or a refused start, never protection.
 2. **Code in RAM and shared variables become one region.** They lie side by side and no script can write either, but core 0 writes some of the variables, and they could then be run as code. That gives up a rule that holds today, so it needs the
    user's yes.
 
@@ -176,18 +176,45 @@ SRAM for each script, from the sizes in the code:
 | | KB |
 |---|---|
 | stack | 32 |
-| payload 4, output 2, Lua's allocator 3.2, reserve for printing numbers 8.5 | 18 |
+| payload 4, output 2, Lua's allocator 2.4, reserve for printing numbers 8.5 | 17 |
 | answers, request, private part, core 0's record (1.5, estimated) | 4 |
-| **with its stack in SRAM** | **54** |
-| **with its stack in PSRAM** | **22** |
+| **with its stack in SRAM** | **53** |
+| **with its stack in PSRAM** | **21** |
 
 Core 1's own 12 KB come on top, once. dev-4 has 245 KB free with nothing running, of which 64 must stay free for logins and TLS (`heap_reserve()`).
 
 **The stack stays 32 KB:** `LUAI_MAXCCALLS`, how deep a script may nest calls in C, is set for it. A smaller one would break scripts that run today.
 
-**SRAM or PSRAM: the board decides at the start.** In SRAM if 64 KB above the reserve are left afterwards, which is what one more TLS connection needs. Else in PSRAM. On an otherwise idle board that means the first script has a fast stack
-and the others a slower one. A model says 1.1 to 1.3 times slower for Lua and 1.0 to 1.4 for Python, not measured on a board. Programs have their stacks in PSRAM too. `-s` asks for fast memory, so there the stack is in SRAM, or the script is refused.
+**SRAM or PSRAM: the board decides at the start.** In SRAM if 64 KB above the reserve are left afterwards, which is what one more TLS connection needs. Else in PSRAM,
+in one piece with the arena and right below it, so that the arena starts at its place in the cache all the same. If a large `-m` leaves no room for it there, it is in SRAM after all, as long as the reserve stays. On an otherwise idle board that means the first script has a fast stack
+and the others a slower one. Programs have their stacks in PSRAM too. `-s` asks for fast memory, so there the stack is in SRAM, or the script is refused.
 `ps` shows when a script has the slower kind: `slow stack` beside its memory.
+
+How much slower, on dev-4 (2026-12-30, PR 5): one image with test commands and Python, SRAM held back for the second column, medians of ten, a request's of 24. Its times are not those of a release.
+
+| | Stack in SRAM | Stack in PSRAM | |
+|---|---|---|---|
+| Lua: integer loop | 1,948 ms | 1,961 ms | +1 % |
+| strings | 799 ms | 835 ms | +5 % |
+| `math.sin()` loop | 1,753 ms | 1,814 ms | +4 % |
+| calls of Lua functions (fib) | 252 ms | 259 ms | +3 % |
+| `gsub` with a function | 127 ms | 137 ms | +7 % |
+| sort with a function | 287 ms | 335 ms | +17 % |
+| `gsub` in `gsub`, 12 deep | 135 ms | 240 ms | +78 % |
+| a file lookup | 1,104 µs | 1,184 µs | +7 % |
+| a bare request | 317 µs | 324 µs | +2 % |
+| a start | 0.19 s | 0.20 s | |
+| Python: integer loop | 1,502 ms | 1,566 ms | +4 % |
+| strings | 276 ms | 299 ms | +8 % |
+| calls of functions (fib) | 70 ms | 80 ms | +14 % |
+
+**Nested calls between C and the script are the one bad case (+78 %).** The stack is what C code uses; Lua's own calls are in the arena. So it shows where a C function calls the script back: a little in a sort, much when that call goes into C again, and so on, 12 deep in the test. What helps then:
+
+- a loop with `string.find()` or `gmatch()` in place of a `gsub()` whose function calls `gsub()` again: nothing is nested, whatever memory the stack is in
+- starting it again when more SRAM is free, for example with fewer SSH sessions open
+- `lua -s`, which always has the stack in SRAM, if 64 KB are enough for the script
+
+64 KB as the threshold stays (the sequencer for the user, 2026-12-30).
 
 **PSRAM:** 7.99 MB in one piece. A script has 2 MB by default, so three fit, and the fourth needs a smaller `-m`. The arena's size and the default don't change.
 
@@ -348,8 +375,11 @@ Beside a program, a second SSH session open in every case, as it alone costs a r
 | Strings | 691 ms | 693 ms | 1,369 ms |
 | `math.sin()` loop | 2,120 ms | 2,111 ms | 4,348 ms |
 
+**`sos.uptime()` is a known price:** 4.4 to 5.3 µs, about 20 %, accepted by the user with the request. Core 1 answers it itself, and each such call now looks whose turn it is, which takes 0.8 µs.
+
 What PR 4 taught about speed:
 
+- **Where Lua's code lies in flash moves the figures by 11 to 38 %,** with the same code. On the day of the merge, main moved nearly all of it by 0x1360 bytes: strings went from 687 to 762 ms, `math.sin()` from 2,101 to 2,901 ms, the integer loop by nothing. Main with its code at the new positions had 761 and 3,314 ms. So builds are compared at equal positions only. Fixed positions for the hot code are #1883.
 - **Where a script's memory starts in the cache decides how fast it computes.** Flash and PSRAM share 16 KB. Beside a program that only waited, a script started 32 bytes further down and computed sines 1.6 times slower, though the program did nothing. All arenas start at one place now; `core1_mem.h` says how it was chosen, and how to measure again. The gain for sines in the first table is probably this.
 - **The runner and the turns run from RAM,** 2.9 KB. From flash a request took 273 to 282 µs. `cmake/core1-fast.cmake` checks it after each link.
 - **A call reads the clock once.** It read it four times, and a wait switched the timer off and on again: 4 µs of a request.
