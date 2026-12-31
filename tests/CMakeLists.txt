@@ -658,6 +658,12 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
+# src/core/parts.c, which the test includes: what programs share, in every order of starts and ends
+# (docs/design/shared-code.md §5). And src/shell/lslib_text.c.
+add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/lslib_text.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_parts PRIVATE ${SOS_ROOT}/src)
+add_test(NAME parts COMMAND test_parts)
+
 # src/native/box_check.c and src/core/core1_box_frame.c: a native program's MPU table and addresses, and
 # the frame a call leaves (native.md §4, §5).
 add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.c
@@ -3405,6 +3411,7 @@ sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A native program's file, and its tables alone.
 sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(parts)                                                  # what programs share, step by step
 sos_fuzz(native_elf ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
 sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the

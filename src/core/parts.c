@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+
+#include "core/parts.h"
+
+#include <string.h>
+
+static part_t parts[PARTS_MAX];
+static uint32_t last_serial;
+
+static bool of_length(const part_t *p, uint64_t file_len) {
+    return p->mem && p->file_len == file_len;
+}
+
+parts_next_t parts_next(part_ref_t *r, uint64_t file_len) {
+    if (r->own)
+        return PARTS_LOAD;
+    const part_t *found = NULL;
+    for (const part_t *p = parts; p < parts + PARTS_MAX; p++)
+        if (of_length(p, file_len) && (r->waits ? p->serial == r->waits : !found || p->ready))
+            found = p;
+    if (!found)                         // also when the one it waited for is gone
+        return PARTS_LOAD;
+    r->waits = found->serial;
+    return found->ready ? PARTS_COMPARE : PARTS_WAIT;
+}
+
+static part_t *same(uint64_t file_len, uint32_t bytes, const uint8_t hash[PARTS_HASH]) {
+    for (part_t *p = parts; p < parts + PARTS_MAX; p++)
+        if (of_length(p, file_len) && p->ready && p->bytes == bytes && !memcmp(p->hash, hash, PARTS_HASH))
+            return p;
+    return NULL;
+}
+
+static void link_to(part_ref_t *r, part_t *p, uint32_t id) {
+    *r = (part_ref_t){ .part = p, .next = p->users, .id = id };
+    p->users = r;
+}
+
+bool parts_join(part_ref_t *r, uint32_t id, uint64_t file_len, uint32_t bytes, const uint8_t hash[PARTS_HASH]) {
+    part_t *p = r->part ? NULL : same(file_len, bytes, hash);
+    if (p)
+        link_to(r, p, id);
+    else
+        r->own = true;
+    return p != NULL;
+}
+
+bool parts_new(part_ref_t *r, uint32_t id, uint64_t file_len, void *mem, uint32_t bytes, const part_file_t *file) {
+    if (r->part || !mem)
+        return false;
+    for (part_t *p = parts; p < parts + PARTS_MAX; p++) {
+        if (p->mem)
+            continue;
+        if (!++last_serial)             // 0 is "waits for none"
+            last_serial = 1;
+        *p = (part_t){ .mem = mem, .bytes = bytes, .file_len = file_len, .file = file, .serial = last_serial };
+        link_to(r, p, id);
+        return true;
+    }
+    return false;
+}
+
+void *parts_loaded(part_ref_t *r, const uint8_t hash[PARTS_HASH]) {
+    part_t *p = r->part;
+    if (!p || p->ready)
+        return NULL;
+    part_t *there = same(p->file_len, p->bytes, hash);     // not itself: that isn't ready
+    if (there) {
+        uint32_t id = r->id;
+        void *mem = parts_drop(r);
+        link_to(r, there, id);
+        return mem;
+    }
+    memcpy(p->hash, hash, PARTS_HASH);
+    p->ready = true;
+    return NULL;
+}
+
+void *parts_drop(part_ref_t *r) {
+    part_t *p = r->part;
+    void *mem = NULL;
+    if (p) {
+        part_ref_t **at = &p->users;
+        while (*at && *at != r)
+            at = &(*at)->next;
+        if (*at)
+            *at = r->next;
+        if (!p->users) {
+            mem = p->mem;
+            *p = (part_t){ 0 };
+        }
+    }
+    *r = (part_ref_t){ 0 };
+    return mem;
+}
+
+const part_t *parts_at(unsigned i) {
+    for (const part_t *p = parts; p < parts + PARTS_MAX; p++)
+        if (p->mem && !i--)
+            return p;
+    return NULL;
+}
+
+unsigned parts_users(const part_t *p) {
+    unsigned n = 0;
+    for (const part_ref_t *r = p->users; r; r = r->next)
+        n++;
+    return n;
+}

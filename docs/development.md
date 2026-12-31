@@ -1722,7 +1722,8 @@ tokenizer: a typed line split into words, quotes removed in place, words made in
 the parts of `a && b; c`), `globexp` (the shell's wildcards over a tree of files: every name or a refused line, never some of
 them), `complete` (Tab over names that may hold anything), `shell` (whole sessions in the shell of
 `tests/test_shell_line.c`: lines, keys, jobs, questions and pipes; after it, Ctrl-C still leads to a prompt
-and nothing is left open), `sums` (a checksum list for
+and nothing is left open), `parts` (programs that share
+code, started and ended in any order), `sums` (a checksum list for
 `sha256sum -c`, split into lines and each line parsed), `gz` (what `gunzip` and `zcat` read:
 each input is decoded in one piece and in pieces, which must agree), `unzip` (the whole command,
 listing and extracting, on any archive) and `tar` (what `tar tf` and

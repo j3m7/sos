@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// src/core/parts.c, the list of what programs share: every state that up to four programs can bring it into, by any order of
+// starts, ends, kills in the middle and files replaced in between (tests/parts_model.h). And src/shell/lslib_text.c.
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "test.h"
+
+#define CHECK_STR(actual, expected) do { \
+        const char *is_ = (actual); \
+        CHECK(!strcmp(is_, expected)); \
+        if (strcmp(is_, expected)) \
+            printf("it says:\n%s\n", is_); \
+    } while (0)
+
+static const char *broken;
+#define MODEL_MUST(holds) do { if (!(holds) && !broken) broken = #holds; } while (0)
+#include "parts_model.h"
+
+#include "shell/lslib_text.h"
+
+// --- every order -------------------------------------------------------------------------------------------
+
+// The state in 60 bits, with what can't matter left out: which serial a part has, only who waits for it.
+static uint64_t state_key(void) {
+    uint64_t k = 0;
+    for (unsigned i = 0; i < PARTS_MAX; i++) {
+        const part_t *p = &parts[i];
+        k = k << 6 | (p->mem ? 32u | (unsigned)p->ready << 4 | (unsigned)((uint8_t (*)[8])p->mem - pool) << 2 | (unsigned)(p->users - refs) : 0);
+    }
+    for (unsigned u = 0; u < USERS; u++) {
+        const part_ref_t *r = &refs[u];
+        unsigned x = 0, file = users[u].file;
+        if (users[u].state >= LOADS) {
+            x = r->next ? (unsigned)(r->next - refs) + 1 : 0;
+        } else {
+            if (r->waits)
+                for (x = 1; x <= PARTS_MAX && !(parts[x - 1].mem && parts[x - 1].serial == r->waits); x++) {}
+            file &= 2;                  // only its length counts yet
+        }
+        k = k << 9 | (uint64_t)((unsigned)users[u].state << 6 | file << 4 | (unsigned)r->own << 3 | x);
+    }
+    return k + 1;                       // 0 is an empty place in the table
+}
+
+static uint64_t *seen;
+static size_t seen_n, seen_cap;
+
+static bool is_new(uint64_t key) {
+    if (seen_n * 2 >= seen_cap) {
+        size_t old = seen_cap;
+        uint64_t *was = seen;
+        seen_cap = old ? old * 2 : 1u << 16;
+        seen = calloc(seen_cap, sizeof *seen);
+        seen_n = 0;
+        for (size_t i = 0; i < old; i++)
+            if (was[i])
+                is_new(was[i]);
+        free(was);
+    }
+    size_t i = (size_t)(key * 0x9e3779b97f4a7c15u >> 20) & (seen_cap - 1);
+    for (; seen[i]; i = (i + 1) & (seen_cap - 1))
+        if (seen[i] == key)
+            return false;
+    seen[i] = key;
+    seen_n++;
+    return true;
+}
+
+TEST(every_order) {
+    size_t cap = 1024, n = 1, steps = 0, states = 0, shared = 0;
+    model_t *todo = malloc(cap * sizeof *todo), now;
+    model_reset();
+    model_save(&todo[0]);
+    is_new(state_key());
+    while (n && !broken) {
+        now = todo[--n];
+        states++;
+        for (unsigned u = 0; u < USERS; u++)
+            for (unsigned c = 0; c < CHOICES; c++) {
+                model_back(&now);
+                if (!model_step(u, c))
+                    continue;
+                steps++;
+                model_holds();
+                shared += parts[0].mem && parts_users(&parts[0]) == USERS;
+                if (broken || !is_new(state_key()))
+                    continue;
+                if (n == cap)
+                    todo = realloc(todo, (cap *= 2) * sizeof *todo);
+                model_save(&todo[n++]);
+            }
+    }
+    printf("parts: %zu states, %zu steps, %zu with all in one part\n", states, steps, shared);
+    CHECK_STR(broken ? broken : "", "");
+    CHECK(shared > 0);
+    CHECK(states > 10000);
+    free(todo);
+    free(seen);
+}
+
+// --- by hand ---------------------------------------------------------------------------------------------------
+
+TEST(a_reference_to_nothing) {
+    model_reset();
+    part_ref_t r = { 0 };
+    CHECK(parts_drop(&r) == NULL);
+    CHECK(parts_loaded(&r, hash_of(0)) == NULL);
+    CHECK(!parts_new(&r, 1, 10, NULL, 10, &a_file));
+    CHECK_EQ(parts_next(&r, 1000), PARTS_LOAD);
+    CHECK(!r.own);                      // nothing to wait for: the next ask may still find one
+    CHECK(parts_at(0) == NULL);
+}
+
+// More references than lines: refused, and the program can still run with a copy of its own.
+TEST(one_too_many_is_refused) {
+    model_reset();
+    part_ref_t r[PARTS_MAX + 1] = { 0 };
+    for (unsigned i = 0; i < PARTS_MAX; i++)
+        CHECK(parts_new(&r[i], i, i, &pool[i], 8, &a_file));
+    CHECK(!parts_new(&r[PARTS_MAX], 9, 9, &in, 8, &a_file));
+    CHECK(r[PARTS_MAX].part == NULL);
+    CHECK(parts_drop(&r[1]) == &pool[1]);
+    CHECK(parts_new(&r[PARTS_MAX], 9, 9, &in, 8, &a_file));
+}
+
+// Mistakes of the caller, and a file whose hash is all zeros, as that of a part being loaded.
+TEST(what_a_part_is_holds) {
+    static const uint8_t zeros[PARTS_HASH];
+    model_reset();
+    part_ref_t a = { 0 }, b = { 0 };
+    CHECK(parts_new(&a, 1, 1000, &pool[0], 8, &a_file));
+    CHECK(!parts_join(&b, 2, 1000, 8, zeros));
+    CHECK(parts_loaded(&a, hash_of(0)) == NULL);
+    CHECK(parts_loaded(&a, hash_of(1)) == NULL);
+    CHECK_MEM(a.part->hash, hash_of(0), PARTS_HASH);
+    CHECK(!parts_join(&a, 1, 1000, 8, hash_of(0)));     // it has it already
+    CHECK_EQ(parts_users(a.part), 1);
+}
+
+// After four thousand million parts the numbers begin again, and 0 still means "waits for none".
+TEST(the_numbers_begin_again) {
+    model_reset();
+    last_serial = UINT32_MAX;
+    part_ref_t a = { 0 }, b = { 0 };
+    CHECK(parts_new(&a, 1, 1000, &pool[0], 8, &a_file));
+    CHECK_EQ(parts_next(&b, 1000), PARTS_WAIT);
+    CHECK(b.waits != 0);
+}
+
+// One that is ready is worth more than one being loaded: nobody waits for that one then.
+TEST(one_that_is_ready_is_found_first) {
+    for (unsigned first = 0; first < 2; first++) {
+        model_reset();
+        part_ref_t a = { 0 }, b = { 0 }, c = { 0 };
+        CHECK(parts_new(first ? &a : &b, 1, 1000, &pool[0], 8, &a_file));
+        CHECK(parts_new(first ? &b : &a, 2, 1000, &pool[1], 8, &a_file));
+        CHECK(parts_loaded(&a, hash_of(0)) == NULL);
+        CHECK_EQ(parts_next(&c, 1000), PARTS_COMPARE);
+    }
+}
+
+// --- what lslib says --------------------------------------------------------------------------------------------
+
+static char said[4096];
+static bool as_root;
+static lslib_file_t file_now;
+
+static void say(void *arg, const char *line) {
+    (void)arg;
+    CHECK(strlen(line) < LSLIB_LINE);
+    strcat(strcat(said, line), "\n");
+}
+
+static bool who(void *arg, uint32_t id, lslib_who_t *w) {
+    (void)arg;
+    static const lslib_who_t all[] = { { "alice", "/var/bin/mail", true }, { "alice", "/var/bin/irc", true },
+                                       { "bob", "/var/bin/mail", false }, { "carol", "/home/carol/a\nb", false } };
+    if (id < 104 || id > 107)
+        return false;
+    *w = all[id - 104];
+    w->mine |= as_root;
+    return true;
+}
+
+static lslib_file_t file_is(void *arg, const part_file_t *f) {
+    (void)arg;
+    return strcmp(f->path, "/var/bin/mail") ? LSLIB_SAME : file_now;
+}
+
+static const char *lslib(void) {
+    static const lslib_ask_t ask = { .who = who, .file = file_is, .line = say };
+    said[0] = '\0';
+    lslib_text(&ask);
+    return said;
+}
+
+TEST(what_lslib_says) {
+    static const part_file_t libc = { .path = "/lib/libc.so.1" }, mail = { .path = "/var/bin/mail" }, tool = { .path = "/root/tools/x\ny" };
+    static const uint8_t h1[PARTS_HASH] = { 0x3f, 0x9a, 0x0c, 0x21 }, h2[PARTS_HASH] = { 0xb8, 0x1e, 0x44, 0xd7 };
+    part_ref_t l[4] = { 0 }, m[2] = { 0 }, t = { 0 };
+    model_reset();
+    CHECK_STR(lslib(), "nothing is shared\n");
+    CHECK(parts_new(&l[3], 107, 9, &pool[0], 106 * 1024, &libc));
+    CHECK(parts_loaded(&l[3], h1) == NULL);
+    for (unsigned i = 3; i--;)
+        CHECK(parts_join(&l[i], 104 + i, 9, 106 * 1024, h1));
+    CHECK(parts_new(&m[1], 106, 8, &pool[1], 255 * 1024 + 1, &mail));
+    CHECK(parts_loaded(&m[1], h2) == NULL);
+    CHECK(parts_join(&m[0], 104, 8, 255 * 1024 + 1, h2));
+    CHECK_STR(lslib(),
+              "  SIZE  HASH      USED  FILE\n"
+              "106 KB  3f9a0c21     4  /lib/libc.so.1\n"
+              "                        104 alice /var/bin/mail\n"
+              "                        105 alice /var/bin/irc\n"
+              "                        106 bob   mail\n"
+              "                        107 carol a b\n"
+              "256 KB  b81e44d7     2  /var/bin/mail\n"
+              "                        104 alice\n"
+              "                        106 bob\n"
+              "2 shared, 362 KB\n");
+    as_root = true;
+    CHECK(strstr(lslib(), "106 bob   /var/bin/mail\n") != NULL);
+    CHECK(strstr(said, "107 carol /home/carol/a b\n") != NULL);
+    as_root = false;
+
+    // Replaced and gone; a user that is over in `ps` already; a part being loaded, by a stranger; megabytes.
+    file_now = LSLIB_REPLACED;
+    CHECK(strstr(lslib(), "/var/bin/mail (old: the file was replaced)\n") != NULL);
+    CHECK(strstr(said, "/lib/libc.so.1\n") != NULL);
+    file_now = LSLIB_GONE;
+    CHECK(strstr(lslib(), "/var/bin/mail (old: the file is gone)\n") != NULL);
+    file_now = LSLIB_UNKNOWN;
+    CHECK(strstr(lslib(), "/var/bin/mail\n") != NULL);
+    CHECK(parts_drop(&l[0]) == NULL && parts_drop(&m[0]) == NULL);
+    CHECK(parts_new(&t, 99, 7, &pool[2], 1500 * 1024, &tool));
+    CHECK(strstr(lslib(), "1.4 MB  -            1  x y (being loaded)\n                        99 ?\n3 shared, 1.8 MB\n") != NULL);
+    CHECK(strstr(said, "root") == NULL);
+    CHECK(strstr(said, "     1  mail\n                        106 bob\n") != NULL);   // nobody's but bob's now: by its name
+}
+
+TEST_MAIN(
+    RUN(every_order);
+    RUN(a_reference_to_nothing);
+    RUN(one_too_many_is_refused);
+    RUN(what_a_part_is_holds);
+    RUN(the_numbers_begin_again);
+    RUN(one_that_is_ready_is_found_first);
+    RUN(what_lslib_says);
+)
