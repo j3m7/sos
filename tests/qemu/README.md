@@ -13,6 +13,9 @@ each kind of end, starts the next one at that very moment, and fills every slot.
 `run.sh repairs` takes out one repair of [program-end.md](../../docs/design/program-end.md) §4 at a time and expects the tests
 to fail. Some minutes; run it when the test or one of the files changes.
 
+`test_fp_heap.c` is of another kind: the board's C library converts floats on `src/lua/lua_fp_heap.c`'s memory, and each allocation
+fails in its turn.
+
 - Needs `qemu-system-arm` and `arm-none-eabi-gcc`. `just pr-ready` runs `run.sh` when a change touches what it builds; CI doesn't.
 - Core 0 is the SysTick interrupt, and the doorbell a timer whose interrupt also stays up until it is cleared.
 - `-icount` makes an instruction a tick: each run is the same, and an interrupt can come at every instruction.

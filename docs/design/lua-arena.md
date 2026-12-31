@@ -234,6 +234,13 @@ pointer to the state (`fp`) when core 1 is reset under a script. `fp` and `last_
 §5.4's section, and `lua_fp_peak()`, which follows `fp` on core 0 for a test build's `mem`, then
 checks it like the rest.
 
+**The Pico 2 W since 2026-12-30** (`src/lua/lua_fp_heap.c`). It has no reserve: 8.5 KB from every script
+would be too much there. The state is the script's own, and its blocks come from the heap. An allocation
+that fails ends the conversion with "not enough memory" (before, the library's assertion reset the board).
+All blocks are freed then and at the script's end; before, those of the first floats stayed in the heap until a
+restart. `tests/qemu/test_fp_heap.c` makes every allocation of 13 conversions fail in turn, with the
+board's own C library.
+
 ### 5.4 The statics core 1 writes, and what core 0 trusts
 
 - **One linker section** holds every static of §3.2, aligned to 32 bytes at both ends and placed
