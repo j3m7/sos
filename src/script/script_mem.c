@@ -18,7 +18,14 @@ core1_mem_want_t script_mem_want(core1_mem_want_t w) {
     w.told = sizeof(script_told_t);
     w.stack = CORE1_STACK;
     w.block = ((w.block + 7) & ~(size_t)7) + sizeof(script_own_t);
+    // Only for want of SRAM: a missing arena is the start's own check to find.
+    w.stack_psram = w.arena && w.pool == HEAP_POOL_PSRAM &&
+                    core1_mem_fits(&w, SCRIPT_STACK_SPARE, NULL) == CORE1_MEM_NO_SRAM;
     return w;
+}
+
+bool script_mem_slow_stack(const core1_mem_t *mem) {
+    return mem->stack && mem->arena && mem->stack + mem->stack_len == mem->arena;
 }
 
 script_told_t *script_mem_told(const core1_mem_t *mem) {
@@ -31,6 +38,11 @@ script_own_t *script_mem_own(const core1_mem_t *mem, const core1_mem_want_t *w) 
 #else
 core1_mem_want_t script_mem_want(core1_mem_want_t w) {
     return w;
+}
+
+bool script_mem_slow_stack(const core1_mem_t *mem) {
+    (void)mem;
+    return false;
 }
 
 script_told_t *script_mem_told(const core1_mem_t *mem) {

@@ -6,6 +6,7 @@
 #ifndef SOS_SCRIPT_MEM_H
 #define SOS_SCRIPT_MEM_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -15,6 +16,12 @@
 // A language's `want` with what every script shares with core 0 added (script_bridge.h): the part core 0
 // tells it, its own at the end of the block, its stack and the runner's record of it. Nothing where they are statics (SCRIPT_IN_PIECE 0).
 core1_mem_want_t script_mem_want(core1_mem_want_t w);
+// Its stack is in SRAM if SCRIPT_STACK_SPARE is left above heap_reserve() then, room for one more TLS connection, and else
+// with an arena in PSRAM there too, slower. Looked at anew at each call: the start's check and the start itself come right after each
+// other, and if they should differ the second one fails cleanly (core1_mem_take()).
+#define SCRIPT_STACK_SPARE (64u * 1024)
+// Whether the stack of a script with this memory is the slower kind, for `ps`.
+bool script_mem_slow_stack(const core1_mem_t *mem);
 // Where they are in a piece taken for `w`, or for `w` with a longer block.
 script_told_t *script_mem_told(const core1_mem_t *mem);
 script_own_t *script_mem_own(const core1_mem_t *mem, const core1_mem_want_t *w);

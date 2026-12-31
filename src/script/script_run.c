@@ -32,6 +32,7 @@ static void row(void *of, core1_row_t *line) {
     const script_run_t *r = of;
     if (line->state == CORE1_ROW_WAITS && r->place->waiting == CORE1_WAIT_LINE)
         line->state = CORE1_ROW_ASKS;
+    line->slow_stack = script_mem_slow_stack(core1_place_memory(r->place));
     r->kind->row(0, line);
 }
 

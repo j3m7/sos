@@ -114,6 +114,16 @@ TEST(the_list_as_the_note_has_it) {
     CHECK(!failed && !err[0]);
 }
 
+TEST(a_stack_in_psram_is_said_beside_the_memory) {
+    fresh(ALICE);
+    row(104, ALICE, "alice", "lua -e x");
+    rows[0].mem_bytes = 2 * 1024 * 1024;
+    rows[0].slow_stack = true;
+    ps(1);
+    CHECK(!strcmp(out, " ID  USER   WHERE  STATE  AGE   CPU           MEMORY  WHAT\n"
+                       "104  alice  0      runs    3s  2.8s  2 MB slow stack  lua -e x\n"));
+}
+
 TEST(nothing_runs_and_wrong_words) {
     fresh(ALICE);
     ps(1);
@@ -358,6 +368,7 @@ TEST_MAIN(
     RUN(what_cannot_be_stopped_goes_on);
     RUN(the_number_of_a_job);
     RUN(the_list_as_the_note_has_it);
+    RUN(a_stack_in_psram_is_said_beside_the_memory);
     RUN(nothing_runs_and_wrong_words);
     RUN(who_sees_the_path);
     RUN(a_name_makes_no_row_of_its_own);
