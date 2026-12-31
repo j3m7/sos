@@ -503,7 +503,10 @@ static bool session_line_waits(void *ctx) {
 }
 
 static void session_logout(void *ctx) {
-    ssh_session_disconnect((ssh_session_t *)ctx);
+    ssh_session_t *ss = ctx;
+    if (!ss->pty)                       // lines piped in, with `exit` as the last
+        ss->wait_reader = true;
+    ssh_session_disconnect(ss);
 }
 
 // Line editing's width (shell_io_t.columns): the client's terminal from its pty-req and
@@ -573,7 +576,6 @@ static void exec_logout(void *ctx) {        // `ssh board 'false ; exit'`: the s
     ssh_session_t *ss = ctx;
     const ssh_shell_t *s = slot_shell[ss->index];
     ss->exit_status = s && !ss->output_lost ? s->sh.job.before : SHELL_FAILED;
-    ss->wait_reader = true;
     session_logout(ctx);
 }
 

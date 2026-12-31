@@ -235,6 +235,17 @@ TEST(the_wait_for_a_reader_is_ended_by_others) {
     CHECK_EQ(stub_given_up, 1);
 }
 
+TEST(a_logout_waits_for_the_reader_of_piped_lines_only) {
+    reset();
+    for (int pty = 0; pty < 2; pty++) {
+        with_pty = pty;
+        ssh_shell_t *s = login((unsigned)pty, key_a, sizeof(key_a), alice_uid);
+        with_pty = false;
+        s->sh.io->logout(s->sh.ctx);
+        CHECK_EQ(sessions[pty].wait_reader, !pty);
+    }
+}
+
 // 255: ssh's own status for a connection that breaks. No note in the output.
 TEST(a_restart_ends_a_command_without_a_note) {
     reset();
@@ -548,6 +559,7 @@ int main(void) {
     RUN(exit_keeps_the_status_before_it);
     RUN(a_command_whose_output_was_cut_fails);
     RUN(the_wait_for_a_reader_is_ended_by_others);
+    RUN(a_logout_waits_for_the_reader_of_piped_lines_only);
     RUN(a_restart_ends_a_command_without_a_note);
     RUN(a_command_that_cannot_run_is_refused);
     RUN(a_command_is_not_kept_and_a_login_still_is);
