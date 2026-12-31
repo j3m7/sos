@@ -282,6 +282,12 @@ void box_switch_init(bool doubles) {
     if (was != svc_entry)
         exception_set_exclusive_handler(SVCALL_EXCEPTION, svc_entry);
 
+    // A call comes before every interrupt, as after a reset: none finds a program half way out. And faults are
+    // the Secure state's, which nothing changes: with BFHFNMINS the handler would be another one.
+    m33_hw->shpr[1] &= ~M33_SHPR2_PRI_11_3_BITS;   // SHPR2
+    if (m33_hw->aircr & M33_AIRCR_BFHFNMINS_BITS)
+        panic("faults go to the Non-secure state");
+
     // 01: privileged code only. GPIO (0), the double coprocessor (4), redundancy (7).
     uint32_t cp = m33_hw->cpacr;
     cp &= ~(M33_CPACR_CP0_BITS | M33_CPACR_CP4_BITS | M33_CPACR_CP7_BITS);
@@ -296,8 +302,8 @@ void box_switch_init(bool doubles) {
 
     // The floating point registers go into the frame at once: a late write could land in memory that
     // is no longer the program's. And cleared on the way back from an interrupt that used them, which the
-    // program could read its values in.
-    m33_hw->fpccr = (m33_hw->fpccr | M33_FPCCR_ASPEN_BITS | M33_FPCCR_CLRONRET_BITS) & ~M33_FPCCR_LSPEN_BITS;
+    // program could read its values in. TS off: the frame has room for s0 to s15 alone, as box_frame() counts it.
+    m33_hw->fpccr = (m33_hw->fpccr | M33_FPCCR_ASPEN_BITS | M33_FPCCR_CLRONRET_BITS) & ~(M33_FPCCR_LSPEN_BITS | M33_FPCCR_TS_BITS);
 
     // Non-secure: an MPU with no region and no default map, and unprivileged. The first instruction
     // fetched in that state faults.

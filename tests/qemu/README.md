@@ -26,4 +26,5 @@ fails in its turn.
 - Needs `qemu-system-arm` and `arm-none-eabi-gcc`. `just pr-ready` runs `run.sh` when a change touches what it builds; CI doesn't.
 - Core 0 is the SysTick interrupt, and the doorbell a timer whose interrupt also stays up until it is cleared.
 - `-icount` makes an instruction a tick: each run is the same, and an interrupt can come at every instruction.
-- Not in it: a fault in the Non-secure state itself (its own status is cleared too, but no test shows it), the real doorbell, the real second core, flash writes, timing. A board shows those.
+- A program that goes to the Non-secure state faults at its first instruction there, and a ring at that moment is the same: its frame can't be stored.
+- Not in it: a fault in the Non-secure state itself (its own status is cleared too, but no test shows it), the double coprocessor, the real doorbell, the real second core, flash writes, timing. A board shows those.
