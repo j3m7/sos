@@ -68,7 +68,17 @@ int shell_write_space(shell_t *sh) { (void)sh; return 4096; }
 void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
-void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
+static unsigned logged;
+void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; logged++; }
+static unsigned quota = UINT32_MAX;         // so many lines may still go into the log
+bool log_quota_take(log_quota_t *q, unsigned per_sec) {
+    CHECK_EQ(per_sec, 10);
+    if (quota)
+        return quota--;
+    q->dropped++;
+    return false;
+}
+unsigned log_quota_dropped(log_quota_t *q) { unsigned n = q->dropped; q->dropped = 0; return n; }
 void tzshow(int64_t t, int form, char *buf, unsigned len) { (void)t; (void)form; snprintf(buf, len, "-"); }
 
 static http_req_t *open_body(void) {
@@ -174,7 +184,20 @@ TEST(a_long_pause_of_the_callers_is_no_timeout) {
     }
 }
 
+// Requests in a loop, each with its line: no more than the log takes, and how many were left out.
+TEST(the_log_has_a_limit) {
+    logged = 0;
+    quota = 3;
+    for (int i = 0; i < 8; i++)
+        trickled(1000000, 1);
+    CHECK_EQ(logged, 3);
+    quota = UINT32_MAX;
+    trickled(1000000, 1);
+    CHECK_EQ(logged, 5);
+}
+
 TEST_MAIN(
+    RUN(the_log_has_a_limit);
     RUN(a_trickle_is_given_up_however_its_bytes_are_spaced);
     RUN(a_slow_server_above_the_floor_gets_through);
     RUN(the_callers_pauses_are_not_the_servers);

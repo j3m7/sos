@@ -106,6 +106,8 @@ void shell_write(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf
 void shell_ewrite(shell_t *sh, const char *buf, size_t len) { (void)sh; (void)buf; (void)len; }
 void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 void log_msg(int priority, const char *fmt, ...) { (void)priority; (void)fmt; }
+bool log_quota_take(log_quota_t *q, unsigned per_sec) { (void)q; (void)per_sec; return true; }
+unsigned log_quota_dropped(log_quota_t *q) { (void)q; return 0; }
 void tzshow(int64_t t, int form, char *buf, unsigned len) { (void)t; (void)form; snprintf(buf, len, "-"); }
 
 // --- bodies and answers -------------------------------------------------------------------------------

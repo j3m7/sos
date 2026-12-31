@@ -508,6 +508,15 @@ void fake_core1_end(void) {
     task_over(NULL);
 }
 
+void fake_core1_fail(const char *error) {
+    if (!fake_core1_alive())
+        return;
+    leave();
+    script_left.ok = false;
+    snprintf(script_left.error, sizeof(script_left.error), "%s", error);
+    task_over(NULL);
+}
+
 void fake_core1_cut(const char *why) {
     if (!fake_core1_alive())
         return;

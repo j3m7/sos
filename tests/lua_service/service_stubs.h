@@ -30,6 +30,7 @@ extern const char *stub_no_restart;     // why a restart is refused; NULL: it is
 // statics of its own from one script to the next, as on the board: when it last synced, say.) It starts past
 // SCRIPT_REBOOT_MIN_S.
 void stub_reset(void);
+extern unsigned stub_logged;                    // lines, whatever their level
 void stub_pass_us(uint64_t us);
 
 // The shell's job, or its full screen, one step on. False when there is none.

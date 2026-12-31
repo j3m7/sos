@@ -638,7 +638,7 @@ TEST(messages_to_all_have_one_limit) {
         CHECK(answered());
         sent += script_ans.result >= 0;
     }
-    CHECK_EQ(sent, 11);                 // (the stand-in of the log's limit refuses each eleventh)
+    CHECK_EQ(sent, 10);
     collect();
 }
 
@@ -741,7 +741,53 @@ TEST(a_reboot_that_might_find_no_image) {
     collect();
 }
 
-TEST_MAIN(RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
+// Who may not reboot the board can't fill the log by asking: ten lines a second, and each gets its answer.
+TEST(refused_reboots_have_the_scripts_limit) {
+    begin();
+    for (int second = 0; second < 2; second++) {
+        const unsigned before = stub_logged;
+        for (int i = 0; i < 100; i++) {
+            fake_core1_ask(LR_REBOOT, "", 0, 0, "", 1);
+            script_host_poll(true);
+            CHECK(answered() && strstr(script_ans.error, "not allowed"));
+        }
+        CHECK_EQ(stub_logged - before, 10);
+        stub_pass_us(1000000);
+    }
+    collect();
+}
+
+// An error of many lines: its first, ten more, and how many were left out. One of a few is whole, also after
+// a script that logged all it may.
+TEST(an_errors_lines_have_a_limit) {
+    static const struct { const char *error; unsigned lines, logs; } S[] = {
+        {"boom", 0, 0}, {"boom\nstack traceback:\n\tone\n\ttwo", 3, 12}, {NULL, 11, 0},
+    };
+    char many[201];
+    for (int i = 0; i < 200; i += 2)
+        memcpy(many + i, "x\n", 3);
+    for (unsigned k = 0; k < 3; k++) {
+        begin();
+        collect();
+        uint32_t handle;
+        CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
+        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, SHELL_UID_NOBODY, "", &handle));
+        for (unsigned i = 0; i < S[k].logs; i++) {
+            fake_core1_ask(LR_LOG, "", SOS_LOG_INFO, 0, "hello", 6);
+            script_host_poll(true);
+        }
+        const unsigned before = stub_logged;
+        fake_core1_fail(S[k].error ? S[k].error : many);
+        for (int i = 0; i < 20 && script_host_running(); i++)
+            script_host_poll(true);
+        CHECK(!script_host_running());
+        CHECK_EQ(stub_logged - before, 1 + S[k].lines + (S[k].logs > 10));
+    }
+}
+
+TEST_MAIN(RUN(refused_reboots_have_the_scripts_limit); RUN(an_errors_lines_have_a_limit);
+          RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
           RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(each_has_its_own_requests);
           RUN(a_shells_job_serves_its_own); RUN(one_that_is_over_keeps_no_connection); RUN(messages_to_all_have_one_limit);
