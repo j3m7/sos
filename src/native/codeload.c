@@ -14,6 +14,7 @@
 #include "files/rootalone.h"
 
 #define CLEAR_STEP (16 * 1024u)
+#define PATH_ROOM 256u                  // files_root_alone() takes no longer one
 
 // What a piece of code's memory begins with. No program can read or write it: the code's region starts behind it.
 typedef struct {
@@ -38,8 +39,11 @@ struct codeload {
 
 // --- its memory ----------------------------------------------------------------------------------------------------
 
+// The same for every path of a file that may be shared: the memory's size is part of what makes two copies one, and two names of
+// different length can have the same content.
 static uint32_t label_bytes(const char *path) {
-    return (uint32_t)((sizeof(label_t) + strlen(path) + 1 + CORE1_MEM_ALIGN - 1) & ~(size_t)(CORE1_MEM_ALIGN - 1));
+    size_t n = strlen(path) + 1;
+    return (uint32_t)((sizeof(label_t) + (n < PATH_ROOM ? PATH_ROOM : n) + CORE1_MEM_ALIGN - 1) & ~(size_t)(CORE1_MEM_ALIGN - 1));
 }
 
 // The place in each CORE1_ARENA_WAY bytes, as near to the arenas' as its boundary allows: flash and PSRAM share a cache.
@@ -240,7 +244,7 @@ static const char *alone(codeload_t *c) {
     }
     has->bytes = has->part.part->bytes;
     has->own = parts_drop(&has->part);  // it is being loaded: nobody else has it
-    return NULL;
+    return has->own ? NULL : "its code has another user already (a bug)";
 }
 
 codeload_step_t codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint32_t room, bool cleared, uint64_t now, uint64_t *due,
@@ -270,10 +274,6 @@ codeload_step_t codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint
         c->cleared += n;
         return CODELOAD_MORE;
     }
-    if (!c->at && c->shares && !filehash_begin(&c->hash)) {
-        *why = alone(c);
-        return *why ? CODELOAD_FAILED : CODELOAD_MORE;
-    }
     uint32_t n = (uint32_t)c->st.size - c->at;
     if (n > room)                       // the file's blocks, whole: fewer card commands
         n = room;
@@ -281,6 +281,10 @@ codeload_step_t codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint
         return CODELOAD_LATER;
     if (!n)
         return ends(c, why);
+    if (!c->at && c->shares && !filehash_begin(&c->hash)) {     // not before it reads: the chip has one, for all
+        *why = alone(c);
+        return *why ? CODELOAD_FAILED : CODELOAD_MORE;
+    }
     size_t got = 0;
     if (fs_seek(c->f, c->at) != FS_OK || fs_read(c->f, buf, n, &got) != FS_OK || got != n) {
         *why = "the file can't be read, or was cut short";

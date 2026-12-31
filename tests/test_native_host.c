@@ -3075,6 +3075,27 @@ TEST(two_share_their_code) {
 }
 
 // The second is started while the first is loaded: it reads nothing until that is done.
+// The same bytes under another name, and a much longer one: one part, and each file is read once.
+TEST(two_names_of_one_file) {
+    static const char longer[] = "/var/bin/a-name-that-is-longer-than-the-first-one-by-far-and-goes-on";
+    char line[128];
+    snprintf(line, sizeof line, "native %s", longer);
+    for (int first = 0; first < 2; first++) {
+        shared_fresh();
+        CHECK_EQ(fs_mem_put(longer, versions[0], file_len), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, longer, 0755), FS_OK);
+        native(first ? line : "native /var/bin/x");
+        load_all();
+        native(first ? "native /var/bin/x" : line);
+        load_all();
+        CHECK(is_loaded(0) && is_loaded(1) && version_of(0) == 0 && version_of(1) == 0);
+        CHECK(!parts_at(1) && parts_users(parts_at(0)) == 2);
+        CHECK(!strcmp(parts_at(0)->file->path, first ? longer : "/var/bin/x"));
+        all_over();
+        fs_remove(&FS_SYSTEM, longer);
+    }
+}
+
 TEST(a_start_waits_for_another) {
     shared_fresh();
     native("native /var/bin/x");
@@ -3233,7 +3254,7 @@ TEST(before_its_memory_is_clear) {
         CHECK_EQ(fs_mem_put("/var/bin/x", file, file_len), FS_OK);
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/x", 0755), FS_OK);
         native("native /var/bin/x");
-        CHECK(!failed);
+        CHECK(!failed && !chip_hash);
         polls(20);
         CHECK(!is_loaded(0) && !t->stage);
         CHECK_MEM(bytes(t->at.mem.code.start), file, 52);
@@ -3445,6 +3466,7 @@ TEST_MAIN(
     RUN(no_pipe_between_two);
     RUN(one_is_still_ending);
     RUN(two_share_their_code);
+    RUN(two_names_of_one_file);
     RUN(a_start_waits_for_another);
     RUN(waiting_has_an_end);
     RUN(the_loader_is_killed);
