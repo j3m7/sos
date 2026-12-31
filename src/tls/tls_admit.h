@@ -11,16 +11,19 @@
 // Whether another TLS connection may open (tls_open()), or a plain TCP one (tls_open_plain(),
 // plain http for fetch), which shares the same slots. Pure C, host tested.
 //
-// Two limits. Requests people start (`http`, `sos.http`, `fetch`) may hold TLS_MAX_USER_CONNS of the
-// TLS_MAX_CONNS connections, so one is always left for the system (NTS key exchange): however
-// many sessions run `http` at once, time sync never fails for want of a connection. And a
+// Two limits. What ordinary users start (`http`, `sos.http`, `fetch`, a program, `ssh`) may hold
+// TLS_MAX_USER_CONNS connections, all of them together; root may take one more (TLS_MAX_PEOPLE_CONNS), so
+// that nobody keeps root from the network by holding theirs (docs/design/permissions.md §11). One of the
+// TLS_MAX_CONNS is always left for the system (NTS key exchange): however many sessions run `http` at
+// once, time sync never fails for want of a connection. And a
 // connection needs TLS_HEAP_NEEDED bytes of free heap to start, roughly what one takes at the
 // peak of its handshake: rather than let wolfSSL run out halfway (and SSH sessions, Lua or the
 // editor fail to allocate meanwhile), it's refused with a clear reason. A plain connection has
 // no handshake: it needs only TLS_PLAIN_HEAP_NEEDED.
 
-#define TLS_MAX_CONNS       3
-#define TLS_MAX_USER_CONNS  2
+#define TLS_MAX_CONNS        4
+#define TLS_MAX_PEOPLE_CONNS 3      // ordinary users' and root's
+#define TLS_MAX_USER_CONNS   2      // ordinary users'
 // Measured on the board: a handshake's wolfSSL heap peaks at 22-24 KB (NTS to Cloudflare, HTTPS
 // to httpbin), plus the 11.7 KB receive buffer and the caller's buffers: about 40 KB. The rest is
 // headroom for everything else allocating meanwhile.
@@ -37,11 +40,12 @@
 
 typedef enum {
     TLS_SYSTEM,         // the firmware's own (NTS)
-    TLS_USER,           // started by someone (http, sos.http)
+    TLS_USER,           // started by an ordinary user (http, sos.http, a program)
+    TLS_ROOT,           // by root: TLS_USER in all but the number there may be
 } tls_use_t;
 
 // NULL if a connection for `use` may open, with `open` connections open (TLS and plain), of which
-// `open_user` are TLS_USER and `opening` are TLS connections that haven't finished their
+// `open_user` are TLS_USER and `open_root` TLS_ROOT, and `opening` are TLS connections that haven't finished their
 // handshake, `heap_free` bytes of heap free and `heap_largest` in its largest block; otherwise
 // why not. Connections still opening haven't reached their peak, so the free heap must cover
 // TLS_HEAP_NEEDED for each of them as well as what the new one needs (TLS_HEAP_NEEDED, or
@@ -62,7 +66,7 @@ typedef enum {
 // fails at its next poll and no longer holds memory back meanwhile.
 bool tls_counts_as_opening(bool plain, bool handshaking, uint64_t now_us, uint64_t deadline_us);
 
-const char *tls_admit(unsigned open, unsigned open_user, unsigned opening, tls_use_t use,
+const char *tls_admit(unsigned open, unsigned open_user, unsigned open_root, unsigned opening, tls_use_t use,
                       bool plain, size_t heap_free, size_t heap_largest, size_t ring);
 
 // The session's setup loads the approved roots file from the card (tls/certstore.c): the file
@@ -87,8 +91,8 @@ const char *tls_admit_setup(unsigned opening, bool plain, size_t setup, size_t h
                             size_t heap_largest);
 
 // While the clock isn't set, a certificate's dates can't be checked. The system's own connection
-// (NTS-KE, the one that sets the clock) goes ahead with dates waived (tls_dates_waived()); a
-// TLS_USER one is refused before it starts, with TLS_CLOCK_NOT_SET, until the time is synced
+// (NTS-KE, the one that sets the clock) goes ahead with dates waived (tls_dates_waived()); any
+// other one is refused before it starts, with TLS_CLOCK_NOT_SET, until the time is synced
 // (#487, audit F143). A plain connection has no certificate: never refused for this.
 #define TLS_CLOCK_NOT_SET "the clock isn't set, so certificates can't be checked; run 'timectl sync'"
 const char *tls_admit_clock(tls_use_t use, bool plain, bool clock_set);
@@ -105,8 +109,8 @@ bool tls_host_is_ip(const char *host);
 // Whether verify_cb() lets a certificate date error through, and a root's own dates are ignored
 // while loading it: only for TLS_SYSTEM, and only while the clock isn't set or when the
 // connection asked for it (`relax`: tls_opts_t.relax_dates, the NTS-KE retry after a refusal on
-// dates with the clock unverified, docs/design/time-trust.md §3.2). A TLS_USER connection
-// never has dates waived, whatever it asks.
+// dates with the clock unverified, docs/design/time-trust.md §3.2). A TLS_USER or TLS_ROOT
+// connection never has dates waived, whatever it asks.
 bool tls_dates_waived(tls_use_t use, bool clock_set, bool relax);
 
 #endif

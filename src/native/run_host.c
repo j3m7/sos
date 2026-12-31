@@ -579,6 +579,7 @@ static bool serve_conns(prog_t *p) {
         if (p->conns) {
             p->conns->secret = open_secret;
             p->conns->secret_of = p;
+            p->conns->root = shell_user_is_root(p->starter_uid);
         }
     }
     if (!p->conns) {

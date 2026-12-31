@@ -492,8 +492,33 @@ __attribute__((noreturn)) void __chk_fail(void) {
     abort();
 }
 
+#ifdef SOS_ELF
+// Constructors and destructors (C has none, but __attribute__((constructor)) makes them): the linker's lists of
+// them, in their order. The destructors run after everything atexit() was given, as they are given to it first.
+typedef void start_fn(int argc, char **argv, char **envp);
+extern start_fn *__preinit_array_start[], *__preinit_array_end[], *__init_array_start[], *__init_array_end[];
+extern void (*__fini_array_start[])(void), (*__fini_array_end[])(void);
+
+static void end_all(void) {
+    for (unsigned i = (unsigned)(__fini_array_end - __fini_array_start); i--;)
+        __fini_array_start[i]();
+}
+
+static void begin_all(int argc, char **argv, char **envp) {
+    if (__fini_array_end != __fini_array_start)
+        atexit(end_all);
+    for (unsigned i = 0; i < (unsigned)(__preinit_array_end - __preinit_array_start); i++)
+        __preinit_array_start[i](argc, argv, envp);
+    for (unsigned i = 0; i < (unsigned)(__init_array_end - __init_array_start); i++)
+        __init_array_start[i](argc, argv, envp);
+}
+#endif
+
 void _start(int argc, char **argv, char **envp) {
     environ = envp;
     started_at = since_start();
+#ifdef SOS_ELF
+    begin_all(argc, argv, envp);
+#endif
     exit(main(argc, argv, envp));
 }

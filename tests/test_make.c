@@ -1300,6 +1300,16 @@ TEST(waits_for_room) {
 }
 
 int main(int argc, char **argv) {
+    const char *dir = getenv("MAKE_DIR");       // `make <arguments>` there, no tests (sdk/tests/self.sh)
+    if (dir) {
+        char args[256] = "";
+        for (int i = 1; i < argc; i++)
+            snprintf(args + strlen(args), sizeof(args) - strlen(args), "%s ", argv[i]);
+        snprintf(sh.cwd, sizeof(sh.cwd), "%s", dir);
+        bool ok = make(args);
+        fputs(said, stdout);
+        return ok ? 0 : 1;
+    }
     if (test_args(argc, argv))
         return 2;
     snprintf(top, sizeof(top), "/tmp/test_make.XXXXXX");

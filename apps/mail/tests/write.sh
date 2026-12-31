@@ -170,7 +170,7 @@ one() (
     if grep -q newer "$drafts/draft-1"; then echo "$level: it was saved"; return 1; fi
     echo "$level: messages are written, answered and passed on"
 )
-one -O0 & first=$!
+[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
 one -O2 & second=$!
 failed=
 wait "$first" || failed=1

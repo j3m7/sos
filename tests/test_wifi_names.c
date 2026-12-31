@@ -154,9 +154,9 @@ TEST(a_strangers_name_cant_reach_the_terminal_or_forge_a_line) {
     wifi_station_name(&aps[0], shown);
     CHECK(!strcmp(shown, "a.b.c.[2Jd.e.f.g"));
     CHECK(!wifi_station_hidden(&aps[0]));
-    heard(2, "caf\xc3\xa9 \xff", 7, 1, -60);   // above ASCII: as sent (the shell filters those)
+    heard(2, "caf\xc3\xa9 \xff", 7, 1, -60);   // broken UTF-8
     wifi_station_name(&aps[1], shown);
-    CHECK(!strcmp(shown, "caf\xc3\xa9 \xff"));
+    CHECK(!strcmp(shown, "caf\xc3\xa9 ."));
     // 32 bytes, the most: all shown, and terminated
     heard(3, "12345678901234567890123456789012", 32, 1, -70);
     wifi_station_name(&aps[2], shown);

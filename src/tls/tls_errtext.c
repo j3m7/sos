@@ -9,6 +9,8 @@
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
+#include "shell/termtext.h"
+
 static const char no_tls13[] = "the server doesn't accept TLS 1.3, which this connection requires";
 
 // A fatal alert's words; NULL: none of its own.
@@ -94,9 +96,8 @@ void tls_error_roots_unused(char *out, size_t cap, const char *what, int err, co
 
 void tls_name_text(char *out, size_t cap, const char *s, size_t n) {
     size_t i = 0;
-    for (; i < n && i < cap - 1 && s[i]; i++) {
-        unsigned char c = (unsigned char)s[i];
-        out[i] = c < 0x20 || c == 0x7f ? '?' : (char)c;
-    }
+    for (; i < n && i < cap - 1 && s[i]; i++)
+        out[i] = s[i];
     out[i] = '\0';
+    termtext_line(out, cap - 1, out);
 }

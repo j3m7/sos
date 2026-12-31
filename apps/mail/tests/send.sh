@@ -252,7 +252,7 @@ assert m.get_payload(decode=True).decode().replace("\r\n", "\n") == "Übergröß
     [ ! -s "$at/smtp.log" ]
     echo "$level: the program sends, and keeps what wasn't sent"
 )
-one -O0 & first=$!
+[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
 one -O2 & second=$!
 failed=
 wait "$first" || failed=1

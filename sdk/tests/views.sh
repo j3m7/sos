@@ -24,7 +24,7 @@ keys() {
 is() { diff <(cat) "$work/out" || { echo "$level: another screen"; exit 1; }; }
 has() { grep -qxF -- "$1" "$work/out" || { echo "$level: no line '$1':"; cat "$work/out"; exit 1; }; }
 
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" "${files[@]}" tests/views.c -o "out/views$level"
     python3 -I tools/apart.py "out/views$level" > /dev/null
     seq -f 'line %g of the text' 60 > "$work/root/t"

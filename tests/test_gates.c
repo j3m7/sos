@@ -194,7 +194,7 @@ static const count_t expected[] = {
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
     {"net/wifi_cmd.c", 14, 0, 1, 0, 0},            // is_root: `wifi connect` with a network of the board's own
     {"net/wifi_ap_cmd.c", 1, 1, 0, 0, 0},          // `wifi ap`: root; on, off and key: at the console too
-    {"pkg/pkgcmd.c", 0, 0, 1, 0, 0},     // the system's area for root, else the user's own home
+    {"pkg/pkgcmd.c", 0, 0, 2, 0, 0},     // the system's area for root, else the user's own home; whose connection
     {"pkg/pkgpack.c", 0, 0, 2, 0, 0},    // where the installed cc is looked for: root has no own packages; root builds nothing
     {"pkg/pkgkeys.c", 0, 0, 1, 0, 0},    // `pkg key add` and `remove`; anyone may list
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
@@ -204,19 +204,23 @@ static const count_t expected[] = {
     {"net/net_change.c", 0, 0, 0, 1, 1},           // both: the console can't be cut off; a change isn't piped
     {"net/wg_cmd.c", 4, 0, 1, 0, 0},               // `wg setup`, `import`, `key own`, and `wg on` and `off`; help
     {"time/time_cmd.c", 10, 0, 4, 0, 0},
-    {"time/tzzone.c", 2, 0, 2, 0, 0},
+    {"time/tzzone.c", 2, 0, 3, 0, 0},              // (one is whose connection it is)
     {"cron/cron.c", 1, 0, 11, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
                                                    // (mine(): root's every entry, a user's theirs, the table's
                                                    // -u and stop, the credential of the run); a root entry's program is
                                                    // looked at as nobody, whom it runs as; cron_restart_allowed():
                                                    // root (a root entry's runner is root's); its channel is not the console
-    {"script/script_host.c", 0, 0, 2, 0, 0},             // root's script runs as nobody;
-                                                   // a user's cron task is theirs, a root one nobody's
-    {"native/run_host.c", 0, 0, 1, 0, 0},              // `user del` never stops root's
+    {"script/script_host.c", 0, 0, 3, 0, 0},             // root's script runs as nobody;
+                                                   // a user's cron task is theirs, a root one nobody's; whose connection
+    {"native/run_host.c", 0, 0, 2, 0, 0},              // `user del` never stops root's; whose connection
+    // Whose connection it is (TLS_ROOT, tls/tls_admit.h): root's may be the one ordinary users leave. No command
+    // is allowed or refused by it. Also in pkgcmd.c, tzzone.c, script_host.c, run_host.c, man.c and sshc_run.c.
+    {"net/fetch.c", 0, 0, 1, 0, 0},
+    {"net/http.c", 0, 0, 1, 0, 0},
     {"script/script_rights.c", 0, 0, 3, 0, 0},           // who may stop the script: its starter, root; the uid it runs as;
                                                    // only a root entry's runner is "root's schedule"
     {"files/sdcard.c", 4, 0, 13, 0, 0},
-    {"man/man.c", 0, 0, 3, 0, 0},
+    {"man/man.c", 0, 0, 4, 0, 0},                  // (one is whose connection it is)
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},
     {"core/psramtest_board.c", 0, 0, 1, 0, 0},
@@ -235,7 +239,7 @@ static const count_t expected[] = {
     {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
     {"ssh/detach.c", 0, 0, 0, 0, 1},               // a detached shell's channel is no console
-    {"ssh/sshc_run.c", 0, 0, 4, 0, 5},             // without a card only root on the console may connect out, and is asked each time; vt100; root may end another user's connection (ssh -O exit), whose shell is named by where it is
+    {"ssh/sshc_run.c", 0, 0, 5, 0, 5},             // without a card only root on the console may connect out, and is asked each time; vt100; root may end another user's connection (ssh -O exit), whose shell is named by where it is; whose connection
     {"ssh/sshc_shell.c", 0, 0, 0, 0, 4},           // the terminal is asked its size (again after the lock), and put
                                                    // back when stopped
     {"ssh/sshd.c", 1, 0, 2, 0, 1},                 // logout <n>; a session's channel; detached commands; root's seat
