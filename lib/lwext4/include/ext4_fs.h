@@ -86,6 +86,12 @@ struct ext4_fs {
 	/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): ext4_mkfs() is making
 	 * this volume. */
 	bool formatting;
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): set by
+	 * ext4_fs_learn_layout(). check_places: a descriptor is asked where its
+	 * structures are when it is read. plain_layout: every group's are right
+	 * after its superblock and descriptors. */
+	bool check_places;
+	bool plain_layout;
 
 	struct ext4_blockdev *bdev;
 	struct ext4_sblock sb;
@@ -99,6 +105,24 @@ struct ext4_fs {
 	struct jbd_journal *jbd_journal;
 	struct jbd_trans *curr_trans;
 };
+
+struct ext4_inode_ref;
+
+/**@brief   Reads every group's descriptor, once at the mount: from then on one
+ *          with its bitmaps or its inode table where they can't be is EIO.
+ *          Added by SOS (lib/lwext4/SOS-CHANGES.md).
+ * @param   fs filesystem */
+void ext4_fs_learn_layout(struct ext4_fs *fs);
+
+/**@brief   Whether this inode's blocks can be there: ext4_balloc_can_be_files(),
+ *          and none of them a bitmap, an inode table (on a plain layout) or,
+ *          but for the journal's own inode, the journal. Reads nothing. Added
+ *          by SOS (lib/lwext4/SOS-CHANGES.md).
+ * @param   inode_ref the inode
+ * @param   first block address
+ * @param   count block count, 1 or more */
+bool ext4_fs_can_be_blocks(struct ext4_inode_ref *inode_ref, ext4_fsblk_t first,
+			   uint32_t count);
 
 struct ext4_block_group_ref {
 	struct ext4_block block;
