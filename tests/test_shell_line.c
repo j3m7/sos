@@ -12499,6 +12499,22 @@ TEST(ctrl_c_in_the_pager_ends_the_line) {
         shell_end(&sh);
         CHECK_EQ(heap_tag_used(HEAP_EDIT), 0u);
     }
+    for (tee_fail_t how = TEE_FULL; how <= TEE_NO_CLOSE; how++) {   // the file fails: said in the pager too
+        start(&io_plain);
+        job_steps = 100;
+        tee_fails(how);
+        feed("job | tee /f | more\r");
+        for (int k = 0; k < 120; k++)
+            idle(1);
+        CHECK(gp.on);
+        if (!strstr(gp.shown, tee_says[how]))
+            fprintf(stderr, "  %d: ...%s\n", how, gp.shown + (strlen(gp.shown) > 80 ? strlen(gp.shown) - 80 : 0));
+        CHECK(strstr(gp.shown, tee_says[how]));
+        CHECK_LACKS("tee: ");
+        type("q");
+        shell_end(&sh);
+    }
+    tee_fails(TEE_OK);
     start(&io_plain);                               // left without it: the rest runs
     job_steps = 2;
     type("job | more && say NEXT\r");

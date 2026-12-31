@@ -1395,7 +1395,7 @@ shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *
         *len = p->len;
         return SHELL_FED_MORE;
     }
-    p->capturing = how == SHELL_FEED_STOP;  // what the file's end says is read in the pager
+    p->capturing = true;                    // what a tee's end says of its file is read in the pager
     *text = pipe_complete(sh, len);
     return SHELL_FED_DONE;
 }
@@ -5567,9 +5567,9 @@ static bool tab_source(shell_t *sh, complete_at_t *at, size_t *n, complete_fn fn
 }
 
 // Spell text[0..n) for the command line after what `at` says is typed, at out[0..room). Outside
-// quotes a space, quote, backslash or operator character gets a backslash (not the first byte when
-// the line already ends in one), and so does a ~ that starts the word (`first`: nothing of it is
-// typed yet), as it is a name's and not the home. Inside '...' each byte goes in as it is but a "'",
+// quotes a space, quote, backslash, bracket, wildcard or operator character gets a backslash (not the first
+// byte when the line already ends in one), and so does a ~ or a # that starts the word (`first`: nothing of it
+// is typed yet), as it is a name's and neither the home nor a comment. Inside '...' each byte goes in as it is but a "'",
 // which closes the quote, is escaped and opens it again ('\''); inside "..." each but '"' and '\'.
 // The quote stays open. Returns the bytes, or SIZE_MAX when they don't fit.
 static size_t tab_spell(const complete_at_t *at, bool first, const char *text, size_t n, char *out,
