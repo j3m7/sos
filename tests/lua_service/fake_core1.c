@@ -78,6 +78,7 @@ static core1_place_t place;
 static const char *cut_why;
 
 static int state(void) { return place.state; }
+static int in_its_slot;                     // done, but core 1's loop still has the place: for so many looks
 
 bool box_chip_ok(shell_t *sh) { (void)sh; return true; }
 uint32_t runid_next(void) { static uint32_t n; return ++n; }
@@ -107,12 +108,16 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     return NULL;
 }
 void core1_place_give(core1_place_t *p) {
-    assert(p->state != CORE1_RUNNING);
+    assert(p->state != CORE1_RUNNING && !in_its_slot);
     p->state = CORE1_IDLE;
     core1_mem_give(&memory);
 }
 bool core1_place_running(const core1_place_t *p) {
     p->state == CORE1_RUNNING ? (void)(place.waiting = fake_core1_not_waiting ? CORE1_WAIT_NONE : CORE1_WAIT_LINE) : (void)0;
+    if (p->state == CORE1_DONE && in_its_slot) {
+        in_its_slot--;
+        return true;
+    }
     return p->state == CORE1_RUNNING;
 }
 static void set_stop(core1_place_t *p, bool stop) { *p->stop_word = p->stop = stop; }
@@ -139,6 +144,7 @@ bool fake_core1_stopping(void) { return place.stop; }
 static void task_over(const char *why) {    // by its own code, or taken off core 1
     cut_why = why;
     ((core1_user_t *)place.arg)->end = why ? CORE1_USER_CUT : CORE1_USER_FINE;
+    in_its_slot = 1;
     place.state = CORE1_DONE;
 }
 #else                                       // the Pico 2 W's: core 1's only task

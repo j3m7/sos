@@ -478,6 +478,8 @@ static void cut_off(const char *why) {
     core1_pulse.waiting = CORE1_WAIT_NONE;
     if (kind->cut)
         kind->cut(why);
+    if (has_places(kind))
+        core1_places_cut(why);          // its loop is gone too: nothing else ends what is in them
     __dmb();
     core1_task.state = CORE1_DONE;
     core1_wake();

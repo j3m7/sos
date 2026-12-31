@@ -10,11 +10,12 @@ microsecond timer, not the workstation's clock (bench.py's rule). They compare t
 same code on the same board (card-jobs.md section 11.1: Lua before and after the core 1 runner),
 not releases, and leaving out the Wi-Fi round trip is what makes them fine enough for that.
 
-lua.float, lua.table, lua.table_sram and lua.call are timed the same way (#1140). A script's tables
+lua.float, lua.sin, lua.table, lua.table_sram and lua.call are timed the same way (#1140). A script's tables
 are in PSRAM by default on a board that has it, which lua.table_sram, the same script under `lua -s`,
 is there to compare with; on a board without PSRAM it is skipped."""
 
 import hashlib
+import math
 import re
 import time
 
@@ -31,6 +32,7 @@ FIGURES = [
     ("lua.string", "ms", "lower", "tostring, table.concat, gsub"),
     ("lua.string_inner", "ms", "lower", "tostring, table.concat, gsub, timed by the board"),
     ("lua.float", "ms", "lower", "multiply-adds of doubles, timed by the board"),
+    ("lua.sin", "ms", "lower", "math.sin in a loop, timed by the board"),
     ("lua.table", "ms", "lower", "filling and summing a table of numbers, timed by the board"),
     ("lua.table_sram", "ms", "lower", "the same with the script's memory in SRAM (`lua -s`)"),
     ("lua.call", "ms", "lower", "function calls (a recursive fib), timed by the board"),
@@ -86,6 +88,13 @@ def floats_answer(n):
     return f"{x:.6f}"
 
 
+def sine_answer(n):
+    x = 0.0
+    for i in range(1, n + 1):
+        x = x + math.sin(i) * 0.5
+    return f"{x:.6f}"
+
+
 def table_answer(n, rounds):
     return f"{sum(i * 0.5 + r for r in range(1, rounds + 1) for i in range(1, n + 1)):.1f}"
 
@@ -98,13 +107,20 @@ def fib(n):
 
 
 def numbers(b):
-    """lua.float, lua.table, lua.table_sram, lua.call: `ms` is the script's own time."""
+    """lua.float, lua.sin, lua.table, lua.table_sram, lua.call: `ms` is the script's own time."""
     ms = "string.format(\"%.3f\",(sos.uptime()-t0)*1000)"
 
     n = 100000 if b.a.quick else 500000
     code = (f"local t0=sos.uptime() local x=0.0 for i=1,{n} do x=x*0.999+i*0.25 end "
             f"print(string.format(\"%.6f\",x),{ms})")
     b.add("lua.float", b.repeat(board_timed(b, code, "lua floats", floats_answer(n))),
+          extra={"iterations": n})
+
+    # The double library's sine, which is in flash and large (docs/design/code-placement.md).
+    n = 30000 if b.a.quick else 150000
+    code = (f"local t0=sos.uptime() local x=0.0 for i=1,{n} do x=x+math.sin(i)*0.5 end "
+            f"print(string.format(\"%.6f\",x),{ms})")
+    b.add("lua.sin", b.repeat(board_timed(b, code, "lua sine", sine_answer(n))),
           extra={"iterations": n})
 
     # A new table each round, so growth counts too. Each round starts with a full collection:
@@ -179,5 +195,8 @@ def run(b):
                               else f"{o.count('x' * 78)} lines, not {lines}"))
 
     # Last, as it waits: core 1 parked again before each sample (core/core1.h, CORE1_PARK_S).
+    if b.a.no_cold:
+        b.skip(["lua.start_cold"], "--no-cold")
+        return
     b.add("lua.start_cold", b.repeat(cold_start(b, start), 1 if b.a.quick else 3),
           extra={"park_wait_s": PARK_S + 5})
