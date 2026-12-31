@@ -13146,7 +13146,7 @@ TEST(a_place_for_messages_is_checked_before_anything_runs) {
 
 // The file of `2>` fails: that and every message is on the terminal, the command goes on, the line has failed.
 TEST(a_file_for_messages_that_fails) {
-    for (int how = TEE_NO_OPEN; how <= TEE_NO_CLOSE; how++)
+    for (tee_fail_t how = TEE_NO_OPEN; how <= TEE_NO_CLOSE; how++)
         for (int chain = 0; chain < 2; chain++) {
             start_alice();
             tee_fails(how);
@@ -15868,6 +15868,12 @@ TEST(exec_has_messages_apart) {
     APART("nosuch", SHELL_NO_COMMAND, "", "nosuch: unknown command (try 'help')\n");
     APART("ask", SHELL_FAILED, "before the question\nanswered <(cancelled)>\n", "needs a terminal: use ssh -t\n");
     APART("job &", SHELL_MISUSED, "", "&: a background job would end with this connection: run it without &\n");
+    // A place given on the line comes first; what the shell says itself stays with the messages.
+    APART("fails 2>&1", SHELL_FAILED, "fails: no\n", "");
+    APART("fails 2>/dev/null", SHELL_FAILED, "", "");
+    APART("both 2>&1 > /dev/null", SHELL_OK, "msg 1\n", "");
+    APART("nosuch 2>&1", SHELL_NO_COMMAND, "", "nosuch: unknown command (try 'help')\n");
+    APART("ask 2>/dev/null", SHELL_FAILED, "before the question\nanswered <(cancelled)>\n", "needs a terminal: use ssh -t\n");
     APART("hello", SHELL_OK, "<hello>\n", "");
 }
 
