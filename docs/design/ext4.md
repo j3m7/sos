@@ -627,6 +627,12 @@ encryption layer, the fault hook and the counters.
   (`memlimit_for()`), as its blocks are in SRAM then.
   The blocks a group may hold are per board too: 16 on the Plus 2 W, 8 on the Pico 2 W
   (§16; decision §12, 39).
+  They can't leave the cache before the group's commit, so they come on top of the threshold while
+  a group is open: counted in it, they left the lookups of the Pico 2 W one block of its 8, and
+  renaming 40 directories read more with a shared commit than without. The budget bounds both
+  together. The room on top is taken only while the heap has it above its reserve
+  (`HEAP_RESERVE`, what a login or a TLS handshake needs), and the background step gives it back
+  when the group is committed or the heap gets short (`cache_size_for_group()`).
 - **The cache threshold** (`CONFIG_BLOCK_DEV_CACHE_SIZE`): 8 to start. The hook refuses beyond a
   budget, so a runaway transaction fails with `FS_NOMEM` and doesn't take the heap; that
   depends on patch 2, on the budget refusing at the start of each transaction (decision

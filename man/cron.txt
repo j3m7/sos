@@ -116,8 +116,10 @@ WHAT RUNS
     <n>:', it has an interactive script's memory (-p, -s and -m as for
     'lua', see man lua), and the task ends when the script does. It is
     refused, and logged, when another script runs (one at a time on the
-    board: yours, the autorun's, cron's), the memory isn't there, or -p is
-    given on a board without PSRAM. The line is that and nothing else: no
+    board: yours, the autorun's, cron's), when programs have all four places
+    of core 1 or a card job has the core ('man ps'), when the memory isn't
+    there, or -p is given on a board without PSRAM. Programs that leave a
+    place free don't keep it out. The line is that and nothing else: no
     'lua -e', no 'lua -b', no arguments after the file, and no lua after a
     '|'. A Lua script can't run commands: a task that needs them is a shell
     script. A script can't be run by its name in a schedule: a word that no
@@ -131,9 +133,9 @@ WHAT RUNS
 
     'native [-m <size>] <file> [<arg>...]' runs a compiled program as the
     entry's user ("nobody" for root's), also after a '|' (Pico Plus 2 W;
-    'man native'), beside those that run already. While four programs, a
-    script or a card job have core 1 the entry is skipped, and the log and
-    your list say so; in an 'sh' script the 'native' line fails instead. One
+    'man native'), beside what runs already. While all four places on core 1
+    are taken, or a card job has the core, the entry is skipped, and the log
+    and your list say so; in an 'sh' script the 'native' line fails instead. One
     the memory has no room for fails and says so. A program that reads what
     is typed finds the end of its input at once.
 

@@ -223,10 +223,10 @@ static void step(void) {
          (script_host_running() && !job_now()->repl_quit && (stub_shell_question() || stub_shell_job())),
          "at the prompt with no prompt open, or with one that is to be left");
     // A stop from elsewhere at the prompt (repl_quit) is never taken back, whatever is typed after it.
-    must(!left_at || !script_host_running() || core1_task.stop, "a stop from elsewhere was taken back");
+    must(!left_at || !script_host_running() || fake_core1_stopping(), "a stop from elsewhere was taken back");
     if (!script_host_running())
         left_at = false;
-    else if (job_now()->repl_quit && core1_task.stop)
+    else if (job_now()->repl_quit && fake_core1_stopping())
         left_at = true;
 }
 
@@ -276,7 +276,7 @@ static void a_stop_from_elsewhere_at_the_prompt(void) {
     must(stub_shell_question() && script_host_at_prompt(), "an open prompt isn't one");
     uint32_t line = job_now()->repl_seq;
     (void)script_host_kill(0);
-    must(job_now()->repl_quit && core1_task.stop && !script_host_at_prompt(), "a prompt to be left is still one");
+    must(job_now()->repl_quit && fake_core1_stopping() && !script_host_at_prompt(), "a prompt to be left is still one");
     char typed[] = "print(1)";
     for (int i = 0; i < 6; i++) {
         if (i == 1 && stub_shell_question())
@@ -284,7 +284,7 @@ static void a_stop_from_elsewhere_at_the_prompt(void) {
         fake_core1_line_done();         // core 1 says, each time, that no line is running
         stub_shell_step();
         script_host_poll(true);
-        must(!script_host_running() || (core1_task.stop && job_now()->repl_seq == line && !script_host_at_prompt()),
+        must(!script_host_running() || (fake_core1_stopping() && job_now()->repl_seq == line && !script_host_at_prompt()),
              "a line typed after a stop from elsewhere took the stop back");
     }
     fake_core1_end();

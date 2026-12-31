@@ -956,6 +956,11 @@ static void cmd_mem(shell_t *sh) {
             shell_printf(sh, ", %u of %u in a program's place", (unsigned)c1.place_peak, (unsigned)c1.place_size);
         shell_printf(sh, " (last task: %s%s)\n", c1.kind, core1_up() ? "" : ", parked: the stack is given back");
     }
+#if SOS_HAVE_LUA || SOS_HAVE_PYTHON
+    size_t own_size, own = script_host_stack_peak(&own_size);
+    if (own)
+        shell_printf(sh, "script: %u peak of %u bytes of the last script's own stack\n", (unsigned)own, (unsigned)own_size);
+#endif
 #ifdef SOS_TEST_COMMANDS
 #if SOS_HAVE_LUA && LUA_ARENA
     if (lua_fp_peak())

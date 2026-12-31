@@ -93,6 +93,33 @@ TEST(the_block_and_the_arena) {
     both(pieces);
 }
 
+// In PSRAM they all start at the same place in the cache, whatever their size and whoever came first, and the largest
+// one that is said to fit does.
+TEST(arenas_start_at_one_place_in_the_cache) {
+    fresh();
+    core1_mem_t a[3];
+    core1_mem_want_t w = {.tag = HEAP_LUA, .block = 1024, .arena = 100 * 1024, .pool = HEAP_POOL_PSRAM};
+    for (unsigned i = 0; i < 3; i++, w.arena += 1000) {
+        CHECK(core1_mem_take(&w, &a[i]));
+        CHECK_EQ((uintptr_t)a[i].arena % CORE1_ARENA_WAY, CORE1_ARENA_AT);
+        CHECK(a[i].arena >= (uint8_t *)a[i].raw[1] &&
+              a[i].arena + a[i].arena_len <= (uint8_t *)a[i].raw[1] + psheap_usable(a[i].raw[1]));
+        CHECK(!i || a[i].arena + a[i].arena_len <= a[i - 1].arena);
+    }
+    for (unsigned i = 0; i < 3; i++)
+        core1_mem_give(&a[i]);
+    size_t most;
+    w.arena = 1u << 30;
+    CHECK_EQ(core1_mem_fits(&w, 0, &most), CORE1_MEM_NO_PSRAM);
+    CHECK(most > 0);
+    w.arena = most;
+    CHECK_EQ(core1_mem_fits(&w, 0, NULL), CORE1_MEM_FITS);
+    CHECK(core1_mem_take(&w, &a[0]));
+    CHECK_EQ((uintptr_t)a[0].arena % CORE1_ARENA_WAY, CORE1_ARENA_AT);
+    core1_mem_give(&a[0]);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
 static void blocks(bool psram) {
     begin(64 * 1024, psram);
     size_t held = heap_tag_used(HEAP_LUA);
@@ -285,7 +312,8 @@ TEST(a_lua_state_runs_in_the_arena) {
 // What `w` takes in SRAM, with `arena` more bytes of it: each part on a border of its own.
 static size_t sram_of(const core1_mem_want_t *w, size_t arena) {
     size_t step = CORE1_MEM_ALIGN - 1;
-    return core1_mem_piece(((w->told + step) & ~step) + ((w->block + step) & ~step) + arena);
+    return core1_mem_piece(((w->priv + step) & ~step) + ((w->told + step) & ~step) + ((w->stack + step) & ~step) +
+                           ((w->block + step) & ~step) + arena);
 }
 
 static const char *admit(uint32_t limit, bool psram) {
@@ -367,10 +395,9 @@ TEST(a_script_starts_again_in_its_own_hole) {
 
 TEST(an_sram_start_that_doesnt_fit_says_what_would) {
     fresh();
-    // dev-3 under load (docs/system.md) had 144 KB above the reserve and a largest piece of 88 KB;
-    // core 1's stack is taken before this is asked, here from another piece.
-    sram_free = 112 * 1024 + HEAP_RESERVE;
-    sram_largest = 88 * 1024;
+    // The script's own stack is in the piece: 88 KB of it are left for the rest, and 112 KB free above the reserve.
+    sram_free = 112 * 1024 + CORE1_STACK + HEAP_RESERVE;
+    sram_largest = 88 * 1024 + CORE1_STACK;
     CHECK(admit(64 * 1024, false) == NULL);  // the default
     const char *why = admit(128 * 1024, false);
     CHECK(why != NULL && strstr(why, "not enough free memory for a script of 128 KB (-m "));
@@ -381,19 +408,19 @@ TEST(an_sram_start_that_doesnt_fit_says_what_would) {
     // The size it names can be taken, at once.
     begin((uint32_t)kb * 1024, false);
     end();
-    // Here the stack came out of that piece: 56 KB of it are left, and the size says so.
-    sram_largest = 88 * 1024 - CORE1_STACK;
+    // A largest piece of 88 KB, as dev-3 had under load (docs/system.md): 56 KB are left, and the size says so.
+    sram_largest = 88 * 1024;
     why = admit(64 * 1024, false);
     kb = why && strstr(why, "-m ") ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
     CHECK(kb > 40 && kb < 56);
     CHECK(admit((uint32_t)kb * 1024, false) == NULL);
     // The free bytes decide, not the piece.
-    sram_free = HEAP_RESERVE + 50 * 1024;
+    sram_free = HEAP_RESERVE + 50 * 1024 + CORE1_STACK;
     why = admit(64 * 1024, false);
     kb = why && strstr(why, "-m ") ? strtoul(strstr(why, "-m ") + 3, NULL, 10) : 0;
     CHECK(kb > 24 && kb < 50);
     CHECK(admit((uint32_t)kb * 1024, false) == NULL);
-    sram_free = HEAP_RESERVE + 20 * 1024;
+    sram_free = HEAP_RESERVE + 20 * 1024 + CORE1_STACK;
     CHECK(!strcmp(admit(64 * 1024, false), SCRIPT_START_REFUSED));
 }
 
@@ -427,21 +454,34 @@ TEST(a_take_that_fails_holds_nothing) {
 }
 
 static void parts(bool psram) {
-    core1_mem_want_t want = {.tag = HEAP_LUA, .priv = 100, .told = 33, .block = 1000, .arena = 4096,
+    core1_mem_want_t want = {.tag = HEAP_LUA, .priv = 100, .told = 33, .stack = 8000, .block = 1000, .arena = 4096,
                              .pool = psram ? HEAP_POOL_PSRAM : HEAP_POOL_SRAM};
     CHECK(core1_mem_take(&want, &mem));
     CHECK_EQ((uintptr_t)mem.priv % CORE1_MEM_ALIGN, 0);
     CHECK_EQ(mem.priv_len, 128);
     CHECK(mem.told == mem.priv + 128);
     CHECK_EQ(mem.told_len, 64);
-    CHECK(mem.block == mem.told + 64);
+    CHECK(mem.stack == mem.told + 64 && mem.stack_len == 8000);
+    CHECK(mem.block == mem.stack + 8000);
     CHECK_EQ(mem.block_len, 1024);
     CHECK_EQ(mem.arena == mem.block + 1024, !psram);
     // All of it is the task's to fill: past its end the pool's check would find it.
     memset(mem.priv, 0xff, (size_t)(mem.block + mem.block_len - mem.priv));
     memset(mem.arena, 0xff, mem.arena_len);
+    // What core 0 may read for the task: its own three, whole or in part, and nothing past them.
+    const struct { const uint8_t *at; size_t len; } own[] = {
+        {mem.stack, mem.stack_len}, {mem.block, mem.block_len}, {mem.arena, mem.arena_len}};
+    for (unsigned i = 0; i < 3; i++) {
+        CHECK(core1_mem_owns(&mem, own[i].at, own[i].len) && core1_mem_owns(&mem, own[i].at + own[i].len - 1, 1));
+        CHECK(!core1_mem_owns(&mem, own[i].at, own[i].len + 1) && !core1_mem_owns(&mem, own[i].at + 4, SIZE_MAX));
+    }
+    CHECK(!core1_mem_owns(&mem, mem.stack - 1, 1) && !core1_mem_owns(&mem, mem.stack - 1, 2));
+    CHECK(!core1_mem_owns(&mem, mem.told, 1) && !core1_mem_owns(&mem, mem.priv, 1));
+    CHECK(!core1_mem_owns(&mem, mem.arena + mem.arena_len, 1));
+    CHECK(!core1_mem_owns(&mem, &mem, 1) && !core1_mem_owns(&mem, NULL, 1) && core1_mem_owns(&mem, NULL, 0));
     core1_mem_give(&mem);
-    CHECK(!mem.priv && !mem.told && !mem.block);
+    CHECK(!mem.priv && !mem.told && !mem.stack && !mem.block);
+    CHECK(!core1_mem_owns(&mem, own[1].at, 1) && !core1_mem_owns(&mem, NULL, 1));
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
     CHECK(psheap_check());
 }
@@ -451,6 +491,7 @@ TEST(parts_lie_side_by_side_on_borders_of_their_own) {
 
 TEST_MAIN(
     RUN(the_block_and_the_arena);
+    RUN(arenas_start_at_one_place_in_the_cache);
     RUN(every_block_is_in_the_arena);
     RUN(a_fragmented_arena_refuses_and_keeps_the_old_block);
     RUN(a_freed_block_is_used_again);

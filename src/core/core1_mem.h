@@ -3,8 +3,8 @@
 //
 // A core 1 task's memory (docs/design/lua-arena.md §5.1): what the runner (core/core1.h) takes for
 // a task before it starts and frees once it has been collected, however it ended. One piece of SRAM,
-// in up to three parts: what only privileged code may touch, what core 0 tells the task (the task
-// reads it), and the block, which the task writes and core 0 reads. And an arena, the memory the task's own allocator
+// in up to four parts: what only privileged code may touch, what core 0 tells the task (the task
+// reads it), its stack, and the block, which the task writes and core 0 reads. And an arena, the memory the task's own allocator
 // or program lives in. The runner knows sizes only; what is inside is the kind's and its client's.
 // Pure C over core/heaptag.h, host tested (tests/test_lua_mem_arena.c). Core 0 only.
 
@@ -27,10 +27,33 @@ static inline size_t core1_mem_piece(size_t n) {
     return ((n + CORE1_MEM_ALIGN - 1) & ~(size_t)(CORE1_MEM_ALIGN - 1)) + CORE1_MEM_ALIGN;
 }
 
+// An arena in PSRAM starts at the same place of each CORE1_ARENA_WAY bytes, whatever its size and whoever has one already.
+// Flash and PSRAM share a cache of 16 KB in two halves, so where an arena starts decides which of the interpreter's code
+// its first objects push out: with a start 32 bytes further down, a script beside a program that only waited computed sines
+// 1.6 times slower (docs/design/scripts-beside-programs.md §10).
+// How this start was chosen: 16 of them, 512 bytes apart, then the best stretch in steps of 32 and 64, timed with loops
+// over strings and math.sin() in two builds whose code lay differently. 3904 to 4160 was good throughout in both, and this
+// is its middle; the worst starts took 1.3 times (strings) and 1.9 times (sines) as long. Once the interpreter's hot code
+// changes much, measure again: `core1 arena <start>` in a build with test commands, whose code has to lie where the
+// release's does (docs/design/code-placement.md §4).
+#define CORE1_ARENA_WAY 8192u
+#define CORE1_ARENA_AT 4032u
+_Static_assert(CORE1_ARENA_AT % CORE1_MEM_ALIGN == 0 && CORE1_ARENA_AT < CORE1_ARENA_WAY, "a region's start, in the way");
+
+#ifdef SOS_TEST_COMMANDS
+extern uint32_t core1_arena_start;      // `core1 arena <bytes>`: another one, for a measurement
+#endif
+
+// What an arena of n bytes takes of the PSRAM.
+static inline size_t core1_mem_arena_piece(size_t n) {
+    return ((n + CORE1_MEM_ALIGN - 1) & ~(size_t)(CORE1_MEM_ALIGN - 1)) + CORE1_ARENA_WAY;
+}
+
 typedef struct {
     heap_tag_t tag;         // whose memory it is, for `mem`
     size_t priv;            // bytes for the runner and core 0 alone; 0: none
     size_t told;            // bytes core 0 writes and the task reads; 0: none
+    size_t stack;           // bytes of a stack of its own; 0: it runs on core 1's
     size_t block;           // bytes of SRAM the task writes, shared with core 0
     size_t arena;           // bytes of arena; 0: none
     heap_pool_t pool;       // the arena's pool; in SRAM it is one piece with the block
@@ -43,6 +66,8 @@ typedef struct {
     size_t priv_len;
     uint8_t *told;          // want.told bytes, rounded up; NULL: none
     size_t told_len;
+    uint8_t *stack;         // want.stack bytes, rounded up; NULL: none. Below it is a part the task can't write
+    size_t stack_len;
     uint8_t *arena;         // want.arena bytes, rounded up; NULL: none
     size_t arena_len;
     heap_tag_t tag;
@@ -66,5 +91,9 @@ core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_
 bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out);
 // Give it back; nothing for one that holds nothing.
 void core1_mem_give(core1_mem_t *m);
+
+// Core 0, before it reads `len` bytes at an address the task gave it: all of them are in one part that the task
+// writes itself, its stack, its block or its arena. Nothing at all (len 0) is always fine.
+bool core1_mem_owns(const core1_mem_t *m, const void *ptr, size_t len);
 
 #endif
