@@ -11,7 +11,7 @@ With KEYS set there is a full screen of 24 x 80, and time passes only while the 
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
-Ctrl-C comes. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. TAKEN=3: SOS says nothing of the place in the first file, as when another user took it over. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
+the program is ended, as by Ctrl-\\; `ctrl-c` is a key. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. TAKEN=3: SOS says nothing of the place in the first file, as when another user took it over. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
 their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the user's (one with a port is for no other),
 NAME is the program's argv[0], as typed on a board, if not its bare name.
@@ -129,7 +129,7 @@ class Program:
         self.pause = None
         self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
-    NAMED = {"backspace": 0x7f, "space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-o": 15, "ctrl-q": 17, "ctrl-s": 19,
+    NAMED = {"backspace": 0x7f, "space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-c": 3, "ctrl-o": 15, "ctrl-q": 17, "ctrl-s": 19,
              "ctrl-g": 7, "ctrl-k": 11, "ctrl-n": 14, "ctrl-u": 21, "ctrl-w": 23, "ctrl-y": 25, "ctrl-end": 0x10f, "shift-down": 0x111}
 
     @staticmethod
@@ -200,8 +200,8 @@ class Program:
             self.put(a[0], size + struct.pack("<I", self.key_code(k)))
             return 1
         if not self.keys:
-            print("^C")
-            self.status = 130
+            print("^\\")
+            self.status = 131
             return self.uc.emu_stop() or 0
         k = self.keys[0]
         if len(k) > 1 and k[0] == ".":      # no key for so long

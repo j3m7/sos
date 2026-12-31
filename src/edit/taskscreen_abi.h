@@ -45,7 +45,10 @@ enum {
 
 // Keys: a byte 0x00 to 0x7f as itself (Enter is 0x0d, Tab 0x09, Backspace 0x7f or 0x08, Ctrl-A 0x01), a character past
 // ASCII as SOS_KEY_CHAR + its code point, the terminal's new size as SOS_KEY_RESIZE, and these. A code that isn't
-// known is to be skipped: later firmware may have more. Ctrl-C and Ctrl-L never come.
+// known is to be skipped: later firmware may have more. Ctrl-L never comes.
+// Ctrl-C (0x03) is a program's to answer: end, or stop what is under way. One that isn't taken for 5 s, without the time
+// SOS works on the program's calls, ends the program, and Ctrl-\ ends it at once and
+// never comes. In a script Ctrl-C ends the script and never comes, and Ctrl-\ is a key.
 enum {
     SOS_KEY_UP = 0x100,
     SOS_KEY_DOWN = 0x101,

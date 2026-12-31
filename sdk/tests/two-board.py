@@ -242,7 +242,7 @@ def screens():
     a, b = shell(args.user, "-tt"), shell(args.user, "-tt")
     ends = {
         "q": (lambda s, name: s.write("q"), r"is done"),
-        "Ctrl-C": (lambda s, name: s.write("\x03"), r"stopped|\^C"),
+        "Ctrl-\\": (lambda s, name: s.write("\x1c"), r"stopped|\^\\"),
         "kill": (lambda s, name: stop("in_screen", True), r"stopped"),
     }
 

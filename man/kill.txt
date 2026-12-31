@@ -7,7 +7,8 @@ SYNOPSIS
 
 DESCRIPTION
     'kill <id>' asks what has this number in 'ps' to end, as Ctrl-C does in
-    its own session. It works from any session, in scripts and in cron:
+    its own session (Ctrl-\ for a program with a full screen). It works from
+    any session, in scripts and in cron:
 
         alice$ ps
          ID  USER   WHERE  STATE  AGE   CPU   MEMORY  WHAT

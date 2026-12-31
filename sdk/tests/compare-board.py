@@ -647,7 +647,7 @@ def login():
 
 
 def screens():
-    """Tetris and the test screen: keys, the end by q, a fault, Ctrl-C and kill; the shell's line is back each time."""
+    """Tetris and the test screen: keys, the end by q, a fault, Ctrl-C, Ctrl-\\ and kill; the shell's line is back each time."""
     if ".tetris" not in home():                 # the best score so far: this run's, then
         will_make("~/.tetris", lambda: ex("rm -f .tetris"), lambda: ".tetris" in home())
     t = Term()
@@ -676,8 +676,17 @@ def screens():
             t.keys(f"../{v}/in_screen fault\r", FAULT + r"(.*\n)*.*" + PROMPT)
             back(f"{v} in_screen, a fault")
             t.keys(f"../{v}/in_screen keys bob\r", r"bob got -, 0")
-            t.keys("\x03", PROMPT)
-            back(f"{v} in_screen, Ctrl-C")
+            t.keys("\x03", r"bob got [^,]*, 1")       # a key; Ctrl-\\ isn't
+            t.keys("\x1c", PROMPT)
+            back(f"{v} in_screen, Ctrl-\\")
+            for key, name, least, most in (("\x03", "Ctrl-C", 5, 8), ("\x1c", "Ctrl-\\", 0, 3)):    # and 1 s for its stop
+                t.rest(0.2)
+                t.type(f"../{v}/in_screen loop\r")
+                time.sleep(2)
+                at = time.monotonic()
+                t.keys(key, PROMPT)
+                took = time.monotonic() - at
+                say(least <= took < most, f"{v} in_screen, a loop without a call: {name}, {took:.1f} s")
             t.rest(0.2)
             t.type(f"../{v}/in_screen loop\r")
             time.sleep(2)

@@ -4,7 +4,7 @@
 // The irc program's screen: the client's lines (irc_client.h's log), wrapped, the newest at
 // the bottom; a status row; and the row the user types in. Pure C over the full-screen toolkit's
 // screen (edit/screen.h), host-tested on a terminal emulator (tests/test_irc_view.c); irc.c
-// shows it with sdk/view/view.h. Ctrl-C ends a program and Ctrl-L is the firmware's: neither comes here.
+// shows it with sdk/view/view.h. Ctrl-C ends irc before it gets here and Ctrl-L is the firmware's: neither comes here.
 //
 // Not edit/list.h: that shows rows cut at the screen's edge, and takes letters as its keys.
 //
