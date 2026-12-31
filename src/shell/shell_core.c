@@ -3112,6 +3112,17 @@ int shell_write_space(shell_t *sh) {
     return n;
 }
 
+static int terminal_space(shell_t *sh) {
+    if (!sh->io->write_space)
+        return SHELL_ROOM_MAX;
+    int n = sh->io->write_space(sh->ctx);
+    return n > 0 ? n : 0;
+}
+
+int shell_message_space(shell_t *sh) {
+    return sh->io ? terminal_space(sh) : 0;
+}
+
 static int write_space(shell_t *sh) {
     if (to_ring(sh)) {                      // into the next command: the ring's room
         chain_t *c = sh->job.chain;
@@ -3145,8 +3156,7 @@ static int write_space(shell_t *sh) {
     // `> path`: the output goes to the card, not the channel, so a slow client doesn't slow it.
     if (sh->job.pipe.to_file && to_pipe(sh))
         return SHELL_FILE_SPACE;
-    int n = sh->io->write_space(sh->ctx);
-    return n > 0 ? n : 0;
+    return terminal_space(sh);
 }
 
 bool shell_output_held(shell_t *sh) {
