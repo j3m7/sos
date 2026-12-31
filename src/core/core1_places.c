@@ -17,6 +17,7 @@
 #include "core/core1_stoprule.h"
 #include "core/core1_tick.h"
 #include "core/core1_user.h"
+#include "core/log.h"
 #include "core/meter.h"
 
 #define LEAVE_US 1000u                  // the loop on core 1 is asleep and has nothing left to do: microseconds
@@ -275,8 +276,10 @@ static bool all_given(void) {
 }
 
 void core1_place_give(core1_place_t *p) {
-    if (core1_place_running(p))
+    if (core1_place_running(p)) {       // its memory would stay taken until a restart
+        log_msg(SOS_LOG_KERN | SOS_LOG_ERR, "core 1: %.32s was given back while it runs (a bug)", own[no(p)].job.name);
         return;
+    }
     p->stop_word = NULL;                // it is in that memory
     core1_mem_give(&own[no(p)].mem);
     p->state = CORE1_IDLE;

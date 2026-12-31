@@ -726,6 +726,7 @@ TEST(done_but_still_in_its_slot) {
     CHECK(core1_place_running(p) && core1_running());
     core1_place_give(p);
     CHECK_EQ(gives, 0);
+    CHECK(strstr(logged, "given back while it runs"));
     core1_done_with(p);
     CHECK(!core1_place_running(p));
     core1_place_give(p);
