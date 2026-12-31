@@ -164,8 +164,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 - **Power:** Wi-Fi power saving is off by default (`wifi power on` turns it on), and the
   chip has no low-power sleep yet: between tasks the processor only waits.
 - **Not offered:**
-  - running a command on the board from outside with `ssh <board> <command>`: pipe commands into
-    `ssh -T` instead;
+  - input or a terminal for a command run from outside: `ssh <board> <command>` gives its output and
+    its status, but takes nothing piped in, and `ssh -t` with a command is refused;
   - IMAP with STARTTLS (port 143): mail is read over TLS from the start (993). Sending has both
     (465 and 587);
   - HTTPS from the web server: it serves plain HTTP only;

@@ -133,6 +133,14 @@ static void app_pass(void) {
         if (!ss || ss->cstate != CS_CONNECT || ss->sftp)
             continue;
         char buf[256];
+        if (ss->exec) {                     // `ssh host <command>`: the command is its output, its status 7
+            const char *cmd = ssh_session_command(ss);
+            ssh_session_write(ss, cmd ? cmd : "(none)", cmd ? (int)strlen(cmd) : 6);
+            ss->exit_status = 7;
+            ss->busy = false;
+            ssh_session_disconnect(ss);
+            continue;
+        }
         int n = ssh_session_read(ss, buf, sizeof(buf));
         if (n > 0) {
             if (memmem(buf, (size_t)n, "exit", 4)) {

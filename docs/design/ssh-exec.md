@@ -1,8 +1,6 @@
 # `ssh board <command>`: design note
 
-Status (2026-12-30): **settled; nothing is built yet.** Step 1 starts once step 1 of the operators
-([shell-operators.md](shell-operators.md) §6) is merged. Today SOS refuses such a command: `exec request failed on channel 0`.
-§6 has the decisions.
+Status (2026-12-30): **step 1 is built** (the command and its status); steps 2 to 4 of §5 are not. §6 has the decisions.
 
 ## 1. What it is for
 
@@ -54,9 +52,9 @@ success until then.
 - **Same login, same rights.** The command runs as the user of the key, with the shell that user would get. Who may
   type a line may run it this way, and nobody else. The locked console has no part in it.
 - **The session's shell gets the line** as if it had been typed, but shows no greeting and no prompt. When the line has ended, what
-  it wrote is sent to its end, then the status, then the channel closes. The server sends a status today already, always 0.
+  it wrote is sent to its end, then the status, then the channel closes.
 - **Without a terminal** the output isn't changed: it is what a `>` file would get. A command that asks a question,
-  or needs the whole screen, is refused with "needs a terminal: ssh -t".
+  or needs the whole screen, is refused with "needs a terminal" (until step 4 with the advice to log in for it).
 - **With `ssh -t`** the line runs as at the prompt, with questions, colours and Ctrl-C.
 - **The log** has the login as today. The line itself isn't logged, as it may hold a password.
 - **A dropped connection** ends the command. It isn't kept for `attach`, which is for shells someone comes back to.
@@ -64,6 +62,10 @@ success until then.
 - **Slots.** It takes a session as a login does: 3 at once on the Pico 2 W, 6 on the Plus 2 W, and the memory of one. A PC
   that runs many in a row pays a whole login for each. OpenSSH can share a connection (`ControlMaster`), but SOS serves only a
   connection's first channel. That stays so.
+- **A slow reader** (`ssh b cat log | less`, or lines piped into `ssh -T`) gets everything. The session keeps its slot until the PC's `ssh` says it has passed
+  all on (it closes the channel), where a login's is cut off after seconds: `ssh` has its status by then, so a cut would go
+  unnoticed. After an hour it is cut all the same. Root's `logout <n>`, a removed key and a restart end the wait, and cut
+  what the PC hasn't passed on yet.
 - **SFTP and scp** don't change. `scp -O` and `rsync` need a program of their own on the board, and stay refused.
 
 ## 5. Steps, one PR each
@@ -74,7 +76,7 @@ success until then.
 4. **`ssh -t b cmd`** (decision 3).
 
 Each is useful alone. The flash and RAM of step 1 are measured with it; no buffer is planned. The tests are the server's
-host tests and fuzzers, which send such requests today and expect the refusal, and one run on a board. `tools/board` can
+host tests and fuzzers, and one run on a board. `tools/board` can
 then ask for a command's status instead of reading it from the text.
 
 ## 6. Decisions

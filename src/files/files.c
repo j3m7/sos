@@ -471,31 +471,10 @@ fs_err_t files_open_new(fs_file_t *f, const fs_cred_t *who, const char *path, fs
     return err;
 }
 
-// What `path` is now against `made`. A frame of its own for the fs_stat_t, as kind_at().
-enum { MADE_SAME, MADE_GONE, MADE_OTHER, MADE_UNKNOWN };
-static __attribute__((noinline)) int made_at(const fs_cred_t *who, const char *path,
-                                             const fs_id_t *made, fs_err_t *err) {
-    fs_stat_t st;
-    *err = fs_stat(who, path, &st);
-    if (*err != FS_OK)
-        return no_name(*err) ? MADE_GONE : MADE_UNKNOWN;
-    return st.kind == FS_KIND_FILE && st.id.ino == made->ino && st.id.gen == made->gen
-               ? MADE_SAME : MADE_OTHER;
-}
-
-const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t *made) {
-    fs_err_t err;
-    int at = made_at(who, path, made, &err);
-    return at == MADE_SAME    ? NULL
-           : at == MADE_GONE  ? "the temporary file is gone"
-           : at == MADE_OTHER ? "another file is in the temporary file's place"
-                              : fs_strerror(err);
-}
-
 bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const char *path,
                        const fs_id_t *made) {
     fs_err_t err;
-    int at = made_at(who, path, made, &err);
+    samepath_made_t at = samepath_made(who, path, made, &err);
     if (at == MADE_SAME) {
         err = fs_remove(who, path);
         if (err == FS_OK || no_name(err))
@@ -558,7 +537,7 @@ static files_install_t install_part(shell_t *sh, const char *cmd, const char *wh
     // `part` is changed and renamed only while it is the file `made`.
     // A look that fails, the .part gone among them, is answered as the rename's failure.
     fs_err_t err;
-    if (made_at(who, part, made, &err) == MADE_OTHER) {
+    if (samepath_made(who, part, made, &err) == MADE_OTHER) {
         *why = files_not_made(who, part, made);
         return FILES_NOT_INSTALLED;
     }
@@ -1630,7 +1609,7 @@ static void cp_close(shell_t *sh, cp_job_t *j, fs_err_t err, bool cancel, bool g
         // Removed only while it is the file made: the destination is untouched. It can fail too
         // (a card gone read-only).
         fs_err_t gone_err;
-        int at_part = made_at(files_cred(sh), j->part_path, &j->part_id, &gone_err);
+        samepath_made_t at_part = samepath_made(files_cred(sh), j->part_path, &j->part_id, &gone_err);
         if (at_part == MADE_SAME)
             gone_err = fs_remove(files_cred(sh), j->part_path);
         bool removed = gone_err == FS_OK || no_name(gone_err);

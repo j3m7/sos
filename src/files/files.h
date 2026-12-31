@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "files/holds.h"
+#include "files/samepath.h"          // files_not_made()
 #include "fs/fs.h"
 
 #include "shell/shell.h"
@@ -124,9 +125,6 @@ fs_err_t files_sync_if_due(fs_file_t *f, uint64_t *synced_at);
 // A new temporary file at `path`, opened to write, private (FS_O_EXCL | FS_O_PRIVATE: one that
 // is there is FS_EXIST), and its identity in *made, by which the calls below know it.
 fs_err_t files_open_new(fs_file_t *f, const fs_cred_t *who, const char *path, fs_id_t *made);
-// NULL while `path` is still the file `made`, else why not (static text). Ask in the same pass as
-// the change made by that name.
-const char *files_not_made(const fs_cred_t *who, const char *path, const fs_id_t *made);
 // Removes `path` while it is the file `made`, or says for `cmd` that it is left and why, or that
 // it is gone, and returns false.
 bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const char *path,
