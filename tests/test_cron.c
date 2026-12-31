@@ -2487,6 +2487,15 @@ TEST(another_users_line_moves_no_terminal) {
         const char *out = plain(0, lines[i]);
         CHECK(strstr(out, "say a.b\xc3\xa4") && !strstr(out, "\xe2\x80\xae"));
     }
+    // A line that didn't load, and a long one, cut at a character's end.
+    snprintf(tab_file, sizeof(tab_file), "1 weekly on say c\xe2\x80\xae" "\xc2\x9b" "d\n2 every 1h on say %s\n",
+             "\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4"
+             "\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4");
+    tab_len = (int)strlen(tab_file);
+    cron_reset();
+    cron_poll();
+    CHECK(strstr(plain(0, "cron"), "kept in the file: 1 weekly on say c..d\n"));
+    CHECK(strstr(plain(0, "cron status"), "\xc3\xa4...'"));
     shell_init(&ssh, &io_ssh, &ssh_chan);
 }
 

@@ -17,6 +17,7 @@
 #include "cron/cron_sched.h"
 #include "files/path.h"
 #include "shell/byname.h"
+#include "core/utf8cut.h"
 #include "shell/termtext.h"
 #include "shell/words.h"
 
@@ -211,7 +212,7 @@ static void what_shown(const char *what, char *buf, size_t size) {
     if (n <= WHAT_SHOWN)
         snprintf(buf, size, "%s", what);
     else
-        snprintf(buf, size, "%.*s...", WHAT_SHOWN - 3, what);
+        snprintf(buf, size, "%.*s...", (int)utf8_cut(what, n, WHAT_SHOWN - 3), what);
     termtext_line(buf, size - 1, buf);      // root reads others'
 }
 
@@ -1420,8 +1421,9 @@ static void list(shell_t *sh) {
     if (shell_is_root(sh))
         EACH_KEPT_K {
             char text[100 + 1];
-            shell_printf(sh, "not loaded, kept in the file: %s\n",
-                         kept_text(k, kept_line(k), text, sizeof(text)));
+            kept_text(k, kept_line(k), text, sizeof(text));
+            termtext_line(text, sizeof(text) - 1, text);
+            shell_printf(sh, "not loaded, kept in the file: %s\n", text);
             any = true;
         }
     if (st.unread) {

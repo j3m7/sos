@@ -1512,7 +1512,7 @@ add_test(NAME mkconfig COMMAND test_mkconfig)
 # The `user`, `key`, `group` and `id` commands (src/ssh/ssh_cmd.c, group_cmd.c) over the real
 # configuration code, in a stand-in shell: forms, gates, refusals, the key lists, the groups
 # (docs/design/users.md §9, groups.md §7).
-add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS_ROOT}/src/ssh/group_cmd.c
+add_executable(test_user_cmd test_user_cmd.c ${SOS_ROOT}/src/ssh/ssh_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/ssh/group_cmd.c
     ${SOS_ROOT}/src/shell/rights.c
     ${SOS_ROOT}/src/shell/record.c
     ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c
