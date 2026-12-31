@@ -194,11 +194,11 @@ _Static_assert(SOS_SSH_MAX_SHELLS * (SSH_PASS_WAIT_US / 1000) <= SOS_WATCHDOG_MS
    (cd8ca3c9, 2026-12-04) summed along the call graph. Taking the client's input in
    (ssh_session_process_input(): wolfSSH_worker() and the packets it handles) takes 3096
    bytes; sending (ssh_session_flush(): a packet and its MAC, and the lwIP work send_cb runs
-   as it releases the lock) 1952. Interrupts share core 0's stack and may need
+   as it releases the lock) 1960. Interrupts share core 0's stack and may need
    SSH_STACK_IRQ_RESERVE more at any point. A write called deeper than that doesn't wait: it
    takes what fits and drops the rest, as for a client that isn't reading. */
 #define SSH_STACK_INPUT 3096
-#define SSH_STACK_SEND 1952
+#define SSH_STACK_SEND 1960
 #define SSH_STACK_IRQ_RESERVE 2048
 /* A shell session's input: more wolfSSH_worker() calls in a pass while input waits, for up to
    this long (ssh_session_service()). */
@@ -706,6 +706,14 @@ static bool all_slots_in_use(const ssh_server_t *st)
 
 static err_t connection_end(ssh_server_t *st, struct tcp_pcb *pcb, uint32_t wnd);
 
+static void out_err_free(ssh_session_t *ss)
+{
+	heap_release(HEAP_NET, ss->out_err);
+	ss->out_err = NULL;
+	ss->out_err_queued = 0;
+}
+
+
 /* Tear down a session and free its slot. Thread context only; takes the lwIP lock (recursive),
    so callers may already hold it. The wolfSSH state is only detached here (ssh_dead) and freed
    by free_dead() once the lock is free. */
@@ -753,6 +761,7 @@ static err_t ssh_close_session(ssh_session_t *ss)
 	ssh_ringbuffer_destroy(&ss->rb_tcp_in);
 	ssh_ringbuffer_destroy(&ss->rb_in);
 	ssh_ringbuffer_destroy(&ss->rb_out);
+	out_err_free(ss);
 	cyw43_arch_lwip_end();
 
 	if (penalized) {
@@ -1615,6 +1624,40 @@ const char *ssh_session_command(ssh_session_t *ss)
 }
 
 
+/* --- Which bytes of rb_out are messages (SSH's stderr data) --------------------------------
+
+   A command without a terminal has its messages apart from its output. Both wait in rb_out, in the
+   order they were written, and share its room, as they share the channel's window: neither can keep
+   the other waiting behind it. out_err has a bit for each byte of rb_out, set for a message's. Only
+   those are ever touched, so output costs nothing more. */
+
+static bool out_is_err(const ssh_session_t *ss, size_t at)
+{
+	return ss->out_err[at / 8] >> (at % 8) & 1;
+}
+
+static void out_mark(ssh_session_t *ss, size_t at, size_t len, bool err)
+{
+	for (; len > 0; len--, at = at + 1 < ss->rb_out.size ? at + 1 : 0) {
+		uint8_t bit = (uint8_t)(1u << (at % 8));
+
+		if (err)
+			ss->out_err[at / 8] |= bit;
+		else
+			ss->out_err[at / 8] &= (uint8_t)~bit;
+	}
+}
+
+/* rb_out is emptied, unsent. */
+static void out_drop(ssh_session_t *ss)
+{
+	if (ss->out_err)
+		memset(ss->out_err, 0, (ss->rb_out.size + 7) / 8);
+	ss->out_err_queued = 0;
+	ssh_ringbuffer_flush(&ss->rb_out);
+}
+
+
 static int ssh_session_flush(ssh_session_t *ss)
 {
 	void *rbuf;
@@ -1623,7 +1666,7 @@ static int ssh_session_flush(ssh_session_t *ss)
 	word32 channel_id = 0;
 
 	if (ss->cstate != CS_CONNECT && ss->cstate != CS_CLOSING) {
-		ssh_ringbuffer_flush(&ss->rb_out);
+		out_drop(ss);
 		return 0;
 	}
 
@@ -1631,6 +1674,16 @@ static int ssh_session_flush(ssh_session_t *ss)
 		size_t len = ssh_ringbuffer_peek(&ss->rb_out, &rbuf, waiting);
 		if (len < 1)
 			break;
+		size_t at = ss->rb_out.head;
+		bool err = false;
+		if (ss->out_err_queued > 0) {	/* one packet is of one kind */
+			size_t same = 1;
+
+			err = out_is_err(ss, at);
+			while (same < len && out_is_err(ss, at + same) == err)
+				same++;
+			len = same;
+		}
 		/* What wolfSSH still holds goes out first. Were it a reply or a window adjust,
 		   wolfSSH_ChannelIdSend() would report the data as taken without queueing it.
 		   What restarts this is what restarts that send (send_cb()). */
@@ -1638,9 +1691,14 @@ static int ssh_session_flush(ssh_session_t *ss)
 			break;
 		/* Sends at most one channel packet (bounded by the max packet size and the peer's
 		   window) and returns how much it took, which may be less than len. */
-		int res = wolfSSH_ChannelIdSend(ss->ssh, channel_id, rbuf, len);
+		int res = err ? wolfSSH_ChannelIdSendExt(ss->ssh, channel_id, rbuf, len) :
+			wolfSSH_ChannelIdSend(ss->ssh, channel_id, rbuf, len);
 		if (res <= 0)
 			break;
+		if (err) {
+			out_mark(ss, at, (size_t)res, false);
+			ss->out_err_queued -= (size_t)res;
+		}
 		ssh_ringbuffer_read(&ss->rb_out, NULL, (size_t)res);
 		wcount++;
 	}
@@ -2097,6 +2155,7 @@ static bool ssh_session_login_buffers(ssh_session_t *ss)
 	if (ss->sftp) {
 		ssh_ringbuffer_destroy(&ss->rb_in);
 		ssh_ringbuffer_destroy(&ss->rb_out);
+		out_err_free(ss);
 		ssh_session_grow_windows(ss);
 		return true;
 	}
@@ -2104,8 +2163,13 @@ static bool ssh_session_login_buffers(ssh_session_t *ss)
 		return false;
 	if (!ss->rb_out.buf && ssh_ringbuffer_init(&ss->rb_out, NULL, st->txbuf_size))
 		return false;
+	if (!ss->exec || ss->pty) {
+		out_err_free(ss);
+	} else if (!ss->out_err && !(ss->out_err = heap_zalloc(HEAP_NET, (st->txbuf_size + 7) / 8))) {
+		return false;
+	}
 	ssh_ringbuffer_flush(&ss->rb_in);
-	ssh_ringbuffer_flush(&ss->rb_out);
+	out_drop(ss);
 	return true;
 }
 
@@ -2157,7 +2221,7 @@ static bool ssh_session_setup(ssh_session_t *ss)
 		ssh_session_resize_tcp_in(ss, st->tcp_in_size);
 	}
 	ssh_ringbuffer_flush(&ss->rb_in);
-	ssh_ringbuffer_flush(&ss->rb_out);
+	out_drop(ss);
 
 	if (!(ssh = wolfSSH_new(st->ssh_ctx))) {
 		LOG_MSG(LOG_ERR, "ssh_session_setup: failed to create SSH session");
@@ -2675,6 +2739,7 @@ void ssh_server_destroy(ssh_server_t *st)
 		ssh_ringbuffer_destroy(&st->sessions[i].rb_tcp_in);
 		ssh_ringbuffer_destroy(&st->sessions[i].rb_in);
 		ssh_ringbuffer_destroy(&st->sessions[i].rb_out);
+		out_err_free(&st->sessions[i]);
 	}
 	heap_release(HEAP_NET, st->sessions);
 	heap_release(HEAP_NET, st);
@@ -2726,7 +2791,7 @@ bool ssh_session_output_backlog(ssh_session_t *ss)
 	       ssh_ringbuffer_free(&ss->rb_out) < ss->rb_out.size / SSH_OUTPUT_RESERVE_DIV;
 }
 
-int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
+static int out_write(ssh_session_t *ss, const char *buf, int length, bool err)
 {
 	ssh_server_t *st = ss ? ss->server : NULL;
 	int written = 0;
@@ -2793,6 +2858,10 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 		}
 		if (len > (size_t)(length - written))
 			len = (size_t)(length - written);
+		if (err) {
+			out_mark(ss, ss->rb_out.tail, len, true);
+			ss->out_err_queued += len;
+		}
 		ssh_ringbuffer_add(&ss->rb_out, buf + written, len, false);
 		written += (int)len;
 	}
@@ -2801,6 +2870,16 @@ int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
 	/* Sent by ssh_session_send_output() after the shell has run (or above when rb_out fills):
 	   one write per piece of output would cost one encrypted packet each. */
 	return written;
+}
+
+int ssh_session_write(ssh_session_t *ss, const char *buf, int length)
+{
+	return out_write(ss, buf, length, false);
+}
+
+int ssh_session_write_err(ssh_session_t *ss, const char *buf, int length)
+{
+	return out_write(ss, buf, length, ss && ss->out_err);
 }
 
 void ssh_session_send_output(ssh_session_t *ss)
