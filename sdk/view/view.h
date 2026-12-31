@@ -20,8 +20,8 @@
 //
 // One over another (a message over the list) is another screen given to view_key(): it is drawn whole when it changes.
 // The first key for each is KEY_RESIZED, and again after a new size. A row of more than 4,087 bytes (some 400 columns of
-// characters with marks) is cut. Ctrl-C ends the program and never comes, so
-// what it does in the three (stop a search, copy) isn't there: Ctrl-G stops a search too.
+// characters with marks) is cut. Ctrl-C is a key (0x03): in the
+// three it stops a search or copies, and leaves the pager. The program decides what else it does, or takes view_ctrl_c_ends().
 
 #ifndef SOS_VIEW_H
 #define SOS_VIEW_H
@@ -41,5 +41,12 @@ uint64_t view_now_us(void);
 // Shows `s`, then waits for a key: `ms` at most, below 0 for ever. A byte or a KEY_* of keys.h, a character past ASCII
 // as its bytes one after another; KEYS_NONE when the time is over; or VIEW_FAILED.
 int view_key(screen_t *s, int ms);
+
+// From now on Ctrl-C makes view_key() fail, at once and every time after, whatever keys came with it (64): each loop leaves
+// as for a screen that is gone. view_interrupted() then says that it was that.
+void view_ctrl_c_ends(void);
+bool view_interrupted(void);
+// While text is typed: the keys before a Ctrl-C are given first, so that a last save has them.
+void view_ctrl_c_in_turn(bool on);
 
 #endif

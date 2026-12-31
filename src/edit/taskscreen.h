@@ -27,6 +27,8 @@ typedef struct {
     uint8_t *data;
 } taskscreen_req_t;
 
+#define TASKSCREEN_CTRL_C_US 5000000u
+
 // Each gets the job the screen was opened with.
 typedef struct {
     bool (*there)(const void *job);     // the task the screen was opened for hasn't been freed
@@ -42,6 +44,11 @@ typedef struct {
     // Its request is one that waits, and is answered elsewhere: no step is needed until core 1 asks again, or a key.
     // NULL: never.
     bool (*waits)(void *job);
+    // Ctrl-C is a key like the others, the task's to answer, and Ctrl-\ (never given to it) ends it. How long core 0 has
+    // worked on its requests until now, in microseconds; what it waits for by its own wish (a key, a connection, a
+    // time) isn't that. A task that hasn't taken a Ctrl-C after TASKSCREEN_CTRL_C_US without that time is ended by it.
+    // NULL: Ctrl-C ends the task, at once.
+    uint64_t (*served_us)(void *job);
     fshost_then_fn then;                // the screen has closed (fshost_then()), with the job as its argument
 } taskscreen_ops_t;
 
@@ -55,7 +62,7 @@ bool taskscreen_has_keys(const void *job);
 // The task is freed under its open screen: the view belongs to its shell, which closes it when it goes on. Another job
 // may have the same number by then, with a screen of its own.
 void taskscreen_forget(const void *job);
-// For `then` alone: whether Ctrl-C closed the job's screen.
-bool taskscreen_interrupted(const void *job);
+// For `then` alone: the key that closed the job's screen and ends it, Ctrl-C (0x03) or Ctrl-\ (0x1c). 0: none did.
+int taskscreen_ended_by(const void *job);
 
 #endif

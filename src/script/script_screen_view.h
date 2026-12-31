@@ -54,6 +54,7 @@ void lsv_resized(lsv_t *v);
 // Up to max keys from the queue into out; how many.
 int lsv_take(lsv_t *v, uint32_t *out, int max);
 bool lsv_has_keys(const lsv_t *v);
+bool lsv_has_key(const lsv_t *v, uint32_t k);
 // Every row's memory back to the heap.
 void lsv_free(lsv_t *v);
 

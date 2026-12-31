@@ -204,8 +204,8 @@ int main(int argc, char **argv) {
         if (key == SCREEN_RESIZED) {
             screen_size(&rows, &cols);
             small = rows < 21 || cols < 24;
-        } else if (key == 'q' || key == 'Q') {
-            quit = 1;
+        } else if (key == 'q' || key == 'Q' || key == 0x03) {
+            quit = key == 0x03 ? 130 : 1;
         } else if (key == 'p' && !g.over) {
             paused = !paused;
         } else if (key == 'r' && g.over) {
@@ -240,5 +240,5 @@ int main(int argc, char **argv) {
         say("frames drawn", &draws);
         say("waits that ended by time, how late", &late);
     }
-    return 0;
+    return quit == 130 ? 130 : 0;
 }

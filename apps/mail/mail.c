@@ -6,7 +6,7 @@
 // Mail as a program (docs/design/mail-program.md). It shows INBOX (reader.h), keeps the accounts' settings
 // and syncs (account.h): INBOX and the folder the server marks as Sent, or the one that is named. It sends a draft (send.h) after a
 // yes, which it reads from its input. The account's settings are the user's (settings.h); the password is their secret, which core 0
-// sends: the program never has it. Ctrl-C may end it anywhere.
+// sends: the program never has it. Ctrl-\ may end it anywhere, and outside the full screen Ctrl-C.
 
 #include <dirent.h>
 #include <errno.h>
@@ -23,6 +23,7 @@
 #include "send.h"
 #include "settings.h"
 #include "store.h"
+#include "view.h"
 
 static const char *account;
 
@@ -230,7 +231,7 @@ static int read_mail(const char *home) {
     if (!account_settings(home, account, &s))
         return gone_wrong();
     const char *bad = reader_run(home, account);
-    return bad ? failed(account, bad) : 0;
+    return view_interrupted() ? 130 : bad ? failed(account, bad) : 0;
 }
 
 static int list_accounts(const char *home) {
