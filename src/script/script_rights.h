@@ -20,8 +20,8 @@
 bool script_started_by_schedule_or_boot(const shell_t *sh);
 
 // May `sh` stop the running script, or see its path and arguments in `ps`: whoever started
-// it (`starter` is the uid recorded at its start), and root. That one is running, and whose, is
-// shown to everyone.
+// it (`starter` is the uid recorded at its start), and root. That one is running, its name, and
+// whose it is, are shown to everyone.
 bool script_may_control(const shell_t *sh, uint16_t starter);
 
 // Whose credential a script that `sh` starts gets (§8): its user's, with root's turned into

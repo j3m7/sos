@@ -3,7 +3,9 @@
 
 #include "shell/termtext.h"
 
-#include <stdbool.h>
+#include <string.h>
+
+#include "core/utf8cut.h"
 
 // The length of the UTF-8 sequence that lead byte c starts, or 0 if c can't start one.
 // C0/C1 are excluded: 0xC2 can start one, but the C1 check happens once it's complete.
@@ -139,4 +141,17 @@ void termtext_line(char *out, size_t max, const char *in) {
         }
     }
     out[n] = '\0';
+}
+
+bool termtext_piece(char *out, size_t size, const char **in) {
+    size_t left = strlen(*in), n = utf8_cut(*in, left, size - 1);
+    if (!left)
+        return false;
+    if (!n)
+        n = size - 1;                           // no character at all in it: broken anyway
+    memcpy(out, *in, n);
+    out[n] = '\0';
+    termtext_line(out, n, out);
+    *in += n;
+    return true;
 }

@@ -25,7 +25,7 @@ alice$ ps
    ID USER   WHERE  STATE    AGE    CPU    MEMORY  WHAT
   104 alice  1      waits     12m   3.1s  2920 KB  /var/bin/mail
   107 alice  2 %1   runs       3s   2.8s  4708 KB  /var/bin/cc
-  109 bob    cron   runs       1s   0.2s     2 MB  -
+  109 bob    cron   runs       1s   0.2s     2 MB  report.lua
 alice$ kill 107
 stopping 107 /var/bin/cc
 ```
@@ -35,7 +35,7 @@ stopping 107 /var/bin/cc
 - **STATE:** `runs`, `waits`, `asks` (for a line from the person), `stopping`, or `ends`: it is over, but holds its place and memory until its shell has taken the last output; for a job of core 0 (step 3) `stopped` and `paused` as in `jobs`. A job that is done isn't listed. `waits` is what the program's runner says about it, so a program that waits in a loop of its own `runs`. After Ctrl-Z a program computes on until it needs the terminal: only its shell's job stands still.
   `ps` shows what the program does, `jobs` that the job is stopped.
 - **CPU:** time on core 1 (§5).
-- **WHAT:** the path (its first 95 bytes), and a script's arguments; as somebody else's words show anywhere (`termtext_line()`): a line break as a space, a control or an invisible character as `.`. `-` for another user's (§4).
+- **WHAT:** the path (its first 95 bytes), and a script's arguments; as somebody else's words show anywhere (`termtext_line()`): a line break as a space, a control or an invisible character as `.`. Of another user's only the name (§4).
 
 The table fits 80 columns with short names, and each column is as wide as its longest entry (a user's name has 16 characters at most). WHAT comes last and is cut to the terminal's width. In a pipe it isn't cut, so `ps | grep cc` works.
 
@@ -58,16 +58,19 @@ only jobs, so the `%` stays optional there.
 
 ## 4. Who may see and stop what
 
-As `core1` has it today ([permissions.md](permissions.md) §8), by the same function, `script_may_control()`:
+By `script_may_control()` ([permissions.md](permissions.md) §8), but for the name, which is everybody's (§8, 5):
 
 | | Its user | Root | Others |
 |---|---|---|---|
 | ID, user, where, state, age, time, memory | yes | yes | yes |
-| Path and arguments | yes | yes | no: `-` |
+| Name: the last part of the path, `lua -e`, `sd check`, `unpacking (gunzip)` | yes | yes | yes |
+| Path, arguments, code, how far a card job is | yes | yes | no |
 | Stop it | yes, from any session | yes | no: "109 was started by bob: only they and root may stop it" |
 
 - **State, processor time and memory are new for others.** They say how busy the board is and whose program it is, which one needs to know when one's own is refused for lack of room. They also tell a little about what the
   other one does: that a program just had a key, say. On a board that people share knowingly this seems right (§8, 2).
+- **The name** is a part of the text that each kind marks itself (`core1_row_name()`). A kind that marks none shows `-`, so nothing is shown by mistake. So does a path whose directories fill the 95 bytes that are kept.
+- **`health`** is open to everybody and names what runs alone on core 1, and what crashed there. It has the name only, too.
 - **A card job** may refuse, as `sd format` does. It asks for root by itself today (`card_job.c`), with the same result; it goes through the same function then.
 - **A command line is more than a path** (step 3): it may hold a password. The user sees their own lines whole, root only the first word of others'.
 - **`sudo`.** [sudo.md](sudo.md) refuses `kill` as something of the session's own. That stays right for `%<n>`, but `sudo kill 109` is root's to do, as `sudo logout <n>` is. A job that runs under `sudo` counts as root's.
@@ -111,7 +114,7 @@ Each is a pull request of its own.
 
 | # | What | Judged by |
 |---|---|---|
-| 1 | The number, the time and `ps`, for core 1 | Two programs, one waiting and one computing: states and times are right, also for one that computes alone. Another user sees no path. A program alone is as fast as before |
+| 1 | The number, the time and `ps`, for core 1 | Two programs, one waiting and one computing: states and times are right, also for one that computes alone. Another user sees the name and no path. A program alone is as fast as before |
 | 2 | `kill <id>`, also in scripts, cron and `watch`; the `%` needed for a job; the ID in `jobs`; then `core1` goes (§8, 1), and with it the messages and manual pages that name it | The number of a program that has ended stops nothing, also when another has its place. The tests that used `core1 stop` |
 | 3 | Background jobs of core 0 and cron's lines in `ps`, and `kill` for them from any session of their user | A `tar` in one session, stopped from another; the first shows its notice, also when it is detached |
 
@@ -122,9 +125,10 @@ Each is a pull request of its own.
 ## 8. Decisions (2026-12-29)
 
 1. **The `core1` command goes, with step 2.** `ps` and `kill` do all it does. Two ways to say the same would have to be explained and kept alike. What only test builds have (`core1 resets`, `core1 box`, `core1 user`) stays there.
-2. **Everybody may see everybody's state, processor time and memory,** but not the path or arguments. Before, others saw that something runs, whose it is and for how long.
+2. **Everybody may see everybody's state, processor time and memory,** but not the path or arguments. Before, others saw that something runs, whose it is and for how long. The name was hidden too until decision 5.
 3. **Core 0's background jobs too (step 3).** Without them `ps` leaves out what most often runs for long: `tar`, `fetch`, `mail sync`. A person's commands in the foreground stay out: they have Ctrl-C, and their session is in `who`.
 4. **A plain number is always an ID, and a job needs the `%`,** as on Linux. The note had recommended to keep `kill 2` for job 2. Decided against: one number would have reached every shell and the other only one's own, with nothing to show the difference.
+5. **Everybody may see the names of everybody's programs and scripts** (the user, 2026-12-31). Before, others saw `-`. Paths and arguments stay as in 2, and who may stop what is unchanged.
 
 ## 9. Left out
 
