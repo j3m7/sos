@@ -6,7 +6,7 @@ are for the Pico Plus 2 W, as programs are.
 
 ## 1. In short
 
-- **The trial:** one library, the C library as `libc.so.1`, and two programs that use it at the same time.
+- **The trial:** first a tiny library, then the C library as `libc.so.1`, each with two programs that use it at the same time.
 - **What is new in the loader:** a program's code and data get an address each, a library is a second pair, and a routine in the box
   connects names. The privileged part still reads no symbol and no relocation.
 - **What is new in the compiler:** register r9 holds the address of a module's data, and a function pointer points to a pair of words.
@@ -230,25 +230,34 @@ into flash.
 
 | Step | What | Passes when |
 |---|---|---|
-| 1 | GCC and GNU ld: the library and two small programs, loaded on the PC by the pure loader, run in the emulator `run.py` | the C library's tests print what the static ones print, and the cases below |
-| 2 | Loader, routine and list of users in the firmware, behind a build switch | host tests, fuzzers for headers, tables and the list; damaged files refused |
-| 3 | The firmware in the emulator: two programs at once, one ends, is killed or faults while the other works in the library | the other goes on; no memory is missing at the end |
-| 4 | The same on dev-4, with `irc` and a program that calls the library all the time | as in 3, and the times below |
-| 5 | Our compiler makes the same files | steps 1, 3 and 4 again, also mixed with GCC's |
+| 1. The idea | A library of one function and one variable, made by GCC and GNU ld, and two programs at once in the emulator script `sdk/tools/run.py`, which has to learn to hold several modules and take turns | one copy of the code, and each program counts in its own variable |
+| 2. The awkward cases | the same with the list below | each prints what the static program prints |
+| 3. Our compiler | first our generator with GNU ld, then our linker: a program by ours with a library by GCC, and the other way round | the same lines in all four pairs |
+| 4. The loader in the firmware | loader, routine and list of users behind a build switch: host tests, damaged files and fuzzers as for ELF, then the firmware in the emulator with the cases of step 4 | nothing damaged gets through; the other program goes on; no memory is missing at the end |
+| 5. dev-4 | two programs in the library at once, one of them `irc`; a program that tries to write the shared code and the other's data | both tries fault, the memory comes back after the last user, and the times below |
+| 6. The C library | `libc.so.1` from musl's parts and ours, in the emulator and on dev-4 | the C library's tests print the same as with `libc.a` |
 
-**Cases of step 1:** function pointers compared across modules; a callback from the library into the program; a table of functions in
-initialised data, one of labels, one of strings; a weak function that is missing and one that is there; a pointer to a static function
-handed to the other module and called; `setjmp` in the program and `longjmp` from a callback of the library.
+**Steps 1 to 3 need no change to the firmware. If they don't come out cleanly, we stop there.** Step 4 needs only GCC's files, so it can run beside
+step 3. The emulator script has no memory protection between modules, so it can't show that nobody writes the shared part: that is for steps 4 and 5.
 
-**Cases of step 3**, beside those in the table: one ends while the other's start reads the library's tables; one is killed in its own start while
+**Cases of step 2:**
+- *Function pointers:* `qsort()` with the program's comparison; compared across modules; a static function's pointer handed to the other
+  module and called.
+- *Initialised data:* a table of functions, one of labels, one of strings, a pointer to the other module's variable.
+- *r9:* used after every kind of call; a turn of the other program between any two instructions, also inside a PLT entry and between the loads of r9
+  and of the function's address; `setjmp()` in the program and `longjmp()` from a callback of the library.
+- *Weak functions:* one that is missing and one that is there.
+
+**Cases of step 4**, beside two programs at once where one ends, is killed or faults: one ends while the other's start reads the library's tables; one is killed in its own start while
 another starts; the last user is killed while core 0 serves its `write()` of a library constant; core 1's reset with two users; a start that
 fails after the reference was taken, then the same again; two starts at once with no copy in memory; `read()` into the library's code.
 
-Measured on dev-4, against the same programs linked statically: the time of a start, first and second; memory with one, two and four programs; the
+**Measured on dev-4** in step 6, against the same programs linked statically: the time of a start, first and second; memory with one, two and four programs; the
 eight speed programs of the compiler's last run, each in several link orders: one build of zlib was three times slower than another with
 the same number of instructions, and sharing moves code around.
 
 **We stop, and stay with static programs, when**
+- steps 1 to 3 don't come out cleanly;
 - speed: a program that uses strings and sorting gets more than 10 % slower, from the calls alone;
 - start: a small program's second start takes over 50 ms longer than a static one's;
 - memory: `mail`, `irc` and Tetris together need more than their static sum;
