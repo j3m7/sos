@@ -2825,6 +2825,13 @@ target_include_directories(test_du PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_du PRIVATE FS_MEM_ENTRIES=1024)
 add_test(NAME du COMMAND test_du)
+# src/files/find.c on the walker, through the file layer over its card in memory; test_find_ext4 below.
+add_executable(test_find ${SOS_ROOT}/src/core/loopwake.c test_find.c ${SOS_ROOT}/src/files/find.c
+    ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_find PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_find PRIVATE FS_MEM_ENTRIES=1024)
+add_test(NAME find COMMAND test_find)
 # src/files/cmp.c through the file layer over its card in memory: GNU's words for what differs.
 add_executable(test_cmp ${SOS_ROOT}/src/core/loopwake.c test_cmp.c ${SOS_ROOT}/src/files/cmp.c
     ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c
@@ -3831,7 +3838,7 @@ endforeach()
 # src/files/rm_cwd.c (linked with every files.c) asks for the other shells, scripts and the Lua
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
-foreach(t test_cred test_cmp test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
+foreach(t test_cred test_cmp test_find test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
           test_sftp_fs test_sshd_authlog test_sshd_write_wait
           test_tail test_tar test_tar_limits test_tar_psram test_unzip replay_unzip fuzz_unzip
           test_wolfssh_host replay_sftp_fs
@@ -3849,6 +3856,7 @@ endforeach()
 # times and wakes to the loop (loopwake.c).
 target_sources(test_cred PRIVATE stub_shell_waits.c)
 target_sources(test_du PRIVATE stub_shell_waits.c)
+target_sources(test_find PRIVATE stub_shell_waits.c)
 target_sources(test_cmp PRIVATE stub_shell_waits.c)
 target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
@@ -3976,6 +3984,7 @@ endif()
 sos_ext4_twin(test_glob_fs)
 sos_ext4_twin(test_tail)
 sos_ext4_twin(test_du)
+sos_ext4_twin(test_find)
 sos_ext4_twin(test_samepath)
 sos_ext4_twin(test_logfile_fs)
 sos_ext4_twin(test_logreaders_cmds)

@@ -22,6 +22,7 @@ shell, SSH included, and each shell has its own working directory:
 | `df [-h] [<path>...]` | the card's size, used and free space, in the columns `df` has on Linux |
 | `cmp [-s] <file> <file>` | whether two files have the same bytes, and where they first differ |
 | `rm -r [-fv] <path>...` | delete directories and everything in them, a step at a time (Ctrl-C stops it); an entry that can't go (open, read-only) is reported and kept with its parents, the rest still goes (`man rm`) |
+| `find [<dir>...] [-name <pattern>] [-type f\|d]` | the paths in directory trees, by name and kind; put the pattern in quotes (`man find`) |
 | `du [-shb] [<path>...]` | the size of directory trees: the bytes in the files and the space they take on the card (whole blocks, directories included), a line per directory or one per path with `-s`; read-only, Ctrl-C stops it with the total so far (`man du`) |
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo [-n] <text>` | print the text (`-n`: without a newline); `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
