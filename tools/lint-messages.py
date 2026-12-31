@@ -29,7 +29,7 @@ os.chdir(root)
 files = {f: open(f, encoding="utf-8", errors="replace").read()
          for f in sorted(glob.glob("src/**/*.c", recursive=True))}
 
-FDEF = re.compile(r"^(?:static\s+)?(?:inline\s+)?[\w\s\*]+?\b(\w+)\s*\(([^;{]*)\)\s*\{", re.M)
+FDEF = re.compile(r"^(?:static\s+)?(?:__attribute__\s*\(\((?:[^()]|\([^()]*\))*\)\)\s*)?(?:inline\s+)?[\w\s\*]+?\b(\w+)\s*\(([^;{]*)\)\s*\{", re.M)
 
 
 def functions(src):

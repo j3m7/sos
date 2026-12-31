@@ -430,14 +430,17 @@ card:
   checked.
 - **Each directory**: block structure (`rec_len`, `name_len`, alignment), inode numbers in
   range and in use, the entry's file type against the inode's mode, `.` and `..` first, no holes,
-  the `dir_index` root and its nodes' limits, counts, order and targets.
+  the `dir_index` root and its nodes' limits, counts, order and targets. With an index of one level
+  (up to 508 blocks) also that each name's hash belongs to the block it is in: a name elsewhere is
+  listed, but a look-up doesn't find it. With two levels the ranges come from nodes that are read
+  after most of the leaves; those directories aren't judged so.
 
 It doesn't find blocks claimed by two inodes, blocks marked in use that nothing reaches
 (lost space), wrong link counts, or directories cut off from the root. Those need the full
 check.
 
 **Working memory:** seven block buffers (three bitmaps, a table block, a tree node, a directory's
-block, a named inode's table block) and an index's node list: about 31 KB of SRAM.
+block, a named inode's table block) and an index's blocks with their hashes: about 33 KB of SRAM.
 
 ### 8.2 On the Plus 2 W: the full check (§13, 2)
 

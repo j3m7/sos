@@ -480,7 +480,7 @@ TEST(what_a_list_may_be) {
         {";", "; needs"}, {"a ;; b", "; needs"}, {"; a", "; needs"}, {"a &&", "each side"}, {"&& a", "each side"},
         {"a || ; b", "; needs"}, {"a || && b", "each side"}, {"a |||b", "| needs"}, {"a | && b", "after it"},
         {"a >; b", "after it"}, {"a > && b", "after it"}, {"(a; b)", "( and )"}, {"echo x (y)", "( and )"},
-        {"a && b &", "background"}, {"a; b || c &", "background"}, {"a & b", "only at the end"}, {"a&", "only at the end"},
+        {"a & b", "only at the end"}, {"a&", "only at the end"},
         {"if a; then b", "if, for"}, {"a || { b; }", "if, for"}, {"! a", "if, for"}, {"a; [ -f x ]", "if, for"},
         {"a; test -f x", "if, for"}, {"a < b", "< isn't"}, {"a 2> b", "a number"}, {"a >&2", ">& isn't"},
         {"a 'b", "unmatched"}, {"a \"b\\\"", "unmatched"}, {"a; b '", "unmatched"}, {"a \\", "ends in"},

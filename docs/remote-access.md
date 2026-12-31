@@ -105,10 +105,12 @@ status:
 | 255 | `ssh`'s own: no connection, or it broke. Also when the board restarts, so for `reboot` |
 
 A command that asks a question or needs the whole screen (`edit`, `sudo` when it wants the
-password) says that it needs a terminal and fails: log in and type it there. `ssh -t` with a
-command is refused too, for now. The command gets no input: what is piped into `ssh` is dropped.
+password) says that it needs a terminal and fails: `ssh -t` gives it one, as in
+`ssh -t <device-ip> edit notes.txt` or `ssh -t <device-ip> sudo reboot`. With `-t` the output is
+made for a terminal, so leave it out to fetch a file. Without it the command gets no input: what
+is piped into `ssh` is dropped.
 It takes one line of at most 256 bytes; put more in a file and run `ssh <device-ip> sh <file>`.
-When `ssh` ends early (Ctrl-C, a lost connection), the command ends with it, and `&` is refused:
+When `ssh` ends early (Ctrl-C, a lost connection), the command ends with it, and `&` and Ctrl-Z are refused:
 only a login's shell is kept for `attach`.
 
 Lines can also be piped in, without their status:

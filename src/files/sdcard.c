@@ -1524,7 +1524,7 @@ static void adopt_now(shell_t *sh, bool lost);
 // The answer to `sd adopt lost`'s question; `arg` is the card shown with it (files_card()).
 static void adopt_answered(shell_t *sh, char *answer, void *arg) {
     if (!answer || strcmp(answer, "yes")) {
-        shell_printf(sh, "not adopted\n");
+        shell_eprintf(sh, "not adopted\n");
         shell_job_failed(sh);
         return;
     }
@@ -2142,8 +2142,8 @@ void sdcard_clock_set(shell_t *sh, unsigned tenths) {
     shell_log_change(sh, "config: sd clock %s%s", asked, tenths ? "" : " (default)");
     uint32_t peri = clock_get_hz(clk_peri) / 1000;
     if (clocks_divided(peri, clocks_spi_divider(peri, clock_asked_khz())) > CLOCKS_LIMIT_SD_KHZ)
-        shell_printf(sh, "warning: over the SD standard's 25 MHz: an error puts the card back to "
-                         "25 MHz until the next boot\n");
+        shell_eprintf(sh, "warning: over the SD standard's 25 MHz: an error puts the card back to "
+                          "25 MHz until the next boot\n");
     if (!unmount_told()) {
         shell_eprintf(sh, UNMOUNT_LOST);
         shell_job_failed(sh);
@@ -2192,7 +2192,7 @@ static bool start_encrypted(shell_t *sh) {
     if (held) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: encrypted format refused: health check %s "
                "failed", held);
-        shell_printf(sh, "format refused: health check %s failed (see `health`); nothing was "
+        shell_eprintf(sh, "format refused: health check %s failed (see `health`); nothing was "
                          "written\n", held);
         return false;
     }
@@ -2202,12 +2202,12 @@ static bool start_encrypted(shell_t *sh) {
     const char *why = cardkey_ensure();
     if (why || (k = cardkey_load(wrap)) != CARDKEY_OK) {
         if (k == CARDKEY_NO_MEMORY)
-            shell_printf(sh, "format failed: out of memory\n");
+            shell_eprintf(sh, "format failed: out of memory\n");
         else if (cardkey_possible() && why)
-            shell_printf(sh, "format failed: no stored owner key to encrypt the card with: %s; "
-                             "nothing was written\n", why);
+            shell_eprintf(sh, "format failed: no stored owner key to encrypt the card with: %s; "
+                              "nothing was written\n", why);
         else
-            shell_printf(sh, "format failed: no key to encrypt the card with (see dmesg)\n");
+            shell_eprintf(sh, "format failed: no key to encrypt the card with (see dmesg)\n");
         return false;
     }
     WC_RNG rng;
@@ -2222,7 +2222,7 @@ static bool start_encrypted(shell_t *sh) {
     if (ok && !crypt_alloc()) {
         sdcrypt_wipe(key, sizeof(key));
         sdcrypt_wipe(wrap, sizeof(wrap));
-        shell_printf(sh, "format failed: out of memory\n");
+        shell_eprintf(sh, "format failed: out of memory\n");
         return false;
     }
     uint8_t *header = ok ? cs->buf : NULL;
@@ -2230,7 +2230,7 @@ static bool start_encrypted(shell_t *sh) {
     if (built == SDCRYPT_NO_MEMORY) {
         sdcrypt_wipe(key, sizeof(key));
         sdcrypt_wipe(wrap, sizeof(wrap));
-        shell_printf(sh, "format failed: out of memory\n");
+        shell_eprintf(sh, "format failed: out of memory\n");
         return false;
     }
     ok = built == SDCRYPT_OK &&
@@ -2242,7 +2242,7 @@ static bool start_encrypted(shell_t *sh) {
     sdcrypt_wipe(key, sizeof(key));
     sdcrypt_wipe(wrap, sizeof(wrap));
     if (!ok) {
-        shell_printf(sh, "format failed: couldn't write the encryption header\n");
+        shell_eprintf(sh, "format failed: couldn't write the encryption header\n");
         return false;
     }
     memcpy(card_id, id, sizeof(card_id));
@@ -2258,7 +2258,7 @@ static bool start_plain(shell_t *sh) {
     crypt_off();
     uint8_t zero[SDCRYPT_SECTOR] = {0};
     if (write_blocks_fed(&card, zero, SDCRYPT_BACKUP, 1) != SD_BLOCK_DEVICE_ERROR_NONE) {
-        shell_printf(sh, "format failed: couldn't write the card\n");
+        shell_eprintf(sh, "format failed: couldn't write the card\n");
         return false;
     }
     card_kind = KIND_PLAIN;
@@ -2450,7 +2450,7 @@ static void format_after(shell_t *sh, bool failed) {
     fullcheck_sd_set(NULL);                 // `sd check`'s last result was the old volume's
     if (failed) {
         if (sh)
-            shell_printf(sh, "the card stays unmounted: format it again, or 'sd mount' it\n");
+            shell_eprintf(sh, "the card stays unmounted: format it again, or 'sd mount' it\n");
         return;
     }
     fs_unmount();                           // the layer's records start again (fs_format()'s end)
@@ -2491,11 +2491,11 @@ static void format_after(shell_t *sh, bool failed) {
             if (lr == FS_OK)
                 shell_printf(sh, "made /home, /sys and /var (the layout SOS keeps its data in)\n");
             else
-                shell_printf(sh, "making /sys and /var failed: %s: %s\n", where[0] ? where : "?",
-                             lr == FS_EXIST ? "a file is in the way" : fs_strerror(lr));
+                shell_eprintf(sh, "making /sys and /var failed: %s: %s\n", where[0] ? where : "?",
+                              lr == FS_EXIST ? "a file is in the way" : fs_strerror(lr));
             if (lr == FS_OK && ow != FS_OK)
-                shell_printf(sh, "writing %s failed: the card is for root alone until it is "
-                                 "formatted again\n", CARD_OWNERS);
+                shell_eprintf(sh, "writing %s failed: the card is for root alone until it is "
+                                  "formatted again\n", CARD_OWNERS);
             if (lr != FS_OK || ow != FS_OK)
                 shell_job_failed_whole(sh);
             cmd_info(sh);
@@ -2619,7 +2619,7 @@ static void format_as_job(shell_t *sh) {
 
 static void format_answered(shell_t *sh, const char *answer) {
     if (!answer || strcmp(answer, "yes")) {
-        shell_printf(sh, "not formatted\n");
+        shell_eprintf(sh, "not formatted\n");
         shell_job_failed(sh);                   // what follows on the line may count on it
         return;
     }
@@ -2692,10 +2692,10 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
     if (shell_question_taken(sh, "sd format", SHELL_QUESTIONS(asking)))
         return;
     if (!format_words(w, n)) {
-        shell_printf(sh, "usage: sd format [plain] [erase] [inodes <KB>]  (one inode per %u to %u KB "
-                         "of card, default %lu)\n", EXT4_INODE_RATIO_MIN_KB,
-                     EXT4_INODE_RATIO_MAX_KB,
-                     (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
+        shell_eprintf(sh, "usage: sd format [plain] [erase] [inodes <KB>]  (one inode per %u to %u KB "
+                          "of card, default %lu)\n", EXT4_INODE_RATIO_MIN_KB,
+                      EXT4_INODE_RATIO_MAX_KB,
+                      (unsigned long)(ext4_format_default.bytes_per_inode >> 10));
         shell_job_misused(sh);
         return;
     }
@@ -2706,8 +2706,8 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
                       : shell_change_failed(sh, settings_may_save())))
         return;
     if (!format_plain && !cardkey_possible()) {
-        shell_printf(sh, "this board's root secret can't be used (see `rootsecret`), so the card "
-                         "can't be encrypted: use `sd format plain`\n");
+        shell_eprintf(sh, "this board's root secret can't be used (see `rootsecret`), so the card "
+                          "can't be encrypted: use `sd format plain`\n");
         shell_job_failed(sh);
         return;
     }
@@ -2718,8 +2718,8 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
     if (held) {
         sd_log(SOS_LOG_DAEMON | SOS_LOG_ERR, "sd: encrypted format refused: health check %s "
                "failed", held);
-        shell_printf(sh, "the card can't be encrypted now: health check %s failed (see `health`; "
-                         "`sd format plain` isn't refused)\n", held);
+        shell_eprintf(sh, "the card can't be encrypted now: health check %s failed (see `health`; "
+                          "`sd format plain` isn't refused)\n", held);
         shell_job_failed(sh);
         return;
     }
@@ -2731,7 +2731,8 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
         DSTATUS st = card_initialize();
         card_wait_end(sh, true);
         if (st & STA_NOINIT) {
-            shell_printf(sh, "no card\n");
+            shell_eprintf(sh, "no card\n");
+            shell_job_failed(sh);
             return;
         }
         shell_printf(sh, "(unmounted by hand: the card is mounted once it is formatted)\n");
@@ -2739,7 +2740,8 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
     } else if (card.state.mounted || mount(sh))
         cmd_info(sh);
     else if (!card.state.sectors) {
-        shell_printf(sh, "no card\n");
+        shell_eprintf(sh, "no card\n");
+        shell_job_failed(sh);
         return;
     }
     // The card shown is the one the answer formats (#559).
@@ -2751,10 +2753,11 @@ static void cmd_format(shell_t *sh, const char *const w[], unsigned n) {
         uint64_t raw = get_num_sectors_cached(&card);
         uint64_t off = format_plain ? 0 : SDCRYPT_OFFSET;
         if (raw < off + EXT4_PART_START + EXT4_PART_MIN) {
-            shell_printf(sh, "not formatted: the card is too small: ext4 needs %lu MB plain, "
-                             "%lu MB encrypted\n",
-                         (unsigned long)((EXT4_PART_START + EXT4_PART_MIN) / 2048),
-                         (unsigned long)((SDCRYPT_OFFSET + EXT4_PART_START + EXT4_PART_MIN) / 2048));
+            shell_eprintf(sh, "not formatted: the card is too small: ext4 needs %lu MB plain, "
+                              "%lu MB encrypted\n",
+                          (unsigned long)((EXT4_PART_START + EXT4_PART_MIN) / 2048),
+                          (unsigned long)((SDCRYPT_OFFSET + EXT4_PART_START + EXT4_PART_MIN) / 2048));
+            shell_job_failed(sh);
             return;
         }
     }
@@ -2917,8 +2920,8 @@ static void cmd_check(shell_t *sh, const char *arg, const char *arg2) {
             shell_printf(sh, REFUSED_INFO, refused_kind);
         if (card_kind != KIND_LOCKED && card_kind != KIND_UNSUPPORTED &&
             card.state.sectors)                     // there is a card
-            shell_printf(sh, "sd check: 'sd check force' checks an ext4 volume that can't be "
-                             "mounted\n");
+            shell_eprintf(sh, "sd check: 'sd check force' checks an ext4 volume that can't be "
+                              "mounted\n");
         shell_job_failed(sh);
         return;
     }
@@ -3491,8 +3494,8 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     }
     if (what && !strcmp(what, "read") && !extra) {
         if (!fault_count(count, &n) || !sdfault_arm_read(n)) {
-            shell_printf(sh, "usage: sd fault read <N>  (N: 1 to %lu, counting card reads from "
-                             "now)\n", (unsigned long)SDFAULT_MAX_N);
+            shell_eprintf(sh, "usage: sd fault read <N>  (N: 1 to %lu, counting card reads from "
+                              "now)\n", (unsigned long)SDFAULT_MAX_N);
             shell_job_misused(sh);
             return;
         }
@@ -3505,8 +3508,8 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     if (what && (!strcmp(what, "cut") || !strcmp(what, "cut-reboot")) && !extra) {
         bool reset = !strcmp(what, "cut-reboot");
         if (!fault_count(count, &n) || !sdfault_arm_cut(n, reset)) {
-            shell_printf(sh, "usage: sd fault %s <N>  (N: 1 to %lu, counting blocks of 512 bytes "
-                             "sent to the card from now)\n", what, (unsigned long)SDFAULT_MAX_N);
+            shell_eprintf(sh, "usage: sd fault %s <N>  (N: 1 to %lu, counting blocks of 512 bytes "
+                              "sent to the card from now)\n", what, (unsigned long)SDFAULT_MAX_N);
             shell_job_misused(sh);
             return;
         }
@@ -3518,8 +3521,8 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     }
     if (what && !strcmp(what, "stop") && !extra) {
         if (!fault_count(count, &n) || !sdfault_arm_stop(n)) {
-            shell_printf(sh, "usage: sd fault stop <N>  (N: 1 to %lu, counting multi-block writes "
-                             "ended from now)\n", (unsigned long)SDFAULT_MAX_N);
+            shell_eprintf(sh, "usage: sd fault stop <N>  (N: 1 to %lu, counting multi-block writes "
+                              "ended from now)\n", (unsigned long)SDFAULT_MAX_N);
             shell_job_misused(sh);
             return;
         }
@@ -3531,8 +3534,8 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
     }
     if (what && !strcmp(what, "spoil") && !extra) {
         if (!fault_count(count, &n) || !sdfault_arm_spoil(n)) {
-            shell_printf(sh, "usage: sd fault spoil <N>  (N: 1 to %lu, every how many blocks of 512 "
-                             "bytes read from the card)\n", (unsigned long)SDFAULT_MAX_N);
+            shell_eprintf(sh, "usage: sd fault spoil <N>  (N: 1 to %lu, every how many blocks of 512 "
+                              "bytes read from the card)\n", (unsigned long)SDFAULT_MAX_N);
             shell_job_misused(sh);
             return;
         }
@@ -3546,10 +3549,10 @@ static void cmd_fault(shell_t *sh, const char *what, const char *count) {
                         : !strcmp(what, "fail") ? SDFAULT_FAIL
                         : !strcmp(what, "reboot") ? SDFAULT_REBOOT : SDFAULT_OFF;
     if (mode == SDFAULT_OFF || extra || !fault_count(count, &n) || !sdfault_arm(mode, n)) {
-        shell_printf(sh, "usage: sd fault [fail <N>|reboot <N>|read <N>|cut <N>|"
-                         "cut-reboot <N>|stop <N>|spoil <N>|off]  "
-                         "(N: 1 to %lu, counting card writes, reads, blocks or ends from now)\n",
-                     (unsigned long)SDFAULT_MAX_N);
+        shell_eprintf(sh, "usage: sd fault [fail <N>|reboot <N>|read <N>|cut <N>|"
+                          "cut-reboot <N>|stop <N>|spoil <N>|off]  "
+                          "(N: 1 to %lu, counting card writes, reads, blocks or ends from now)\n",
+                      (unsigned long)SDFAULT_MAX_N);
         shell_job_misused(sh);
         return;
     }

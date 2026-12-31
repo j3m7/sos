@@ -26,6 +26,13 @@ __attribute__((weak)) const char *pkgpack_cwd_nth(unsigned i, const shell_t **sh
     return NULL;
 }
 
+// shell_core.c's: the lines of several parts that run as one job.
+__attribute__((weak)) const char *list_cwd_nth(unsigned i, const shell_t **sh) {
+    (void)i;
+    (void)sh;
+    return NULL;
+}
+
 // Is `path` `top` itself or below it, as the card names them (samepath.h)? A path too long to
 // compare counts as inside.
 bool rm_cwd_within(const fs_cred_t *who, const char *top, const char *path) {
@@ -54,6 +61,16 @@ const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {
         if (rm_cwd_within(files_cred(sh), path, cwd)) {
             *who = owner && owner->io ? owner->io->name : "?";
             return "a running script's working directory is in it";
+        }
+    }
+    for (unsigned i = 0;; i++) {            // `cd d && b &`: the job's, or its shell's own while it steps
+        const shell_t *owner;
+        const char *cwd = list_cwd_nth(i, &owner);
+        if (!cwd)
+            break;
+        if (rm_cwd_within(files_cred(sh), path, cwd)) {
+            *who = owner && owner->io ? owner->io->name : "?";
+            return "a background line's working directory is in it";
         }
     }
 #if SOS_HAVE_NATIVE

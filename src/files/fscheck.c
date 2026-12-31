@@ -21,7 +21,7 @@
 #define NOWHERE                 UINT64_MAX      // a buffer that holds nothing yet
 
 #define SB_OFF                  1024u
-#define SB_SIZE                 256u
+#define SB_SIZE                 356u            // to the end of SB_FLAGS
 #define SB_INODES_COUNT         0x00
 #define SB_BLOCKS_COUNT         0x04
 #define SB_FREE_INODES          0x10
@@ -30,6 +30,9 @@
 #define SB_FIRST_INO            0x54
 #define SB_FEATURE_RO           0x64
 #define SB_RESERVED_GDT         0xCE
+#define SB_HASH_SEED            0xEC
+#define SB_FLAGS                0x160
+#define SB_FLAG_UNSIGNED_HASH   0x0002u
 #define SB_STATE_ERROR          0x0002u
 #define RO_SPARSE_SUPER         0x0001u
 
@@ -528,6 +531,7 @@ static void dx_root(fscheck_t *c, const uint8_t *b) {
     const uint8_t *info = b + DX_ROOT_INFO;
     c->in.dx_count = 0;
     c->in.dx_levels = 0;
+    c->in.dx_version = info[4];
     // "." takes 12 bytes and ".." the rest of the block; its room holds the index.
     if (le16(b + DE_REC_LEN) != 12 || le16(b + 12 + DE_REC_LEN) != BLOCK - 12 || le32(info) != 0 ||
         info[4] > DX_HASH_MAX || info[5] != 8 || info[6] > 1) {
@@ -535,12 +539,43 @@ static void dx_root(fscheck_t *c, const uint8_t *b) {
         return;
     }
     const uint8_t *en = b + DX_ROOT_ENTRIES;
-    if (!dx_entries(c, en, FSCHECK_DX_MAX, 0) || info[6] == 0)
+    if (!dx_entries(c, en, FSCHECK_DX_MAX, 0))
         return;
     c->in.dx_levels = info[6];
     c->in.dx_count = le16(en + 2);
-    for (uint32_t i = 0; i < c->in.dx_count; i++)
+    for (uint32_t i = 0; i < c->in.dx_count; i++) {
         c->dx_nodes[i] = le32(en + 8 * i + 4);
+        c->dx_hashes[i] = i ? le32(en + 8 * i) : 0;
+    }
+}
+
+// A leaf of an index of one level, whose entries directory_block() found whole: the index looks for
+// a name in the last block whose hash isn't past the name's, and goes on to the next while that
+// one's hash is the same with its low bit set. One name of those elsewhere is said, and how many.
+static void dx_leaf(fscheck_t *c, const uint8_t *b, uint64_t lblk) {
+    uint32_t at_index = 0, wrong = 0;
+    while (at_index < c->in.dx_count && c->dx_nodes[at_index] != lblk)
+        at_index++;
+    const bool there = at_index < c->in.dx_count;
+    const uint32_t low = there ? c->dx_hashes[at_index] & ~1u : 0;
+    const bool last = at_index + 1 >= c->in.dx_count;
+    const uint32_t next = last ? 0 : c->dx_hashes[at_index + 1];
+    char s[NAME_SHOWN + 4] = "";
+    for (uint32_t at = 0; at < BLOCK; at += le16(b + at + DE_REC_LEN)) {
+        const uint8_t *e = b + at;
+        uint32_t hash = 0;
+        if (le32(e) == 0 || e[DE_NAME_LEN] == 0 ||
+            !ext4_format_name_hash(e + DE_NAME, e[DE_NAME_LEN], c->hash_seed, c->in.dx_version,
+                                   c->hash_unsigned, &hash))
+            continue;
+        if (there && hash >= low && (last || hash < next))
+            continue;                           // next's low bit lets its own hash in
+        if (!wrong++)
+            shown(s, e + DE_NAME, e[DE_NAME_LEN]);
+    }
+    if (wrong)
+        problem(c, "directory %u: names in block %llu aren't found (%u, '%s' first): its index looks "
+                   "elsewhere", (unsigned)c->in.ino, (unsigned long long)lblk, (unsigned)wrong, s);
 }
 
 static void entry(fscheck_t *c, uint64_t lblk, uint32_t at, const uint8_t *e) {
@@ -643,6 +678,10 @@ static void directory_block(fscheck_t *c, uint64_t lblk, uint64_t block, bool in
         return;
     if (lblk == 0) {
         dx_root(c, b);
+        return;
+    }
+    if (!c->in.dx_levels && c->in.dx_count && !c->naming) {
+        dx_leaf(c, b, lblk);
         return;
     }
     for (uint32_t i = 0; c->in.dx_levels && i < c->in.dx_count; i++)
@@ -987,6 +1026,8 @@ static fscheck_result_t start(fscheck_t *c, uint8_t sb[SB_SIZE]) {
     c->reserved_gdt = le16(sb + SB_RESERVED_GDT);
     c->first_ino = le32(sb + SB_FIRST_INO);
     c->sparse = (le32(sb + SB_FEATURE_RO) & RO_SPARSE_SUPER) != 0;
+    memcpy(c->hash_seed, sb + SB_HASH_SEED, sizeof c->hash_seed);
+    c->hash_unsigned = (le32(sb + SB_FLAGS) & SB_FLAG_UNSIGNED_HASH) != 0;
     uint32_t free = le32(sb + SB_FREE_INODES);
     c->inodes_expected = free < c->inodes_total ? c->inodes_total - free : 0;
     // The shape check has fixed these; the arithmetic here rests on them, so they are asked again.
