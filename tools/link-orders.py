@@ -28,7 +28,7 @@
 # the place in the cache that it has there, so that the change itself makes the difference. The tool
 # names what isn't at its place, and so does the report. Not placed, and not named: what only one of
 # the two has, strings, the linker's own veneers, the SDK's program information and its tables of
-# functions to call at the start, and .native_fix, which is copied to RAM.
+# functions to call at the start, and .native_fix, which has 32-byte lines of its own.
 #
 # time: flashes each image and runs bench.py on it, --rounds times over all of them; with two
 # directories their images take turns. It takes the board's slot, deletes the figures of an earlier

@@ -211,6 +211,7 @@ NAKED p_sleeps_then_counts(void) {      // nine sleeps of 20 ms, then work
 NAKED p_chats(void) { __asm volatile("1: movs r0, #7\n svc #0\n b 1b\n"); } // calls that never wait
 NAKED p_late_peek(void) { __asm volatile("ldr r3, =2500000\n 1: subs r3, #1\n bne 1b\n ldr r0, [r1]\n b .\n .ltorg\n"); }
 NAKED p_peeks(void) { __asm volatile("ldr r0, [r1]\n b .\n"); }              // the other's data
+NAKED p_peeks_late(void) { __asm volatile("ldr r2, [r1]\n movs r0, #11\n svc #0\n ldr r0, [r1]\n b .\n"); }  // may at first
 NAKED p_exit(void) { __asm volatile("movs r0, #1\n svc #0\n b .\n"); }
 NAKED p_work_short(void) { __asm volatile("ldr r2, =0x1234\n movs r3, #100\n 1: adds r2, #1\n subs r3, #1\n bne 1b\n str r2, [r0]\n movs r0, #1\n svc #0\n b .\n .ltorg\n"); }
 NAKED p_deep(void) { __asm volatile("1: push {r0-r7}\n b 1b\n"); }
@@ -265,6 +266,12 @@ static end_t serve(core1_place_t *p, unsigned i) {
         switch (f[0]) {
         case 1:
             return EXITED;
+        case 11:                        // as after the loader's routine: one region less
+            CHECK(p->table.n == 5);
+            p->table.n--;
+            core1_place_table(p);
+            job[i].told++;
+            break;
         case 2:
         case 4:
             job[i].answered = false;
@@ -1007,6 +1014,18 @@ int tests(void) {
         run();
         CHECK(job[0].end == FAULTED && fault.program && job[1].end == EXITED && is_right(1));
         CHECK(!(doing_n & 1) || fault.addr == NUM(data[1]));
+    }
+
+    doing = "a region taken away";      // alone, and beside one whose turns load a table between
+    for (doing_n = 0; doing_n < 40; doing_n++) {
+        start_later(0, p_peeks_late, false);
+        core1_regions_add(&PLACE(0).table, (core1_span_t){NUM(data[1]), NUM(data[1]) + sizeof data[1]}, CORE1_MAY_USER);
+        put(0);
+        if (doing_n & 1)
+            start(1, p_work);
+        run();
+        CHECK(job[0].told == 1 && job[0].end == FAULTED && fault.addr == NUM(data[1]));
+        CHECK(!(doing_n & 1) || (job[1].end == EXITED && is_right(1)));
     }
 
     doing = "sleeps";

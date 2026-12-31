@@ -34,8 +34,9 @@ core1_pulse_t core1_pulse;
 static core1_place_t place;
 void loop_wake(uint32_t classes) { (void)classes; }
 
-// What the linker gives on a board. The routine isn't run from here: box_go() calls it.
-__asm__(".section native_fix,\"a\"\n.byte 1,2,3,4,5,6\n.previous\n");
+// What the linker gives on a board. The routine isn't run from here: core1_place_go() calls it.
+__asm__(".section native_fix,\"a\"\n.balign 32\n.space 60\n.global native_fix_back\nnative_fix_back: .short 0xdf00\n.short 0xde00\n.previous\n");
+extern const uint8_t native_fix_back[];
 
 static uint8_t *const arena = (uint8_t *)(uintptr_t)BASE;
 static native_task_t t;
@@ -119,7 +120,6 @@ void core0_turn(void) {
         arena[t.at.elf.base + t.at.elf.dynamic - BASE] = 1;
     else if (spoil)                     // the first relocation names no place
         arena[t.at.piece[LOAD_RELOCS].to - BASE] = 2;
-    native_fix_copy(arena + (t.at.routine_at - BASE));
     code_may(PROT_READ);
     t.stage = NATIVE_LOADED;
 }
@@ -165,6 +165,12 @@ void core1_place_pause(core1_place_t *p) {
         place.stop = true;
 }
 
+static unsigned tables_changed;
+void core1_place_table(core1_place_t *p) {
+    CHECK(p == &place && p->table.n == 2);
+    tables_changed++;
+}
+
 fault_info_t fault_taken(void);
 fault_info_t fault_taken(void) { return (fault_info_t){ .cfsr = 0x82, .addr = 0x20000000, .program = true }; }
 
@@ -175,14 +181,14 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
     CHECK_EQ(r->psplim, t.at.stack_low);
     uint32_t *frame = (uint32_t *)(uintptr_t)r->psp;
     if (entries++ == 0) {               // load_fix(), and the call it returns to
-        CHECK_EQ(frame[6], t.at.routine_at);
-        uint32_t back = frame[5] & ~1u;
-        CHECK((frame[5] & 1) && back % 4 == 0 && back >= t.at.routine_at + 6);
-        CHECK_EQ(*(uint16_t *)(uintptr_t)back, 0xdf00);
-        CHECK_EQ(back + 4, t.at.routine_at + native_fix_size());
+        CHECK_EQ(frame[6], (uint32_t)(uintptr_t)load_fix & ~1u);
+        CHECK_EQ(frame[5], (uint32_t)(uintptr_t)native_fix_back | 1);
+        CHECK(p->table.n == 3 && p->table.at[2].start == native_fix_at().start && p->table.at[2].end == native_fix_at().end);
+        CHECK(!tables_changed);
         load_fix_t f;                   // its pointers are 32 bits long only on a board
         memcpy(&f, (void *)(uintptr_t)frame[0], sizeof f);
         frame[0] = (uint32_t)load_fix(&f);
+        memcpy((void *)(uintptr_t)(r->psp + BOX_FRAME_BASIC), &f, sizeof f);
         if (routine_fills) {
             filled_to = r->psp;
             still_dirty = filled_to - t.at.stack_low;
@@ -190,6 +196,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
         }
         return leave_at == 1 ? leave_how : BOX_CALL;
     }
+    CHECK(p->table.n == 2 && tables_changed == 1);      // the routine's region is gone, and the MPU knows
     unsigned i = entries - 2;
     if (!i) {
         look_at_stack();
@@ -254,14 +261,13 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     memset(&t, 0, sizeof t);
     const char *why;
     uint32_t len, arch = load_more_at(file, file_len, &len, &why);
-    // Room after the code so that its region ends with a page: all of it can be protected.
-    uint32_t room = 4096;
-    for (int i = 0; i < 2; i++) {
-        CHECK(arch && !load_layout(&t.at, file, file + arch, file_len, (core1_span_t){ BASE, BASE + BYTES },
-                                   room, 64));
-        room += (0u - t.at.mem.code.end) & 4095u;
+    // The arena starts where the code's region ends with a page: all of it can be protected.
+    uint32_t at = BASE;
+    for (int i = 0; i < 3; i++) {
+        CHECK(arch && !load_layout(&t.at, file, file + arch, file_len, (core1_span_t){ at, BASE + BYTES }, 64));
+        at = BASE + ((at - t.at.mem.code.end) & 4095u);
     }
-    CHECK_EQ(t.at.mem.code.end & 4095u, 0);
+    CHECK((t.at.mem.code.end & 4095u) == (t.at.elf.two ? 4064u : 0));      // the data of tables-two.elf is 32 bytes past a multiple of 64
     t.argc = 3;
     t.argv = 0x1234;
     t.envp = 0x5678;
@@ -271,6 +277,8 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     memcpy(t.tty, tty, sizeof tty);
     place.arg = &t;
     place.waits = place.beats = 0;
+    CHECK(box_regions(&place.table, &t.at.mem, native_fix_at()));
+    tables_changed = 0;
     native_entry(&place);
     code_may(PROT_READ | PROT_WRITE);
     place.stop = false;
@@ -313,6 +321,15 @@ TEST(a_run) {
     CHECK_EQ(first_sp, t.at.stack_top);
     CHECK_EQ(first_pc | 1, t.at.entry);
     CHECK_EQ(first[1], 0x1234);
+    // In two parts: its r9 is what the routine found.
+    CHECK_EQ(go("tables-two.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
+    CHECK_EQ(t.status, 7);
+    CHECK(t.at.elf.two && first_r9 > t.at.mem.data.start && first_r9 < t.at.heap && first_r9 % 4 == 0);
+    CHECK_EQ(first_pc | 1, t.at.entry);
+    spoil = true;
+    CHECK_EQ(go("tables-two.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_DAMAGED);
+    CHECK_EQ(entries, 1);
+    spoil = false;
 }
 
 // A stack of the file's choice, which the routine may have written all over: zeros at the program's start, and a turn for

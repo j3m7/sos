@@ -4,7 +4,7 @@
 #
 # libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, stdio.c, ends.c, numbers.c, walk.c and maths.c with the PC's library and, in
 # the emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours, at each of the compiler's levels (tools/levels.sh). The outputs must agree.
-# edges.c, ours alone, must print edges.txt; connect.c has a connection. starts.c, with our own compiler: constructors and destructors.
+# edges.c, ours alone, must print edges.txt; heap.c looks into the heap; connect.c has a connection. starts.c, with our own compiler: constructors and destructors.
 set -euo pipefail
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -107,6 +107,20 @@ for level in $(tools/levels.sh "$tcc"); do
     diff tests/libc/edges.txt "$work/sos$level" &&
         echo "edges, $level: $(wc -l < tests/libc/edges.txt) lines agree" || failed=1
 done
+# The heap, with every block looked at after each call.
+for level in $(tools/levels.sh "$tcc"); do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/heap.c -o "out/heap$level"
+    MEM=$((40 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" > "$work/sos$level" || true
+    status=0
+    said=$("${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" spoil 2>&1) || status=$?
+    if [ "$said, $status" != "the heap is damaged, 134" ]; then
+        echo "heap, $level: a spoiled block: $said, $status"; failed=1
+    elif [ "$(tail -2 "$work/sos$level")" = $'18 MB free: right\na block freed twice: right' ]; then
+        echo "heap, $level: right"
+    else
+        echo "heap, $level:"; tail -3 "$work/sos$level"; failed=1
+    fi
+done
 # printf(), scanf() and the streams.
 gcc -w -O1 -fno-builtin -funsigned-char tests/libc/stdio.c -lm -o "$work/stdio"
 for level in $(tools/levels.sh "$tcc"); do
@@ -117,11 +131,11 @@ for level in $(tools/levels.sh "$tcc"); do
         diff "$work/pc" "$work/sos$level" && echo "stdio, $level, $part: $(wc -l < "$work/pc") lines agree" || failed=1
     done
     # Root's program: its home is uid 0's, so its temporary files are in /var/tmp/0, and nowhere else.
-    mv "$work/root/var/tmp/$(id -u)" "$work/root/var/tmp/0"
+    [ "$(id -u)" = 0 ] || mv "$work/root/var/tmp/$(id -u)" "$work/root/var/tmp/0"       # 0 in CI's container
     (cd "$work/root" && "$work/stdio" streams) > "$work/pc"
     OWNER=0 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/stdio$level" streams > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "stdio, $level, streams as root: $(wc -l < "$work/pc") lines agree" || failed=1
-    mv "$work/root/var/tmp/0" "$work/root/var/tmp/$(id -u)"
+    [ "$(id -u)" = 0 ] || mv "$work/root/var/tmp/0" "$work/root/var/tmp/$(id -u)"
     [ -z "$(find "$work/root/var/tmp" -type f)" ] || { echo "stdio, $level: tmpfile() left a file"; failed=1; }
 done
 # What is in the files when a program has ended, and on a full card.
