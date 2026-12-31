@@ -1740,7 +1740,7 @@ TEST(a_program_in_c_is_packed) {
     // Somebody's own directory of that name isn't the package.
     fs_mem_put("/var/apps/cc/LICENSE", "mine", 4);
     not_packed("pkg pack foil", "they are in the package cc, which isn't installed");
-    static const entry_t cc[] = {{"apps/cc/COPYRIGHT.musl", "mit"}, {"apps/cc/LICENSE", "gpl"}, {"apps/cc/lib/sos.o", "o"},
+    static const entry_t cc[] = {{"apps/cc/COPYRIGHT.musl", "mit"}, {"apps/cc/LICENSE", "gpl"}, {"apps/cc/lib/crt1.o", "o"},
                                  {"bin/cc", "YAFF"}, {0}};
     pack_to("/p/cc-1.0.tgz", "cc", "1.0", "", cc, &key_mine);
     run("pkg install -f /p/cc-1.0.tgz");
