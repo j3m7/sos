@@ -26,11 +26,12 @@ for level in -O0 -O2; do
         echo "$level: they differ, or it ended with $status instead of 3"; failed=1
     fi
 done
-# The functions of string.h, ctype.h and stdlib.h without system calls, at their edges.
+# The functions of string.h, ctype.h and stdlib.h without system calls, at their edges. -fno-builtin: at -O2 the
+# compiler calls helpers of its own runtime for many of them.
 gcc -w -O1 -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "$work/plain"
 "$work/plain" > "$work/pc"
 for level in -O0 -O2; do
-    tools/cc.sh "$tcc" --libc "$level" tests/libc/plain.c -o "out/plain$level"
+    tools/cc.sh "$tcc" --libc "$level" -fno-builtin tests/libc/plain.c -o "out/plain$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/plain$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "plain, $level: $(wc -l < "$work/pc") lines agree" || failed=1
 done

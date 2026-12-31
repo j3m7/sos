@@ -29,7 +29,7 @@ don't say where they are from: `localtime.c` and `strftime.c`.
 unchanged; what they ask of musl's own headers is in `libc/musl/private/`.
 
 `libc/musl/string/`, `libc/musl/ctype/` and `libc/musl/stdlib/` are from musl's `src/` at the same commit 35ae119d, under
-musl's MIT licence (`libc/musl/COPYRIGHT`), all unchanged. `libc/musl/private/atomic.h` has one function of musl's
+musl's MIT licence (`libc/musl/COPYRIGHT`), all unchanged. `libc/musl/private/atomic.h` has two functions of musl's
 `src/internal/atomic.h`, `private/ctype.h` the macros of its `<ctype.h>`. They took the place of the functions of those names
 in `libc/yasos/`: its `ctype.c`, `qsort.c`, `stringc.c` and `strings.c` are gone, `string.c` keeps `strerror()`, `string_safe.c`
 `memset_explicit()`, `atoi.c` the `strtol()` family. In its headers `memchr()`, `strncpy()` and `qsort()` have the types of the

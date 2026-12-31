@@ -1,4 +1,4 @@
-// The one function qsort.c takes from musl's internal/atomic.h, as it is there for a processor without its own.
+// What qsort.c takes from musl's internal/atomic.h, as it is there for a processor without its own.
 #ifndef MUSL_PRIVATE_ATOMIC_H
 #define MUSL_PRIVATE_ATOMIC_H
 #include <stdint.h>

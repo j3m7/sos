@@ -42,10 +42,13 @@ static const size_t longs[] = { 255, 256, 257, 1023, 4095, 4096, 4097, 65535, 65
 // Each length up to SHORT with each pair of alignments, then the long ones.
 #define EACH(n, x, y) \
     for (size_t i_ = 0, n = 0; i_ < SHORT + LONGS; i_++) \
-        for (unsigned x = (n = i_ < SHORT ? i_ : longs[i_ - SHORT], 0); x < 8; x += i_ < SHORT ? 1 : 3) \
+        for (unsigned x = (n = i_ < SHORT ? i_ : longs[i_ - SHORT], 0); x < 8; x++) \
             for (unsigned y = 0; y < 8; y += i_ < SHORT ? 1 : 3)
 
 static const char *const sets[] = { "", "a", "ab", "abAB", "\x80\xff", "abAB\x80\xff\x01z", "zq", "\x01" };
+
+// strchr() and the like take an int and look for its lowest byte: some of these are beyond a byte, or negative.
+static const int letter[] = { 'a', 'b' + 256, -1, -128, 0, 'q', 'z' - 512, 256 };
 
 static void copies(void) {
     fill(b, sizeof b);
@@ -71,6 +74,7 @@ static void copies(void) {
     EACH(n, x, y) {
         fill(b, 80);
         int c = n && n < SHORT ? b[y + any() % n] : 300;
+        if (n >= SHORT) { memset(b + y, 5, n); if (x & 1) b[y + n - 1 - x] = 44; }
         memset(a, 7, n + 32); add_place(memccpy(a + 8 + x, b + y, c, n), a); add_bytes(a, n + 32);
     }
     said("memccpy");
@@ -85,10 +89,8 @@ static void searches(void) {
     a[200] = 9; memset(a, 1, 200);
     for (int x = 0; x < 8; x++) add_place(memchr(a + x, 9, SIZE_MAX - 2 * LONG), a);     // it stops where it finds it
     said("memchr");
-#ifndef TODAY                           // yasos's library declares this one and doesn't have it
     EACH(n, x, y) { fill(a, n + 16); add_place(memrchr(a + x, y < 6 && n ? a[x + any() % n] : 0x141, n), a); }
     said("memrchr");
-#endif
     EACH(n, x, y) {
         fill(a, n + 16); memcpy(b + y, a + x, n);
         add_sign(memcmp(a + x, b + y, n));
@@ -100,14 +102,12 @@ static void searches(void) {
     EACH(n, x, y) { text(a + x, n); add(strnlen((char *)a + x, y ? n + y - 4 : SIZE_MAX)); }
     for (unsigned n = 0; n < 9; n++) { memset(a, 'x', 32); add(strnlen((char *)a + n, n)); }
     said("strnlen");
-    EACH(n, x, y) { char *s = text(a + x, n); a[x + n + 1] = 'q'; add_place(strchr(s, "ab\xff\x80\0qzA"[y]), s); }
+    EACH(n, x, y) { char *s = text(a + x, n); a[x + n + 1] = 'q'; add_place(strchr(s, letter[y]), s); }
     said("strchr");
-    EACH(n, x, y) { char *s = text(a + x, n); a[x + n + 1] = 'q'; add_place(strrchr(s, "ab\xff\x80\0qzA"[y]), s); }
+    EACH(n, x, y) { char *s = text(a + x, n); a[x + n + 1] = 'q'; add_place(strrchr(s, letter[y]), s); }
     said("strrchr");
-#ifndef TODAY
-    EACH(n, x, y) { char *s = text(a + x, n); a[x + n + 1] = 'q'; add_place(strchrnul(s, "ab\xff\x80\0qzA"[y]), s); }
+    EACH(n, x, y) { char *s = text(a + x, n); a[x + n + 1] = 'q'; add_place(strchrnul(s, letter[y]), s); }
     said("strchrnul");
-#endif
     EACH(n, x, y) { char *s = text(a + x, n); add(strspn(s, sets[y])); }
     said("strspn");
     EACH(n, x, y) { char *s = text(a + x, n); add(strcspn(s, sets[y])); }
@@ -199,9 +199,9 @@ static void characters(void) {
 }
 
 static size_t width;
-static unsigned compared;
-static int by_bytes(const void *x, const void *y) { compared++; return memcmp(x, y, width); }
+static int by_bytes(const void *x, const void *y) { return memcmp(x, y, width); }
 static int by_int(const void *x, const void *y) { int p = *(const int *)x, q = *(const int *)y; return (p > q) - (p < q); }
+static int by_int_down(const void *x, const void *y, void *n) { ++*(unsigned *)n; return by_int(y, x); }
 
 static void numbers(void) {
     static const int ints[] = { 0, 1, -1, 7, -7, INT_MAX, -INT_MAX };
@@ -240,6 +240,13 @@ static void numbers(void) {
         add_bytes(many, sizeof many);
     }
     said("qsort");
+    for (int n = 0; n < 300; n += 1 + n / 9) {
+        unsigned calls = 0;
+        for (int i = 0; i < n; i++) many[i] = (int)any();
+        qsort_r(many, (size_t)n, sizeof many[0], by_int_down, &calls);
+        add_bytes(many, (size_t)n * sizeof many[0]); add(n < 2 || calls >= (unsigned)n - 1);
+    }
+    said("qsort_r");
     for (int n = 0; n < 70; n++) {
         for (int i = 0; i < n; i++) many[i] = 2 * i;
         for (int key = -1; key <= 2 * n; key++) add_place(bsearch(&key, many, (size_t)n, sizeof many[0], by_int), many);

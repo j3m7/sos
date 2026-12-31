@@ -23,7 +23,7 @@
  * Compilers emit these rather than memcpy/memset for struct copies and
  * clears, so in a kernel they carry most of the traffic. Userspace gets them
  * from tcc's runtime library; with no such library linked they come from here,
- * and all of them land on the word-wise loops in string.c. The 4/8 variants
+ * and all of them land on musl's memcpy(), memmove() and memset(). The 4/8 variants
  * only promise alignment the generic code re-derives, so they share a body.
  *
  * Note the argument order: __aeabi_memset is (dest, n, c), not memset's. */
