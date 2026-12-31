@@ -55,6 +55,13 @@ extern "C" {
 #include <stdint.h>
 #include <stdbool.h>
 
+/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): the most blocks a linear
+ * search or insertion walks. A directory past one block has an index on the
+ * volumes SOS mounts (lwext4 indexes every directory it makes, Linux the
+ * moment one grows a second block), so a larger one without it is damage, or
+ * an index found damaged; walking it would read every block in one call. */
+#define EXT4_DIR_LINEAR_MAX 64
+
 struct ext4_dir_idx_block {
 	struct ext4_block b;
 	struct ext4_dir_idx_entry *entries;
@@ -113,6 +120,18 @@ void ext4_dir_idx_block_changed(struct ext4_blockdev *bdev, uint64_t lba);
 
 /**@brief The same for whatever a listing remembers (a mount). */
 void ext4_dir_idx_forget(void);
+
+/**@brief Whether a directory of this volume gets an index when it outgrows its
+ *        only block. Added by SOS (lib/lwext4/SOS-CHANGES.md).
+ */
+bool ext4_dir_dx_wanted(struct ext4_sblock *sb);
+
+/**@brief Gives a directory of one block an index: its names go to a second
+ *        block, and the first becomes the index's root. Nothing is changed
+ *        when the block isn't sound (EIO), doesn't begin with "." and "..",
+ *        or has a record in use without a name (ENOTSUP). Added by SOS (lib/lwext4/SOS-CHANGES.md).
+ */
+int ext4_dir_dx_convert(struct ext4_inode_ref *dir);
 
 /**@brief Whether an indexed directory takes one more name of `name`'s hash:
  *        ENOSPC when as many leaves are full of them as are followed. Asked

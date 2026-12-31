@@ -1472,18 +1472,18 @@ typedef struct {
     shell_job_fn fn;
     void *arg;
     shell_key_fn key;
-    bool failed;
+    bool failed, misused;
     uint8_t elevated;                   // the capture's command is the same line's
     shell_wait_t wait;
 } host_job_t;
 
 static host_job_t host_aside(shell_t *sh) {
-    host_job_t h = {sh->job.fn, sh->job.arg, sh->job.key, sh->job.failed, sh->job.elevated,
+    host_job_t h = {sh->job.fn, sh->job.arg, sh->job.key, sh->job.failed, sh->job.misused, sh->job.elevated,
                     sh->job.wait};
     sh->job.fn = NULL;
     sh->job.arg = NULL;
     sh->job.key = NULL;
-    sh->job.failed = false;
+    sh->job.failed = sh->job.misused = false;
     return h;
 }
 
@@ -1492,6 +1492,7 @@ static void host_back(shell_t *sh, host_job_t h) {
     sh->job.arg = h.arg;
     sh->job.key = h.key;
     sh->job.failed = h.failed;
+    sh->job.misused = h.misused;
     sh->job.elevated = h.elevated;
     sh->job.wait = h.wait;
 }
@@ -2293,9 +2294,10 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         return;
     sh->lines++;                            // for logout's "again, in a row"
     time_off(&sh->job);                     // `time` sets it below (#1001)
-    sh->job.failed = sh->job.cut = false;   // the line's own, from here (a job it starts and
-    sh->job.pipe.failed = sh->job.pipe.broken = false;  // Ctrl-Z sends to the background takes them along;
-                                            // a line without stages leaves pipe.failed set)
+    // The line's own, from here: a job it starts and Ctrl-Z sends to the background takes them along; a
+    // line without stages leaves pipe.failed set.
+    sh->job.failed = sh->job.misused = sh->job.cut = false;
+    sh->job.pipe.failed = sh->job.pipe.broken = false;
     // The console takes no command while it's locked (shell/login.h). The gate sees the line
     // as typed, before it is split: a locked console gets its refusal (or runs a rescue
     // command, which login.c knows by its whole line), never a message about quotes.
@@ -2309,6 +2311,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     const char *no = rest ? words_unsupported(rest) : NULL;     // said before the password is asked
     if (no) {
         shell_printf(sh, "%s\n", no);
+        sh->job.failed = true;              // as every line that couldn't start (below too)
         return;
     }
     if (rest) {                             // the whole line is `sudo`'s, its `|` and `>` too: taken
@@ -2346,6 +2349,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         shell_words_alias(&w);
     if (timed && (!w.v[0] || (word_kind(&w, 0) == WORD_PLAIN && !strcmp(w.v[0], "time")))) {
         shell_eprintf(sh, "usage: time <command line>\n");    // `time | x`, `time time x`
+        sh->job.failed = true;
         return;
     }
     int argc = 0;                           // the command: the words before the first operator
@@ -2357,6 +2361,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
     if (why) {                              // nothing runs
         if (*why)
             shell_printf(sh, "%s\n", why);
+        sh->job.failed = true;
         return;
     }
     if (by_pattern && elevated && !shell_user_is_root(shell_login_uid(sh)))   // the log has the pattern
@@ -2366,6 +2371,7 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         shell_printf(sh, "usage: <command> | more, or <command> | grep|head|tail|wc|tee ..., "
                          "or <command> > <path>%s\n", background ? ", then & to run it in the "
                                                                     "background" : "");
+        sh->job.failed = true;
         return;
     }
     if (background) {
@@ -2379,8 +2385,10 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
         meter_id_t was = meter_enter(sh->job.meter, sh->job.time_from_us);
         bool ran = run_words(sh, &w, argc);
         meter_leave(was, shell_now_us());
-        if (!ran)                           // nothing ran (an unknown command): nothing timed
+        if (!ran) {                         // nothing ran (an unknown command): nothing timed
             time_off(&sh->job);
+            sh->job.failed = true;
+        }
         if (!sh->job.fn && !sh->job.chain)         // nothing runs on: its words are done with
             glob_release(&sh->glob_line);
     }
@@ -2428,6 +2436,7 @@ static bool root_line_run(shell_t *sh) {
 void shell_input_fresh(shell_t *sh) {
     shell_ahead_drop(sh);
     sh->in.fresh = true;
+    sh->in.dropped = false;
 }
 
 // The words are known to shell_args_line() while the handlers start, and only then: put back
@@ -2613,6 +2622,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
 
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     shell_run_job(sh, step, arg);
+    sh->raw_full = false;                   // nothing of the job before holds its keys
+    sh->job.ctrl_c_first = false;
     chain_t *c = sh->job.chain;
     if (c && c->starting && c->cur >= 0)
         c->cmd[c->cur].raw = true;          // refused once it has started (run_chain())
@@ -3113,7 +3124,18 @@ bool shell_question_cancel(shell_t *sh, shell_answer_fn fn, const char *note) {
             continue;
         shell_hide_input(sh);               // to the terminal, not into what a line runs into
         shell_printf(sh, "%s\n", note);
+        // What its callback says of its line isn't the foreground's, which may be running.
+        shell_job_t *j = &sh->job;
+        chain_t *const chain = j->chain;
+        const bool failed = j->failed, misused = j->misused, cut = j->cut, pfailed = j->pipe.failed, broken = j->pipe.broken;
+        j->chain = NULL;
         bg_unask(sh, e);
+        j->chain = chain;
+        j->failed = failed;
+        j->misused = misused;
+        j->cut = cut;
+        j->pipe.failed = pfailed;
+        j->pipe.broken = broken;
         shell_show_input(sh);
         if (!e->job.fn) {                   // nothing left of it: it has ended, for its notice
             e->state = SHELL_BG_DONE;
@@ -3660,6 +3682,7 @@ void shell_kill_command(shell_t *sh, int argc, char **argv) {
         return;
     if (e->state == SHELL_BG_DONE) {
         shell_eprintf(sh, "kill: [%u] has ended already\n", e->id);
+        shell_job_failed(sh);
         return;
     }
     sh->stop_why = "killed";            // shell_stop_reason(): "stopped: killed"
@@ -4343,12 +4366,15 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
         const char *name = w->v[i];
         if (name && (!strcmp(name, "more") || prompt_only(cmd_flags(sh, name), name, i + 1 < w->n ? w->v[i + 1] : NULL))) {
             shell_eprintf(sh, "&: %s%s runs only in the foreground\n", name, strcmp(name, "kill") ? "" : " %<n>");
+            sh->job.failed = true;
             return;
         }
     }
     shell_bg_t *e = bg_admit(sh, "&");
-    if (!e)
+    if (!e) {
+        sh->job.failed = true;
         return;
+    }
     e->state = SHELL_BG_RUNNING;
     e->started_us = shell_now_us();
     e->touched = ++touch_count;
@@ -5219,9 +5245,20 @@ static int key_in(shell_t *sh, char c) {
     return keys_feed(&sh->in.keys, (unsigned char)c);
 }
 
-static void process_input(shell_t *sh, const char *buf, size_t n) {
-    if (sh->in.fresh)                       // dropped to the end of the pass (shell_input_fresh())
+// `n` bytes weren't taken (shell_input_fresh()).
+static void input_dropped(shell_t *sh, size_t n) {
+    if (!n)
         return;
+    sh->in.dropped = sh->in.cut = true;     // the next pass's too, at once
+    sh->in.dropped_us = (uint32_t)shell_now_us();
+    loop_due_now();
+}
+
+static void process_input(shell_t *sh, const char *buf, size_t n) {
+    if (sh->in.fresh) {                     // dropped to the end of the pass (shell_input_fresh())
+        input_dropped(sh, n);
+        return;
+    }
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
         if ((i && pass_over(sh)) || line_waits(sh, c)) {
@@ -5311,8 +5348,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 return;
             }
             prompt(sh);
-            if (sh->in.fresh)               // not an answer to what this line asks
+            if (sh->in.fresh) {             // not an answer to what this line asks
+                input_dropped(sh, n - (i + 1));
                 return;
+            }
             lines_this_pass++;
         } else if (c == 0x7f || c == '\b') {
             line_backspace(sh);
@@ -5351,8 +5390,10 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                     }
                 }
                 prompt(sh);
-                if (sh->in.fresh)
+                if (sh->in.fresh) {
+                    input_dropped(sh, n - (i + 1));
                     return;
+                }
             }
         } else if ((unsigned char)c >= 0x20 && c != 0x7f) {
             line_add(sh, (unsigned char)c);
@@ -5371,6 +5412,7 @@ bool shell_input_ended(shell_t *sh) {
     sh->in.keys = (keys_t)KEYS_INIT;          // nor half an escape sequence, which would take the key
     char key = sh->ask.eof ? 0x04 : 0x03;
     sh->input_over = true;
+    sh->in.fresh = false;               // nothing more comes that is to be dropped, and this key counts
     process_input(sh, &key, 1);
     sh->input_over = false;
     return true;
@@ -5379,10 +5421,15 @@ bool shell_input_ended(shell_t *sh) {
 // Raw input mode: decode the bytes into keys for the job. Enter is '\r' whichever of CR, LF or
 // CRLF the terminal sends.
 // Returns the bytes used: all of them, or fewer when the job said its pass is full.
-static size_t raw_keys(shell_t *sh, const char *buf, size_t n) {
+// A pass of them ends too when it has run INPUT_PASS_US (`*took`: a key has been taken, so every
+// pass takes one), but never inside a sequence.
+static size_t raw_keys(shell_t *sh, const char *buf, size_t n, bool *took) {
     for (size_t i = 0; i < n && sh->job.key; i++) {
+        if (*took && !keys_midway(&sh->in.keys) && shell_now_us() - pass_from_us >= INPUT_PASS_US)
+            sh->raw_full = true;
         if (sh->raw_full)
             return i;
+        *took = true;
         char c = buf[i];
         if (c == '\n' && sh->in.last_was_cr) {
             sh->in.last_was_cr = false;
@@ -5401,19 +5448,73 @@ void shell_raw_pass_full(shell_t *sh) {
     sh->raw_full = true;
 }
 
+void shell_raw_ctrl_c_first(shell_t *sh, bool on) {
+    sh->job.ctrl_c_first = on;
+}
+
+// What waits in the channel goes into the type-ahead, as far as that has room, though the channel holds
+// input back for its output; then how much of the type-ahead the last Ctrl-C in it ends (0: it has none).
+static size_t ahead_ctrl_c(shell_t *sh) {
+    int (*read)(void *, char *, int) = sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
+    char buf[32];
+    int n;
+    for (size_t room; (room = sizeof(sh->ahead.buf) - sh->ahead.len) > 0; stash(sh, buf, (size_t)n)) {
+        n = read(sh->ctx, buf, (int)(room < sizeof(buf) ? room : sizeof(buf)));
+        if (n <= 0)
+            break;
+        sh->last_input_us = shell_now_us();
+    }
+    wipe(buf, sizeof(buf));                 // it may have held a password's bytes
+    size_t gone = 0;
+    for (size_t i = 0; i < sh->ahead.len && i < sizeof(sh->ahead.buf); i++)
+        if (sh->ahead.buf[i] == 0x03)
+            gone = i + 1;
+    return gone;
+}
+
+// Drop the first `gone` bytes of the type-ahead.
+static void ahead_cut(shell_t *sh, size_t gone) {
+    const size_t left = sh->ahead.len - gone;
+    memmove(sh->ahead.buf, sh->ahead.buf + gone, left);
+    wipe(sh->ahead.buf + left, gone);
+    sh->ahead.len = left;
+    sh->ahead.lost = sh->ahead.lost && sh->ahead.lost_at >= gone;
+    sh->ahead.lost_at = sh->ahead.lost ? sh->ahead.lost_at - gone : 0;
+}
+
+// For a program that Ctrl-C ends (shell_raw_ctrl_c_first()), with keys waiting: a Ctrl-C typed behind
+// them is its next key and they are dropped, as Linux does with what was typed before one. Looked for in
+// the type-ahead and, where it is full, further in the channel (io->drop_to).
+static bool raw_ctrl_c(shell_t *sh) {
+    size_t gone = ahead_ctrl_c(sh);
+    if (sh->io->drop_to && sh->io->drop_to(sh->ctx, 0x03)) {
+        shell_ahead_drop(sh);
+        stash(sh, "\x03", 1);
+    } else if (gone) {
+        ahead_cut(sh, gone - 1);
+    } else {
+        return false;
+    }
+    sh->in.keys = (keys_t)KEYS_INIT;        // nothing of what was dropped goes on
+    sh->in.last_was_cr = false;
+    return true;
+}
+
 // While a raw-mode job runs: up to RAW_PASS_MAX input bytes go to the job as keys, then one step.
 #define RAW_PASS_MAX 256
 
 static void poll_raw(shell_t *sh) {
     bool bytes = sh->job.bytes == sh->job.key;     // it reads for itself
+    if (!bytes && sh->job.ctrl_c_first && (sh->raw_full || sh->ahead.len) && raw_ctrl_c(sh))
+        sh->raw_full = false;           // it doesn't wait for the work the other keys waited for
     bool keyed = sh->ahead.len > 0;
-    sh->raw_full = false;
+    bool took = false;
     // Typed after the command that started the job, in the same read, or left by a full pass.
     if (sh->ahead.len && !bytes) {
         size_t len = sh->ahead.len;
         sh->ahead.len = 0;
         sh->ahead.lost = false;
-        size_t used = raw_keys(sh, sh->ahead.buf, len);
+        size_t used = raw_keys(sh, sh->ahead.buf, len, &took);
         memmove(sh->ahead.buf, sh->ahead.buf + used, len - used);
         sh->ahead.len = len - used;
         wipe(sh->ahead.buf + sh->ahead.len, used);  // it may have held a password's bytes (#667)
@@ -5425,14 +5526,15 @@ static void poll_raw(shell_t *sh) {
     while (!bytes && !sh->raw_full && !sh->ahead.len && total < RAW_PASS_MAX &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
-        size_t used = raw_keys(sh, buf, (size_t)n);
+        size_t used = raw_keys(sh, buf, (size_t)n, &took);
         memcpy(sh->ahead.buf, buf + used, (size_t)n - used);
         sh->ahead.len = (size_t)n - used;
         total += (size_t)n;
     }
     wipe(buf, sizeof(buf));     // as above
-    if (total >= RAW_PASS_MAX || (sh->ahead.len && !bytes))
+    if (total >= RAW_PASS_MAX || sh->raw_full || (sh->ahead.len && !bytes))
         loop_due_now();         // more may wait, here or in the channel: the next pass takes it
+    sh->raw_full = false;       // the step may set it again, for the next pass
     if (!sh->job.fn)               // key() must not end the job, but don't call NULL if it did
         return;
     if (!bytes && !keyed && !total && job_held(&sh->job)) {
@@ -5572,31 +5674,17 @@ static void poll_job(shell_t *sh, bool stuck) {
 // (the rest stays in the channel, so a paste loses nothing), and a Ctrl-C in it drops the line and all
 // typed before the Ctrl-C, as during a job.
 static void waiting_cancel(shell_t *sh) {
-    int (*read)(void *, char *, int) = sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
-    char buf[32];
-    int n;
-    for (size_t room; (room = sizeof(sh->ahead.buf) - sh->ahead.len) > 0; stash(sh, buf, (size_t)n)) {
-        n = read(sh->ctx, buf, (int)(room < sizeof(buf) ? room : sizeof(buf)));
-        if (n <= 0)
-            break;
-        sh->last_input_us = shell_now_us();
-    }
-    wipe(buf, sizeof(buf));                 // it may have held a password's bytes
-    size_t gone = 0;                        // up to the last Ctrl-C
-    for (size_t i = 0; i < sh->ahead.len && i < sizeof(sh->ahead.buf); i++)
-        if (sh->ahead.buf[i] == 0x03)
-            gone = i + 1;
+    size_t gone = ahead_ctrl_c(sh);
     if (!gone)
         return;
-    const size_t left = sh->ahead.len - gone;
-    memmove(sh->ahead.buf, sh->ahead.buf + gone, left);
-    wipe(sh->ahead.buf + left, gone);
-    sh->ahead.len = left;
-    sh->ahead.lost = sh->ahead.lost && sh->ahead.lost_at >= gone;
-    sh->ahead.lost_at = sh->ahead.lost ? sh->ahead.lost_at - gone : 0;
+    ahead_cut(sh, gone);
     pass_waits_room = false;
     process_input(sh, "\x03", 1);
 }
+
+// A long paste comes in over several passes, with the network's pauses: what is dropped of it ends when
+// nothing has come for this long. Nobody reads a question and types within it.
+#define DROP_QUIET_US 100000
 
 // The foreground: input, the line editor, the job that owns the terminal.
 static void poll_fg(shell_t *sh) {
@@ -5605,7 +5693,8 @@ static void poll_fg(shell_t *sh) {
     lines_this_pass = 0;
     pass_from_us = shell_now_us();
     pass_waits_room = false;
-    sh->in.fresh = sh->in.fresh && sh->in.cut;
+    sh->in.fresh = sh->in.fresh && (sh->in.cut || (sh->in.dropped &&
+                                    (uint32_t)shell_now_us() - sh->in.dropped_us < DROP_QUIET_US));
     sh->in.cut = false;
     if (root_line_run(sh))
         return;
@@ -5650,7 +5739,7 @@ static void poll_fg(shell_t *sh) {
             sh->ahead.lost = true;
             sh->ahead.lost_at = sh->ahead.len;
             stash(sh, ahead + at, len - at);
-        } else if (lost) {
+        } else if (lost && !sh->in.fresh) {  // not into the answer to a question that dropped the rest
             input_lost(sh);
             process_input(sh, ahead + at, len - at);
         }
@@ -5661,8 +5750,8 @@ static void poll_fg(shell_t *sh) {
             return;
     }
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
-    // waits as typeahead: process_input()).
-    while (!sh->job.fn && !sh->ahead.len && !pass_over(sh) &&
+    // waits as typeahead: process_input()). What is to be dropped is read to its end (shell_input_fresh()).
+    while (!sh->job.fn && !sh->ahead.len && (sh->in.fresh || !pass_over(sh)) &&
            (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
@@ -5673,7 +5762,7 @@ static void poll_fg(shell_t *sh) {
     // (session_read(), ssh_session_read()): there may be more of what is to be dropped. Its room wakes
     // the loop (io->room_wake).
     if (sh->in.fresh)
-        sh->in.cut = (sh->io->write_space && sh->io->write_space(sh->ctx) <= 0) ||
+        sh->in.cut = sh->in.cut || (sh->io->write_space && sh->io->write_space(sh->ctx) <= 0) ||
                      (sh->io->out_backlog && sh->io->out_backlog(sh->ctx));
     wipe(buf, sizeof(buf));             // it may have held a password's bytes
     if (sh->term.width_query == WQ_ASKED &&

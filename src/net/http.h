@@ -72,7 +72,7 @@ typedef struct {
     // 0 for the usual 8 segments; TCP_WND for a bulk download such as fetch's (#678), which
     // goes as fast as window / round-trip time allows.
     uint32_t rx_window;
-    // The answer may come gzip-compressed: asked for when a decoder's memory (files/gz.h) can
+    // The answer may come gzip-compressed: asked for when a decoder's memory (files/unz.h) can
     // be taken before the request goes out, and otherwise not, so that the answer comes plain.
     // http_read() gives the data either way; http_decoded() says which it was. The headers
     // stay as the server sent them (Content-Length counts the compressed bytes).

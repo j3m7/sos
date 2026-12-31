@@ -6,7 +6,8 @@ SYNOPSIS
     cp <from>... <dir>
 
 DESCRIPTION
-    Copies a file. Copying to a directory keeps the name. With several
+    Copies a file. It has no options: 'cp -r' is refused, for a tree there is
+    tar. Copying to a directory keeps the name. With several
     sources the last path must be a directory already there, or nothing is
     copied ('not a directory'); each file goes into it by its name, one
     after another. A source that can't be copied is reported and the rest

@@ -75,7 +75,6 @@ static void check_start(void) {
 #define script_stack memory.stack
 #define STACK_LEN memory.stack_len
 static core1_place_t place;
-static core1_place_job_t job;
 static const char *cut_why;
 
 static int state(void) { return place.state; }
@@ -102,7 +101,6 @@ bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars) {
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     check_start();
     assert(j->name[0] && j->kind->stays && j->kind->doubles && !script_me->stop && p->stop_word == &script_me->stop);
-    job = *j;
     p->stop = false;
     cut_why = NULL;
     p->state = CORE1_RUNNING;

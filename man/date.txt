@@ -1,0 +1,27 @@
+NAME
+    date - the date and time
+
+SYNOPSIS
+    date [-u] [+<format>]
+
+DESCRIPTION
+    Prints the date and time in the board's time zone ('timectl zone'), with
+    -u in UTC:
+
+        Wed Dec 30 11:50:03 PST 2026
+
+    With a '+' the rest of the word is the format, as on Linux; quote one with
+    spaces:
+
+        date +%F                 2026-12-30
+        date '+%Y-%m-%d %H:%M'   2026-12-30 11:50
+        date +%s                 the seconds since 1970
+
+    The conversions are those of C's strftime() and %s. One that isn't known
+    (%N) is refused.
+
+    It only shows the time: 'timectl' sets and checks it. While the clock isn't
+    set date says so and fails.
+
+SEE ALSO
+    timectl, time, uptime

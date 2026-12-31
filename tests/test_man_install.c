@@ -140,6 +140,8 @@ static int cancel_at, card_change_at, card_checks;
 static const char *cancel_after;
 static bool cancel_by_card;
 static int cancel_after_steps, steps_since_said;
+static const char *cancel_with;     // or before the first step that finds this path on the card
+static bool exists(const char *path);
 
 // Whether cancel_after was said, and enough steps ran since (counted once a step, here).
 static bool said_long_enough(void) {
@@ -150,6 +152,8 @@ static bool said_long_enough(void) {
 
 static bool stop_now(int steps) {
     if (cancel_at && steps >= cancel_at)
+        return true;
+    if (cancel_with && exists(cancel_with))
         return true;
     return !cancel_by_card && said_long_enough();
 }
@@ -1035,7 +1039,7 @@ TEST(clean_asks_then_removes_the_listed_pages) {
         CHECK(!exists(CARD_MAN_DIR "/zz-old.txt") && !exists(CARD_MAN_DIR "/renamed.txt"));
         CHECK(exists(CARD_MAN_DIR "/ls.txt") && exists(CARD_MAN_DIR "/cat.txt"));
         CHECK(others_kept());
-        CHECK_EQ(failed_calls, 0);
+        CHECK_EQ(failed_calls, 3);                              // each 'no', not the 'yes'
         man(ways[w]);                                   // nothing old: no question
         CHECK(strstr(out, "no old pages") != NULL);
         CHECK(ask_fn == NULL);
@@ -1439,9 +1443,9 @@ TEST(a_stop_while_the_pages_are_written) {
     start();
     old_pages();
     serve(arc);
-    cancel_after = "3 pages checked; installing\n";
-    cancel_after_steps = 1;                             // one step of the write pass runs
+    cancel_with = CARD_MAN_DIR "/cat.txt";              // the second page is in place
     man("install --clean");
+    cancel_with = NULL;
     CHECK(strstr(out, "pages installed in") == NULL);
     CHECK(!strcmp(file_text(CARD_MAN_DIR "/ls.txt"), ls_page));
     CHECK(!strcmp(file_text(CARD_MAN_DIR "/cat.txt"), cat_page));

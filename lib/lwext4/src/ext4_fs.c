@@ -1035,6 +1035,18 @@ int ext4_fs_alloc_inode(struct ext4_fs *fs, struct ext4_inode_ref *inode_ref,
 	return EOK;
 }
 
+/* Added by SOS (lib/lwext4/SOS-CHANGES.md): an indirect block of a block map,
+ * read. A pointer to where no file's block can be is damage. */
+static int ext4_fs_get_indirect(struct ext4_fs *fs, struct ext4_block *b,
+				ext4_fsblk_t blk)
+{
+	if (!ext4_balloc_can_be_files(&fs->sb, blk, 1)) {
+		b->lb_id = 0;
+		return EIO;
+	}
+	return ext4_trans_block_get(fs->bdev, b, blk);
+}
+
 int ext4_fs_free_inode(struct ext4_inode_ref *inode_ref)
 {
 	struct ext4_fs *fs = inode_ref->fs;
@@ -1074,7 +1086,7 @@ int ext4_fs_free_inode(struct ext4_inode_ref *inode_ref)
 	/* 2) Double indirect */
 	fblock = ext4_inode_get_indirect_block(inode_ref->inode, 1);
 	if (fblock != 0) {
-		int rc = ext4_trans_block_get(fs->bdev, &block, fblock);
+		int rc = ext4_fs_get_indirect(fs, &block, fblock);
 		if (rc != EOK)
 			return rc;
 
@@ -1105,7 +1117,7 @@ int ext4_fs_free_inode(struct ext4_inode_ref *inode_ref)
 	fblock = ext4_inode_get_indirect_block(inode_ref->inode, 2);
 	if (fblock == 0)
 		goto finish;
-	rc = ext4_trans_block_get(fs->bdev, &block, fblock);
+	rc = ext4_fs_get_indirect(fs, &block, fblock);
 	if (rc != EOK)
 		return rc;
 
@@ -1115,7 +1127,7 @@ int ext4_fs_free_inode(struct ext4_inode_ref *inode_ref)
 
 		if (ind_block == 0)
 			continue;
-		rc = ext4_trans_block_get(fs->bdev, &subblock,
+		rc = ext4_fs_get_indirect(fs, &subblock,
 				ind_block);
 		if (rc != EOK) {
 			ext4_block_set(fs->bdev, &block);
@@ -1245,7 +1257,7 @@ static int ext4_fs_release_inode_block(struct ext4_inode_ref *inode_ref,
 		if (current_block == 0)
 			return EOK;
 
-		int rc = ext4_trans_block_get(fs->bdev, &block, current_block);
+		int rc = ext4_fs_get_indirect(fs, &block, current_block);
 		if (rc != EOK)
 			return rc;
 
@@ -1311,7 +1323,7 @@ static int ext4_fs_trunc_indirect(struct ext4_inode_ref *inode_ref,
 		bool dirty = false;
 		uint32_t i;
 
-		r = ext4_trans_block_get(fs->bdev, &block, blk);
+		r = ext4_fs_get_indirect(fs, &block, blk);
 		if (r != EOK)
 			return r;
 
@@ -1374,7 +1386,7 @@ int ext4_fs_mapped_end(struct ext4_inode_ref *inode_ref, uint64_t *end)
 		uint64_t base = fs->inode_block_limits[l - 1];
 		for (unsigned int lvl = l; lvl >= 1; lvl--) {
 			struct ext4_block b;
-			int r = ext4_trans_block_get(fs->bdev, &b, blk);
+			int r = ext4_fs_get_indirect(fs, &b, blk);
 			if (r != EOK)
 				return r;
 			uint32_t k = entries, next = 0;
@@ -1809,9 +1821,10 @@ static int ext4_fs_get_inode_dblk_idx_internal(struct ext4_inode_ref *inode_ref,
 		    ext4_inode_get_direct_block(inode, (uint32_t)iblock);
 		*fblock = current_block;
 		/* Changed by SOS: as above. */
-		if (!*fblock && !support_unwritten)
-			return EIO;
-		return EOK;
+		if (!*fblock)
+			return support_unwritten ? EOK : EIO;
+		return ext4_balloc_can_be_files(&fs->sb, *fblock, 1) ? EOK
+								     : EIO;
 	}
 
 	/* Determine indirection level of the target block */
@@ -1847,7 +1860,7 @@ static int ext4_fs_get_inode_dblk_idx_internal(struct ext4_inode_ref *inode_ref,
 	 */
 	while (l > 0) {
 		/* Load indirect block */
-		int rc = ext4_trans_block_get(fs->bdev, &block, current_block);
+		int rc = ext4_fs_get_indirect(fs, &block, current_block);
 		if (rc != EOK)
 			return rc;
 
@@ -1882,7 +1895,7 @@ static int ext4_fs_get_inode_dblk_idx_internal(struct ext4_inode_ref *inode_ref,
 
 	*fblock = current_block;
 
-	return EOK;
+	return ext4_balloc_can_be_files(&fs->sb, *fblock, 1) ? EOK : EIO;
 }
 
 
@@ -1991,7 +2004,7 @@ static int ext4_fs_set_inode_data_block_index(struct ext4_inode_ref *inode_ref,
 	 * or find null reference meaning we are dealing with sparse file
 	 */
 	while (l > 0) {
-		int rc = ext4_trans_block_get(fs->bdev, &block, current_block);
+		int rc = ext4_fs_get_indirect(fs, &block, current_block);
 		if (rc != EOK)
 			return rc;
 

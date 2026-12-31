@@ -399,6 +399,10 @@ static void lines(void) {
     CHECK_HAS("  b/f (1 file, 0 directories)\n");
     CHECK_HAS("  ../c (0 files, 1 directory)\n");
     CHECK_EQ(failed_calls, 0);
+    run("du -s -b -h b/f");                 // the last of the two counts
+    CHECK_HAS("2.0 KB");
+    run("du -shb b/f");
+    CHECK_HAS("        2048 ");
     run("du /nosuch");
     CHECK_OUT("du: /nosuch: no such file\n");
     CHECK_EQ(failed_calls, 1);
@@ -408,7 +412,7 @@ static void lines(void) {
     run("du -s /t/");
     CHECK_HAS("  /t/ (1 file, 4 directories)\n");
     run("du -x");
-    CHECK_OUT("usage: du [-s] [-b] [<path>...]\n");
+    CHECK_OUT("du: -x: unknown option\nusage: du [-shb] [<path>...]\n");
     run("du -s /t /t /t /t /t /t /t /t /t/a /t/c /t/a/b/f");    // as many as typed (`du -s *`)
     CHECK_EQ(failed_calls, 0);
     CHECK_EQ(out_lines(), 11);

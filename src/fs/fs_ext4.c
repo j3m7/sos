@@ -433,6 +433,30 @@ static int group_hook(void) {
     return EOK;
 }
 
+// How many blocks lwext4 may cache: its threshold, and the open group's blocks on top while the heap
+// has them above its reserve (HEAP_RESERVE: what a login or a TLS handshake needs). A group's
+// blocks can't leave the cache before its commit: counted in the threshold, 7 of the Pico 2 W's 8 left
+// one for all the lookups. Asked between calls, so what the group grows by in a call counts.
+static void cache_size_for_group(void) {
+    if (!mounted || !dev.bd || !dev.bd->bc)
+        return;
+    struct ext4_bcache *bc = dev.bd->bc;
+    const uint32_t most = CONFIG_BLOCK_DEV_CACHE_SIZE;
+    const int held = ext4_trans_group_blocks(MP);
+    uint32_t more = held > 0 ? (uint32_t)held : 0;
+    if (more) {
+        // Those not in the cache yet; one at least, so a heap that got short is noticed.
+        uint32_t lack = bc->ref_blocks < most + more ? most + more - bc->ref_blocks : 1;
+        void *p = ext4_mem_raw_alloc((lack < more ? lack : more) * (ext4_mem_big + EXT4_MEM_HEADER),
+                                     true, false);
+        if (p)
+            ext4_mem_raw_free(p);
+        else
+            more = 0;
+    }
+    bc->cnt = most + more;
+}
+
 // The open group committed now (lwext4's error number; EOK when none is open). A commit that
 // fails sets the device's write_error, which call_end() reads: the caller is inside a call.
 static int group_commit(void) {
@@ -452,6 +476,7 @@ static int group_commit(void) {
         group_bytes = 0;
         group_changes = 0;
     }
+    cache_size_for_group();
     return r;
 }
 
@@ -462,6 +487,7 @@ static void group_settle(void) {
     if (!group_held || group_is_open())
         return;
     group_held = false;
+    cache_size_for_group();
     if (dev.bd && !dev.bd->write_error) {
         group_stats.commits++;
         group_bytes = 0;
@@ -497,7 +523,10 @@ static void group_join(group_use_t use, size_t reserve) {
     if (group.mode == FS_EXT4_GROUP_OFF)
         return;
     if (group_is_open()) {
-        bool short_of = !room_for(reserve) || !heap_hold(call_needs());
+        // The budget only says here whether the group is committed first: a call that joins isn't
+        // refused by it. What the call may take is what the heap holds for it.
+        const size_t room = reserve == FS_EXT4_RESERVE_JOIN ? FS_EXT4_ROOM_JOIN : reserve;
+        bool short_of = !room_for(room) || !heap_hold(call_needs());
         // Its failure sets write_error: the device refuses the call's writes from then on, and
         // the call's end turns the result into FS_ROFS (call_end()).
         if ((group_freed && use == GROUP_ALLOCS) || short_of) {
@@ -552,6 +581,7 @@ static int group_joined(int r, size_t n) {
         if (r == EOK)
             r = c;
     }
+    cache_size_for_group();
     return r;
 }
 
@@ -637,6 +667,7 @@ static void go_read_only(fs_ext4_ro_t why) {
     group_held = false;
     if (mounted)
         ext4_trans_group_abort(MP);
+    cache_size_for_group();             // no group: the first read that needs room empties the cache
 }
 
 // Allocations the budget or the heap refused so far.
@@ -1676,6 +1707,10 @@ static size_t name_hold(uint32_t dir, const char *name, bool is_mkdir) {
     // A split adds a block at the directory's end: the blocks its extent tree may take for that.
     uint32_t tree = 0;
     uint64_t end = ext4_inode_get_size(&fs->sb, ref.inode) / block_size;
+    // One without an index gets it when its only block is full: counted as an index that grows. A
+    // mkdir there was measured at 83,624 bytes, 344 under what is held for a split alone.
+    if (!fits && end == 1)
+        index_full = true;
     int r = fits ? EOK : ext4_extent_new_blocks(&ref, (ext4_lblk_t)end, &tree);
     // Each lookup in a tree of more than one level under the inode reads that many blocks more.
     size_t deep = 0;
@@ -2267,6 +2302,9 @@ static fs_err_t e_background(bool *more) {
         if (err != FS_OK)
             return err;
     }
+    cache_size_for_group();
+    if (mounted && dev.bd->bc->ref_blocks > dev.bd->bc->cnt)
+        ext4_cache_trim(MP, false);             // the group is committed, or the heap got short
     if (!mounted || ro || !rm_pending)
         return FS_OK;
     *more = true;

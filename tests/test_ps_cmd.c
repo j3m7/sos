@@ -88,8 +88,10 @@ static void fresh(uint16_t uid) {
     columns = 80;
     me.login_uid = uid;
 }
+static const char *ps_word = "aux";
 static void ps(int argc) {
-    static char name[] = "ps", more[] = "aux", *argv[] = {name, more, NULL};
+    static char name[] = "ps", more[16], *argv[] = {name, more, NULL};
+    snprintf(more, sizeof(more), "%s", ps_word);
     out[0] = err[0] = '\0';
     failed = 0;
     ps_command(&me, argc, argv);
@@ -116,8 +118,21 @@ TEST(nothing_runs_and_wrong_words) {
     fresh(ALICE);
     ps(1);
     CHECK(!strncmp(out, "nothing runs", 12) && !failed);
+    static const char *const all[] = {"aux", "-ef", "-e", "-A", "ax", "-aux", "--"};
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        ps_word = all[i];
+        ps(2);
+        CHECK(!strncmp(out, "nothing runs", 12) && !failed);
+    }
+    static const char *const no[] = {"-", "", "-ep", "104"};
+    for (size_t i = 0; i < sizeof(no) / sizeof(no[0]); i++) {
+        ps_word = no[i];
+        ps(2);
+        CHECK(!out[0] && failed == 1);
+    }
+    ps_word = "-p";
     ps(2);
-    CHECK(!out[0] && !strcmp(err, "usage: ps\n") && failed == 1);
+    CHECK(!out[0] && !strcmp(err, "ps: -p: unknown option\nusage: ps\n") && failed == 1);
 }
 
 // Everything but the last column is everybody's.

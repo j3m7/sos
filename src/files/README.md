@@ -356,7 +356,7 @@ what is in them, the date from the entry's UTC seconds (0 included) in the saved
   other commands', `-l` has no link count and no `total` line (the file layer gives neither), and
   names aren't quoted.
 
-## `tail.c`: `tail [<n>] <file>` and `tail -f` (host tested on the card in memory and over ext4)
+## `tail.c`: `tail [-n <n>] <file>` and `tail -f` (host tested on the card in memory and over ext4)
 
 `tail <file>` reads only the file's last 4 KB (as much as `| tail` keeps), drops the part line at
 its front, and prints the last n lines; it's a job, sized by `shell_write_space()`. `tail -f` then
@@ -437,7 +437,7 @@ binary, the escape form, BSD with the command's own tag, hex of either case and 
 length), and `sums_name_safe()`: no absolute name, no `..` component (split at `/`; a name is its
 bytes, so `...` and `.. ` are names). `tests/test_sums_parse.c`; fuzz target `sums`.
 
-## `gzip.c`, `gz.c`, `gzw.c`, `bigjob.c`: gunzip, zcat and gzip
+## `gzip.c`, `unz.c`, `gz.c`, `gzw.c`, `bigjob.c`: gunzip, zcat and gzip
 
 [Design](../../docs/design/archives.md) §5. zlib is the submodule `lib/zlib`, built from the list
 in `cmake/zlib.cmake` for both the firmware and the host tests (`Z_SOLO`, `ZLIB_CONST`, SYSTEM
@@ -453,6 +453,13 @@ includes, no SOS warnings).
   `tests/test_gz.c` decodes the files GNU gzip made in `tests/data/archives/`
   (`tools/make-archive-fixtures.sh`) in pieces of many sizes; `tests/fuzz/fuzz_gz.c` checks that
   any input decodes the same in one piece and in pieces.
+- **`unz.c`:** what stands in front of `gz.c` for its callers (`gunzip`, `tar`, `pkg`, `unzip`,
+  `http_read()` and `man install`; the time zones still call `gz.c`), so that decoding can move to core 1
+  ([service-places.md](../../docs/design/service-places.md) §2). The same functions, with one more
+  answer, `UNZ_WAIT`: not yet. A caller then ends its step and waits for `WAKE_CORE1`; and it takes the
+  input's end for the data's only once `unz_pending()` is false. Today `unz.c` decodes in the call and
+  never says so. `tests/unz_late.c` does, at random: the callers' tests run a second time with it, as
+  `<name>_late`.
 - **`gzw.c` (pure C, host tested and fuzzed):** the other way, data in and one gzip member out,
   on `deflate` with windowBits 12 + 16 and memLevel 6 (~54 KB, `GZW_HEAP`, under `HEAP_ZLIB`;
   zlib's defaults would take ~262 KB). The header is `gzip -n`'s: no name, date 0. Never more
@@ -462,8 +469,8 @@ includes, no SOS warnings).
 - **`gzip.c`:** the commands, as shell jobs: each step reads 4 KB, inflates or deflates into
   4 KB, or writes that out (gunzip: to `<name>.part`, gzip: to `<name>.gz.part`, synced once a
   second; zcat: as `shell_write_space()` allows), until `STEP_US`, at least one of them a step.
-  The .part is installed (`files_install_part_as()`) only after `gz_finish()` or `gzw_done()`; an
-  error, Ctrl-C or the session ending deletes it. Refused when the heap would keep less than
+  The .part is installed (`files_install_part_as()`) only after `unz_finish()` or `gzw_done()`; an
+  error, Ctrl-C or the session ending deletes it. gunzip has one decoder for all its files. Refused when the heap would keep less than
   64 KB free. The card through the file layer (`src/fs`, #1196), as the shell
   (`files_cred(sh)`): `fs_file_t` handles in the job, failures worded by `fs_strerror()`; the
   root is still not looked up. `tests/test_gzip.c` runs all three over a card in memory.
@@ -500,7 +507,7 @@ includes, no SOS warnings).
   `tests/fuzz/fuzz_tar.c` checks that any input reads the same in pieces and that every name
   the rules accept stays under the target.
 - **`tarread.c`:** the archive read a piece of work a call (`tarread_step()`), from the card or a pipe:
-  4 KB read, inflated into 4 KB when it starts with gzip's magic (`gz.c`), or fed to the parser, which
+  4 KB read, inflated into 4 KB when it starts with gzip's magic (`unz.c`), or fed to the parser, which
   gives an entry or a piece of its data. While the caller writes a file, its data comes in whole 4 KB
   pieces.
 - **`tar.c`:** the command, as a shell job: each step calls `tarread_step()` and lists an entry, or hands
@@ -588,7 +595,7 @@ includes, no SOS warnings).
   extracted, why (`refused`).
 - **`unzip.c`:** the command, as a shell job: the end record looked for from the end back, the
   directory checked whole, then each entry listed or handed to `extract.c` (as `tar x`), its data
-  stored or through `gz.c` without gzip's header. A file whose size or CRC-32 is wrong is dropped
+  stored or through `unz.c` without gzip's header. A file whose size or CRC-32 is wrong is dropped
   (`extract_file_drop()`) and the run goes on. `tests/test_unzip.c` runs it over the card in memory
   and over ext4, `tests/fuzz/fuzz_unzip.c` on any input (`tests/unzip_host.h` is both's shell).
 

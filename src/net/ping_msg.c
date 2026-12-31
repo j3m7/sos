@@ -14,7 +14,7 @@
 #define ICMP_TIME_EXCEEDED 11
 #define IP_PROTO_ICMP     1
 
-static const char usage[] = "usage: ping <host> [<count>]";
+static const char usage[] = "usage: ping [-c <count>] <host>";
 
 // A name or an IPv4 address: letters, digits, '-', '.' and '_' (found in some names on a LAN).
 // lwIP's DNS client takes it from there.
@@ -50,9 +50,23 @@ static char *next_word(char **s) {
 const char *ping_parse_args(char *args, char **host, unsigned *count) {
     if (!args)
         return usage;
-    char *h = next_word(&args);
-    char *c = h ? next_word(&args) : NULL;
-    if (!h || (c && next_word(&args)))
+    char *h = NULL, *c = NULL;
+    bool options = true;                        // until a "--"
+    for (char *w; (w = next_word(&args)) != NULL;) {
+        bool option = options && w[0] == '-';
+        if (option && w[1] == '-' && !w[2]) {
+            options = false;
+            continue;
+        }
+        if (option && w[1] != 'c')
+            return "ping: an unknown option\nusage: ping [-c <count>] <host>";
+        if (option)
+            w = w[2] ? w + 2 : next_word(&args);
+        if (!w || (option || h ? c : h))
+            return usage;
+        *(option || h ? &c : &h) = w;           // `ping <host> <count>` works too
+    }
+    if (!h)
         return usage;
     if (!host_ok(h))
         return "ping: bad host name (a name or an IPv4 address)";

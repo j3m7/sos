@@ -4,11 +4,11 @@
 # Is what a script's call and wait go through on core 1 in RAM (core/core1_statics.h, CORE1_FAST)? From flash each request
 # took a fifth longer (docs/design/scripts-beside-programs.md §10), and nothing else shows it. Run after every link of sos
 # for the Plus 2 W. It holds these four files to it, not what they call: the clock and the wake (time_us_64(), loop_wake())
-# are in flash, among the hot code, and what a change of turns needs is too.
+# are in flash, and what a change of turns needs is too.
 #   cmake -DOBJDUMP=<objdump> -DOBJECTS=<file: the objects, one a line> [-DREMOVE=<files to delete on failure>] -P core1-fast.cmake
 #
 # Every function of these files is in RAM but the ones named here: a start, an end, core 0's, and the script's own way to a call.
-set(flash_core1_turns first core1_place_pause core1_place_used core1_places_leave)
+set(flash_core1_turns first put_on_stack core1_place_pause core1_place_used core1_places_leave)
 set(flash_core1_user call tick_done leave core1_user_end_text core1_user_now core1_user_sleep core1_user_line core1_user_wake
     core1_user_ask core1_user_room core1_user_table core1_user_stack_peak core1_user_entry run tick_enter wait_for_line stack_of span)
 set(flash_core1_box ring_entry box_leave rung box_ring_init box_ring_listen box_ring box_ring_own box_doubles box_doubles_new

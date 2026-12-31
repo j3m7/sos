@@ -69,10 +69,13 @@ void loophold_expected(loophold_t *h);
 // But something failed in it (a card that no longer answers): it counts after all, whichever came first.
 void loophold_fault(loophold_t *h);
 
-// A pass ends, `now_min` minutes after boot. True, with the line to log, when it was too long and its
-// part had no line in the last LOOPHOLD_QUIET_MIN.
+// A pass ends: true when it was too long, which is then to be counted with loophold_line(). It runs
+// every pass, so it asks for no minutes: they cost a 64-bit division.
+bool loophold_end(loophold_t *h, uint32_t now_us);
+// Count that pass, `now_min` minutes after boot. True, with the line to log, unless its part had one in
+// the last LOOPHOLD_QUIET_MIN.
 #define LOOPHOLD_LINE 112
-bool loophold_end(loophold_t *h, uint32_t now_us, uint32_t now_min, char line[LOOPHOLD_LINE]);
+bool loophold_line(loophold_t *h, uint32_t now_min, char line[LOOPHOLD_LINE]);
 
 // Was there such a pass in the last LOOPHOLD_WARN_MIN minutes? *ago: how many ago.
 bool loophold_recent(const loophold_t *h, uint32_t now_min, uint32_t *ago);

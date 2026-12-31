@@ -6,6 +6,7 @@
 #include "shell/sudo.h"
 #include "core/board.h"
 #include "shell/fileform.h"
+#include "shell/options.h"
 #include "shell/words.h"
 #include "shell/console_hold.h"
 #include "shell/console_uart.h"
@@ -14,6 +15,7 @@
 #ifdef SOS_TEST_COMMANDS
 #include "shell/core1_cmd.h"
 #endif
+#include "shell/info_cmds.h"
 #include "shell/ps_cmd.h"
 #include "shell/pin_cmd.h"
 #include "shell/update_cmd.h"
@@ -103,6 +105,7 @@
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
 #include "cron/cron.h"
+#include "files/cmp.h"
 #include "files/du.h"
 #include "files/files.h"
 #include "files/ls.h"
@@ -453,9 +456,12 @@ static void cmd_help(shell_t *sh) {
 #else
     shell_printf(sh, "tls roots         trusted root certificates (built-in)\n");
 #endif
+    shell_printf(sh, "free, uname -a    memory and system as on Linux (details: mem, version)\n");
+    shell_printf(sh, "date [+<format>]  the date and time (timectl sets them)\n");
+    shell_printf(sh, "sleep <seconds>   wait; Ctrl-C ends it\n");
     shell_printf(sh, "mem               heap (by feature) and stack usage\n");
     shell_printf(sh, "net               Wi-Fi and IP status\n");
-    shell_printf(sh, "ping <host> [n]   is the host reachable? n echo requests, default 4 (Ctrl-C stops)\n");
+    shell_printf(sh, "ping [-c <n>] <host>  is the host reachable? n echo requests, default 4 (Ctrl-C stops)\n");
     shell_printf(sh, "ssh               SSH server status\n");
     sshc_help(sh);
 #if SOS_HAVE_FILES
@@ -482,6 +488,7 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "user [list]       the users and their uids\n");
     shell_printf(sh, "group [list]      the groups and their members\n");
     shell_printf(sh, "id [<user>]       uid, gid and groups of you, or of a user\n");
+    shell_printf(sh, "whoami, groups    your name; your groups, or a user's\n");
     shell_printf(sh, "key [list]        trusted SSH public keys, and whom each is for\n");
     console_help(sh);
     shell_printf(sh, "wifi              Wi-Fi networks and state\n");
@@ -510,10 +517,10 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "<command> | more  read any command's output the same way (help | more)\n");
     shell_printf(sh, "watch [-n <s>] <line>  run a line every 2 s (or <s>), full screen (q quits)\n");
     shell_printf(sh, "<command> | grep [-v] [-i] [-n] <text>  only the lines with the text\n");
-    shell_printf(sh, "<command> | head|tail [<n>]  the first / last n lines (10); | wc counts\n");
+    shell_printf(sh, "<command> | head|tail [-n <n>]  the first / last n lines (10); | wc counts\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "grep|head|tail|wc ... <file>...  the same over files (tail reads only ends)\n");
-    shell_printf(sh, "tail -f [<n>] <file>  the last lines, then what is added (Ctrl-C stops)\n");
+    shell_printf(sh, "tail -f [-n <n>] <file>  the last lines, then what is added (Ctrl-C stops)\n");
     shell_printf(sh, "<command> | tee [-a] <file>  also write the output to a file (-a appends)\n");
 #endif
     shell_printf(sh, "                  stages chain: help | grep file | tail 5 | more\n");
@@ -552,7 +559,7 @@ static void cmd_help(shell_t *sh) {
             shell_printf(sh, "setup             guided configuration\n");
             shell_printf(sh, "passwd            set or change the console password\n");
         }
-        shell_printf(sh, "dmesg [-f <fac>]  system log, or one facility's (kern auth daemon user)\n");
+        shell_printf(sh, "dmesg [-f <fac>]  system log, or one facility's (kern auth daemon user); -T: dates\n");
         shell_printf(sh, "dmesg -w [-f <fac>]  the last 10 lines, then new ones as they come\n");
         shell_printf(sh, "glitch watch|on <0-3>, glitch off|default  glitch detector: log triggers / reset on them (default: on 3)\n");
 #if SOS_HAVE_FILES
@@ -1219,7 +1226,7 @@ static void cmd_mem_test(shell_t *sh, char *args) {
 
 // --- log -----------------------------------------------------------------------------------------
 
-// `dmesg [-w] [-f <facility>]`: the RAM history, all of it or one facility's messages. With -w
+// `dmesg [-wT] [-f <facility>]`: the RAM history, all of it or one facility's messages. With -w
 // (#715, docs/design/jobs.md §4.1) the last DMESG_FOLLOW_LAST of them, then each new one as it
 // comes, until Ctrl-C.
 #define DMESG_FOLLOW_LAST 10
@@ -1227,7 +1234,25 @@ static void cmd_mem_test(shell_t *sh, char *args) {
 typedef struct {
     uint32_t cursor;            // the history entry after the last one shown
     int only;                   // the facility, or -1 for all
+    bool dates;                 // -T
 } dmesg_follow_t;
+
+// A line as it is, "[   12.345] text", or with -T the date for the seconds since the start.
+static void dmesg_show(shell_t *sh, const char *line, bool dates) {
+    char *end;
+    if (dates && line[0] == '[') {
+        unsigned long at = strtoul(line + 1, &end, 10);
+        const char *text = strchr(end, ']');
+        if (*end == '.' && text) {
+            char when[TZSHOW_LEN];
+            tzshow((int64_t)time(NULL) - (int64_t)(shell_now_us() / 1000000) + (int64_t)at,
+                   TZSHOW_DATE_TIME_SEC, when, sizeof(when));
+            shell_printf(sh, "[%s%s\n", when, text);
+            return;
+        }
+    }
+    shell_printf(sh, "%s\n", line);
+}
 
 static bool dmesg_wanted(int only, int priority) {
     return only < 0 || (priority & SOS_LOG_FACILITY_MASK) == only;
@@ -1261,33 +1286,41 @@ static bool dmesg_follow_step(shell_t *sh, void *arg, bool cancel) {
         if (lost)
             shell_printf(sh, "[dmesg: some messages were overwritten before they were shown]\n");
         if (dmesg_wanted(d->only, priority))
-            shell_printf(sh, "%s\n", line);
+            dmesg_show(sh, line, d->dates);
     }
     return true;
 }
 
-static void cmd_dmesg(shell_t *sh, char *args) {
+static void cmd_dmesg(shell_t *sh, int argc, char **argv) {
     if (!shell_is_root(sh)) {               // the log's lines are root's (permissions.md §10)
         shell_refuse_root(sh, "dmesg");
         return;
     }
     int only = -1;
-    bool follow = false, ok = true;
-    for (char *w = args ? strtok(args, " ") : NULL; w && ok; w = strtok(NULL, " ")) {
-        if (!strcmp(w, "-w") && !follow) {
+    bool follow = false, dates = false, ok = true;
+    options_t o;
+    options_begin(&o, argc, argv, "wTf:");
+    for (int c; ok && (c = options_next(&o)) != OPTIONS_END;) {
+        if (c == 'w') {
             follow = true;
-        } else if (!strcmp(w, "-f") && only < 0) {
-            char *name = strtok(NULL, " ");
-            only = name ? log_facility_parse(name) : -1;
+        } else if (c == 'T') {
+            dates = true;
+        } else if (c == 'f') {
+            only = log_facility_parse(o.value);
             ok = only >= 0;
         } else {
+            shell_eprintf(sh, "dmesg: %s\n", o.why);
             ok = false;
         }
     }
-    if (!ok) {
-        shell_eprintf(sh, "usage: dmesg [-w] [-f none|kern|auth|daemon|user]\n");
-        shell_job_failed(sh);
+    if (!ok || o.at < argc) {
+        shell_eprintf(sh, "usage: dmesg [-wT] [-f none|kern|auth|daemon|user]\n");
+        shell_job_misused(sh);
         return;
+    }
+    if (dates && !timesync_clock_set()) {
+        shell_eprintf(sh, "dmesg: the clock isn't set: seconds since the start\n");
+        dates = false;
     }
     char line[LOG_LINE_MAX + 1];
     uint32_t cursor = 0;
@@ -1307,7 +1340,7 @@ static void cmd_dmesg(shell_t *sh, char *args) {
             skip--;
             continue;
         }
-        shell_printf(sh, "%s\n", line);
+        dmesg_show(sh, line, dates);
     }
     if (!follow)
         return;
@@ -1317,7 +1350,7 @@ static void cmd_dmesg(shell_t *sh, char *args) {
         shell_job_failed(sh);
         return;
     }
-    *d = (dmesg_follow_t){cursor, only};
+    *d = (dmesg_follow_t){cursor, only, dates};
     shell_run_job(sh, dmesg_follow_step, d);
 }
 
@@ -1671,6 +1704,7 @@ static void cmd_glitch(shell_t *sh, char *args) {
     } else if (!strcmp(sub, "trig") && !arg) {
         if (glitchdet_armed_sensitivity() < 0 && glitchdet_watching_sensitivity() < 0) {
             shell_eprintf(sh, "the detector is off, so nothing would be seen\n");
+            shell_job_failed(sh);
             return;
         }
         if (glitchdet_armed_sensitivity() >= 0) {
@@ -2413,16 +2447,27 @@ static void run_filter(shell_t *sh, int argc, char **argv, const char *form) {
     else
         shell_eprintf(sh, "usage: <command> | %s\n", form);
 #endif
-    shell_job_failed(sh);
+    shell_job_misused(sh);
+}
+// head's and wc's options first: an unknown one is said, as the filter would.
+static void run_counter(shell_t *sh, int argc, char **argv, const char *known, const char *form) {
+    options_t o;
+    options_begin(&o, argc, argv, known);
+    for (int c; (c = options_next(&o)) != OPTIONS_END;)
+        if (c == OPTIONS_BAD) {
+            shell_eprintf(sh, "%s: %s\n", argv[0], o.why);
+            break;
+        }
+    run_filter(sh, argc, argv, form);
 }
 static void run_grep(shell_t *sh, int argc, char **argv) {
     run_filter(sh, argc, argv, "grep [-v] [-i] [-n] <text>");
 }
 static void run_head(shell_t *sh, int argc, char **argv) {
-    run_filter(sh, argc, argv, "head [<n>]");
+    run_counter(sh, argc, argv, HEAD_OPTIONS, "head [-n <lines>]");
 }
 static void run_wc(shell_t *sh, int argc, char **argv) {
-    run_filter(sh, argc, argv, "wc");
+    run_counter(sh, argc, argv, WC_OPTIONS, "wc [-lwc]");
 }
 
 // Commands that take no arguments, and others whose handler has another signature.
@@ -2566,63 +2611,6 @@ static void run_logout(shell_t *sh, char *args) {
         sshd_logout(sh, args);
     else
         shell_logout(sh);
-}
-
-// echo <text>: prints it. `echo <text> > file` is the shell's redirect (shell/pipe.h).
-// The words with a space between them, as far as the output has room: names in place of a pattern can
-// be more than a slow client takes in one go. The text is the job's own, as the line's words are gone once
-// the next line runs beside it (`&`, Ctrl-Z).
-typedef struct {
-    size_t len, at;
-    char text[];
-} echo_t;
-
-static bool echo_step(shell_t *sh, void *arg, bool cancel) {
-    echo_t *e = arg;
-    if (!cancel && e->at < e->len) {
-        int space = shell_write_space(sh) / 2;      // room for "\n" -> "\r\n"
-        if (space < 64) {
-            shell_job_wait_room(sh, shell_now_us() + SHELL_WAIT_MAX_US);
-            return true;
-        }
-        size_t n = e->len - e->at < (size_t)space ? e->len - e->at : (size_t)space;
-        shell_write(sh, e->text + e->at, n);
-        e->at += n;
-        if (e->at < e->len)
-            return true;
-    }
-    heap_release(HEAP_SHELL, e);
-    return false;
-}
-
-static void cmd_echo(shell_t *sh, int argc, char **argv) {
-    size_t len = 1;
-    for (int i = 1; i < argc; i++)
-        len += strlen(argv[i]) + (i > 1);
-    if (len <= SHELL_LINE_MAX + 1) {        // what can be typed: at once
-        for (int i = 1; i < argc; i++) {
-            if (i > 1)
-                shell_write(sh, " ", 1);
-            shell_write(sh, argv[i], strlen(argv[i]));
-        }
-        shell_write(sh, "\n", 1);
-        return;
-    }
-    echo_t *e = heap_alloc(HEAP_SHELL, sizeof(*e) + len);
-    if (!e) {
-        shell_eprintf(sh, "echo: out of memory\n");
-        shell_job_failed(sh);
-        return;
-    }
-    *e = (echo_t){.len = len};
-    char *to = e->text;
-    for (int i = 1; i < argc; i++) {
-        size_t n = strlen(argv[i]);
-        memcpy(to, argv[i], n);
-        to[n] = i + 1 < argc ? ' ' : '\n';
-        to += n + 1;
-    }
-    shell_run_job(sh, echo_step, e);
 }
 
 static void run_hostname(shell_t *sh, char *args) {
@@ -3217,8 +3205,10 @@ static const shell_word_t clocks_words[] = {
 #endif
     {"default", NULL, SHELL_ROOT},
     END};
-static const shell_word_t dmesg_after_w[] = {{"-f", facilities, 0}, END};
-static const shell_word_t dmesg_words[] = {{"-f", facilities, 0}, {"-w", dmesg_after_w, 0}, END};
+static const shell_word_t facility_word[] = {{"-f", facilities, 0}, END};
+static const shell_word_t dmesg_after_w[] = {{"-f", facilities, 0}, {"-T", facility_word, 0}, END};
+static const shell_word_t dmesg_after_T[] = {{"-f", facilities, 0}, {"-w", facility_word, 0}, END};
+static const shell_word_t dmesg_words[] = {{"-f", facilities, 0}, {"-T", dmesg_after_T, 0}, {"-w", dmesg_after_w, 0}, END};
 static const shell_word_t logger_words[] = {{"-p", levels, 0}, END};
 #if SOS_HAVE_FILES
 static const shell_word_t rotate_words[] = {W("every"), W("at"), END};
@@ -3405,7 +3395,7 @@ static const shell_cmd_t commands[] = {
     {"who", chat_cmd_who, NULL, NULL, 0},
     {"wall", chat_cmd_wall, NULL, NULL, 0},
     {"chat", chat_cmd_chat, NULL, NULL, SHELL_SCREEN},          // its room is the screen's
-    {"dmesg", cmd_dmesg, NULL, dmesg_words, SHELL_ROOT},
+    {"dmesg", NULL, cmd_dmesg, dmesg_words, SHELL_ROOT},
     {"logger", cmd_logger, NULL, logger_words, 0},
     {"log", cmd_log, NULL, log_words, 0},
     {"config", cmd_config, NULL, config_words, 0},
@@ -3427,6 +3417,8 @@ static const shell_cmd_t commands[] = {
     {"user", user_command, NULL, user_words, 0},
     {"group", group_command, NULL, group_words, 0},
     {"id", id_command, NULL, SHELL_VALUES_OF(user_name_values), 0},
+    {"whoami", NULL, whoami_command, NULL, 0},
+    {"groups", NULL, groups_command, SHELL_VALUES_OF(user_name_values), 0},
 #if SOS_HAVE_FILES
     {"which", NULL, shell_which, NULL, 0},      // what a name runs: a built-in or a script (run-by-name.md §8)
 #endif
@@ -3473,7 +3465,6 @@ static const shell_cmd_t commands[] = {
     {"tee", run_tee, NULL, NULL, SHELL_HIDDEN},
 #endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
-    {"echo", NULL, cmd_echo, NULL, 0},
 #if SOS_HAVE_FILES
     {"sync", run_sync, NULL, NULL, 0},
 #endif
@@ -3483,13 +3474,13 @@ static const shell_cmd_t commands[] = {
 #undef W
 #undef END
 
-static const shell_cmd_t *const command_tables[] = {commands, console_commands, fw_commands,
+static const shell_cmd_t *const command_tables[] = {commands, info_commands, console_commands, fw_commands,
                                                       route_commands,
                                                       sshc_commands,
 #if SOS_HAVE_FILES
                                                       sftpc_commands,
                                                       files_commands, ls_commands, rm_commands,
-                                                      du_commands, modes_commands, tail_commands,
+                                                      du_commands, cmp_commands, modes_commands, tail_commands,
                                                       sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, tar_commands,

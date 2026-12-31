@@ -179,7 +179,8 @@ the firmware's mail reader, since removed, was the
 first command to stack them; the mail program's views do ([`sdk/view`](../../sdk/view/)).
 
 - **A view** is the program's own state, its screen, its bottom line (`prompt_t`, where the
-  host's messages go), and callbacks (`fsview_ops_t`): a key; a step once a pass while on top,
+  host's messages go), and callbacks (`fsview_ops_t`): a key (one pass gives at most 256, and
+  none after 100 ms: the rest wait, in order, for the next); a step once a pass while on top,
   which returns when it next has work without a key (now, a time, or none); a resize; the held
   log count for its status row; the result of the view above it; stop (end what it runs: the
   pager's command, `watch`'s run, while its screen is still shown); free.
@@ -190,7 +191,8 @@ first command to stack them; the mail program's views do ([`sdk/view`](../../sdk
   fewer rows than the terminal has (`fshost_max_rows()`, for a board where each row of a list costs
   memory); the terminal below them stays blank.
 - **Each pass** the host steps the top view, counts the console's held log messages for it, and
-  sends as much of its frame as the channel takes. With the frame out and no work now, it makes
+  sends as much of its frame as the channel takes. A view that answers `keys_wait` then gets no
+  key before its next step. With the frame out and no work now, it makes
   the job's one wait (wake-on-event.md §3.4): the earliest of the view's own time, the terminal's
   (`fsterm_due()`) and 1 s. Views below the top aren't stepped. The editor has no time of its
   own, so between keys it waits too (it was stepped every pass before the host).
@@ -303,6 +305,12 @@ save.
   replaced by a whole newer copy, never written in place or removed first. A card too full for a
   replacing rename has the old name removed first, while the new copy is whole under another. A
   `.~edit` the editor didn't write or recover is someone's and stays (#539).
+- **What is the editor's** is known by size and time: the `.~edit` before every save, the
+  `.~save` before it is removed. A look that fails says nothing: the save fails and may be tried
+  again. A file of either name with another size or time is someone's.
+- **Mode and owner** come from the file; with none there, from the editor's `.~edit`; with neither
+  (renames refused for want of room, another card), from what the editor last saw there, for a new
+  file the default. A failed look never means the default.
 
 ## `view.c`: the `more` command, `edit_view()`
 
@@ -322,6 +330,11 @@ save.
 - **Long lines:** a line longer than the window is read again from the card for every row it
   is on in every frame (the next line is found by scanning it). A file without newlines, such as
   a binary opened by mistake, reads itself again on each keystroke: slow, but correct.
+- **A pass's share** (`pager_t.pass_read`, set for a file on the card): a frame and a move stop
+  after 48 KB read and go on in the next pass, so such a file or a very tall terminal doesn't
+  hold the main loop. A move not yet done draws nothing until it is (`pager_moving()`), and keys
+  wait until the move and the frame are done (`keys_wait`), `q` too; a Ctrl-C behind them overtakes
+  and drops them (`ctrl_c_first`). During a scan keys don't wait. A resize with the view at the start doesn't look for the end.
 - `edit_view(sh, name, text, len)` copies the text to the heap and pages it: for any command with
   more to show than a screen (the manual pages, once there are some; nothing calls it yet).
   `edit_view_take()` pages a block it takes over (`<command> | more` once the command ended).

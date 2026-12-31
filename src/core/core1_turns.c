@@ -84,7 +84,7 @@ void CORE1_FAST(core1_place_wait)(core1_place_t *p, uint64_t until) {
     to_loop(p, true);
 }
 
-static bool has_program(const core1_place_t *q) {
+static bool CORE1_FAST(has_program)(const core1_place_t *q) {
     int st = q->state;
     return st == CORE1_START || st == CORE1_RUNNING;
 }
@@ -126,7 +126,7 @@ static bool CORE1_FAST(other_is_due)(const core1_place_t *p) {
     return time_us_64() >= other_due(p);
 }
 
-static void alarm_off(void) {
+static void CORE1_FAST(alarm_off)(void) {
     if (alarm != OFF)
         core1_tick_stop();
     alarm = OFF;

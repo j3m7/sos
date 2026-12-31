@@ -1,0 +1,20 @@
+NAME
+    free - how much memory is used and free
+
+SYNOPSIS
+    free [-b | -k | -m | -h]
+
+DESCRIPTION
+    The heap, laid out as Linux's free: total, used and free, in units of 1024
+    bytes, or in bytes (-b), in units of 1024 K (-m), or as '340Ki' (-h). The
+    last column is SOS's own: the largest piece one request can get, since
+    free memory can lie in several pieces.
+
+    A Pico Plus 2 W has a second line for its PSRAM, where the large buffers
+    and the memory of scripts and programs are.
+
+    There is no swap, and no cache that counts as used. What each part of SOS
+    holds is in 'mem'.
+
+SEE ALSO
+    mem, df

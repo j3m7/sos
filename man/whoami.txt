@@ -1,0 +1,13 @@
+NAME
+    whoami - your user name
+
+SYNOPSIS
+    whoami
+
+DESCRIPTION
+    Prints the name of the user your commands run as: the one logged in, or
+    root for 'sudo whoami'. 'nobody' is a shell without a user. 'id' shows the
+    numbers and the groups too.
+
+SEE ALSO
+    id, groups, who, sudo
