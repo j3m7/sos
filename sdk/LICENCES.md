@@ -13,9 +13,9 @@ for musl's internal headers, where SOS has no threads and no kernel (`atomic.h`,
 streams, networks, processes, time zones and `setlocale()`; in place of the last two are `libc/zone.c` and
 `libc/locale.c`, which are ours.
 
-`libc/heap/` is from https://github.com/matgla/yasos_libc, commit 7b5cd5f13995b43a1d3fb2d7d4a1c1f28991e07c (2026-11-25), by
-Mateusz Stadnik, under the MIT licence each file has at its top: `malloc.c`, where `realloc()` was changed to grow a block at
-the heap's end, and `aeabi_mem.c`. The code of `libc/setjmp.S` is ours.
+`libc/heap/aeabi_mem.c` is from https://github.com/matgla/yasos_libc, commit 7b5cd5f13995b43a1d3fb2d7d4a1c1f28991e07c (2026-11-25), by
+Mateusz Stadnik, under the MIT licence it has at its top. The heap itself, `libc/heap/heap.c`, is ours, by the method of TLSF
+(M. Masmano, I. Ripoll, A. Crespo and J. Real, 2004) but with no code of others. The code of `libc/setjmp.S` is ours too.
 
 Not in this repository, but fetched by `tools/build-cc.sh` from https://github.com/j3m7/tinycc (the commit is in that script): our compiler, TinyCC
 (https://repo.or.cz/tinycc.git) with a code generator for this processor, GNU Lesser General Public License 2.1. A program that uses doubles, or
