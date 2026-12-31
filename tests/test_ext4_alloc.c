@@ -576,8 +576,8 @@ TEST(a_directory_shorter_than_its_blocks) {
     }
 }
 
-// A block-mapped file whose size is within a block of 2^64: its removal is no success that leaves
-// its blocks in use.
+// A block-mapped file whose size is within a block of 2^64: its removal gives
+// its block back.
 TEST(a_size_that_rounds_past_the_end) {
     start(32 * MB);
     CHECK_EQ(write_file("/a", 100, 'a'), FS_OK);
@@ -599,8 +599,8 @@ TEST(a_size_that_rounds_past_the_end) {
     const fs_err_t e = fs_remove(&FS_USER, "/a");
     fs_unmount();
     const bool used = rd.image[get32(4096) * 4096ull + at / 8] >> at % 8 & 1;
-    printf("removal %d, block in use %d\n", (int)e, used);
-    CHECK(e == FS_OK ? !used : used);
+    CHECK_EQ(e, FS_OK);
+    CHECK(!used);
     ramdisk_close(&rd);
 }
 
