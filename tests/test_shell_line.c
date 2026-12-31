@@ -14971,7 +14971,7 @@ TEST(exec_gives_the_lines_status) {
 
 TEST(exec_refuses_what_needs_a_terminal) {
     CHECK_EQ(exec_line("ask"), SHELL_FAILED);
-    CHECK_OUT("before the question\nanswered <(cancelled)>\nneeds a terminal: log in with ssh and type it there\n");
+    CHECK_OUT("before the question\nanswered <(cancelled)>\nneeds a terminal: use ssh -t\n");
     CHECK_EQ(exec_line("askagain ; hello"), SHELL_FAILED);     // the rest doesn't run
     CHECK(!strstr(fake.out, "<hello>"));
     CHECK_EQ(exec_line("asksecret"), SHELL_FAILED);
@@ -15019,6 +15019,96 @@ TEST(exec_takes_one_line_of_a_lines_length) {
     CHECK(strstr(fake.out, "more than one line"));
     CHECK_EQ(exec_line("hello\x1b"), SHELL_MISUSED);
     CHECK_EQ(n_executed, 0);
+}
+
+// --- the same at a terminal: `ssh -t board <command>` ------------------------------------------
+
+// Runs `line`, with `keys` typed once it runs or asks. The status, or 999.
+static unsigned tty_line(const char *line, const char *keys) {
+    start(&io_crlf);
+    fake.out_len = 0;
+    memset(fake.out, 0, sizeof(fake.out));
+    sh.one_line = true;
+    shell_exec(&sh, line);
+    fake.in = keys;
+    fake.in_len = strlen(keys);
+    fake.in_pos = 0;
+    unsigned status;
+    for (int i = 0; i < 1000; i++) {
+        if (shell_exec_over(&sh, &status))
+            return status;
+        shell_poll(&sh);
+    }
+    return 999;
+}
+
+TEST(tty_shows_no_prompt) {
+    CHECK_EQ(tty_line("hello", ""), SHELL_OK);
+    CHECK(strstr(fake.out, "<hello>\r\n"));
+    CHECK(!strstr(fake.out, "sos:"));
+    CHECK_EQ(tty_line("gen 30 ; fails", ""), SHELL_FAILED);
+    CHECK(!strstr(fake.out, "sos:"));
+    CHECK_EQ(tty_line("nosuch", ""), SHELL_NO_COMMAND);
+}
+
+TEST(tty_answers_questions) {
+    CHECK_EQ(tty_line("ask", "blue\r"), SHELL_OK);
+    CHECK(strstr(fake.out, "answered <blue>"));
+    CHECK_EQ(tty_line("ask ; hello", "blue\r"), SHELL_OK);
+    CHECK(strstr(fake.out, "<hello>"));
+    CHECK_EQ(tty_line("ask ; hello", "\x03"), SHELL_FAILED);     // though "ask" doesn't say so
+    CHECK(strstr(fake.out, "answered <(cancelled)>"));
+    CHECK(!strstr(fake.out, "<hello>"));
+    CHECK_EQ(tty_line("ask ; hello", "\x04"), SHELL_FAILED);     // no logout with the question open
+    CHECK(strstr(fake.out, "answered <(cancelled)>"));
+    CHECK(!strstr(fake.out, "<hello>"));
+}
+
+TEST(tty_ctrl_c_between_parts_ends_the_line) {
+    CHECK_EQ(tty_line("hello 1 ; hello 2 ; hello 3", "\x03"), SHELL_FAILED);
+    CHECK(!strstr(fake.out, "hello 3"));
+    CHECK_EQ(tty_line("fails ; hello 2", "\x03hello 4\r"), SHELL_FAILED);
+    CHECK(!strstr(fake.out, "hello 2"));
+    CHECK(!strstr(fake.out, "hello 4"));
+}
+
+// What is typed after the line, or ahead of its end, is no second line.
+TEST(tty_runs_nothing_that_is_typed) {
+    tty_line("ask", "blue\rhello\rhello\r");
+    CHECK(strstr(fake.out, "answered <blue>"));
+    CHECK(!strstr(fake.out, "<hello>"));
+    // More than one read of it, cut anywhere.
+    char keys[300];
+    for (int pad = 0; pad < 70; pad++) {
+        for (int k = 0; k < 2; k++) {
+            snprintf(keys, sizeof(keys), "%s%.*s\rhello\rhello\rhello\rhello\rhello\rhello\r", k ? "\x03" : "blue\r",
+                     pad, "hello hello hello hello hello hello hello hello hello hello hello hello");
+            tty_line("ask", keys);
+            CHECK(!strstr(fake.out, "<hello"));
+            CHECK_EQ(n_executed, 1);
+        }
+    }
+    tty_line("gen 4000", "hello\r");
+    CHECK(!strstr(fake.out, "<hello>"));
+    fake.in_pos = 0;                                // typed once more
+    for (int i = 0; i < 5; i++)
+        shell_poll(&sh);
+    CHECK(!strstr(fake.out, "<hello>"));
+}
+
+TEST(tty_leaves_no_job_behind) {
+    CHECK_EQ(tty_line("job &", ""), SHELL_MISUSED);
+    CHECK_EQ(tty_line("job && job &", ""), SHELL_MISUSED);       // a line of several parts, as one job
+    tty_line("job", "\x1a");
+    CHECK(strstr(fake.out, "can't be stopped"));
+    CHECK_EQ(tty_line("job", "\x03"), SHELL_FAILED);
+    CHECK(!strstr(fake.out, "] stopped"));
+    CHECK(strstr(fake.out, "^C"));
+}
+
+TEST(tty_gives_programs_the_screen) {
+    CHECK_EQ(tty_line("raw", "ab\x11"), SHELL_OK);
+    CHECK(!strstr(fake.out, "terminal"));
 }
 
 TEST_MAIN(
@@ -15577,5 +15667,11 @@ TEST_MAIN(
     RUN(exec_logs_out);
     RUN(exec_passes_more_through);
     RUN(exec_takes_one_line_of_a_lines_length);
+    RUN(tty_shows_no_prompt);
+    RUN(tty_answers_questions);
+    RUN(tty_ctrl_c_between_parts_ends_the_line);
+    RUN(tty_runs_nothing_that_is_typed);
+    RUN(tty_leaves_no_job_behind);
+    RUN(tty_gives_programs_the_screen);
     POOL_CASES
 )
