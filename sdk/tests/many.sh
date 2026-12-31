@@ -3,9 +3,10 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # many.sh <compiler's directory>: programs with more names than a load reaches in the address table, 512
-# (patches/many-names.patch). First ones that add up 600 to 9,000 variables of another file. Then registers.c, joined.c
-# and setjmp.c with 600 such variables before them, so that the addresses that they and the library load
-# are far ones, but for those of the program's start (sos.o): they print what they print without, and end in the same way. $PYTHON has the `unicorn` package.
+# (patches/many-names.patch). First ones that add up 600 to 9,000 variables of another file, which comes before or
+# after. Then registers.c, joined.c and setjmp.c with 600 such variables before them, so that the addresses that they
+# and the library load are far ones, but for those of the program's start (sos.o): they print what they print without,
+# and end in the same way. $PYTHON has the `unicorn` package.
 set -euo pipefail
 tcc=$(cd "${1:?usage: many.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -39,14 +40,16 @@ END
 for count in 600 900 2000 9000; do
     variables $count
     for level in -O0 -O2 -Os; do
-        got="not linked"
-        if tools/cc.sh "$tcc" --libc $level "$work"/{b,a,main}.c -o "$work/many"; then got=$(run "$work/many"); fi
-        if [ "$got" = $((count * (count - 1) / 2)) ]; then
-            echo "many, $level: $count variables"
-        else
-            echo "many, $level, $count variables: $got" >&2
-            failed=1
-        fi
+        for order in "a b" "b a"; do
+            got="not linked"
+            if tools/cc.sh "$tcc" --libc $level "$work/${order% *}.c" "$work/${order#* }.c" "$work/main.c" -o "$work/many"; then got=$(run "$work/many"); fi
+            if [ "$got" = $((count * (count - 1) / 2)) ]; then
+                echo "many, $level: $count variables, $order"
+            else
+                echo "many, $level, $count variables, $order: $got" >&2
+                failed=1
+            fi
+        done
     done
 done
 
