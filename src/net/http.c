@@ -78,6 +78,26 @@ struct http_req {
     char error[HTTP_ERROR_MAX];
 };
 
+// What became of a request, in the log: ten lines a second for all of them, since whoever may start one can start
+// them in a loop.
+#define LOG_PER_SEC 10
+
+static void __attribute__((format(printf, 2, 3))) say(int level, const char *fmt, ...) {
+    static log_quota_t quota;
+    if (!log_quota_take(&quota, LOG_PER_SEC))
+        return;
+    unsigned dropped = log_quota_dropped(&quota);
+    if (dropped)
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "http: ... %u lines dropped (more than %d a second)", dropped,
+                LOG_PER_SEC);
+    char line[LOG_LINE_MAX];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    log_msg(SOS_LOG_DAEMON | level, "http: %s", line);
+}
+
 static void fail(http_req_t *r, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void fail(http_req_t *r, const char *fmt, ...) {
     if (r->state == HTTP_FAILED || r->state == HTTP_DONE)
@@ -88,22 +108,19 @@ static void fail(http_req_t *r, const char *fmt, ...) {
     va_end(ap);
     r->state = HTTP_FAILED;
     r->end_us = time_us_64();
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-            "http: %s %s failed: %s", r->method, r->url.host, r->error);
+    say(SOS_LOG_WARNING, "%s %s failed: %s", r->method, r->url.host, r->error);
 }
 
 static void finish(http_req_t *r) {
     r->state = HTTP_DONE;
     r->end_us = time_us_64();
     if (r->decoding)
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
-                "http: %s %s: %d, %llu bytes (%llu as gzip), %u ms", r->method, r->url.host,
-                r->resp.status, (unsigned long long)r->unz->out_total,
-                (unsigned long long)r->resp.body_received, (unsigned)http_elapsed_ms(r));
+        say(SOS_LOG_INFO, "%s %s: %d, %llu bytes (%llu as gzip), %u ms", r->method, r->url.host,
+            r->resp.status, (unsigned long long)r->unz->out_total,
+            (unsigned long long)r->resp.body_received, (unsigned)http_elapsed_ms(r));
     else
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO,
-                "http: %s %s: %d, %llu bytes, %u ms", r->method, r->url.host, r->resp.status,
-                (unsigned long long)r->resp.body_received, (unsigned)http_elapsed_ms(r));
+        say(SOS_LOG_INFO, "%s %s: %d, %llu bytes, %u ms", r->method, r->url.host, r->resp.status,
+            (unsigned long long)r->resp.body_received, (unsigned)http_elapsed_ms(r));
 }
 
 // The body off the connection is complete. A compressed one isn't done until the decoder has
@@ -324,7 +341,7 @@ static void follow_redirect(http_req_t *r) {
         fail(r, "redirect refused: %s", why);
         return;
     }
-    log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "http: %d redirect to %s", r->resp.status, r->url.host);
+    say(SOS_LOG_INFO, "%d redirect to %s", r->resp.status, r->url.host);
     tls_close(r->tls);
     r->tls = NULL;
     r->redirects++;
