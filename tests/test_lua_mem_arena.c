@@ -28,6 +28,8 @@
 #include "test.h"
 #include "tlsf.h"
 
+size_t core1_user_priv(void) { return sizeof(core1_user_t); }     // (core1_user.c)
+
 #define POOL (3 * 1024 * 1024)
 static _Alignas(16) uint64_t region[POOL / sizeof(uint64_t)];
 

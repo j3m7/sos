@@ -344,6 +344,7 @@ static void start_later(unsigned i, void (*fn)(void), bool now) {
     if (!i)
         core1_regions_add(&p->table, (core1_span_t){NUM(code), NUM(code) + sizeof code}, CORE1_MAY_USER | CORE1_MAY_RUN);
     p->frames = (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]};
+    p->kept = NULL;                     // core1_place_take()'s
     p->entry = entry;
     p->arg = &job[i];
     p->stack = NUM(brought[i].stack);
@@ -397,7 +398,7 @@ static void agent_does(void) {
     clock_us += fine ? 12 : 3000;
     if (looks)                          // (it takes them a third of their instructions)
         look_at_the_time();
-    if (++ticks > 20000) {
+    if (++ticks > 40000) {                  // twice what the longest needs (every slot in use)
         say("FAILED: %s, %lu %lu: it never ends\n", doing, (unsigned long)doing_n, (unsigned long)doing_m);
         leave(6);
     }

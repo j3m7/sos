@@ -322,7 +322,7 @@ static const char *start(const u_prog_t *p) {
     const char *no = core1_places_refusal(true);
     if (no)
         return no;
-    core1_mem_want_t want = {.tag = HEAP_HEALTH, .priv = sizeof(core1_user_t), .told = 32, .stack = 4096, .block = 64,
+    core1_mem_want_t want = {.tag = HEAP_HEALTH, .priv = core1_user_priv(), .told = 32, .stack = 4096, .block = 64,
                              .arena = p->memory == IN_SRAM ? ARENA / 4 : ARENA, .stack_psram = p->memory == SLOW_STACK,
                              .pool = p->memory == IN_SRAM ? HEAP_POOL_SRAM : HEAP_POOL_PSRAM};
     place = core1_place_take(&want);
@@ -350,6 +350,7 @@ static const char *start(const u_prog_t *p) {
                         .tick = p->ticks == TICKS ? box_u_tick_fn : p->ticks == TICKS_EVIL ? box_u_tick_evil : NULL};
     uint32_t low = (uint32_t)(uintptr_t)mem->stack;
     place->frames = (core1_span_t){low, low + (uint32_t)mem->stack_len};
+    core1_user_vars(place, mem, CORE1_VARS_ALL);
     const char *why = !core1_user_table(&place->table, mem, CORE1_VARS_ALL) ? "its memory can't be protected (a bug)"
                       : core1_place_start(place, &(core1_place_job_t){.kind = &u_kind, .name = p->name, .id = runid_next()});
     if (why) {
