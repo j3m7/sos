@@ -1,0 +1,466 @@
+From: Julio Martinez
+Subject: a branch tests its own condition when the last operand of && or || has 64 bits
+
+The comparison of a 64-bit value with 0 comes as its value, 0 or 1. The branch at the end of `a && b` was made from the flags
+of that comparison all the same, which the value is made from too. A pass that knows the value takes the comparison away, and
+the branch then went by older flags. Now it tests the value (gvtst_set() in vstack.c).
+
+And the passes that compute a comparison ask one function, tcc_ir_flags_read_after(), whether its flags are read again
+behind the reader they replace. Then the comparison stays.
+
+For commit c79fd485 of the compiler (tools/build-tcc.sh). tests/conditions.c, in flags.sh, tests it.
+
+diff --git a/source/frontend/gen/value/vstack.c b/source/frontend/gen/value/vstack.c
+index fcc62ef..4ccc701 100644
+--- a/source/frontend/gen/value/vstack.c
++++ b/source/frontend/gen/value/vstack.c
+@@ -304,8 +304,18 @@ void gvtst_set(int inv, int t)
+   {
+     vpushi(0);
+     gen_op(TOK_NE);
+-    if (vtop->r != VT_CMP) /* must be VT_CONST then */
+-      vset_VT_CMP(vtop->c.i != 0 ? TOK_NE : TOK_EQ);
++    if (vtop->r != VT_CMP)
++    {
++      if ((vtop->r & (VT_VALMASK | VT_LVAL | VT_SYM)) != VT_CONST)
++      {
++        /* A comparison of 64 bits comes as its value, 0 or 1. The branch tests that value: the flags it was made from are
++         * another reader's, and go when a pass knows the value. */
++        tcc_ir_put(tcc_state->ir, TCCIR_OP_TEST_ZERO, vtop, NULL, NULL);
++        vset_VT_CMP(TOK_NE);
++      }
++      else
++        vset_VT_CMP(vtop->c.i != 0 ? TOK_NE : TOK_EQ);
++    }
+   }
+ 
+   p = inv ? &vtop->jfalse : &vtop->jtrue;
+diff --git a/source/opt/flat/dce/orphan_cmp_elim.c b/source/opt/flat/dce/orphan_cmp_elim.c
+index e67bf10..012bf19 100644
+--- a/source/opt/flat/dce/orphan_cmp_elim.c
++++ b/source/opt/flat/dce/orphan_cmp_elim.c
+@@ -25,14 +25,19 @@
+ static int orphan_cmp_scan(TCCIRState *ir, int from_idx, uint8_t *visited, int *dirty, int *ndirty)
+ {
+   int n = ir->next_instruction_index;
+-  int j = from_idx;
++  int j = from_idx, steps = 0;
+   while (j < n)
+   {
+-    if (visited[j / 8] & (1 << (j % 8)))
++    if (visited)
++    {
++      if (visited[j / 8] & (1 << (j % 8)))
++        return 0;
++      if (!visited[j / 8])
++        dirty[(*ndirty)++] = j / 8;
++      visited[j / 8] |= (1 << (j % 8));
++    }
++    else if (++steps > n)
+       return 0;
+-    if (!visited[j / 8])
+-      dirty[(*ndirty)++] = j / 8;
+-    visited[j / 8] |= (1 << (j % 8));
+ 
+     IRQuadCompact *nq = &ir->compact_instructions[j];
+     if (nq->op == TCCIR_OP_NOP)
+@@ -75,6 +80,23 @@ static int orphan_cmp_scan(TCCIRState *ir, int from_idx, uint8_t *visited, int *
+   return 1;
+ }
+ 
++/* Whether the flags that the reader at `idx` reads are read again after it, so
++ * that their comparison has to stay as it is.  `taken`: which way a JUMPIF goes
++ * when the comparison is decided, 1 or 0; -1 when it isn't, or for any other reader. */
++int tcc_ir_flags_read_after(TCCIRState *ir, int idx, int taken)
++{
++  IRQuadCompact *q = &ir->compact_instructions[idx];
++  if (q->op == TCCIR_OP_JUMPIF && taken != 0)
++  {
++    int target = (int)tcc_ir_op_dest_u_imm32(ir, q);
++    if (target < 0 || (target < ir->next_instruction_index && !orphan_cmp_scan(ir, target, NULL, NULL, NULL)))
++      return 1;
++    if (taken > 0)
++      return 0;
++  }
++  return !orphan_cmp_scan(ir, idx + 1, NULL, NULL, NULL);
++}
++
+ int tcc_ir_opt_orphan_cmp_elim_ex(TCCIRState *ir, void (*nop)(void *, int), void *opaque)
+ {
+   int n = ir->next_instruction_index;
+diff --git a/source/opt/flat/scalar/cmp_expr_fold.c b/source/opt/flat/scalar/cmp_expr_fold.c
+index 725c330..ebfbe9e 100644
+--- a/source/opt/flat/scalar/cmp_expr_fold.c
++++ b/source/opt/flat/scalar/cmp_expr_fold.c
+@@ -57,10 +57,12 @@ static void ir_opt_setif_chain_cleanup(TCCIRState *ir, int def1, int def2, int32
+   dq1->op = TCCIR_OP_NOP;
+   dq2->op = TCCIR_OP_NOP;
+   if (cmp_a_idx >= 0 && ir->compact_instructions[cmp_a_idx].op == TCCIR_OP_CMP &&
+-      !ir->compact_instructions[cmp_a_idx].is_jump_target)
++      !ir->compact_instructions[cmp_a_idx].is_jump_target &&
++      !tcc_ir_flags_read_after(ir, def1, -1))
+     ir->compact_instructions[cmp_a_idx].op = TCCIR_OP_NOP;
+   if (cmp_b_idx >= 0 && ir->compact_instructions[cmp_b_idx].op == TCCIR_OP_CMP &&
+-      !ir->compact_instructions[cmp_b_idx].is_jump_target)
++      !ir->compact_instructions[cmp_b_idx].is_jump_target &&
++      !tcc_ir_flags_read_after(ir, def2, -1))
+     ir->compact_instructions[cmp_b_idx].op = TCCIR_OP_NOP;
+ }
+ /* Volatile local operands must not fold: each read is a mandated access. */
+@@ -96,15 +98,8 @@ static IRQuadCompact *cef_flag_consumer(TCCIRState *ir, int cmp_idx)
+     return NULL;
+ 
+   /* A second consumer would read flags this fold does not preserve. */
+-  int k = j + 1;
+-  while (k < n && ir->compact_instructions[k].op == TCCIR_OP_NOP)
+-    k++;
+-  if (k < n)
+-  {
+-    TccIrOp next = ir->compact_instructions[k].op;
+-    if (next == TCCIR_OP_SELECT || next == TCCIR_OP_SETIF || next == TCCIR_OP_JUMPIF)
+-      return NULL;
+-  }
++  if (tcc_ir_flags_read_after(ir, j, -1))
++    return NULL;
+   return use;
+ }
+ 
+@@ -484,7 +479,7 @@ int tcc_ir_opt_cmp_expr_fold(TCCIRState *ir)
+     {
+       int tok = (int)tcc_ir_op_src1_imm(ir, next);
+       int result = evaluate_compare_condition(0, 0, tok);
+-      if (result < 0)
++      if (result < 0 || tcc_ir_flags_read_after(ir, i + 1, result))
+         continue;
+       IROperand jmp_dest = tcc_ir_op_get_dest(ir, next);
+       q->op = TCCIR_OP_NOP;
+@@ -505,7 +500,7 @@ int tcc_ir_opt_cmp_expr_fold(TCCIRState *ir)
+       IROperand select_cond = ir->iroperand_pool[next->operand_base + 3];
+       int tok = (int)irop_get_imm64_ex(ir, select_cond);
+       int result = evaluate_compare_condition(0, 0, tok);
+-      if (result < 0)
++      if (result < 0 || tcc_ir_flags_read_after(ir, i + 1, result))
+         continue;
+       IROperand then_val = tcc_ir_op_get_src1(ir, next);
+       IROperand else_val = tcc_ir_op_get_src2(ir, next);
+@@ -521,7 +516,7 @@ int tcc_ir_opt_cmp_expr_fold(TCCIRState *ir)
+     {
+       int tok = (int)tcc_ir_op_src1_imm(ir, next);
+       int result = evaluate_compare_condition(0, 0, tok);
+-      if (result < 0)
++      if (result < 0 || tcc_ir_flags_read_after(ir, i + 1, result))
+         continue;
+       IROperand setif_dest = tcc_ir_op_get_dest(ir, next);
+       q->op = TCCIR_OP_NOP;
+diff --git a/source/opt/flat/scalar/const_prop_tmp.c b/source/opt/flat/scalar/const_prop_tmp.c
+index 470cf65..8941141 100644
+--- a/source/opt/flat/scalar/const_prop_tmp.c
++++ b/source/opt/flat/scalar/const_prop_tmp.c
+@@ -403,7 +403,7 @@ static int cpt_try_cmp_setif_fold(CPTCtx *c, int i)
+   IROperand setif_src1 = tcc_ir_op_get_src1(ir, next_q);
+   int cond = (int)irop_get_imm64_ex(ir, setif_src1);
+   int result = evaluate_compare_condition_cmp_annotated(ir, q, cv1, cv2, cond, cs1, cs2);
+-  if (result < 0)
++  if (result < 0 || tcc_ir_flags_read_after(ir, i + 1, -1))
+     return 0;
+   q->op = TCCIR_OP_NOP;
+   next_q->op = TCCIR_OP_ASSIGN;
+@@ -443,7 +443,7 @@ static int cpt_try_softfp_cmp_fold(CPTCtx *c, int i, int *out_continue)
+   IROperand cond = tcc_ir_op_get_src1(ir, next_q);
+   int tok = (int)irop_get_imm64_ex(ir, cond);
+   int result = is_nan ? nan_compare_branch_result(tok) : evaluate_compare_condition(cmp_result, 0, tok);
+-  if (result < 0)
++  if (result < 0 || tcc_ir_flags_read_after(ir, i + 1, result))
+     return 0;
+   ir_opt_nop_call_params(ir, i);
+   q->op = TCCIR_OP_NOP;
+diff --git a/source/opt/flat/scalar/known_bits.c b/source/opt/flat/scalar/known_bits.c
+index 86b5f1f..cc9e143 100644
+--- a/source/opt/flat/scalar/known_bits.c
++++ b/source/opt/flat/scalar/known_bits.c
+@@ -1675,6 +1675,18 @@ OPT_GEN_FLAT(kb_test_zero, TCCIR_OP_TEST_ZERO)
+   else
+     return 0;
+ 
++  if (tcc_ir_flags_read_after(ir, j, branch_taken))
++  {
++    /* Only by the SETIF that is folded with it below, or the test stays. */
++    int k = branch_taken ? n : kb_next_nonnop(ir, j + 1, n);
++    if (k >= n || ir->compact_instructions[k].op != TCCIR_OP_SETIF || ir->compact_instructions[k].is_jump_target ||
++        tcc_ir_flags_read_after(ir, k, -1))
++      return 0;
++    int setif_tok = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[k]);
++    if (setif_tok != 0x94 && setif_tok != 0x95)
++      return 0;
++  }
++
+   if (branch_taken)
+   {
+     IROperand dest = tcc_ir_op_get_dest(ir, jq);
+diff --git a/source/opt/flat/scalar/redundant_loop_check.c b/source/opt/flat/scalar/redundant_loop_check.c
+index 4b3a66c..925bfc1 100644
+--- a/source/opt/flat/scalar/redundant_loop_check.c
++++ b/source/opt/flat/scalar/redundant_loop_check.c
+@@ -185,7 +185,7 @@ int tcc_ir_opt_redundant_loop_check(TCCIRState *ir)
+       int inner_cond = (int)tcc_ir_op_src1_imm(ir, jq);
+       IROperand jdest = tcc_ir_op_get_dest(ir, jq);
+ 
+-      if (vrp_cmp_implies(guard_body_fact, inner_cond))
++      if (vrp_cmp_implies(guard_body_fact, inner_cond) && !tcc_ir_flags_read_after(ir, j, 1))
+       {
+         cq->op = TCCIR_OP_NOP;
+         jq->op = TCCIR_OP_JUMP;
+@@ -195,7 +195,7 @@ int tcc_ir_opt_redundant_loop_check(TCCIRState *ir)
+       else
+       {
+         int neg_inner = vrp_negate_cmp_tok(inner_cond);
+-        if (neg_inner >= 0 && vrp_cmp_implies(guard_body_fact, neg_inner))
++        if (neg_inner >= 0 && vrp_cmp_implies(guard_body_fact, neg_inner) && !tcc_ir_flags_read_after(ir, j, 0))
+         {
+           cq->op = TCCIR_OP_NOP;
+           jq->op = TCCIR_OP_NOP;
+diff --git a/source/opt/include/opt.h b/source/opt/include/opt.h
+index f4282d2..27f5d26 100644
+--- a/source/opt/include/opt.h
++++ b/source/opt/include/opt.h
+@@ -292,6 +292,7 @@ int tcc_ir_opt_jump_threading(struct TCCIRState *ir);
+ int tcc_ir_opt_jump_threading_post_ra(struct TCCIRState *ir);
+ int tcc_ir_opt_bool_diamond_branch(struct TCCIRState *ir);
+ int tcc_ir_opt_orphan_cmp_elim(struct TCCIRState *ir);
++int tcc_ir_flags_read_after(struct TCCIRState *ir, int idx, int taken);
+ int tcc_ir_opt_orphan_cmp_elim_ex(struct TCCIRState *ir, void (*nop)(void *, int), void *opaque);
+ 
+ /* `JUMPIF C -> A; JUMP -> B` -> `JUMPIF !C -> B`; allow_backward=0 pre-RA keeps rotation's body->latch JUMP intact. */
+diff --git a/source/opt/ra/const_branch_fold.c b/source/opt/ra/const_branch_fold.c
+index c7ec867..42e8504 100644
+--- a/source/opt/ra/const_branch_fold.c
++++ b/source/opt/ra/const_branch_fold.c
+@@ -192,7 +192,7 @@ int ra_fold_const_branches(TCCIRState *ir)
+ 
+     int tok = (int)tcc_ir_op_src1_imm(ir, q);
+     int result = ra_eval_cmp_cond(v1, v2, tok);
+-    if (result < 0) continue;
++    if (result < 0 || tcc_ir_flags_read_after(ir, i, result)) continue;
+ 
+     if (result) {
+       /* Always taken. */
+diff --git a/source/opt/ssa/cfg/branch.c b/source/opt/ssa/cfg/branch.c
+index 5c471bb..d0363eb 100644
+--- a/source/opt/ssa/cfg/branch.c
++++ b/source/opt/ssa/cfg/branch.c
+@@ -1043,11 +1043,6 @@ static int ssa_fold_cmp_jumpif(IRSSAOptCtx *ctx, int cmp_idx)
+     return 0;
+   }
+ 
+-  /* Drop the barrel annotation so the reused NOP/JUMP slot can't inherit it. */
+-  if (ir->barrel_shifts && cmp_q->orig_index >= 0 &&
+-      cmp_q->orig_index < ir->barrel_shifts_len)
+-    ir->barrel_shifts[cmp_q->orig_index] = 0;
+-
+   int j = ir_next_straight(ir, cmp_idx + 1, n);
+   if (j >= n)
+     return 0;
+@@ -1058,9 +1053,14 @@ static int ssa_fold_cmp_jumpif(IRSSAOptCtx *ctx, int cmp_idx)
+   if (eqne_only && tok != TOK_EQ && tok != TOK_NE)
+     return 0;
+   int result = eval_cond(v1, v2, tok);
+-  if (result < 0)
++  if (result < 0 || tcc_ir_flags_read_after(ir, j, result))
+     return 0;
+ 
++  /* Drop the barrel annotation so the reused NOP/JUMP slot can't inherit it. */
++  if (ir->barrel_shifts && cmp_q->orig_index >= 0 &&
++      cmp_q->orig_index < ir->barrel_shifts_len)
++    ir->barrel_shifts[cmp_q->orig_index] = 0;
++
+   ssa_remove_cmp_uses(ctx, cmp_idx, src1, src2);
+   cmp_q->op = TCCIR_OP_NOP;
+   ssa_rewrite_flag_consumer(ctx, j, result);
+@@ -1135,11 +1135,7 @@ static int ssa_fold_test_zero(IRSSAOptCtx *ctx, int tz_idx)
+     int result = eval_cond(val, 0, ctok);
+     if (result < 0)
+       return 0;
+-    int k2 = ir_skip_nops_forward(ir, j + 1, n);
+-    int more_consumers =
+-        (k2 < n) && (ir->compact_instructions[k2].op == TCCIR_OP_SETIF ||
+-                     ir->compact_instructions[k2].op == TCCIR_OP_JUMPIF ||
+-                     ir->compact_instructions[k2].op == TCCIR_OP_SELECT);
++    int more_consumers = tcc_ir_flags_read_after(ir, j, -1);
+     ssa_rewrite_flag_consumer(ctx, j, result);
+     if (!more_consumers)
+       ssa_opt_nop_instr(ctx, tz_idx);
+@@ -1151,6 +1147,19 @@ static int ssa_fold_test_zero(IRSSAOptCtx *ctx, int tz_idx)
+     return 0;
+   int branch_taken = (tok == TOK_EQ) ? (val == 0) : (val != 0);
+ 
++  if (tcc_ir_flags_read_after(ir, j, branch_taken)) {
++    /* Only by the SETIF that is folded with it below, or the test stays. */
++    int k = branch_taken ? n : ir_next_straight(ir, j + 1, n);
++    if (k >= n)
++      return 0;
++    IRQuadCompact *setif_q = &ir->compact_instructions[k];
++    if (setif_q->op != TCCIR_OP_SETIF || setif_q->is_jump_target || tcc_ir_flags_read_after(ir, k, -1))
++      return 0;
++    int stok = (int)tcc_ir_op_src1_imm(ir, setif_q);
++    if (stok != TOK_EQ && stok != TOK_NE)
++      return 0;
++  }
++
+   ssa_opt_nop_instr(ctx, tz_idx);
+   if (branch_taken) {
+     IROperand dest = tcc_ir_op_get_dest(ir, next_q);
+@@ -1470,10 +1479,7 @@ static int ssa_fold_nonneg_fcmp(IRSSAOptCtx *ctx, int cmp_idx)
+ 
+   /* The compare produced nothing but the flags this consumer just stopped
+    * reading, so it goes too unless a second consumer follows. */
+-  int k = ir_skip_nops_forward(ir, j + 1, n);
+-  int more_consumers = (k < n) && (ir->compact_instructions[k].op == TCCIR_OP_SETIF ||
+-                                   ir->compact_instructions[k].op == TCCIR_OP_JUMPIF ||
+-                                   ir->compact_instructions[k].op == TCCIR_OP_SELECT);
++  int more_consumers = tcc_ir_flags_read_after(ir, j, fold_result);
+   ssa_rewrite_flag_consumer(ctx, j, fold_result);
+   if (!more_consumers)
+     ssa_opt_nop_instr(ctx, cmp_idx);
+diff --git a/source/opt/ssa/cfg/cmp_eq.c b/source/opt/ssa/cfg/cmp_eq.c
+index 2879163..ddddf41 100644
+--- a/source/opt/ssa/cfg/cmp_eq.c
++++ b/source/opt/ssa/cfg/cmp_eq.c
+@@ -266,6 +266,8 @@ static int try_fold_cmp(IRSSAOptCtx *ctx, CmpEqState *st,
+     return 0;
+ 
+   int branch_taken = (tok == TOK_EQ) ? known : !known;
++  if (tcc_ir_flags_read_after(ir, jmp_idx, branch_taken))
++    return 0;
+   IROperand jdst = tcc_ir_op_get_dest(ir, jq);
+ 
+   if (branch_taken) {
+diff --git a/source/opt/ssa/cfg/vrp.c b/source/opt/ssa/cfg/vrp.c
+index 81ee356..14e0ff0 100644
+--- a/source/opt/ssa/cfg/vrp.c
++++ b/source/opt/ssa/cfg/vrp.c
+@@ -879,18 +879,6 @@ static void sv_drop_cmp_use(IRSSAOptCtx *ctx, int32_t vr, int cmp_idx)
+     ssa_opt_remove_use_instr(vi, cmp_idx);
+ }
+ 
+-/* Whether the instruction after idx (skipping NOPs) reads the same flag state: folding the
+- * compare away would leave it consuming garbage flags (see ssa_fold_test_zero's chain fold). */
+-static int sv_next_reads_flags(TCCIRState *ir, int idx)
+-{
+-  int n = ir->next_instruction_index;
+-  int k = ir_skip_nops_forward(ir, idx + 1, n);
+-  if (k >= n)
+-    return 0;
+-  int op = ir->compact_instructions[k].op;
+-  return op == TCCIR_OP_SETIF || op == TCCIR_OP_SELECT || op == TCCIR_OP_JUMPIF;
+-}
+-
+ /* Verdict for the CMP/TEST_ZERO at cmp_idx under tok: 1 always, 0 never, -1 unknown.
+  * Fills *cmp for use-list upkeep; *b_vr is the rhs vreg when the rhs is a register. */
+ static int sv_cmp_verdict(SVState *s, int cmp_idx, int tok, SVCmp *cmp, int32_t *b_vr)
+@@ -980,7 +968,7 @@ static int sv_try_fold_jumpif(IRSSAOptCtx *ctx, SVState *s, int cmp_idx, int jmp
+   SVCmp cmp;
+   int32_t b_vr;
+   int verdict = sv_cmp_verdict(s, cmp_idx, tok, &cmp, &b_vr);
+-  if (verdict < 0 || sv_next_reads_flags(ir, jmp_idx))
++  if (verdict < 0 || tcc_ir_flags_read_after(ir, jmp_idx, verdict))
+     return 0;
+ 
+   sv_commit_jumpif(ctx, cmp_idx, jmp_idx, verdict);
+@@ -1060,7 +1048,7 @@ static int sv_try_fold_regreg(IRSSAOptCtx *ctx, int block, int cmp_idx, int jmp_
+     verdict = 1;
+   else if (vrp_cmp_implies(known, vrp_negate_cmp_tok(eff)))
+     verdict = 0;
+-  if (verdict < 0)
++  if (verdict < 0 || tcc_ir_flags_read_after(ir, jmp_idx, verdict))
+     return 0;
+ 
+   sv_commit_jumpif(ctx, cmp_idx, jmp_idx, verdict);
+@@ -1080,7 +1068,7 @@ static int sv_try_fold_setif(IRSSAOptCtx *ctx, SVState *s, int cmp_idx, int set_
+   SVCmp cmp;
+   int32_t b_vr;
+   int v = sv_cmp_verdict(s, cmp_idx, tok, &cmp, &b_vr);
+-  if (v < 0 || sv_next_reads_flags(ir, set_idx))
++  if (v < 0 || tcc_ir_flags_read_after(ir, set_idx, -1))
+     return 0;
+ 
+   IROperand set_dest = tcc_ir_op_get_dest(ir, sq);
+@@ -1105,7 +1093,7 @@ static int sv_try_fold_select(IRSSAOptCtx *ctx, SVState *s, int cmp_idx, int sel
+   SVCmp cmp;
+   int32_t b_vr;
+   int v = sv_cmp_verdict(s, cmp_idx, tok, &cmp, &b_vr);
+-  if (v < 0 || sv_next_reads_flags(ir, sel_idx))
++  if (v < 0 || tcc_ir_flags_read_after(ir, sel_idx, -1))
+     return 0;
+ 
+   IROperand chosen = tcc_ir_op_get_src1_or_2(ir, sq, !v);
+@@ -1473,7 +1461,7 @@ static int sv_try_fold_iv_bound(IRSSAOptCtx *ctx, SVState *s, int cmp_idx, int j
+   IRQuadCompact *cq = &ir->compact_instructions[cmp_idx];
+   int tok = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[jmp_idx]);
+   if (cq->op != TCCIR_OP_CMP || tok < 0 || tcc_ir_barrel_shift_at(ir, cq) ||
+-      tcc_ir_instr_access_is_volatile(ir, cq) || sv_next_reads_flags(ir, jmp_idx))
++      tcc_ir_instr_access_is_volatile(ir, cq))
+     return 0;
+   IROperand x = tcc_ir_op_get_src1(ir, cq), k = tcc_ir_op_get_src2(ir, cq);
+   IRPhiNode *phi = NULL;
+@@ -1586,7 +1574,7 @@ static int sv_try_fold_iv_bound(IRSSAOptCtx *ctx, SVState *s, int cmp_idx, int j
+   default:
+     return 0;
+   }
+-  if (verdict < 0)
++  if (verdict < 0 || tcc_ir_flags_read_after(s->ctx->ir, jmp_idx, verdict))
+     return 0;
+   sv_commit_jumpif(ctx, cmp_idx, jmp_idx, verdict);
+   sv_drop_cmp_use(ctx, irop_get_vreg(tcc_ir_op_get_src1(ir, cq)), cmp_idx);
+@@ -2068,7 +2056,7 @@ static int sv_try_fold_below(IRSSAOptCtx *ctx, SVState *s, int cmp_idx, int jmp_
+   IRQuadCompact *cq = &ir->compact_instructions[cmp_idx];
+   int tok = (int)tcc_ir_op_src1_imm(ir, &ir->compact_instructions[jmp_idx]);
+   if (cq->op != TCCIR_OP_CMP || tok < 0 || tcc_ir_barrel_shift_at(ir, cq) ||
+-      tcc_ir_instr_access_is_volatile(ir, cq) || sv_next_reads_flags(ir, jmp_idx))
++      tcc_ir_instr_access_is_volatile(ir, cq))
+     return 0;
+   IROperand a = tcc_ir_op_get_src1(ir, cq), b = tcc_ir_op_get_src2(ir, cq);
+   if (a.btype != IROP_BTYPE_INT32 || b.btype != IROP_BTYPE_INT32)
+@@ -2089,7 +2077,7 @@ static int sv_try_fold_below(IRSSAOptCtx *ctx, SVState *s, int cmp_idx, int jmp_
+         verdict = t == VRP_TOK_ULE;
+     }
+   }
+-  if (verdict < 0)
++  if (verdict < 0 || tcc_ir_flags_read_after(s->ctx->ir, jmp_idx, verdict))
+     return 0;
+   sv_commit_jumpif(ctx, cmp_idx, jmp_idx, verdict);
+   sv_drop_cmp_use(ctx, irop_get_vreg(a), cmp_idx);
+diff --git a/source/opt/ssa/scalar/cmp_offset_fold.c b/source/opt/ssa/scalar/cmp_offset_fold.c
+index 61117a9..2bd935d 100644
+--- a/source/opt/ssa/scalar/cmp_offset_fold.c
++++ b/source/opt/ssa/scalar/cmp_offset_fold.c
+@@ -176,7 +176,7 @@ int ssa_opt_cmp_offset_fold(IRSSAOptCtx *ctx)
+     if (!is_signed_cmp && !is_eq_ne)
+       continue;
+     int result = evaluate_compare_condition(delta, 0, tok);
+-    if (result < 0)
++    if (result < 0 || tcc_ir_flags_read_after(ir, i + 1, result))
+       continue;
+ 
+     if (is_jumpif)
+diff --git a/source/opt/ssa/scalar/setif_or_taut.c b/source/opt/ssa/scalar/setif_or_taut.c
+index 691a4c0..832e9b8 100644
+--- a/source/opt/ssa/scalar/setif_or_taut.c
++++ b/source/opt/ssa/scalar/setif_or_taut.c
+@@ -340,15 +340,8 @@ static int so_flag_consumer(TCCIRState *ir, int cmp_idx)
+   TccIrOp op = ir->compact_instructions[j].op;
+   if (op != TCCIR_OP_SETIF && op != TCCIR_OP_SELECT && op != TCCIR_OP_JUMPIF)
+     return -1;
+-  int k = j + 1;
+-  while (k < n && ir->compact_instructions[k].op == TCCIR_OP_NOP)
+-    k++;
+-  if (k < n)
+-  {
+-    TccIrOp next = ir->compact_instructions[k].op;
+-    if (next == TCCIR_OP_SETIF || next == TCCIR_OP_SELECT || next == TCCIR_OP_JUMPIF)
+-      return -1;
+-  }
++  if (tcc_ir_flags_read_after(ir, j, -1))
++    return -1;
+   return j;
+ }
+ 

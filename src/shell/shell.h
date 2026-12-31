@@ -215,6 +215,14 @@ typedef struct {
     bool ready;
 } shell_wait_t;
 
+// How a line went, as sh's $? has it: that of its last command, or of the last filter behind it.
+enum {
+    SHELL_OK = 0,
+    SHELL_FAILED = 1,           // shell_job_failed()
+    SHELL_MISUSED = 2,          // shell_job_misused(), or a line that is wrong as typed
+    SHELL_NO_COMMAND = 127,     // there is no such command
+};
+
 // What a line owns while it runs (shell_run_job): the foreground's is shell_t's own (`job`); a
 // background job's is parked in its entry and swapped in around its steps, so that inside a step
 // every shell call means what it always did (§3.1); a script's line parks the outer job's
@@ -234,6 +242,7 @@ typedef struct {
     bool failed;                // it called shell_job_failed()
     bool whole;                 // ... from shell_job_failed_whole(), now
     bool misused;               // ... from shell_job_misused()
+    unsigned char status;       // SHELL_OK and its like: what && and || go by
     bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
                                 // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
@@ -423,6 +432,7 @@ struct shell {
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
     uint64_t answering_us;      // while an answer is being given: its question's started_us, or 0
     char *root_line;            // shell_run_elevated()'s, until the next pass runs it (HEAP_SHELL)
+    struct shell_list *list;    // the rest of a line of several parts (`a && b`), or NULL
     bool input_over;            // the answer being given is shell_input_ended()'s, not typed
     shell_jobs_t jobs;          // the background jobs
     // The session.
@@ -588,6 +598,9 @@ bool shell_execute(shell_t *sh, int argc, char **argv);
 // its subcommand words (shell_core.c): refuses a shell without the rights, as the bodies' own checks
 // do. True if the command exists, whether it ran or was refused.
 bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv);
+// The command was found and may run: opens its line's `> file` first. False if that failed (said and
+// marked): it doesn't run. Of a chain, the first command's to do, which starts last.
+bool shell_redirect_open(shell_t *sh);
 
 // Running a script by its name (shell/byname.h, docs/design/run-by-name.md): what `word`, a first
 // word no command table knows, names for this shell: a script or a native program found in its user's
@@ -1185,6 +1198,9 @@ typedef struct shell_sub {
     unsigned depth;             // scripts around the line, this one included (1 at the prompt)
     char line[SHELL_LINE_MAX + 1];  // the line's words (its commands may keep pointers into it)
     void *glob;                 // its expanded words while it runs (globbing.md §4.4), or NULL
+    struct shell_list *list;    // what of `a && b; c` is left (its parts run one after another), or NULL
+    char part[24];              // the command of the part that runs, or ran last, for messages
+    bool goes_on;               // the caller's: a part that failed before a ';' doesn't end the line
     bool wrote;                 // some of the line's output went where the outer job's goes
     bool cut;                   // ... and the line ended before that output's end
 } shell_sub_t;
@@ -1197,8 +1213,8 @@ typedef enum {
     SHELL_SUB_SCREEN,           // it wanted the screen (raw mode): ended
 } shell_sub_result_t;
 
-// Check a line before it is run as an inner line: it splits (quotes), doesn't end in `&`, has a
-// command, and each command in it is known, may run without a terminal (not SHELL_SCREEN, no
+// Check a line, all its parts (`a && b; c`), before it is run as an inner line: it splits (quotes),
+// doesn't end in `&`, has a command, and each command in it is known, may run without a terminal (not SHELL_SCREEN, no
 // `| more`) and isn't flagged SHELL_ROOT or SHELL_CONSOLE unless the shell may run those (nor
 // are any of its words). NULL when it passes, else why, in `why` (`size` bytes) or a static text. The commands'
 // own checks at run time still apply (the tables' flags only see the words they list). A word that
@@ -1217,8 +1233,12 @@ const char *shell_sub_check_as(unsigned granted, const char *line, char *why, si
 // `cron add` asks it, to refuse a line that would run a script by its name.
 bool shell_line_unknown_word(const char *line, char *word, size_t size);
 
-// Start `line` as an inner line of the running job (from its step or its command). s->depth is
-// the caller's to set. The line is copied into s->line.
+// Does a part of the line change the directory (`cd`)? Then a path in a later one can't be looked at yet.
+bool shell_line_cd(const char *line);
+
+// Start `line` as an inner line of the running job (from its step or its command). s->depth and
+// s->goes_on are the caller's to set. The line is copied. One of several parts (`a && b; c`) RUNS until
+// its last part has ended: each starts in a step of its own, as a line of its own.
 shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line);
 
 // One step of the inner line while it RUNS; with `cancel`, end it (Ctrl-C, kill, the session's

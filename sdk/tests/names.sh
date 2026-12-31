@@ -3,8 +3,9 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # names.sh <compiler's directory>: what patches/ changes in the compiler. A program's own function is called although
-# the library has one of that name (names.c, by what the PC's compiler makes of it), and a file that couldn't be
-# written in full is an error and doesn't stay. $PYTHON has the `unicorn` package.
+# the library has one of that name (names.c, by what the PC's compiler makes of it), its own functions, as __builtin_ffs(),
+# are there at each level (builtins.c), and a file that couldn't be written in full is an error and doesn't stay. $PYTHON
+# has the `unicorn` package.
 set -euo pipefail
 tcc=$(cd "${1:?usage: names.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -39,6 +40,13 @@ for how in 1 2 3 5 6; do
             failed=1
         fi
     done
+done
+gcc -w -O0 tests/builtins.c -o "$work/pc"
+"$work/pc" > "$work/want"
+for level in -O0 -O1 -O2 -Os; do
+    tools/cc.sh "$tcc" --libc $level tests/builtins.c -o "$work/builtins"
+    "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "$work/builtins" > "$work/got" 2>&1 || true
+    if diff "$work/want" "$work/got"; then echo "builtins, $level: agree"; else failed=1; fi
 done
 # A limit on a file's size stands for the full disk: 1 KB, less than each of these has.
 { echo 'int table[1000] = { 1 };'; echo 'int main(void) { return table[0]; }'; } > "$work/big.c"

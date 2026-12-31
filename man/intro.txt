@@ -219,6 +219,37 @@ RUNNING A SCRIPT BY ITS NAME
     others) and never mounts a card. 'help'
     ends with the same names under "apps:".
 
+SEVERAL COMMANDS IN A LINE
+    'a; b' runs a, then b. 'a && b' runs b only if a succeeded, 'a || b'
+    only if a failed. They are taken from left to right, as on Linux:
+
+        mkdir /new && cp notes.txt /new && ls /new
+        rm old.log || echo 'nothing to remove'
+
+    A command has failed when it couldn't do what it was asked and said so.
+    Of a pipe ('a | b') the last command counts. 'true' always succeeds and
+    'false' always fails. 'wifi connect' has succeeded when it has begun:
+    what follows doesn't wait for the network.
+
+    Each part is a command line of its own: 'sudo' and 'time' are for their
+    part only, and patterns are looked up when it starts. The whole line is
+    checked first, and nothing of it runs if a quote isn't closed or a part
+    is missing ('a &&').
+
+    Unlike on Linux, a command that doesn't exist here, or that is typed
+    wrong (an option it doesn't have), ends the line, after '||' and ';' too:
+    a line written for Linux doesn't go on with half of it missing. The
+    shell says what it didn't run. Ctrl-C ends the whole line. Ctrl-Z stops
+    the running command, and the rest of the line never runs.
+
+    A '#' at the start of a word begins a comment: the rest of the line is
+    ignored.
+
+    The lines of scripts, cron tasks and Makefiles may have parts too. A
+    script stops at a part that fails before a ';' ('man sh'). 'watch' and a
+    line that ends in '&' take one command; only 'a; b &' is fine, and puts
+    b in the background.
+
 QUOTING
     A line is split into words at spaces, as a Unix shell does it, and the
     words go to the command with single spaces between them: 'echo a   b'
@@ -255,13 +286,13 @@ QUOTING
 
     Unquoted, 'wall don't' says "unmatched quote" and runs nothing, and a '>'
     in Lua code or an '->' in a message would write a file. Nothing else is
-    special but '~' (HOME) and wildcards (PATTERNS): no variables, no #.
+    special but '~' (HOME), wildcards (PATTERNS), a '#' (a comment, below)
+    and what joins commands (next): no variables.
 
-    ';', '&&', '||', '<', '2>' and '>&' aren't supported. A line with one
-    outside quotes is refused and nothing of it runs: type one command a
-    line. As plain words they would be arguments, and 'rm a && cp b c' would
-    delete b and c. '&' works only as the last word of a line, after a space
-    ('man jobs'). In a text, a web address or Lua code, quote them:
+    '<', '2>', '>&' and '(' or ')' aren't supported. A line with one outside
+    quotes is refused and nothing of it runs. '&' works only as the last
+    word of a line, after a space ('man jobs'). In a text, a web address or
+    Lua code, quote them, and ';' too:
 
         http get 'https://example.com/?a=1&b=2'
         lua -e 'x = 2; print(x < 3)'

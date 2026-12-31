@@ -168,7 +168,7 @@ bool sudo_typed(shell_t *sh, const char *rest) {
     if (!*rest || *rest == '-') {
         shell_eprintf(sh, "usage: sudo <command line>\n"
                           "       sudo -k                 ask for the password again from now on\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return false;
     }
     if (session_line(rest, name)) {

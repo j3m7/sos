@@ -81,7 +81,7 @@ Rules, a subset of POSIX sh word splitting with nothing that SOS has no use for:
   too, and in a script's, cron's or make's line of the user it runs as. `watch` and `cron add`
   (`SHELL_KEEPS`) get it as typed, and it is looked up at each run.
 - What sh takes for an operator and this shell doesn't have is refused, and nothing of the line runs
-  (the user's, 2026-12-30): `;`, `&&`, `||`, `<`, `>&`, a number right before `>` (`2>`), and a `&` that
+  (the user's, 2026-12-30): `;`, `&&`, `||` (but at the prompt and in scripts, cron and `make`: [shell-operators.md](shell-operators.md)), `<`, `>&`, a number right before `>` (`2>`), and a `&` that
   isn't the line's last word. They were ordinary characters until then, so `rm old && cp new dest`
   deleted `new` and `dest` too. Quoted or escaped they are text. `words_unsupported()` is the one place
   that knows them, so that each can be replaced by the real thing; the split asks it first, so it holds

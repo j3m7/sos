@@ -95,7 +95,7 @@ static shell_sub_result_t run_line(shell_t *s, const char *line) {
         failed = false;
         return bad ? SHELL_SUB_FAILED : SHELL_SUB_DONE;
     }
-    if (!strncmp(line, "cd ", 3)) {
+    if (!strncmp(line, "cd ", 3) && !strpbrk(line, "&;|")) {
         snprintf(s->cwd, sizeof(s->cwd), "%s", line + 3);
         return SHELL_SUB_DONE;
     }
@@ -370,6 +370,14 @@ TEST(projects) {
         "all: a.o\na.o: a.x a.h\n%.o: %.x\n" DO "%.x: %.c\n" DO,       // a.o names a.x itself: no chain
         "all: a.o\na.o: a.x\n%.o: %.x gone.h\n" DO "%.o: %.c\n" DO "%.x: %.c\n" DO,
         "all: a.x\n%.x: %.y gone\n" DO "%.y: %.c\n" DO "a.x:\n\techo own >> log\n",
+        "prog: a.c\n\techo one >> log && touch $@\n\techo two >> log;echo three >> log\n",
+        "prog: a.c\n\tfalse && echo no >> log\n\techo no >> log\n",
+        "prog: a.c\n\tfalse || echo yes >> log\n\ttrue || echo no >> log\n\ttouch $@\n",
+        "prog: a.c\n\tfalse; echo goes on >> log\n\ttouch $@\n",           // a line goes by its last part
+        "prog: a.c\n\techo x >> log; false\n\techo no >> log\n",
+        "prog: a.c\n\t-false && echo no >> log\n\tfalse&&echo no >> log||echo or >> log;\n\ttouch $@\n",
+        "prog: a.c\n\tcd src && echo in >> ../log\n\techo out >> log\n\ttouch $@\n",
+        "prog: a.c\n\techo a && \\\n\t  echo b >> log ; \\\n\techo c >> log\n\ttouch $@\n",
         "prog: x.o\n" DO "x.o: ;\n",
     };
     for (unsigned i = 0; i + 1 < sizeof(FILES) / sizeof(*FILES); i++) {
@@ -692,9 +700,14 @@ TEST(refused) {
         {"Make%: Mike%\n\ttouch x\nall:\n", "makes the Makefile itself"},
         {"# nothing\n", "no target in it"},
         // Never half a recipe: the whole of it is looked at first.
-        {"all:\n\ttouch x\n\trm x && ls\n", "Makefile:3: & and &&"},
-        {"all:\n\ttouch x\n\ttrue; ls\n", "; isn't"},
-        {"all:\n\ttrue || ls\n", "|| isn't"},
+        {"all:\n\ttouch x\n\tls &\n", "Makefile:3: & isn't for a recipe"},
+        {"all:\n\ttouch x\n\tls & ls\n", "& isn't for a recipe"},
+        {"all:\n\ttouch x\n\tls && X=1 ls\n", "NAME=value before"},
+        {"all:\n\ttouch x\n\tls;# all\n", "a # or ~"},
+        {"all:\n\ttouch x\n\tls || ls 2> x\n", "a number before >"},
+        {"all:\n\ttouch x\n\tfalse || { ls; }\n", "Makefile:3: if, for, test, !, { and the like"},
+        {"all:\n\ttouch x\n\tif true; ls\n", "Makefile:3: if, for"},
+        {"all:\n\ttouch x\n\tls &&\n", "Makefile:3: && and || need a command"},
         {"all:\n\tcat < a.c\n", "< isn't"},
         {"all:\n\techo $$HOME\n", "aren't in SOS's shell"},
         {"all:\n\techo \"$$HOME\"\n", "use '...'"},

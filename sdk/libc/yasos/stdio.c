@@ -34,6 +34,20 @@ FILE *stdin = &_stdin;
 FILE *stdout = &_stdout;
 FILE *stderr = &_stderr;
 
+/* SOS: what fopen() and fdopen() opened and fclose() hasn't closed. */
+static FILE *open_streams;
+
+/* SOS: fd of a stream that isn't open any more: a write to it fails. -1 is a stream in memory. */
+#define FD_CLOSED (-2)
+
+/* SOS: a write failed, and its data is dropped. */
+static int stdio_lost(FILE *fp) {
+  fp->istat |= _FILE_ERR;
+  if (!fp->lost)
+    fp->lost = errno;
+  return EOF;
+}
+
 static int stdio_parse_mode(const char *mode) {
   int flags;
 
@@ -153,6 +167,8 @@ FILE *fopen(const char *path, const char *mode) {
     return NULL;
   }
   stdio_reset_stream(fp);
+  fp->next = open_streams;
+  open_streams = fp;
   return fp;
 }
 
@@ -177,6 +193,8 @@ FILE *fdopen(int fd, const char *mode) {
     return NULL;
   }
   stdio_reset_stream(fp);
+  fp->next = open_streams;
+  open_streams = fp;
   return fp;
 }
 
@@ -193,25 +211,23 @@ FILE *freopen(const char *path, const char *mode, FILE *fp) {
   if (flags < 0)
     return NULL;
 
-  if (fflush(fp) == EOF)
-    return NULL;
-
-  if (fp->fd >= 0 && close(fp->fd) < 0) {
-    fp->fd = -1;
-    stdio_reset_stream(fp);
-    return NULL;
-  }
+  /* SOS: C ignores what fails with the old file, and close() always fails for
+   * 0, 1 and 2, which are no files here. */
+  fflush(fp);
+  if (fp->fd >= 0)
+    close(fp->fd);
+  fp->lost = 0;
 
   fd = open(path, flags, 0600);
   if (fd < 0) {
-    fp->fd = -1;
+    fp->fd = FD_CLOSED;
     stdio_reset_stream(fp);
     return NULL;
   }
 
   if (stdio_ensure_buffers(fp) < 0) {
     close(fd);
-    fp->fd = -1;
+    fp->fd = FD_CLOSED;
     stdio_reset_stream(fp);
     return NULL;
   }
@@ -222,8 +238,19 @@ FILE *freopen(const char *path, const char *mode, FILE *fp) {
 }
 
 int fclose(FILE *fp) {
+  /* SOS: EOF as well when this write or an earlier one failed. */
   fflush(fp);
-  int ret = close(fp->fd);
+  /* 0, 1 and 2 are no files here, so there is nothing to close. */
+  int ret = fp->fd >= 0 && fp->fd <= 2 ? 0 : close(fp->fd);
+  if (fp->lost) {
+    errno = fp->lost;
+    ret = EOF;
+  }
+  for (FILE **at = &open_streams; *at; at = &(*at)->next)
+    if (*at == fp) {
+      *at = fp->next;
+      break;
+    }
   if (fp->iown)
     free(fp->ibuf);
   if (fp->oown)
@@ -234,7 +261,7 @@ int fclose(FILE *fp) {
    * and corrupted it (HardFault on the next malloc/free walk).  Mark the
    * static stream closed instead of freeing it. */
   if (fp == stdin || fp == stdout || fp == stderr) {
-    fp->fd = -1;
+    fp->fd = FD_CLOSED;
     fp->ibuf = NULL;
     fp->obuf = NULL;
     fp->iown = 0;
@@ -254,37 +281,42 @@ int fflush(FILE *fp) {
    * is the SSRAM alias of the kernel image, so fp->fd/obuf/olen read
    * kernel vector-table words and the "flush" became a wild multi-MB
    * write of the kernel image to the console (toybox xexit calls
-   * fflush(0) after every builtin). Match exit()'s semantics and flush
-   * the buffered standard streams. */
+   * fflush(0) after every builtin). exit() calls this too. */
   if (fp == NULL) {
     int r = 0;
     if (fflush(stdout))
       r = EOF;
     if (fflush(stderr))
       r = EOF;
+    for (FILE *f = open_streams; f; f = f->next)
+      if (fflush(f))
+        r = EOF;
     return r;
   }
-  if (fp->fd < 0 || fp->olen == 0)
+  if (fp->fd == -1 || fp->olen == 0)
     return 0;
-  if (write(fp->fd, fp->obuf, fp->olen) != fp->olen) {
-    fp->istat |= _FILE_ERR;
-    return EOF;
-  }
+  /* SOS: a short write goes on with the rest. What a failed one leaves is
+   * dropped: kept, a part of it could be written twice. */
+  int size = fp->olen;
   fp->olen = 0;
+  for (int done = 0; done < size;) {
+    int n = write(fp->fd, fp->obuf + done, size - done);
+    if (n <= 0)
+      return stdio_lost(fp);
+    done += n;
+  }
   return 0;
 }
 
 int fputc(int c, FILE *fp) {
   if (fp->osize == 0 && !stdio_lazy_obuf(fp)) {
-    // String sinks (fd < 0) with no room — e.g. the vsnprintf(NULL, 0, ...)
+    // String sinks (fd -1) with no room — e.g. the vsnprintf(NULL, 0, ...)
     // length-measuring idiom — must only count (via vfprintf's return), never
     // touch a real fd.
-    if (fp->fd < 0)
+    if (fp->fd == -1)
       return c;
-    if (write(fp->fd, (char *)&c, 1) != 1) {
-      fp->istat |= _FILE_ERR;
-      return EOF;
-    }
+    if (write(fp->fd, (char *)&c, 1) != 1)
+      return stdio_lost(fp);
     return c;
   }
   if (fp->olen < fp->osize) {
@@ -520,6 +552,8 @@ int vfprintf(FILE *fp, const char *fmt, va_list ap) {
   const char *s = fmt;
   int beg = fp->ostat;
   int n = 0;
+  int before = fp->istat & _FILE_ERR;
+  fp->istat &= ~_FILE_ERR;
   while (*s) {
     int c = (unsigned char)*s++;
     int wid = 0;
@@ -709,6 +743,10 @@ int vfprintf(FILE *fp, const char *fmt, va_list ap) {
     }
     }
   }
+  /* SOS: a failed write shows, also when an earlier one had failed. */
+  if (fp->istat & _FILE_ERR)
+    n = -1;
+  fp->istat |= before;
   return n;
 }
 
@@ -825,7 +863,7 @@ long fwrite(void *v, long sz, long n, FILE *fp) {
          whole chunk straight through */
       long w = write(fp->fd, (char *)s, left);
       if (w <= 0) {
-        fp->istat |= _FILE_ERR;
+        stdio_lost(fp);
         break;
       }
       fp->ostat += w;
@@ -841,17 +879,20 @@ long fwrite(void *v, long sz, long n, FILE *fp) {
     fp->ostat += room;
     s += room;
     left -= room;
-    if (fp->olen == fp->osize && fflush(fp))
+    if (fp->olen == fp->osize && fflush(fp)) {
+      left += room; /* SOS: dropped */
       break;
+    }
   }
   return (total - left) / sz;
 }
 
 int fseek(FILE *fp, long offset, int whence) {
-  if (fp->fd < 0) {
+  if (fp->fd == -1) {
     return 0;
   }
-  fflush(fp);
+  if (fflush(fp)) /* SOS */
+    return -1;
   if (lseek(fp->fd, offset, whence) < 0)
     return -1;
   fp->ilen = fp->olen = 0;
@@ -862,7 +903,7 @@ int fseek(FILE *fp, long offset, int whence) {
 }
 
 long ftell(FILE *fp) {
-  if (fp->fd < 0)
+  if (fp->fd == -1)
     return -1;
   fflush(fp);
   return lseek(fp->fd, 0, SEEK_CUR) - fp->ilen + fp->icur;
@@ -870,7 +911,7 @@ long ftell(FILE *fp) {
 
 void rewind(FILE *fp) {
   (void)fseek(fp, 0, SEEK_SET);
-  clearerr(fp);
+  fp->istat &= ~(_FILE_EOF | _FILE_ERR); /* SOS: not clearerr(): what was lost stays lost */
 }
 
 int fgetpos(FILE *fp, fpos_t *pos) {
@@ -1022,6 +1063,7 @@ ssize_t getdelim(char **lineptr, size_t *n, int delimiter, FILE *stream) {
 
 void clearerr(FILE *fp) {
   fp->istat &= ~(_FILE_EOF | _FILE_ERR);
+  fp->lost = 0; /* SOS */
 }
 
 int setvbuf(FILE *fp, char *buf, int mode, size_t size) {
@@ -1060,7 +1102,7 @@ int dprintf(int fildes, const char *format, ...) {
 }
 
 int fileno(FILE *fp) {
-  if (fp == NULL) {
+  if (fp == NULL || fp->fd < 0) { /* SOS: no file */
     errno = EBADF;
     return -1;
   }

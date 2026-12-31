@@ -565,6 +565,7 @@ static void session_drop(edit_t *e, fsedit_t *v) {
 void edit_command(shell_t *sh, int argc, char **argv) {
     if (argc != 2 || !*argv[1]) {           // the file is one word (quoted, it may hold spaces)
         shell_printf(sh, "usage: edit <file>\n");
+        shell_job_misused(sh);
         return;
     }
     // Before the screen is touched: a pipe's reader would end the editor with the terminal still its.

@@ -60,7 +60,7 @@ static void console_command(shell_t *sh, int argc, char **argv) {
     bool on = argc == 3 && !strcmp(argv[2], "on");
     if (argc != 3 || strcmp(argv[1], "uart") || (!on && strcmp(argv[2], "off"))) {
         shell_eprintf(sh, "usage: console [uart on | uart off]  (man console)\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (shell_require_root(sh))

@@ -439,7 +439,7 @@ void chat_cmd_wall(shell_t *sh, char *args) {
     peer_t *self = find(sh);
     if (!args) {
         shell_eprintf(sh, "usage: wall <message>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!self) {
@@ -588,7 +588,7 @@ void chat_cmd_chat(shell_t *sh, char *args) {
     peer_t *self = find(sh);
     if (args) {
         shell_eprintf(sh, "usage: chat\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!self) {
