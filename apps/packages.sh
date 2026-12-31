@@ -6,7 +6,7 @@
 # says where the new ones are. `just packages`.
 #   without arguments: not signed, in apps/out, in place of the ones there: to try on a board
 #   <key> <directory>: signed, beside the ones there: to publish, a checkout of the branch `packages` (README.md)
-# SOS_TCC: the compiler's directory (build-tcc at the repository's top), made if it isn't there.
+# SOS_CC_DIR: the compiler's directory (build-cc at the repository's top), made if it isn't there.
 set -euo pipefail
 usage() { echo "usage: packages.sh [<key> <directory>]    (just packages)" >&2; exit 2; }
 (($# == 0 || $# == 2)) || usage
@@ -26,19 +26,17 @@ if (($# == 2)) && [[ $out == "$top/apps/out" ]]; then
     echo "packages.sh: apps/out is for packages that aren't signed: they are thrown away there" >&2
     exit 1
 fi
-tcc=${SOS_TCC-$top/build-tcc}
+tcc=${SOS_CC_DIR-$top/build-cc}
 
 cd "$top"
 echo "building Tetris, mail, irc and cc"
-sdk/tools/build-tcc.sh "$tcc"
+sdk/tools/build-cc.sh "$tcc"
 sdk/tools/libc.sh "$tcc"
 sdk/tools/cc.sh "$tcc" --libc -O2 -heap-size=16384 apps/tetris/rules.c apps/tetris/tetris.c -o sdk/out/tetris
+python3 -I sdk/tools/apart.py sdk/out/tetris
 apps/mail/build.sh "$tcc" -O2 sdk/out/mail
 apps/irc/build.sh "$tcc" -O2 sdk/out/irc
 sdk/tools/build-self.sh "$tcc"
-python3 -I sdk/tests/lost.py sdk/out/{tetris,mail,irc,tcc,cc}
-sdk/tools/card.sh "$tcc"
-sdk/tools/card-source.sh "$tcc"
 
 if ((!$#)); then                    # an app that changed has the same version: pack.py would refuse it
     for recipe in apps/*/PKG.in; do

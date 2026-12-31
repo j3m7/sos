@@ -2,7 +2,7 @@
 
 Status (2026-12-30): **the loader and GCC's programs are built (steps 1 and 2 of §7), and ran on a Pico Plus 2 W.** Decided: a standard
 format and none of our own; plain ELF first; then shared libraries, shared code and code in flash, with the FDPIC ABI (§8). It replaces YAFF ([native.md](native.md)
-§6, §12.1), which the loader goes on taking until our own compiler has taken over.
+§6, §12.1), which the loader still takes, so that programs of the compiler before can be compared with ours.
 
 ## 1. In short
 
@@ -138,7 +138,7 @@ bytes, `-z stack-size`, `--build-id=none`.
 - A linker script with `PHDRS` loses the stack size, so none is used.
 - newlib isn't built this way; our C library is, once compiled with these options.
 
-These programs are the tests' input until our compiler writes files, and stay as the check of it.
+These programs are the tests' input, and the check of what our compiler writes (`sdk/tools/apart.py` checks its files too).
 
 ## 7. Cost and tests
 
@@ -162,7 +162,7 @@ These programs are the tests' input until our compiler writes files, and stay as
   program beside a YAFF one, Ctrl-C and `kill` during a start; a program of 1.6 MB with 100,000 addresses took about a second to start and run.
   The memory came back each time. `mail`, `irc` and `cc`, YAFF files, start as before.
 
-**Steps:** (1) the loader with its tests; (2) the start code's note and GCC's `hello`; (3) the switch, with our compiler;
+**Steps:** (1) the loader with its tests; (2) the start code's note and GCC's `hello`; (3) the switch, with our compiler (done);
 (4) YAFF goes.
 
 ## 8. The next step: shared code, and code in flash

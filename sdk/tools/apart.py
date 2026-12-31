@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""apart.py [-v] <file>...: takes program files (YAFF 6) apart by the rules of SOS's docs/design/native.md
-§12.1 and says where one breaks them. Every fix-up's target is compared with the address the linker
+"""apart.py [-v] <file>...: takes program files apart and says where one breaks the rules: YAFF 6 by SOS's
+docs/design/native.md §12.1, ELF by docs/design/program-file.md, more strictly than the loader. Every fix-up's target is compared with the address the linker
 wrote in its place. Exits 1 if a file breaks a rule."""
 import struct
 import sys
@@ -17,8 +17,82 @@ HEADER = struct.Struct("<" + "".join(KINDS))
 CODE, DATA = 0, 1
 
 
+def take_elf(b, verbose):
+    wrong = []
+
+    def rule(holds, text):
+        if not holds:
+            wrong.append(text)
+        return holds
+
+    head = struct.unpack_from("<16sHHIIIIIHHHHHH", b.ljust(52, b"\0"))
+    entry, count = head[4], head[10]
+    if not rule(len(b) >= 52 and head[0] == b"\x7fELF\1\1\1" + bytes(9) and head[1:4] == (3, 40, 1)
+                and head[7] >> 24 == 5 and head[9] == 32, "header"):
+        return wrong
+    if not rule(1 <= count <= 8 and head[5] == 52 and 52 + 32 * count <= len(b), "program headers"):
+        return wrong
+    parts, end, code, data, dynamic, note, runs = [], 0, 0, 0, None, None, False
+    for i in range(count):
+        kind, off, at, _, size, memory, flags, align = struct.unpack_from("<8I", b, 52 + 32 * i)
+        if kind == 1 and memory:
+            rule(align & (align - 1) == 0 and align <= 4096 and off % max(align, 1) == at % max(align, 1), "alignment")
+            rule(size <= memory and off + size <= len(b) and at >= end, "a segment's place")
+            rule(flags & 3 != 3, "a segment to write and to run")
+            rule(not data or flags & 2, "code behind data")
+            rule(flags & 2 or size == memory, "code without bytes in the file")
+            runs = runs or bool(flags & 1 and entry & 1 and at < entry < at + size)
+            end = at + memory
+            parts.append((off, at, size, flags & 2))
+            if flags & 2:
+                data = data or at
+            else:
+                code = end
+        elif kind == 2:
+            dynamic = at, size
+        elif kind == 4:
+            note = b[off:off + size]
+        else:
+            rule(kind in (1, 0x6474E551), f"a segment of type {kind:#x}")
+    rule(runs, "entry")
+    rule(note and len(note) == 28 and note[:16] == struct.pack("<III4s", 4, 12, 1, b"SOS\0")
+         and note[24:] == bytes(4), "the note of a program for SOS")
+    rule(not data or data & ~31 >= code, "data in the code's last 32 bytes")
+    if wrong:
+        return wrong
+
+    def word(at):
+        for off, start, size, _ in parts:
+            if start <= at and at + 4 <= start + size:
+                return struct.unpack_from("<I", b, off + at - start)[0]
+        return None
+
+    tags = {}
+    for at in range(dynamic[0], dynamic[0] + dynamic[1], 8) if dynamic else ():
+        tag, value = word(at), word(at + 4)
+        if not tag:
+            break
+        rule(tag in (17, 18, 19), f"an entry {tag} in the dynamic table")
+        tags[tag] = value
+    seen, length = set(), tags.get(18, 0)
+    rule(length % 8 == 0 and (not length or tags.get(19) == 8), "table of relocations")
+    for at in range(tags.get(17, 0), tags.get(17, 0) + length, 8):
+        where, info = word(at), word(at + 4)
+        if not rule(info == 23 and where is not None and data and data <= where and where + 4 <= end
+                    and where not in seen, "a relocation"):
+            break
+        seen.add(where)
+        rule((word(where) or 0) & ~1 <= end, "a relocated word")
+    if verbose:
+        print(f"code {code}, data {end - data if data else 0}, relocations {len(seen)}, "
+              f"heap {struct.unpack_from('<I', note, 20)[0]}")
+    return wrong
+
+
 def take_apart(name, verbose):
     b = open(name, "rb").read()
+    if b[:4] == b"\x7fELF":
+        return take_elf(b, verbose)
     wrong = []
 
     def rule(holds, text):
