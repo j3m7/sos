@@ -667,8 +667,8 @@ static uint8_t card_id[SDCRYPT_ID_LEN];
 // The sectors encrypted at a time before they are written. On the Plus 2 W a PSRAM buffer's reads
 // go through the same buffer (vol_sram()), and each chunk of a read is a command of its own: 8, an
 // ext4 block. The Pico 2 W has no PSRAM, so only writes use it, and the driver goes on with the
-// same write command from chunk to chunk: 4, for 2 KB of SRAM less and about 4 % of the speed of
-// long writes (docs/design/ext4.md §5.3).
+// same write command from chunk to chunk: 4, for 2 KB of SRAM less and 4 to 5 % of the speed
+// of long writes (docs/design/ext4.md §5.3).
 #if SOS_BOARD_PLUS2
 #define CRYPT_SECTORS 8
 #define CRYPT_STATE_KB "7.5"

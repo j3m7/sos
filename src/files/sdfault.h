@@ -14,10 +14,10 @@
 // the host tests run it.
 //
 // The count: one per write request that reaches the card driver (write_blocks_fed() in sdcard.c).
-// That is one block write from the file system on a plain card, one chunk of up to 8 sectors (4 on
-// the Pico 2 W) on an encrypted card (the layer encrypts and writes a chunk at a time), and one sector for each header
-// write. Repair writes a sector at a time, so for repair it counts sectors. Write 1 is the first
-// write after arming.
+// That is one block write from the file system on a plain card, one chunk of up to 8 sectors (4
+// on the Pico 2 W) on an encrypted card (the layer encrypts and writes a chunk at a time), and
+// one sector for each header write. Repair writes a sector at a time, so for repair it counts
+// sectors. Write 1 is the first write after arming.
 
 typedef enum {
     SDFAULT_OFF,
