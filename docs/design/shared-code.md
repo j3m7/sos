@@ -34,7 +34,7 @@ What that is of a whole copy, with its variables, its heap as built today and it
 | Tetris | 115 KB | 52 KB | 45 % |
 | `cc` | 2,724 KB | 338 KB | 12 % |
 
-A program that doesn't say what heap it needs gets 2 MB for everything, code included. Its second copy takes 2 MB all the same and only has more heap.
+A program that doesn't say what heap it needs gets 2 MB for everything, code included. Its second copy then takes 2 MB less the code (§9).
 
 **The worth depends on use:** whether two people, or one in two sessions, run the same program. Nobody has counted that.
 
@@ -78,15 +78,22 @@ These bind the steps "addresses of globals" and "local variables in registers" o
 | | Today | With r9 |
 |---|---|---|
 | Load or store of a small variable | `movw`, `movt`, `add lr, pc`, `ldr`: 14 bytes | `movw lr, #offset`; `ldr rt, [r9, lr]`: 8 |
+| Load or store of a small `float` or `double` | the same with `vldr`: 14 | `movw`; `add lr, r9`; `vldr`: 10, as `vldr` can't add two registers. The sums count it so |
 | Address of a small variable | three, 10 bytes | `movw`; `add rd, r9`: 6 |
 | Large variable | the same three | `movw`, `movt`, `add rd, r9`: 10 |
 | Constant of the same file, without addresses in it | by pc | by pc, unchanged |
 | `extern const` of another file | by pc | from the table, `ldr rd, [r9, #n]`: the compiler can't know on which side it lies |
 | A function's address | by pc | a pair in the data: `movw`; `add rd, r9` |
 
+Not counted: what lies in the first 4 KB behind r9 could be loaded with one instruction, `ldr.w rt, [r9, #n]`, 4 bytes. But the compiler would have to know the place, and only the linker does. A later step, if at all.
+
 **4. r9 is loaded again only after a call that can leave the module:** through a pointer, or to a function that is declared to be outside. The earlier rule loaded it after every call to
 another file, as the compiler doesn't see where that goes. It can be told: C's own headers mark the library's functions, all else is hidden, and ELF has the bit for it (`STV_HIDDEN` on an undefined
-name). The linker refuses a hidden name that isn't in the module, so a mistake can't become a wrong program. In one module that leaves the calls through pointers alone.
+name). The linker refuses a hidden name that isn't in the module, so a mistake can't become a wrong program. In one module that leaves the calls through pointers alone. That holds with four conditions:
+- **The linker checks each object file's reference by itself,** before it merges them. One file with the header and one with its own `int printf();` end in the refusal, not in "one of them says outside".
+- **Calls the compiler makes itself are hidden references:** its helpers, and `memmove()` for a structure over 32 bytes. Each module has its own copy of those.
+- **An object file of today's form is refused in an FDPIC link,** also as a member of an archive: its code finds data by pc, and shared that is wrong without anyone noticing. So every object says which form it is, and `libc.a` and the runtime exist in both.
+- **The same holds for variables.** A program that declares `extern char **environ;` itself, as POSIX has it, or `optind` by hand, is refused with a shared library. The message names the header; or the program stays static. One module isn't touched by this.
 
 **5. Registers for local variables, later:** r4, r5, r6 first (16-bit forms reach them), then r10, r11, and r8 last. r7 stays the frame, r9 stays ours. r8 is last because a copy of r9 in it would
 make "load again" a 16-bit `mov` and no access to memory; whether that pays is measured then.
@@ -117,7 +124,10 @@ copy B:       | table, variables | heap ... | stack | arguments |
 
 - **Two bases.** An address in the file belongs to the segment whose range holds it (shared-library-trial.md §4).
 - **Every relocation lies in the data,** which is each copy's own. Nothing is written into the shared part once it is loaded.
-- **The fix-up routine runs from the firmware's flash,** through a region that covers it and nothing else (32-byte steps, filled up). Today it is copied behind the program's code, which is no longer possible. It has no data and calls nothing, and the build checks that already. Its region goes at the end of the start, on every way out of it.
+- **The fix-up routine runs from the firmware's flash,** through a region that covers it and nothing else (32-byte steps, filled up). Today it is copied behind the program's code, which is no longer possible. It has no data and calls nothing, and the build checks that already. Three things beside the region:
+  - its return, the `svc #0` that core 1 writes behind the copy today, is linked in, inside the same region;
+  - its section begins and ends on 32 bytes, filled up with an instruction that faults, and `tools/link-orders.py` must no longer take it for code that is copied to RAM;
+  - the region is in this one place's table, and only during its start: a turn of another program in between doesn't have it. It goes on every way out of the start. A fault inside it has an address in flash, and must still end only that program.
 - **Regions:** two while it runs, as today, and three during the start.
 - **The check of a call's addresses** gets the shared part as a range for reading only. A call that makes core 0 write must never reach it.
 - **Where it lies:** arenas are cut from the end of the free PSRAM. Shared parts come from its start, or one that outlives its first user would split the pool.
@@ -125,12 +135,22 @@ copy B:       | table, variables | heap ... | stack | arguments |
 **The start:**
 
 1. Core 0 opens the file with the starter's rights and the `x` bit, **each time,** before anything is looked up.
-2. Is it OS/ABI 65, root's, writable by nobody else, in directories that are root's alone, up to the top, without a link? If not, the copy gets its code for itself, by the same way, and is never in the list.
-   `files_untrusted_why()` makes this check for a warning today. It lets sticky directories and errors pass, so a strict one of its own is needed.
-3. Core 0 reads the file **once**, from start to end, and hashes it. The data goes into the new arena. If a part of the same length is there, the code is only hashed, and at the end the hash decides: the same means one user more. Otherwise the code is read into a new part and hashed again, and that hash is kept.
+2. May it be shared? If not, the copy gets its code for itself, by the same way, and is never in the list. The check, which any error answers with "no":
+   - it is made on the open file, not on its path: a regular file, owner 0 exactly, no write bit for group or others;
+   - the path is absolute, without `..` and without a link in any part, and each directory up to the top is owner 0 and has no such write bit, sticky or not;
+   - it is asked with core 0's own rights, as the starter may be unable to look into a directory.
+   `files_untrusted_why()`, which makes a warning today, is too lenient for this in each of these points.
+3. Core 0 reads the file from start to end and hashes it, code and data. The data goes into the new arena.
+   - **No part of the same length is there:** the code goes into a new part at once. One reading.
+   - **There is one:** the code is only hashed. At the end the part is looked up by the hash, and the reference is taken in the same pass of the main loop. What was seen at the beginning doesn't count: it may be gone, and another may lie in its place.
+   - **It wasn't the same, or it is gone:** the start begins again with a part of its own, and reads **code and data** anew. So both are always from one reading, also when the file was replaced in between.
+   - **Two starts at once:** one that finds a part of its length still being loaded waits. If that loading fails or is killed, it begins again.
+   The hash is over bytes that core 0 has read itself. So a mistake in the check of step 2 still can't put a user's byte into another program's part.
 4. The routine relocates the data. The program starts with r9 set.
 
-**The list of shared parts** has the hash, the place, the users, and "being loaded" or "ready". Its rules are those of shared-library-trial.md §5: the reference is a field of the program's record, given back with its memory and never by a mechanism beside it.
+**The list of shared parts** has the hash, the place, the users, and "being loaded" or "ready". Its rules are those of shared-library-trial.md §5. The two that matter most:
+- **The reference is a field of the program's record** and is given back together with the program's memory (`core1_place_give()`), never by a mechanism beside it. A second release does nothing.
+- **Whoever waits for a part begins again when its loading ends without success.** Nobody goes on with half a part.
 
 **The safety rules stay as they are:** only programs in root's directories, nothing a user controls in a shared part (no byte, no place, no size), and the privileged part reads no symbol and no relocation.
 
@@ -141,7 +161,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
 | **1. r9 in the compiler** | §4 behind an option; the linker orders the data, writes the pairs and OS/ABI 65. Today's form stays the default. No change to SOS | the random programs and the type tests in both forms; a test for each kind of address and pointer; the emulator's loader puts code and data at unrelated places, a different distance each run | code gets larger than today's by more than 1 % in `mail`, `irc` or `cc`; any of the eight programs over 5 % slower on the board |
 | **2. Two bases in the loader** | files of OS/ABI 65 load, each copy with its own code. The routine from flash | damaged files and the fuzzer as for ELF, with GCC's FDPIC files and ours; the hostile programs; each check taken out once | the privileged part has to read relocations, or believe a number from the box |
 | **3. The list, not wired in** | a pure module: every order of start, end, kill, failure, reset | PC, all orders of up to four users, a fuzzer | the count needs a release that isn't tied to the program's own memory |
-| **4. Sharing** | §5 whole, behind a build switch | emulator: one is killed in its start while another waits for the part; the last user goes while core 0 writes out one of its constants; core 1's reset with two users; `read()` into shared code; a user's copy of root's file. Freed parts are filled with an instruction that faults | any of these fails for a reason of the design |
+| **4. Sharing** | §5 whole, behind a build switch | emulator: one is killed in its start while another waits for the part; the last user goes while core 0 writes out one of its constants; core 1's reset with two users; `read()` into shared code; a user's copy of root's file; the file replaced between two readings, by one of the same length; a part that goes while another start hashes; a fault inside the routine. Freed parts are filled with an instruction that faults | any of these fails for a reason of the design |
 | **5. dev-4** | `mail`, `irc`, `cc` twice, with the hostile programs beside them | memory back after the last end; start times first and second; the eight programs against today's form | a second start takes over 50 ms longer than today's; memory is missing at the end |
 
 **After step 1 there is something to keep** (smaller programs), and after step 2 the way to code in flash is open. Steps 3 to 5 are for sharing alone. The limits are proposals.
@@ -174,14 +194,15 @@ So this plan neither helps the services nor waits for them. It would be otherwis
 
 **There is no limit for each user today.** A program has a limit (`-m`, or what its file says), and all share the PSRAM. So the question is smaller than it sounded:
 
-| | `-m` counts | What a second user sees | |
+| | `-m` counts | What it means | |
 |---|---|---|---|
-| **A. Nobody's** | variables, heap, stack | the same heap, whoever was first | **recommended** |
-| B. Everybody's | the code as well, in full, for each | the same as today; the sum of all programs is more than what is taken | the least change to what `-m` means |
-| C. The first one's | the code, for the first | `-m` gives another heap depending on who else is there | no |
+| **A. The code in full, for each copy** | variables, heap, stack and code, as today | a copy gets the same heap as today, whoever was first. Its own piece of memory is the size less the code | **recommended** |
+| B. Nobody | variables, heap, stack | the code comes on top: the first copy of `mail` with `-m 2M` takes 2 MB and 289 KB | a start that just fits today would fail |
+| C. The first one | the code, for the first only | the heap depends on who else is there | no |
 
-- **Recommended: A.** `ps` shows each program's own memory, and a line of its own for a shared part, with its size and users.
-- **A start never needs more than today.** With the code there already it needs less, otherwise as much. So nobody's start can fail because of sharing.
+- **Recommended: A.** `-m` keeps its meaning, and the limits of all programs add up to more than is really taken. `ps` shows each program's own memory, and a line of its own for a shared part, with its size and users.
+- **With A a start never needs more memory than today:** as much if the code isn't there yet, in two pieces and not one, else less. (The second piece has some 32 bytes for its alignment.) With B that isn't so, and it matters: with the usual 2 MB, a third copy is refused now and then today, for want of 0.1 MB.
+- **Nobody can hold more by it than by running the program today:** a part lives only as long as a copy runs.
 - **After an update** programs that run keep the old part, new ones get the new one. Both are there until the last old copy ends. Today each old copy keeps its code too, so that isn't new. The log of a fault should name the part's hash, or nobody knows which version it was.
 - **What it depends on for a second user:** the right to start the file (checked each time) and free PSRAM. Not on the first one going on: the part stays until its last user has ended.
 - **One thing can be learned:** a faster start says that somebody else runs the program. `ps` shows that to everyone already.
