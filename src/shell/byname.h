@@ -61,7 +61,7 @@ bool byname_name_ok(const char *word);
 
 // What the first `n` bytes of a file say (`n` <= BYNAME_READ_MAX; fewer than BYNAME_READ_MAX means
 // the end of the file was read): BYNAME_NATIVE for either magic; BYNAME_LUA for a first line of `#!`, spaces or tabs,
-// "/sys/bin/lua", `lua`'s options before a script (script_opts.h: -p, -m <size>) if any, between spaces
+// "/sys/bin/lua", `lua`'s options before a script (script_opts.h: -p or -s, -m <size>, -f) if any, between spaces
 // or tabs, an optional CR, and then LF or the end of the file, with the options in *opts (NULL: not
 // wanted; zeroed for the other kinds); BYNAME_SH for a file that doesn't start with `#!`;
 // BYNAME_REFUSED for any other `#!` line (other or wrong options, another interpreter, a line over

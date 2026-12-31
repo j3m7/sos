@@ -1181,7 +1181,8 @@ that fails is logged as a `daemon` warning, which the next run sends: at most on
   where C functions and the script call each other nested deep, as a `gsub()` whose function calls
   `gsub()` again (1.8 times; a loop with `string.find()` avoids that). With `-s`
   it is always in the heap. `-f` makes that a condition: the script starts with its stack in the heap, where it stays,
-  or is refused at once (`lua: no fast stack (-f): 55 KB of SRAM needed, 21 KB free beside the reserve`, exit code 1). In a first
+  or is refused at once (`lua: no fast stack (-f): 55 KB of SRAM needed in one piece, 21 KB free beside the reserve`, exit code 1). It leaves the 64 KB free, with `-s` too, where
+  the script's whole memory has to fit beside them. In a first
   line (`#!/sys/bin/lua -f`) a program asks for it itself. On a Pico 2 W it is always so. Core 1 pauses while core 0 writes flash.
 - **Where a script's memory is, and its limit** ([design/lua-arena.md](design/lua-arena.md) §5):
 

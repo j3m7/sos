@@ -1364,6 +1364,13 @@ static const core1_mem_t *take_memory(job_t *j, uint32_t limit, bool psram, size
     return mem;
 }
 
+// `-f`: why a script that take_memory() would be asked for with the same values can't have its stack in SRAM; NULL: it can.
+static const char *no_fast_stack(const script_lang_t *l, uint32_t limit, bool psram, size_t line) {
+    core1_mem_want_t want = l->want(limit, psram);
+    want.block += line;
+    return script_mem_no_fast_stack(want);
+}
+
 // Before the runner frees it: nothing left to drain from a buffer that is going.
 static void drop_memory(job_t *j) {
     if (!j->told)
@@ -2218,19 +2225,17 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     // so that what is said to fit is what is left beside the stack.
     if (!script_run_stack())
         return SCRIPT_START_REFUSED;
-    const char *no_room = l->admit(limit, psram);
     size_t code_len = code ? strlen(code) : 0;
     size_t args_len = !code && path ? script_args_pack(NULL, nargs, args) : 0;
+    const char *no_room = opts->fast ? no_fast_stack(l, limit, psram, code ? code_len + 1 : args_len) : NULL;
+    if (!no_room)
+        no_room = l->admit(limit, psram);
     char *line = NULL;
     const core1_mem_t *mem =
         no_room ? NULL : take_memory(j, limit, psram, code ? code_len + 1 : args_len, &line);
     if (!mem) {
         give_memory(j);
         return no_room ? no_room : psram ? SCRIPT_START_REFUSED_PSRAM : SCRIPT_START_REFUSED;
-    }
-    if (opts->fast && script_mem_slow_stack(mem)) {
-        give_memory(j);
-        return script_mem_no_fast_stack(l->want(limit, psram));
     }
     if (code) {
         memcpy(line, code, code_len + 1);

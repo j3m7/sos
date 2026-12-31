@@ -219,9 +219,11 @@ DESCRIPTION
 
     -f asks for a fast stack: the script starts with its stack in the heap
     (SRAM), where it stays until the end, or not at all: "lua: no fast stack
-    (-f): 55 KB of SRAM needed, 21 KB free beside the reserve". It doesn't
-    wait for memory. A script that must not run slower asks for it itself,
-    in its first line: '#!/sys/bin/lua -f'. On a Pico 2 W it is always so.
+    (-f): 55 KB of SRAM needed in one piece, 21 KB free beside the reserve".
+    It never takes the last 64 KB above the reserve, with -s neither, and
+    doesn't wait for memory. A script that must not run slower asks for it
+    itself, in its first line: '#!/sys/bin/lua -f'. On a Pico 2 W it is
+    always so.
 
     ON A PICO PLUS 2 W a script gets its whole limit when it starts, as one
     piece that is its own until it ends ('mem' shows it under 'lua'), so a

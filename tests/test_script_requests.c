@@ -521,8 +521,9 @@ static const char *start_task(uint16_t uid, const char *name, uint32_t *handle) 
 }
 
 static size_t sram = 400 * 1024;        // the fake heap's figure (weak in heaptag.c)
-size_t heap_free(void) { return sram; }
-size_t heap_largest_free(void) { return sram; }
+extern bool fake_core1_stack;
+size_t heap_free(void) { return sram - (fake_core1_stack ? 12 * 1024 : 0); }
+size_t heap_largest_free(void) { return heap_free(); }
 
 static void end_all(void) {
     for (unsigned i = 0; i < SCRIPT_RUNS; i++) {
@@ -577,14 +578,21 @@ TEST(a_fast_stack_or_no_start) {
     CHECK((script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h) == NULL) == SEVERAL);     // there is room
     size_t before = heap_tag_used(HEAP_LUA), pool = psheap_free_bytes();
     unsigned at = fake_core1_current();
-    sram = heap_reserve() + SCRIPT_STACK_SPARE + 21 * 1024;
+    sram = heap_reserve() + SCRIPT_STACK_SPARE + (21 + 12) * 1024;
     const char *why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h);
     if (SEVERAL) {
-        CHECK(why && !strncmp(why, "no fast stack (-f): ", 20) && strstr(why, " KB of SRAM needed, 21 KB free beside the reserve"));
+        CHECK(why && !strncmp(why, "no fast stack (-f): ", 20) && strstr(why, " KB of SRAM needed in one piece, 21 KB free beside the reserve"));
         CHECK(heap_tag_used(HEAP_LUA) == before && psheap_free_bytes() == pool);
         CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &slow_too, 1000, "ann", &h));
         CHECK(fake_core1_current() != at);              // the place wasn't lost
-        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast_in_sram, 1000, "ann", &h));
+        CHECK(script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast_in_sram, 1000, "ann", &h));     // -s: nor from there
+        end_all();
+        fake_core1_stack = false;                       // core 1 is parked: its stack is taken for the start and given back,
+        why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h);
+        CHECK(why && strstr(why, " 21 KB free") && !fake_core1_stack);      // and isn't said to be free
+        sram = 400 * 1024;
+        for (unsigned i = 0; i < SCRIPT_RUNS; i++)      // every place can still be had
+            CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", i % 2 ? &fast : &fast_in_sram, 1000, "ann", &h));
     } else {
         CHECK(why && !strstr(why, "-f"));               // one at a time; and then no stack is slow
         end_all();
