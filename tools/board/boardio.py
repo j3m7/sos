@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # Talking to a board's shell from a script: the USB console (a serial port, password login) and
-# SSH (`ssh -T`: SOS has no exec channel, so lines go to the shell as if typed). Used by
+# SSH (`ssh -T`: lines go to one shell as if typed). Used by
 # tools/board/smoke.py. Python standard library only.
 
 import os

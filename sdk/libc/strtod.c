@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// strtod(), exact and rounded to even, in place of the library's own (yasos/stdlib.c), which may be off in
+// strtod() and strtof(), exact and rounded to even, in place of the library's own (yasos/stdlib.c), which may be off in
 // the last bit and knows no hexadecimal, inf or nan. A compiler reads its constants with it.
 
 #include <ctype.h>
 #include <errno.h>
+#include <float.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,10 @@ typedef struct {
     int first, end;                     // the words that aren't 0
     int more;                           // and something behind the last of them
 } big_t;
+
+// Set by strtof(): cut instead of rounded, and the last bit set when something was lost ("to odd"), so that
+// rounding once more, to 24 bits, gives what rounding once would have.
+static int to_odd;
 
 static void trim(big_t *b) {
     while (b->first < b->end && !b->w[b->first])
@@ -102,7 +107,9 @@ static double from_big(big_t *b) {
         } else {
             uint32_t next = b->end > BEFORE ? b->w[BEFORE] : 0;
             int more = b->more || b->end > BEFORE + 1;
-            if (next > 500000000 || (next == 500000000 && (more || (whole & 1))))
+            if (to_odd)
+                whole |= next || more;
+            else if (next > 500000000 || (next == 500000000 && (more || (whole & 1))))
                 whole++;
             return make(whole, e);
         }
@@ -162,7 +169,9 @@ static double hexadecimal(const char *s, const char **end) {
         drop = 65;
     uint64_t kept = drop > 63 ? 0 : m >> drop;
     uint64_t rest = drop > 64 ? 1 : drop == 64 ? m : m << (64 - drop);
-    if (rest > 1ull << 63 || (rest == 1ull << 63 && (more || (kept & 1))))
+    if (to_odd)
+        kept |= rest || more;
+    else if (rest > 1ull << 63 || (rest == 1ull << 63 && (more || (kept & 1))))
         kept += drop <= 64;
     return make(kept, e + drop);
 }
@@ -243,4 +252,15 @@ double strtod(const char *text, char **endptr) {
     if (endptr)
         *endptr = (char *)end;
     return minus ? -v : v;
+}
+
+float strtof(const char *text, char **endptr) {
+    to_odd = 1;
+    double v = strtod(text, endptr);
+    to_odd = 0;
+    float f = (float)v;
+    // Too large, or too small to be held exactly. Without isinf(), which would add to every program.
+    if ((f - f != 0 && v - v == 0) || (f < FLT_MIN && f > -FLT_MIN && (double)f != v))
+        errno = ERANGE;
+    return f;
 }

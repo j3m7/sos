@@ -40,6 +40,7 @@ typedef struct {
     size_t ring_dropped;            // bytes overwritten since detaching
     char dropped_last;              // the newest of them ('\n': the ring starts on a whole line)
     uint32_t pass_output;           // output this pass, while detached (SSH_DETACH_BUDGET)
+    bool exec;                      // runs one command (`ssh board <command>`): never kept, nor taken over
     bool logged_out;                // ran `exit`/`logout` while detached: freed on the next pass
     bool ended;                     // root ended it (`logout <n>`): freed on the next pass, attached or not
 } ssh_shell_t;

@@ -48,6 +48,7 @@ static int ic(FILE *fp) {
 }
 
 void setbuf(FILE *fp, char *buf) {
+  setvbuf(fp, buf, buf ? _IOFBF : _IONBF, BUFSIZ); /* SOS */
 }
 
 int fgetc(FILE *fp) {
@@ -355,13 +356,15 @@ int sscanf(const char *s, const char *fmt, ...) {
 char *fgets(char *s, int sz, FILE *fp) {
   int i = 0;
   int c;
+  if (sz <= 0) /* SOS: no room for anything */
+    return NULL;
   while (i + 1 < sz && (c = ic(fp)) != EOF) {
     s[i++] = c;
     if (c == '\n')
       break;
   }
   s[i] = '\0';
-  return i ? s : NULL;
+  return i || sz == 1 ? s : NULL;
 }
 
 /* Chunked: drain the pushback byte and any buffered bytes, then read()

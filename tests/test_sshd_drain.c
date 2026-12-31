@@ -274,6 +274,91 @@ TEST(a_trickling_reader_is_closed_5_min_after_the_disconnect) {
     sh_end();
 }
 
+// `ssh board cat log | less`: the client takes nothing for long, before and after the exit status, and still
+// gets all. Closed on it, it would report the status it has, and the rest would be missing with nobody told.
+TEST(a_commands_reader_may_take_its_time) {
+    ssh_session_t *ss = logged_in();
+    ss->wait_reader = true;
+    fill(ss, 4);
+    ssh_session_disconnect(ss);
+    for (int t = 0; t < 20; t++) {
+        fake_time(60 * S);
+        passes(3);
+    }
+    CHECK(ss->cstate == CS_CLOSING);                // 20 min without progress
+    for (int t = 0; t < 200 && !ss->exit_sent; t++) {
+        fake_ack(sh_conn(0), 500);
+        passes(3);
+    }
+    CHECK(ss->exit_sent);
+    for (int t = 0; t < 35; t++) {
+        fake_time(60 * S);
+        passes(2);
+    }
+    CHECK(ss->cstate == CS_CLOSING);                // and 35 min for the client's own reader
+
+    uint32_t id = ss->session_id;                   // and nobody takes its slot meanwhile
+    for (uint16_t i = 0; i < 4; i++) {
+        fake_connect(0x0a000900u + i, (uint16_t)(50000 + i));
+        passes(2);
+    }
+    CHECK(ss->cstate == CS_CLOSING);
+    CHECK_EQ(ss->session_id, id);
+    for (int t = 0; t < 6; t++) {
+        fake_time(60 * S);
+        passes(2);
+    }
+    CHECK(ss->cstate != CS_CLOSING || ss->session_id != id);    // an hour in all: enough
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
+// A command that has ended, its status sent, and its client still busy passing the output on.
+static ssh_session_t *waiting(void) {
+    ssh_session_t *ss = logged_in();
+    ss->wait_reader = true;
+    ssh_session_disconnect(ss);
+    for (int t = 0; t < 10 && !ss->exit_sent; t++) {
+        fake_all_ack();
+        passes(3);
+    }
+    CHECK(ss->exit_sent);
+    fake_time(60 * S);
+    passes(3);
+    CHECK(ss->cstate == CS_CLOSING);
+    return ss;
+}
+
+// The client closes its channel once it has passed all on. It may keep the connection for its next command
+// (OpenSSH's ControlPersist), which would find nobody there: closed at once, it opens a new one.
+TEST(the_clients_channel_close_ends_the_wait) {
+    ssh_session_t *ss = waiting();
+    nmsgs = 0;
+    channel_msg(MSG_CHANNEL_CLOSE);
+    static const uint8_t bye[] = {1, 0, 0, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0};  // DISCONNECT, by application, in the same
+    msg(bye, sizeof(bye));                                                  // segment
+    send_more();
+    passes(3);
+    CHECK(ss->cstate != CS_CLOSING);
+    CHECK(!fake_conn_closed_with_rst(sh_conn(0)));  // OpenSSH could take that for a lost connection: 255
+    CHECK(!fake_conn_open(sh_conn(0)) || fake_conn_shut(sh_conn(0)));
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
+TEST(the_wait_for_a_reader_can_be_given_up) {
+    ssh_session_t *ss = waiting();
+    ssh_session_give_up(ss);
+    fake_time(1);
+    passes(2);
+    CHECK(ss->cstate != CS_CLOSING);
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
 TEST(a_connection_that_never_logged_in_is_closed_at_once) {
     sh_begin(SH_KEYED);                             // user auth in the clear
     static const uint8_t connect[] = {0x00, 0}, passes_ev[] = {0x70, 15};
@@ -349,6 +434,9 @@ TEST_MAIN(
     RUN(a_slow_reader_gets_all_its_output);
     RUN(a_client_that_stops_reading_is_dropped_10_s_after_its_last_progress);
     RUN(a_trickling_reader_is_closed_5_min_after_the_disconnect);
+    RUN(a_commands_reader_may_take_its_time);
+    RUN(the_clients_channel_close_ends_the_wait);
+    RUN(the_wait_for_a_reader_can_be_given_up);
     RUN(a_connection_that_never_logged_in_is_closed_at_once);
     RUN(a_channel_closed_without_eof_ends_the_session);
     RUN(a_channel_closed_after_eof_while_busy_ends_the_session);
