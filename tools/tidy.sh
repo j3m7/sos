@@ -37,7 +37,7 @@
 # build; the firmware's (build/, the debug preset), read for the Cortex-M33 with the ARM
 # toolchain's headers, for every firmware source, those the host tests also build included (they
 # have firmware-only #if branches and 32-bit integers the host build doesn't see); and
-# build-tidy/, the debug preset with mail, the burn image, the test commands and the TLS profile on,
+# build-tidy/, the debug preset with mail, the burn image, the test commands, the sampler and the TLS profile on,
 # for the sources only those options build. Each is configured here if it doesn't exist yet, and
 # configured again if a CMakeLists.txt or cmake/ file changed since (#1025: a worktree older than
 # a new configure-time header, sos_bundle_hashes.h, failed tidy with "file not found"); the
@@ -112,9 +112,11 @@ fi
 # SOS_TEST_COMMANDS, SOS_TLS_PROFILE), all in one directory, which nobody flashes.
 if [[ -f build-tidy/compile_commands.json ]]; then
     reconfigure build-tidy
+    # One configured before this option was there.
+    grep -q '^SOS_SAMPLER:BOOL=ON' build-tidy/CMakeCache.txt || cmake -DSOS_SAMPLER=ON build-tidy >/dev/null
 else
     cmake --preset debug -B build-tidy -DSOS_ALL_SOURCES=ON -DSOS_BURN_IMAGE=ON \
-        -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON \
+        -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON \
         -DSOS_TLS_PROFILE=ON -DSOS_SIGN_KEY=none >/dev/null 2>&1
 fi
 [[ -f build-tidy/generated/sos_version.c ]] || cmake --build build-tidy >/dev/null
