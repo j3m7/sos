@@ -908,6 +908,58 @@ TEST(work_is_what_is_read) {
     }
 }
 
+// What a run counts after `text`, with a list of 5000 files in place of its #, has been read: the goal's less another's.
+static unsigned counted(const char *before, const char *after, const char *goal) {
+    unsigned work[2];
+    for (int i = 0; i < 2; i++) {
+        big_n = 0;
+        add_times(1, before);
+        add_times(5000, " a.c");
+        add_times(1, after);
+        add_times(1, "none:\n");
+        put("Makefile", big);
+        CHECK(make(i ? "none" : goal));
+        work[i] = run_work;
+    }
+    return work[0] - work[1];
+}
+
+TEST(a_long_list_counts_each_time_it_is_walked) {
+    enum { ONCE = 4900 * MK_WORK_NODE };          // (the goals' names cost a little too)
+    fresh("ours");
+    put_old("a.c", 50);
+    put("q", "");                                   // up to date: is each done, is one newer
+    CHECK(counted("q:", "\n\ttrue\n", "q") >= 2 * ONCE);
+    sys("rm '%s/q'", sh.cwd);                               // no recipe: is each done, is it for the built-in rules
+    CHECK(counted("q:", "\n", "q") >= 2 * ONCE);
+    // ... and a pattern whose file isn't there: does q's own rule name it
+    CHECK(counted("qq:", "\nq%: no%\n\ttrue\n", "qq") >= 3 * ONCE);
+}
+
+// Many targets with many files, all with long names, are more work than a line may be expanded with, and fine.
+TEST(a_large_rule_is_recorded) {
+    fresh("ours");
+    char name[242];
+    memset(name, 'n', sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    big_n = 0;
+    big[0] = '\0';
+    for (int i = 0; i < 200; i++) {
+        char end[8];
+        snprintf(end, sizeof(end), i == 100 ? ": %03d" : " %03d", i);
+        add_times(1, i ? end : "all");
+        add_times(1, name);
+    }
+    add_times(1, "\nnone:\n");
+    put("Makefile", big);
+    start("none");
+    int steps;
+    unsigned most;
+    longest_pass(&steps, &most);
+    CHECK(!failed);
+    CHECK(most > MK_WORK_LINE && most < MK_WORK_RULE);
+}
+
 // What one line is charged ends it, and a pass ends with the line that filled it.
 TEST(a_pass_does_so_much) {
     for (int kind = 0; kind < 2; kind++) {
@@ -1248,6 +1300,8 @@ int main(int argc, char **argv) {
     RUN(limits);
     RUN(work_is_what_is_read);
     RUN(a_pass_does_so_much);
+    RUN(a_long_list_counts_each_time_it_is_walked);
+    RUN(a_large_rule_is_recorded);
     RUN(others_files_are_told);
     RUN(words);
     RUN(within_a_second);
