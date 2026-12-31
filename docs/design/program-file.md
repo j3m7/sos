@@ -132,6 +132,8 @@ second one.
 library. What matters of them: `-fPIE -fvisibility=hidden -Wl,-pie,--no-dynamic-linker`, `-z text`, `-z noseparate-code`, pages of 32
 bytes, `-z stack-size`, `--build-id=none`.
 
+- **The heap** in one line: `sdk/tools/gcc.sh -heap-size=65536 -O2 hello.c -o hello`. Without the script: compile `sdk/start/note.c` with
+  `-DSOS_HEAP=65536` and link it in.
 - `-z text` makes the linker refuse what would need patched code.
 - A linker script with `PHDRS` loses the stack size, so none is used.
 - newlib isn't built this way; our C library is, once compiled with these options.
