@@ -16,7 +16,7 @@ make_programs() {      # <what the names of all it makes begin with>
     local dir=$1.programs c level f name
     mkdir -p "$dir"
     for c in "$root"/sdk/examples/{hello,tables,pointers,doubles,args}.c \
-             "$root"/sdk/tests/hostile/{bad_calls,bad_spans,dirty,forged_return,deep_stack,read_sram,write_flash,write_code,write_constant,run_data,loop,flood}.c; do
+             "$root"/sdk/tests/hostile/{bad_calls,bad_spans,bad_shared,stack_in_code,dirty,forged_return,deep_stack,read_sram,write_flash,write_code,write_constant,run_data,loop,flood}.c; do
         name=$(basename "$c" .c)
         for level in -O0 -O2; do
             [ "$name$level" != dirty-O0 ] || continue       # over a minute here
@@ -226,7 +226,10 @@ repairs)
     test=programs
     w the-routines-region box_check.c 'core1_regions_add(t, routine, CORE1_MAY_USER | CORE1_MAY_RUN);' '(void)routine;'
     w the-routines-region-taken-back run_core1.c 'box_regions(&p->table, &l->mem, (core1_span_t){0})' 'box_regions(&p->table, &l->mem, native_fix_at())'
-    w the-mpu-told-of-it run_core1.c 'core1_place_table(p);' ''
+    w the-mpu-told-of-the-code run_core1.c $'native_fix_at()))\n        return NATIVE_BAD_CHIP;         // never: the loader laid it out for this\n    core1_place_table(p);' $'native_fix_at()))\n        return NATIVE_BAD_CHIP;'
+    w the-mpu-told-of-it run_core1.c $'one had one more\n    core1_place_table(p);' ''
+    w the-code-not-for-writing box_check.c 'm->code, CORE1_MAY_USER | CORE1_MAY_RUN' 'm->code, CORE1_MAY_USER | CORE1_MAY_WRITE'
+    w no-answer-into-the-code box_check.c '(!write && within' '((write || !write) && within'
     w the-routines-answer run_core1.c 'if (bad)' 'if (0)'
     w the-routines-r9 run_core1.c 'uint32_t r9 = f->r9;' 'uint32_t r9 = l->table_at;'
     w no-23-in-two-parts load_fix.c 'e.two ? R_ARM_WITH_CODE : R_ARM_RELATIVE' 'e.two && again(kind) != R_ARM_RELATIVE ? R_ARM_WITH_CODE : R_ARM_RELATIVE'

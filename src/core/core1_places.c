@@ -247,6 +247,11 @@ const core1_mem_t *core1_place_memory(const core1_place_t *p) {
     return &p->held->mem;
 }
 
+void core1_place_beside(core1_place_t *p, void (*give)(void *of), void *of) {
+    p->held->beside = give;
+    p->held->beside_of = of;
+}
+
 // --- a place that is brought along ------------------------------------------------------------------------
 
 static unsigned brought_n(void) {
@@ -361,8 +366,10 @@ static void free_brought(core1_place_t *p) {
     while (*at != p)
         at = &(*at)->held->next;
     *at = p->held->next;
-    core1_mem_t m = p->held->mem;       // the record is in there
-    core1_mem_give(&m);
+    core1_held_t held = *p->held;       // the record is in that memory
+    core1_mem_give(&held.mem);
+    if (held.beside)
+        held.beside(held.beside_of);
 }
 
 void core1_place_give(core1_place_t *p) {
@@ -376,6 +383,10 @@ void core1_place_give(core1_place_t *p) {
     } else {
         core1_mem_give(&p->held->mem);
         p->state = CORE1_IDLE;
+        void (*beside)(void *of) = p->held->beside;
+        p->held->beside = NULL;         // for the next one
+        if (beside)
+            beside(p->held->beside_of);
     }
     if (!all_given())
         return;

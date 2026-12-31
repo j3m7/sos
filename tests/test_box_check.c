@@ -38,6 +38,18 @@ TEST(a_start_has_one_more) {
     CHECK(!box_regions(&t, &mem, (core1_span_t){0x1117ffe0, 0x11180020}));
 }
 
+TEST(while_it_is_loaded_its_data_alone) {
+    core1_regions_t t;
+    box_mem_t m = {.data = mem.data};               // where the code will be isn't known yet
+    CHECK(box_regions_loading(&t, &m));
+    CHECK_EQ(t.n, 1);
+    CHECK_EQ(core1_region_rbar(&t, 0), 0x11110003u);
+    m.data.end = m.data.start;
+    CHECK(!box_regions_loading(&t, &m));
+    m.data.end += 33;
+    CHECK(!box_regions_loading(&t, &m));
+}
+
 TEST(memory_that_can_not_be_protected_is_refused) {
     core1_regions_t t;
     box_mem_t m = mem;
@@ -109,6 +121,7 @@ TEST(a_frame_only_within_the_span_given) {
 TEST_MAIN(
     RUN(the_table_has_two_regions_and_none_both_writable_and_runnable);
     RUN(a_start_has_one_more);
+    RUN(while_it_is_loaded_its_data_alone);
     RUN(memory_that_can_not_be_protected_is_refused);
     RUN(addresses_at_the_edges);
     RUN(lengths_that_wrap);

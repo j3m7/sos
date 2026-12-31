@@ -697,6 +697,13 @@ set(SOS_SOURCES_NATIVE
     src/native/run_call.c
     src/native/run_core1.c
     src/native/run_host.c
+    src/native/codeload.c
+    src/shell/lslib_cmd.c
+    src/shell/lslib_text.c
+    src/core/parts.c
+    src/core/parts_board.c
+    src/files/filehash.c
+    src/files/rootalone.c
     src/net/progconn.c              # a program's connections (docs/design/program-net.md), and
     src/core/secrets.c              # `secret`, whose secrets it may have sent on them
     src/make/makefile.c             # `make`, which starts the compiler

@@ -1,0 +1,51 @@
+NAME
+    lslib - what programs share in memory, and who uses it
+
+SYNOPSIS
+    lslib
+
+DESCRIPTION
+    When a compiled program runs twice ('man native'), its code is in memory
+    once: the second copy uses what the first has loaded, and has only its
+    data for itself. 'lslib' lists the code that is there now, how much memory
+    it takes, and which programs use it:
+
+        alice$ lslib
+          SIZE  HASH      USED  FILE
+        256 KB  b81e44d7     2  /var/bin/mail
+                                109 bob
+                                104 alice
+        254 KB  5d07a3be     1  /var/bin/cc
+                                112 carol
+        2 shared, 510 KB
+
+    SIZE    The memory it takes, once for all.
+    HASH    The first 8 digits of what 'sha256sum' says of the file. '-' while
+            it is being loaded.
+    USED    How many programs use it. Below the file they follow, each with
+            its number in 'ps' and its user.
+    FILE    Where it was read from. '(old: the file was replaced)': the path
+            has another file now, by an update for example. Programs that run
+            go on with the old code, and the next start loads the new one.
+            '(old: the file is gone)': nothing is there any more.
+
+    The memory goes back when the last program that uses it has ended. This
+    memory is no program's own: it isn't in the MEMORY of 'ps', and a
+    program's limit ('native -m') doesn't count it. So what programs take in
+    all is the MEMORY of 'ps' and the last line here together.
+
+    WHAT IS SHARED. Only programs whose code and data can lie apart, which
+    is for the compiler to do, and only from files that nobody but root can
+    change: the file and all directories above it belong to root, and no
+    group and no others may write there. What 'sudo pkg install' puts in
+    /var/bin is of that kind. A program in a home directory isn't shared: its
+    user could change it under others. Each copy of it has code of its own,
+    which counts in its MEMORY. To share one, let root install its package
+    ('sudo pkg install ./<archive>.tgz'), or copy it to /var/bin.
+
+    Everybody sees all lines, as in 'ps'. The path of a file outside the
+    system's directories is shown whole only to those who run it, and root;
+    others see its name.
+
+SEE ALSO
+    ps, native, mem, pkg, kill
