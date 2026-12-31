@@ -529,6 +529,82 @@ TEST(a_size_the_format_cannot_count) {
     made_as = &ext4_format_default;
 }
 
+static const char *name_in_d(int i) {
+    static char p[128];
+    snprintf(p, sizeof p, "/d/a-rather-long-file-name-to-fill-the-directory-blocks-quickly-%05d", i);
+    return p;
+}
+
+// A directory whose size is below its blocks: the block after the size is one it has, with names in
+// it. A name that needs a new block is refused, and none that was there is lost.
+TEST(a_directory_shorter_than_its_blocks) {
+    enum { B = 4096, NAMES = 400 };
+    for (int kind = 0; kind < 3; kind++) {      // a block less, two thirds, no index left
+        start(32 * MB);
+        CHECK_EQ(fs_mkdir(&FS_USER, "/d"), FS_OK);
+        const int names = kind == 2 ? 100 : NAMES;
+        for (int i = 0; i < names; i++)
+            CHECK_EQ(write_file(name_in_d(i), 0, 0), FS_OK);
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_USER, "/d", &st), FS_OK);
+        struct ext4_fs *fs = ext4_mount_fs("/");
+        struct ext4_inode_ref ref;
+        CHECK_EQ(ext4_fs_get_inode_ref(fs, st.id.ino, &ref), EOK);
+        const uint64_t was = ext4_inode_get_size(&fs->sb, ref.inode);
+        CHECK(was >= 3 * B);
+        ext4_inode_set_size(ref.inode, kind == 1 ? was / B * 2 / 3 * B : was - B);
+        if (kind == 2)
+            ext4_inode_clear_flag(ref.inode, EXT4_INODE_FLAG_INDEX);
+        ref.dirty = true;
+        CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+        fs_unmount();
+        mount_it();
+        int found = 0, after = 0;
+        for (int i = 0; i < names; i++)
+            found += fs_stat(&FS_USER, name_in_d(i), &st) == FS_OK;
+        CHECK(found > 0);
+        fs_err_t e = FS_OK;
+        for (int i = names; i < 2 * names && e == FS_OK; i++)
+            e = write_file(name_in_d(i), 0, 0);
+        CHECK_EQ(e, FS_CORRUPT);
+        fs_unmount();
+        mount_it();
+        for (int i = 0; i < names; i++)
+            after += fs_stat(&FS_USER, name_in_d(i), &st) == FS_OK;
+        CHECK_EQ(after, found);
+        fs_unmount();
+        ramdisk_close(&rd);
+    }
+}
+
+// A block-mapped file whose size is within a block of 2^64: its removal gives
+// its block back.
+TEST(a_size_that_rounds_past_the_end) {
+    start(32 * MB);
+    CHECK_EQ(write_file("/a", 100, 'a'), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    struct ext4_fs *fs = ext4_mount_fs("/");
+    struct ext4_inode_ref ref;
+    CHECK_EQ(ext4_fs_get_inode_ref(fs, st.id.ino, &ref), EOK);
+    ext4_fsblk_t at = 0;
+    CHECK_EQ(ext4_fs_get_inode_dblk_idx(&ref, 0, &at, true), EOK);
+    CHECK(at > 0 && at < 32768);
+    ext4_inode_clear_flag(ref.inode, EXT4_INODE_FLAG_EXTENTS);
+    memset(ref.inode->blocks, 0, sizeof ref.inode->blocks);
+    ext4_inode_set_direct_block(ref.inode, 0, (uint32_t)at);
+    ext4_inode_set_size(ref.inode, UINT64_MAX - 10);
+    ref.dirty = true;
+    CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+    const fs_err_t e = fs_remove(&FS_USER, "/a");
+    fs_unmount();
+    const bool used = rd.image[get32(4096) * 4096ull + at / 8] >> at % 8 & 1;
+    CHECK_EQ(e, FS_OK);
+    CHECK(!used);
+    ramdisk_close(&rd);
+}
+
 // A file whose map or extent names a block that can't be a file's: reading it, writing in it and
 // removing it are refused, and the block is as it was.
 TEST(a_files_block_is_never_a_structure) {
@@ -760,6 +836,8 @@ TEST_MAIN(
     RUN(a_whole_last_group_is_the_last);
     RUN(a_group_with_its_structures_elsewhere_is_not_used);
     RUN(a_size_the_format_cannot_count);
+    RUN(a_directory_shorter_than_its_blocks);
+    RUN(a_size_that_rounds_past_the_end);
     RUN(a_read_past_the_size);
     RUN(every_backup_superblock_is_in_its_group);
 )

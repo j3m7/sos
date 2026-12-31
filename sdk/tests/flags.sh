@@ -3,9 +3,10 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # flags.sh <compiler's directory>: a branch tests what the program says it tests (patches/joined-tests.patch,
-# last-operand.patch). joined.c and conditions.c, by what the PC's compiler makes of them. Then the library and our programs are compiled with TCC_CHECK_FLAGS, with which the
-# compiler follows the processor's flags along every path, after each of its passes, and stops at a branch that other
-# flags than its comparison's can reach. $PYTHON has the `unicorn` package.
+# last-operand.patch, label-marks.patch). joined.c and conditions.c, by what the PC's compiler makes of them. Then the
+# library and our programs are compiled with TCC_CHECK_FLAGS, with which the compiler follows the processor's flags along
+# every path, after each of its passes, and stops at a branch that other flags than its comparison's can reach. $PYTHON
+# has the `unicorn` package.
 set -euo pipefail
 tcc=$(cd "${1:?usage: flags.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
