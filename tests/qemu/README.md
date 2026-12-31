@@ -4,10 +4,14 @@ What only a processor can show: exceptions, stacks, privilege. `run.sh` builds t
 (`src/core/core1_box.c`) and the fault handler (`src/core/fault.c`) as they are, for QEMU's `mps3-an524`, and runs
 `test_program_end.c`: every way a program ends, and that the next one finds nothing of it. Then `test_script_end.c`: the same
 for a script, with its runner (`src/core/core1_user.c`) and ticks that come at any instruction. `test_two_programs.c` has two programs take turns
-(`src/core/core1_turns.c`) while core 0 rings, stops or cuts one of them at any instruction: the other one ends with every register right. Then the same with every place in use. About 40 s in all.
+(`src/core/core1_turns.c`) while core 0 rings, stops or cuts one of them at any instruction: the other one ends with every register right. Then the same with every place in use. A minute in all.
+
+There each place brings its record and its own code's stack along, as a service will. As soon as its slot is empty, core 0 shuts both with the machine's
+memory protection controllers: whatever still looks at them, privileged or in an interrupt, is a bus fault (`free_one()`). The image `slots` does that at every instruction around
+each kind of end, starts the next one at that very moment, and fills every slot.
 
 `run.sh repairs` takes out one repair of [program-end.md](../../docs/design/program-end.md) §4 at a time and expects the tests
-to fail. A minute; run it when the test or one of the files changes.
+to fail. Some minutes; run it when the test or one of the files changes.
 
 - Needs `qemu-system-arm` and `arm-none-eabi-gcc`. `just pr-ready` runs `run.sh` when a change touches what it builds; CI doesn't.
 - Core 0 is the SysTick interrupt, and the doorbell a timer whose interrupt also stays up until it is cleared.

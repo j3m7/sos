@@ -26,8 +26,9 @@
 #define STACK_WORDS 256u
 #define DATA_WORDS  64u
 
-static A32 uint32_t runner[3072];       // core 1's stack: a small one for each place, and the loop's
-static A32 uint32_t stack[CORE1_PLACES][STACK_WORDS], data[CORE1_PLACES][DATA_WORDS];
+#define HAVE CORE1_SLOTS
+static A32 uint32_t runner[3072];       // core 1's stack, for the limit of the loop's: the places bring theirs along
+static A32 uint32_t stack[HAVE][STACK_WORDS], data[HAVE][DATA_WORDS];
 static A32 uint32_t code[DATA_WORDS];   // place 0's programs have it as code, and the runner clears it for the next one
 static int failed, checks;
 static const char *doing = "";
@@ -44,7 +45,6 @@ core1_task_t core1_task;
 core1_pulse_t core1_pulse;
 static volatile uint32_t clock_us;
 static uint32_t naps;
-void loop_wake(uint32_t classes) { (void)classes; }
 void meter_core1_is(meter_id_t line) { (void)line; }
 static bool fine;                       // time goes by with every instruction: 50 of them, a microsecond
 uint64_t time_us_64(void) {
@@ -69,9 +69,86 @@ void __real_box_doubles(bool open);
 void __wrap_box_doubles(bool open);
 void __wrap_box_doubles(bool open) { doubles_open = open; __real_box_doubles(open); }
 static const core1_regions_t *loaded;   // whose table the MPU has
+static uint32_t contains;               // where the stack starts that the fault handler has the bounds of; 0: none
+void __real_fault_contain(const void *st, size_t len, bool program, bool leaves, bool says);
+void __wrap_fault_contain(const void *st, size_t len, bool program, bool leaves, bool says);
+void __wrap_fault_contain(const void *st, size_t len, bool program, bool leaves, bool says) {
+    contains = NUM(st);
+    __real_fault_contain(st, len, program, leaves, says);
+}
 void core1_mpu_box(const core1_regions_t *t) { mpu_load(t); loaded = t; }
 void core1_mpu_own(void) { static const core1_regions_t none; mpu_load(&none); loaded = NULL; }
 bool core1_mpu_boxed(void) { return loaded != NULL; }
+
+typedef enum { RUNS, EXITED, STOPPED, CUT, FAULTED } end_t;
+static struct {
+    box_regs_t regs;
+    volatile end_t end;
+    volatile bool asked, answered;
+    uint32_t every;                     // its own code looks so often, in microseconds; 0: never
+    uint32_t told, own_looks;           // its own code learnt of a stop; its other looks
+    uint64_t last_look, longest;        // from one of these to the next
+    uint64_t used;                      // what it had in all, once it is over
+} job[HAVE];
+
+// --- the memory a place brings along ------------------------------------------------------------------------
+
+// Its record and its own code's stack. Once its slot is empty they belong to somebody else: this machine's memory protection
+// controllers then shut them, for privileged code and interrupts too, and a single look at them is a bus fault.
+#define SHUT_BLOCK 1024u
+#define PATTERN 0x5a5aa5a5u
+static __attribute__((aligned(SHUT_BLOCK))) struct {
+    union {
+        core1_place_t p;
+        uint8_t block[SHUT_BLOCK];
+    };
+    uint32_t stack[CORE1_PLACE_STACK / 4];
+} brought[HAVE];
+#define PLACE(i) (brought[i].p)
+_Static_assert(sizeof(core1_place_t) <= SHUT_BLOCK, "one block");
+static volatile bool started[HAVE];     // ... and not given back
+static bool owed[HAVE];                 // core 0 is to be woken once it is over
+static core1_place_t *volatile *slot_of[HAVE];
+static uint32_t most_stack, clean[HAVE];        // so many of its words have the pattern
+
+static void shut(unsigned i, bool yes) {
+    uint32_t masked;
+    __asm volatile("mrs %0, primask\n cpsid i" : "=r"(masked));
+    for (uint32_t at = NUM(&brought[i]); at < NUM(&brought[i + 1]); at += SHUT_BLOCK) {
+        uint32_t off = at - 0x30000000u, mpc = 0x50083000u + off / 0x8000u * 0x1000u, n = off % 0x8000u / SHUT_BLOCK;
+        REG(mpc) = (REG(mpc) & ~0x100u) | 0x10u;        // the index stays, and a refusal is a bus error
+        REG(mpc + 0x18) = n / 32;
+        uint32_t bit = 1u << n % 32, now = REG(mpc + 0x1c);
+        REG(mpc + 0x1c) = yes ? now | bit : now & ~bit;
+    }
+    __dsb();
+    __asm volatile("msr primask, %0" : : "r"(masked));
+}
+
+// Core 0, at any instruction: what is over is freed. True: place `i` was.
+static bool free_one(unsigned i) {
+    if (!started[i] || *slot_of[i] == &PLACE(i))
+        return false;
+    started[i] = false;
+    CHECK(PLACE(i).state == CORE1_DONE && PLACE(i).waiting == CORE1_WAIT_NONE);
+    CHECK(loaded != &PLACE(i).table && contains != PLACE(i).frames.start);
+    job[i].used = PLACE(i).used;
+    uint32_t n = 0;
+    while (n < CORE1_PLACE_STACK / 4 && brought[i].stack[n] == PATTERN)
+        n++;
+    clean[i] = n;
+    CHECK(n >= 64);                     // far from full
+    if (CORE1_PLACE_STACK - 4 * n > most_stack)
+        most_stack = CORE1_PLACE_STACK - 4 * n;
+    shut(i, true);
+    return true;
+}
+void loop_wake(uint32_t classes) {
+    (void)classes;
+    for (unsigned i = 0; i < HAVE; i++)
+        if (owed[i] && *slot_of[i] != &PLACE(i))
+            owed[i] = false;
+}
 
 // --- programs. r0: their data -------------------------------------------------------------------------
 
@@ -125,24 +202,18 @@ NAKED p_sleeps_then_counts(void) {      // nine sleeps of 20 ms, then work
     __asm volatile("mov r2, r0\n movs r4, #9\n 1: movs r0, #3\n svc #0\n subs r4, #1\n bne 1b\n 2: adds r4, #1\n str r4, [r2]\n b 2b\n");
 }
 NAKED p_chats(void) { __asm volatile("1: movs r0, #7\n svc #0\n b 1b\n"); } // calls that never wait
+NAKED p_late_peek(void) { __asm volatile("ldr r3, =2500000\n 1: subs r3, #1\n bne 1b\n ldr r0, [r1]\n b .\n .ltorg\n"); }
 NAKED p_peeks(void) { __asm volatile("ldr r0, [r1]\n b .\n"); }              // the other's data
+NAKED p_exit(void) { __asm volatile("movs r0, #1\n svc #0\n b .\n"); }
+NAKED p_work_short(void) { __asm volatile("ldr r2, =0x1234\n movs r3, #100\n 1: adds r2, #1\n subs r3, #1\n bne 1b\n str r2, [r0]\n movs r0, #1\n svc #0\n b .\n .ltorg\n"); }
 NAKED p_deep(void) { __asm volatile("1: push {r0-r7}\n b 1b\n"); }
 
 // --- the runner's side, as native/run_core1.c has it ----------------------------------------------------
 
-typedef enum { RUNS, EXITED, STOPPED, CUT, FAULTED } end_t;
-static struct {
-    box_regs_t regs;
-    volatile end_t end;
-    volatile bool asked, answered;
-    uint32_t every;                     // its own code looks so often, in microseconds; 0: never
-    uint32_t told, own_looks;           // its own code learnt of a stop; its other looks
-    uint64_t last_look, longest;        // from one of these to the next
-} job[CORE1_PLACES];
 static fault_info_t fault;
-static uint32_t nap_gap[CORE1_PLACES];  // the longest from the end of one nap to the end of the next
-static uint64_t last_nap[CORE1_PLACES];
-static uint32_t late[CORE1_PLACES];     // the longest that each had to wait after its nap was over
+static uint32_t nap_gap[HAVE];  // the longest from the end of one nap to the end of the next
+static uint64_t last_nap[HAVE];
+static uint32_t late[HAVE];     // the longest that each had to wait after its nap was over
 
 // The runner's own floating point registers are the place's: the compiler may keep something in them.
 static void turn_away(core1_place_t *p, unsigned i, uint64_t until) {
@@ -221,7 +292,7 @@ static end_t serve(core1_place_t *p, unsigned i) {
     }
 }
 static void entry(core1_place_t *p) {
-    unsigned i = (unsigned)(p - core1_place);
+    unsigned i = (unsigned)((NUM(p) - NUM(brought)) / sizeof brought[0]);
     CHECK(p->arg == &job[i]);
     if (!i)
         memset(code, 0, sizeof code);
@@ -234,20 +305,34 @@ static void entry(core1_place_t *p) {
 
 typedef enum { NOTHING, RING, MARK, STOP } act_t;
 static act_t act;
-static unsigned act_on, live;           // which place; how many are to end before the loop may
+static unsigned act_on;                 // which place
 static bool again;                      // place 0 gets a new program each time it is over
 static uint32_t agains;
 static uint32_t all_end_at;             // those that only compute are left then
 static bool then_ends_other;            // once place 0 is over, place 1's program is left: it would go on for ever
 
-static void start(unsigned i, void (*fn)(void)) {
-    core1_place_t *p = &core1_place[i];
+static void put(unsigned i) {
+    unsigned n = 0;
+    while (n < CORE1_SLOTS && core1_slot[n])
+        n++;
+    CHECK(n < CORE1_SLOTS);
+    slot_of[i] = &core1_slot[n];
+    owed[i] = started[i] = true;
+    CHECK(core1_place_put(&PLACE(i)) && core1_slot[n] == &PLACE(i));
+}
+static void start_later(unsigned i, void (*fn)(void), bool now) {
+    core1_place_t *p = &PLACE(i);
+    CHECK(!started[i]);
+    shut(i, false);
+    memset(p, 0xa5, sizeof *p);         // the memory's last owner
+    for (unsigned w = clean[i]; w < CORE1_PLACE_STACK / 4; w++)
+        brought[i].stack[w] = PATTERN;
     memset(&job[i], 0, sizeof job[i]);
     memset(stack[i], 0, sizeof stack[i]);
     memset(data[i], 0, sizeof data[i]);
     uint32_t *f = stack[i] + STACK_WORDS - 8;
     f[0] = NUM(data[i]);
-    f[1] = NUM(data[(i + 1) % CORE1_PLACES]);
+    f[1] = NUM(data[(i + 1) % HAVE]);
     f[6] = NUM(fn) & ~1u;
     f[7] = 1u << 24;
     job[i].regs = (box_regs_t){.psp = NUM(f), .psplim = NUM(stack[i]), .exc_return = BOX_EXC_BASIC};
@@ -261,18 +346,21 @@ static void start(unsigned i, void (*fn)(void)) {
     p->frames = (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]};
     p->entry = entry;
     p->arg = &job[i];
-    p->stop = p->mark = p->stays = p->doubles = false;
-    p->used = 1000000;                  // the last one's
-    __dmb();
+    p->stack = NUM(brought[i].stack);
+    p->line = 0;
+    p->stop = p->mark = p->news = p->stays = p->doubles = false;
     p->state = CORE1_START;
-    live++;
+    if (now)
+        put(i);
 }
+static void start(unsigned i, void (*fn)(void)) { start_later(i, fn, true); }
 
 // One whose own code sees to a stop, as a script's does.
 static void start_staying(unsigned i, void (*fn)(void), uint32_t every) {
-    start(i, fn);
-    core1_place[i].stays = core1_place[i].doubles = true;
+    start_later(i, fn, false);
+    PLACE(i).stays = PLACE(i).doubles = true;
     job[i].every = every;
+    put(i);
 }
 
 static uint32_t right[RESULT], ticks;
@@ -281,19 +369,31 @@ static bool is_right(unsigned i) { return !memcmp(data[i], right, sizeof right);
 static uint32_t too_much, stood_still;  // looks at core1_place_used() that can't be right
 static uint64_t used_before, begun;     // with one program alone: what it had at the last look
 static bool looks, alone;
+static volatile bool looks_later;       // place 0 is the timer's to free first; with `to_come` all are
+static uint32_t to_come;                // so many more are started, each where one is over
+static uint32_t look_every = 600;       // instructions, from one look of core 0's to the next (`fine` counts on this)
 
 // Core 0 looks. (Here it does so in an interrupt of core 1's, and may come in the middle of a change: then it is told
 // what was before the turn, so only with one program, which has a single turn, is it to grow with every look.)
 static void look_at_the_time(void) {
-    uint64_t a = core1_place_used(&core1_place[0]), b = core1_place[1].state == CORE1_IDLE ? 0 : core1_place_used(&core1_place[1]);
+    uint64_t a = started[0] ? core1_place_used(&PLACE(0)) : job[0].used, b = started[1] ? core1_place_used(&PLACE(1)) : job[1].used;
     too_much += a + b > time_us_64() - begun;
-    if (alone && core1_place[0].state == CORE1_RUNNING) {
-        stood_still += used_before && a <= used_before;
+    if (alone && started[0] && PLACE(0).state == CORE1_RUNNING) {
+        stood_still += ticks > 5 && ticks < 900 && a <= used_before;      // from its start until before it is left
         used_before = a;
     }
 }
 
-void agent(void) {
+static void agent_does(void);
+void agent(void) {                       // core 0 is one: the timer's part of it waits
+    __asm volatile("cpsid i");
+    agent_does();
+    // A look in the middle of a change tries again some times, and may take longer than from one tick to the next: that
+    // one is left out, or core 1 would never get on.
+    REG(0xe000ed04) = 1u << 25;
+    __asm volatile("cpsie i");
+}
+static void agent_does(void) {
     clock_us += fine ? 12 : 3000;
     if (looks)                          // (it takes them a third of their instructions)
         look_at_the_time();
@@ -308,43 +408,54 @@ void agent(void) {
     }
     if (all_end_at && ticks == all_end_at) {
         all_end_at = 0;
-        for (unsigned i = 0; i < CORE1_PLACES; i++)
-            core1_place[i].mark = true;
+        for (unsigned i = 0; i < HAVE; i++)
+            if (started[i])
+                PLACE(i).mark = true;
         box_ring();
     }
     unsigned running = 0;
-    for (unsigned i = 0; i < CORE1_PLACES; i++) {
-        if (job[i].asked) {
+    for (unsigned i = 0; i < HAVE; i++) {
+        if (!started[i] && !again)
+            continue;
+        if (!looks_later || (i && !to_come))
+            free_one(i);
+        if (job[i].asked && started[i]) {
             job[i].asked = false;
             job[i].answered = true;
-            core1_place[i].news = true;     // core1_place_news()
+            PLACE(i).news = true;     // core1_place_news()
             box_ring();
         }
-        if (again && i == 0 && core1_place[0].state == CORE1_DONE) {
+        if (again && i == 0 && !started[0]) {
             CHECK(job[0].end == EXITED && is_right(0));
             agains++;
+            ticks = 0;                  // the limit is for each
             again = agains < 200;
             if (again)
                 start(0, p_work);
         }
-        running += core1_place[i].state == CORE1_START || core1_place[i].state == CORE1_RUNNING;
+        running += started[i];
     }
-    if (then_ends_other && !again && core1_place[0].state == CORE1_DONE) {
+    if (then_ends_other && !again && !started[0] && started[1]) {
         then_ends_other = false;
-        core1_place[1].mark = true;
+        PLACE(1).mark = true;
+        if (started[2])
+            PLACE(2).mark = true;
         box_ring();
     }
     if (!running && !again)
         core1_places_leave(true);
 }
+static void (*at_the_timer)(void);      // the test's own, first
 static void core0(void) {
     REG(TIMER1) = 0;
     REG(TIMER1 + 12) = 1;
     __dsb();
-    if (act == MARK)
-        core1_place[act_on].mark = true;
-    if (act == STOP)
-        core1_place[act_on].stop = core1_place[act_on].news = true;     // core1_place_stop()
+    if (at_the_timer)
+        at_the_timer();
+    if (act == MARK && started[act_on])
+        PLACE(act_on).mark = true;
+    if (act == STOP && started[act_on])
+        PLACE(act_on).stop = PLACE(act_on).news = true;     // core1_place_stop()
     if (act != NOTHING)
         box_ring();
 }
@@ -362,10 +473,12 @@ static void core0_in(uint32_t instructions, act_t what, unsigned who) {
 static void run(void) {
     uint32_t msp, lim, after, lim_after, control;
     core1_places_leave(false);
+    for (unsigned i = 0; i < HAVE; i++)
+        job[i].used = 0;
     ticks = 0;
     begun = time_us_64();
     used_before = 0;
-    REG(0xe000e014) = 599;
+    REG(0xe000e014) = look_every - 1;
     REG(0xe000e018) = 0;
     REG(0xe000e010) = 7;
     __asm volatile("mrs %0, msp" : "=r"(msp));
@@ -379,27 +492,8 @@ static void run(void) {
     REG(TIMER1) = 0;
     CHECK(msp == after && lim == lim_after && !(control & 3) && !loaded);
     CHECK(!m33_hw->cfsr && !m33_hw->hfsr && !(m33_hw->shcsr & M33_SHCSR_SVCALLPENDED_BITS));
-    for (unsigned i = 0; i < CORE1_PLACES; i++) {
-        CHECK(core1_place[i].state != CORE1_RUNNING);
-        core1_place[i].state = CORE1_IDLE;
-        for (unsigned w = i * CORE1_PLACE_STACK / 4; w < i * CORE1_PLACE_STACK / 4 + 64; w++)
-            CHECK(runner[w] == 0x5a5aa5a5);     // far from full
-    }
-    live = 0;
-}
-
-// The deepest use of the small stacks, by the pattern.
-static uint32_t deepest(void) {
-    uint32_t most = 0;
-    for (unsigned i = 0; i < CORE1_PLACES; i++) {
-        const uint32_t *low = runner + i * CORE1_PLACE_STACK / 4;
-        uint32_t n = 0;
-        while (n < CORE1_PLACE_STACK / 4 && low[n] == 0x5a5aa5a5)
-            n++;
-        if (CORE1_PLACE_STACK - 4 * n > most)
-            most = CORE1_PLACE_STACK - 4 * n;
-    }
-    return most;
+    for (unsigned i = 0; i < HAVE; i++)
+        CHECK(!started[i] && !owed[i] && !core1_slot[i]);
 }
 
 // Until all are left, after so many of core 0's looks.
@@ -481,7 +575,7 @@ static void more_than_two(void) {
                 for (unsigned i = 0; i < doing_n; i++) {
                     if ((i + doing_n - doing_m) % doing_n < some)
                         continue;
-                    uint32_t us = (uint32_t)core1_place[i].used;
+                    uint32_t us = (uint32_t)job[i].used;
                     least = us < least ? us : least;
                     most = us > most ? us : most;
                 }
@@ -577,7 +671,175 @@ static void one_that_stays(void) {
     CHECK(job[0].end == CUT && alarms > 0 && alarms < 4);
 }
 
-#ifdef SEVERAL                          // run.sh makes three images of this file, which run at the same time
+// --- slots: a place's memory is somebody else's as soon as it is out ------------------------------------------
+
+static void (*next_fn)(void);           // what place 0 gets at that very instruction; NULL: nothing
+static bool then_marked;                // ... and it is left again before it has begun
+static bool freed_there;
+static void frees(void) {
+    looks_later = false;
+    box_ring();                         // for nobody, or for the one that starts
+    if (!free_one(0))
+        return;
+    freed_there = true;
+    if (next_fn) {
+        start_later(0, next_fn, false);
+        PLACE(0).mark = then_marked;
+        put(0);
+        __sev();
+    }
+}
+
+typedef struct {
+    const char *name;
+    void (*fn)(void);
+    bool mark, stop;
+    end_t want;
+} ends_t;
+static void end_once(const ends_t *e, void (*other)(void)) {
+    start_later(0, e->fn, false);
+    PLACE(0).mark = e->mark;
+    PLACE(0).stop = e->stop;
+    put(0);
+    if (other)
+        start(1, other);
+    look_every = 600;
+    if (other == p_loop) {              // one computes and one wakes: the loop looks whose turn was the last
+        start(2, p_naps);
+        look_every = 2400;              // each look is 3 ms: with fewer instructions a turn is over before it did anything
+    }
+    then_ends_other = other == p_waits || other == p_loop;
+    freed_there = false;
+    looks_later = true;                 // nobody frees it before the timer rings
+    at_the_timer = frees;
+    core0_in(doing_n, NOTHING, 0);
+    run();
+    at_the_timer = NULL;
+    then_ends_other = looks_later = false;
+    look_every = 600;
+    if (next_fn && freed_there)
+        CHECK(then_marked ? job[0].end == CUT : job[0].end == EXITED && data[0][0] == 0x1234 + 100);
+    else
+        CHECK(job[0].end == e->want);
+    CHECK(!other || job[1].end == (other == p_exit ? EXITED : CUT));
+}
+
+// Core 0 rings, and frees it if it is over, at every instruction from well before its end until long after it.
+#define BEFORE 400u
+#define AFTER  300u
+static void an_end(const ends_t *e, unsigned variants) {
+    static void (*const beside[])(void) = {NULL, p_exit, p_waits, p_loop};
+    doing = e->name;
+    for (doing_m = 0; doing_m < 4 * variants; doing_m++) {
+        void (*other)(void) = beside[doing_m % 4];
+        next_fn = doing_m / 4 ? p_work_short : NULL;
+        then_marked = doing_m / 4 == 2;
+        freed_there = false;
+        for (doing_n = 50; !freed_there && doing_n < 20000; doing_n += 50)
+            end_once(e, other);
+        CHECK(freed_there);
+        uint32_t found = doing_n, freed = 0;
+        for (doing_n = found > BEFORE ? found - BEFORE : 1; doing_n < found + AFTER; doing_n++) {
+            end_once(e, other);
+            freed += freed_there;
+        }
+        CHECK(freed > AFTER && freed < AFTER + 200);
+        if (doing_m < 4)
+            say("  %s, %lu: over after %lu instructions\n", doing, (unsigned long)doing_m, (unsigned long)(found + AFTER - freed));
+    }
+    next_fn = NULL;
+    doing_m = 0;
+}
+
+static void comes_and_goes(void) {
+    for (unsigned i = 0; i < HAVE; i++) {
+        bool ran = started[i];
+        free_one(i);
+        if (started[i] || !ran)
+            continue;
+        CHECK(job[i].end == EXITED && is_right(i));
+        if (to_come) {
+            to_come--;
+            ticks = 0;
+            start(i, p_work);
+            box_ring();
+        }
+    }
+    looks_later = to_come != 0;         // the last ones are the usual look's
+    if (to_come)
+        core0_in(700 + to_come * 37 % 1000, NOTHING, 0);
+}
+
+static void slots(void) {
+    static const ends_t ends[] = {
+        {"an end", p_exit, false, false, EXITED},  {"a fault's end", p_deep, false, false, FAULTED},
+        {"left before it began", p_loop, true, false, CUT}, {"stopped before it began", p_waits, false, true, STOPPED},
+    };
+    for (unsigned i = 0; i < sizeof ends / sizeof *ends; i++)
+        an_end(&ends[i], i ? 2 : 3);
+
+    // The other's end leaves the fault handler the bounds of the one that goes on: else core 1 stays in the handler.
+    doing = "a fault after the other's end";
+    start(0, p_late_peek);
+    start(1, p_waits);
+    core0_in(1000000, STOP, 1);
+    run();
+    CHECK(job[0].end == FAULTED && fault.program && fault.pc && job[1].end == STOPPED);
+
+    doing = "every slot in use";
+    for (unsigned i = 0; i < HAVE; i++)
+        start(i, p_work);
+    static core1_place_t one_more;
+    CHECK(!core1_place_put(&one_more) && core1_place_out(&one_more));
+    run();
+    for (unsigned i = 0; i < HAVE; i++)
+        CHECK(job[i].end == EXITED && is_right(i));
+
+    doing = "all compute, in every slot";
+    fine = true;
+    for (unsigned i = 0; i < HAVE; i++)
+        start(i, p_counts);
+    run_for(20000 - 100);
+    uint64_t least = UINT64_MAX, most = 0;
+    for (unsigned i = 0; i < HAVE; i++) {
+        CHECK(job[i].end == CUT);
+        least = job[i].used < least ? job[i].used : least;
+        most = job[i].used > most ? job[i].used : most;
+    }
+    say("  %s: %lu to %lu us\n", doing, (unsigned long)least, (unsigned long)most);
+    CHECK(most - least < 2 * CORE1_TURN_US && least > 10000);
+
+    doing = "one naps, all other slots compute";
+    for (doing_m = 0; doing_m < HAVE; doing_m++) {
+        late[doing_m] = 0;
+        for (unsigned i = 0; i < HAVE; i++)
+            start(i, i == doing_m ? p_naps : p_counts);
+        run_for(9000);
+        CHECK(data[doing_m][0] > 50 && late[doing_m] < (HAVE - 1) * (CORE1_LEAST_US + 50));
+        for (unsigned i = 0; i < HAVE; i++)
+            CHECK(data[i][0]);
+    }
+    fine = false;
+    doing_m = 0;
+
+    doing = "300 come and go in every slot";
+    to_come = 300;
+    look_every = 6000;                  // or core 0 has most of the instructions
+    looks_later = true;
+    for (unsigned i = 0; i < HAVE; i++)
+        start(i, p_work);
+    at_the_timer = comes_and_goes;
+    core0_in(700, NOTHING, 0);
+    run();
+    at_the_timer = NULL;
+    looks_later = false;
+    look_every = 600;
+    CHECK(!to_come);
+    for (unsigned i = 0; i < HAVE; i++)
+        CHECK(job[i].end == EXITED && is_right(i));
+}
+
+#ifdef SEVERAL                          // run.sh makes four images of this file, which run at the same time
 static const bool several = true;
 #else
 static const bool several = false;
@@ -587,10 +849,15 @@ static const bool stays = true;
 #else
 static const bool stays = false;
 #endif
+#ifdef SLOTS
+static const bool only_slots = true;
+#else
+static const bool only_slots = false;
+#endif
 
 int tests(void) {
-    for (unsigned i = 0; i < sizeof runner / sizeof *runner; i++)
-        runner[i] = 0x5a5aa5a5;
+    for (unsigned i = 0; i < HAVE; i++)
+        shut(i, true);
     fault_boot();
     REG(0xe000ed20) = REG(0xe000ed20) | 0x80u << 24;    // SysTick, as all interrupts
     irq_set_exclusive_handler(TIMER1_IRQ, core0);
@@ -611,7 +878,9 @@ int tests(void) {
         CHECK(is_right(i) && right[0] && right[8] == 0x00400000);
     }
     if (several) {
-        if (stays)
+        if (only_slots)
+            slots();
+        else if (stays)
             one_that_stays();
         else
             more_than_two();
@@ -743,25 +1012,25 @@ int tests(void) {
     start(0, p_counts);
     run_for(1000);
     alone = false;
-    say("  alone: %lu us of %lu\n", (unsigned long)core1_place_used(&core1_place[0]), (unsigned long)(time_us_64() - begun));
+    say("  alone: %lu us of %lu\n", (unsigned long)job[0].used, (unsigned long)(time_us_64() - begun));
     CHECK(!stood_still && used_before > 900 * 12);
-    CHECK(core1_place_used(&core1_place[0]) >= used_before && core1_place_used(&core1_place[0]) <= time_us_64() - begun);
+    CHECK(job[0].used >= used_before && job[0].used <= time_us_64() - begun);
 
     doing = "one that computes and one that sleeps: their times";
     start(0, p_counts);
     start(1, p_waits);
     run_for(2000);
-    say("  %lu us and %lu us of %lu\n", (unsigned long)core1_place_used(&core1_place[0]),
-        (unsigned long)core1_place_used(&core1_place[1]), (unsigned long)(time_us_64() - begun));
-    CHECK(core1_place_used(&core1_place[0]) > 10 * core1_place_used(&core1_place[1]));
-    CHECK(core1_place_used(&core1_place[0]) > (time_us_64() - begun) / 2);
+    say("  %lu us and %lu us of %lu\n", (unsigned long)job[0].used,
+        (unsigned long)job[1].used, (unsigned long)(time_us_64() - begun));
+    CHECK(job[0].used > 10 * job[1].used);
+    CHECK(job[0].used > (time_us_64() - begun) / 2);
     start(0, p_works_and_naps);         // many turns, and what core 0 is told is never more than there was
     start(1, p_naps);
     run_for(4000);
     CHECK(!too_much);
     fine = looks = false;
 
-    say("  a place's stack: %lu bytes at most\n", (unsigned long)deepest());
+    say("  a place's stack: %lu bytes at most\n", (unsigned long)most_stack);
     say("%d checks, %d failed\n", checks, failed);
     return failed;
 }
