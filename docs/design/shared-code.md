@@ -150,7 +150,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
    - **There is one:** the code is only hashed. At the end the part is looked up by the hash, and the reference is taken in the same pass of the main loop. What was seen at the beginning doesn't count: it may be gone, and another may lie in its place.
    - **It wasn't the same, or it is gone:** the start begins again with a part of its own, and reads **code and data** anew. So both are always from one reading, also when the file was replaced in between.
    - **A new part that turns out to be there already,** as another start made the same one meanwhile: this start takes the other and frees its own. That is safe, as the hash covers the data too, and the addresses are put in only in step 4.
-   - **Two starts at once:** one that finds a part of its length still being loaded waits, and compares then. It waits for one other start at most: if that one fails or is killed, it loads a part itself. So nobody can hold up others by starting and killing programs.
+   - **Two starts at once:** one that finds a part of its length still being loaded waits, and compares then. It waits for one other start at most: if that one fails, is killed or takes longer than a limit, it compares with another that is ready, or loads a part itself. So nobody can hold up others by starting and killing programs.
    - **The file's head is read before that,** to know how much memory is needed. The same bytes come by again in this reading and are compared. If they differ, the start ends with "the file was changed while it was read". Otherwise the sizes could be from another file than the hash.
    The hash is over bytes that core 0 has read itself. So a mistake in the check of step 2 still can't put a user's byte into another program's part.
 4. The routine relocates the data. The program starts with r9 set.
@@ -159,7 +159,8 @@ copy B:       | table, variables | heap ... | stack | arguments |
 - **How many use a part isn't kept as a number.** The part has a list of references, one in each program's record, and "how many" is that list's length. So it can't differ from what `lslib` shows.
 - **The reference is given back together with the program's memory** (`core1_place_give()`), never by a mechanism beside it. A second release does nothing, as that reference is in no list any more.
 - **To join a part takes** the same hash, the same length of the file and the same size in memory. A path or a time is never enough.
-- **It is never full:** it has a line for each reference there can be, four with programs alone.
+- **A reference is checked before it is followed:** it must name the part whose list it is in, and a list can't be longer than there are records. Else SOS stops with a message, as with a damaged heap. A record that was moved or used again would otherwise free code that others run.
+- **It is never full:** it has a line for each record that can hold a reference at once, four with programs alone. Services that bring their own place would add to it. The build checks the number where the records are.
 
 **Who may share with whom.** Everybody with everybody, but only files that root alone can write:
 
@@ -168,13 +169,17 @@ copy B:       | table, variables | heap ... | stack | arguments |
 | anybody who may start it, root too | passes the check of step 2 | shared with all who run a file of the same content that passes it too |
 | anybody | doesn't pass: in `/home`, in root's directory but writable by a group, by a link | its own, never in the list: nobody joins it, and it joins nobody |
 | anybody | a library that doesn't pass | the start ends |
+| anybody | passed once, and no longer does while programs run it | they keep the part; new starts get their own |
+| anybody | asks not to be shared (below) | its own, never in the list |
+
+The gate `/sys/bin/native` and the `x` bit are asked first, at each start, on a secured board too. Only then comes the list.
 
 - **Can a user make root's program run their bytes?** By the list, no, for two reasons, and each is enough. Their file is never in it. And root's program only joins a part whose hash is that of the bytes core 0 has just read from root's own file.
 - **Can a user get at a program they may not start?** No: the `x` bit is asked at each start, before the list is looked at. That a part is in memory gives no right.
 - **Can a user change a part others run?** Every program has it for reading and running only, root's too, whatever rights root's programs get for files. Core 0 writes it only while it is being loaded, when nobody runs it.
 - **The file is replaced while programs run it:** they keep the old part. The next start reads the new file, and its hash is another.
 - **Two paths with the same content** share a part, if both pass. The bytes are the same, so it makes no difference to either program.
-- **What a user can learn:** that somebody runs a program, which `ps` says anyway, and the hash of a file that they may be able to run but not read. With a shared cache line, one program could also time which code of the other has just run. That is possible in part today, as all programs share the 16 KB cache. Passwords and TLS keys are handled in the firmware, not in these programs' code. A program that computes with a secret of its own should know it.
+- **What a user can learn:** that somebody runs a program, which `ps` says anyway, and the hash of a file that they may be able to run but not read. With a shared cache line, one program could also time which code of the other has just run. That is possible in part today, as all programs share the 16 KB cache. Passwords and TLS keys are handled in the firmware, not in these programs' code. Two things would change that: copies that run at the same moment on two cores, where a counting loop is a fine clock, and a program that computes with a key of its own, as one for backups would. **Before such a program is written, its file gets a mark that keeps it out of the list,** or its code takes the same way whatever the key is.
 
 **The directories above the file: for a program's code they don't matter, for a library they do.** The check of step 2 asks for both all the same.
 - **A program's own code:** the hash is over the bytes read from the open file, and that file is root's. Who can write a directory above it can only put another of root's files under that name, by a rename or a link. The starter has named the file, runs what it holds, and would do so without sharing too. Nobody else's program is touched.
@@ -192,6 +197,13 @@ copy B:       | table, variables | heap ... | stack | arguments |
 | running, others run it too | its reference goes, the part stays |
 | running, as the last | the part goes, but only once nothing of the program runs and no request of it is in work, as for its memory today. If the program can't be stopped, core 1 is reset first, and both are given back after it |
 | while it is told to give back its memory a second time | nothing |
+
+**What the wiring has to see to** (from the auditor's reading, 2026-12-31):
+- **Two ways give a place's memory back,** `core1_place_give()` and `core1_place_end()`, which may do it later from core 0's loop. Both give back the reference, and only once nothing of the program runs. For a place that a service brings, the record lies in the memory that goes: the reference first.
+- **What a part being loaded waits for** is listed: core 1 has to clear the program's memory first, so also for the turns of other programs. The loading goes on from the main loop, as today, and never from the starter's connection, or a starter who stops reading could hold it.
+- **The limit for waiting,** with a test in which the other start never ends.
+- **Privileged code writes for a program only into its data:** `box_may()` and `box_frame()` stay the only ways, with the part as code. A hostile test for each call that writes, with its target in the part, and one for a call made with the stack pointer in it. With root's programs having root's rights, this is what stands between a user and root.
+- **What `lslib` asks while it goes through the list** mustn't let the main loop run.
 
 **Nothing here takes core 1 for granted** (the user, 2026-12-31: core 0's idle time may be used one day; new code that needs core 1 says why in a comment). Two copies of one program may run at the same moment, one on each core:
 - The routine has no data of its own, and all the loader knows is in the program's record and memory. Both cores see flash and PSRAM through one cache, so both see the same code.
@@ -280,11 +292,11 @@ native: /var/bin/mail: not enough memory: 1.6 MB is free in one piece, it needs 
 
 The first has no advice about `-m`, as less of it wouldn't help. If the code is there already, only the second can come.
 
-**When memory is short:**
+**When memory is short:** (in every case the start ends, and only it)
 - **No room for the code:** the start ends with the first message, and what it had is given back. No other program is touched, and it doesn't wait for memory.
 - **Room for the code, none for the rest:** the second message. A part it had joined stays for the others, one it had just made goes.
 - **Nothing can be thrown out to make room,** as a part without users isn't kept.
-- **A start can fail though its code is in memory already.** That needs another start of the same program that was killed while it loaded, and two that then load at the same moment: for a short time both have a copy. Trying again helps. I accept that, as the other way would be to wait for a second start.
+- **A start can fail though its code is in memory already.** That needs another start of the same program that was killed while it loaded, and two that then load at the same moment, or one that waited longer than the limit: for a short time both have a copy. Trying again helps. I accept that, as the other way would be to wait for a second start.
 - **It can be seen:** the sizes in `lslib` and the MEMORY in `ps` add up to what programs take.
 
 - **Nobody can hold more by it than by running programs today:** a part lives only as long as a copy runs, and today each copy has its code as well.
