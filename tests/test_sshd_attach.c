@@ -466,6 +466,29 @@ TEST(ssh_shows_a_detached_commands_to_its_user_and_the_console_only) {
     CHECK(!strstr(stub_printed, "make all"));
 }
 
+// Everybody reads the key's label there, and root the command: both are text.
+TEST(ssh_shows_a_label_and_a_command_as_text) {
+    char was[sizeof(cfg.keys[0].comment)];
+    bob_detached();
+    memcpy(was, cfg.keys[0].comment, sizeof(was));
+    snprintf(cfg.keys[0].comment, sizeof(was), "lap\x1b[2Jt\xe2\x80\xaeop");
+    stub_last_command = "echo \xc3\xa4\xc2\x9b" "2J\xe2\x80\xae and a long tail, so that the text needs a second piece: \xc3\xa4 end";
+    memset(&console_shell, 0, sizeof(console_shell));
+    console_shell.io = &console_io;
+    shell_set_user(&console_shell, SHELL_UID_ROOT, "root");
+    forget_output();
+    sshd_status(&console_shell);
+    CHECK(strstr(stub_printed, "d1 bob (lap.[2Jt.op)"));
+    CHECK(strstr(stub_printed, "  echo \xc3\xa4.2J. and a long tail, so that the text needs a second piece: \xc3\xa4 end\n"));
+    forget_output();
+    ssh_shell_t *alice = login(1, key_a, sizeof(key_a), alice_uid);
+    CHECK(strstr(stub_printed, "logged in as alice (key lap.[2Jt.op)"));
+    forget_output();
+    sshd_status(&alice->sh);
+    CHECK(strstr(stub_printed, "d1 bob (lap.[2Jt.op)") && !strstr(stub_printed, "echo"));
+    memcpy(cfg.keys[0].comment, was, sizeof(was));
+}
+
 // Site: the freeing of a detached shell once its key is no longer listed for its user is in
 // test_sshd_keydel.c and test_ssh_detach.c; here, the other half: a shell attached by its own
 // user goes on, with the user it has.
@@ -610,6 +633,7 @@ int main(void) {
     RUN(attach_takes_over_only_the_same_users_live_session);
     RUN(a_request_for_a_shell_that_is_not_the_users_is_refused_when_it_runs);
     RUN(ssh_shows_a_detached_commands_to_its_user_and_the_console_only);
+    RUN(ssh_shows_a_label_and_a_command_as_text);
     RUN(an_attached_shell_keeps_its_user);
     RUN(root_ends_a_session_and_nobody_else_does);
     RUN(root_ends_a_detached_session);
