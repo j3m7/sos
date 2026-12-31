@@ -3,4 +3,9 @@
 //
 // Must end with: a fault, writing its own code
 
-int main(void) { *(volatile int *)((unsigned)main & ~3u) = 0; return 0; }
+int main(void) {
+    void *volatile code = &&here;       // not `main`: with -mfdpic that is a descriptor's address, in the data
+    *(volatile int *)((unsigned)code & ~3u) = 0;
+here:
+    return 0;
+}

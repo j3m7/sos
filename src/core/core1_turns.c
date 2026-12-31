@@ -197,6 +197,11 @@ static void CORE1_FAST(doubles_in)(core1_place_t *p) {
     computes = p;
 }
 
+void core1_place_table(core1_place_t *p) {
+    if (ready == p)                     // else it is loaded with the next turn
+        core1_mpu_box(&p->table);
+}
+
 void core1_place_pause(core1_place_t *p) {
     if (other_is_due(p))
         to_loop(p, false);

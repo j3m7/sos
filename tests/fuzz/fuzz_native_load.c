@@ -13,7 +13,6 @@
 #include "fuzz.h"
 
 #define BASE 0x11200000u
-#define ROUTINE 512u
 
 static void must(bool holds) {
     if (!holds)
@@ -37,7 +36,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     memcpy(more, data + arch_at, len);
     load_t l;
     core1_span_t arena = { BASE, BASE + bytes };
-    if (load_layout(&l, head, more, size, arena, ROUTINE, 512))
+    if (load_layout(&l, head, more, size, arena, 512))
         return 0;
 
     must(l.mem.code.start == BASE && l.mem.code.end == l.mem.data.start && l.mem.data.end == arena.end);
@@ -52,7 +51,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         must(p->to >= in.start && p->to <= in.end && p->len <= in.end - p->to && p->to >= before.end);
         before = (core1_span_t){ p->to, p->to + p->len };
     }
-    must(l.routine_at >= BASE + l.piece[LOAD_TEXT].len && l.routine_at + ROUTINE <= l.mem.code.end);
+    must(BASE + l.piece[LOAD_TEXT].len <= l.mem.code.end);
     must((l.entry & 1) && l.entry > BASE && l.entry < BASE + l.piece[LOAD_TEXT].len);
     must(l.table_at % 4 == 0 && l.heap >= l.table_at + l.piece[LOAD_TABLE].len);
     must(l.heap + l.piece[LOAD_RELOCS].len <= l.stack_low);
