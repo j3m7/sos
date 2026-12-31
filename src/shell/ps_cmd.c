@@ -17,6 +17,7 @@
 #endif
 #include "script/script_opts.h"
 #include "script/script_rights.h"
+#include "shell/termtext.h"
 #include "ssh/sshd.h"
 
 enum { ID, USER, WHERE, STATE, AGE, CPU, MEMORY, COLUMNS };     // and WHAT, which is as wide as it is
@@ -111,10 +112,8 @@ static void line(shell_t *sh, const cells_t *c, const unsigned width[COLUMNS], c
 }
 
 // A name may hold any byte: a newline in it would look like another row.
-static void one_line(char *what) {
-    for (; *what; what++)
-        if ((unsigned char)*what < 0x20 || *what == 0x7f)
-            *what = '?';
+static void one_line(core1_row_t *r) {
+    termtext_line(r->what, sizeof r->what - 1, r->what);
 }
 
 void ps_command(shell_t *sh, int argc, char **argv) {
@@ -153,7 +152,7 @@ void ps_command(shell_t *sh, int argc, char **argv) {
     }
     for (unsigned i = 0; core1_row(i, &r); i++) {
         cells(&r, &c);
-        one_line(r.what);
+        one_line(&r);
         const char *what = script_may_control(sh, r.uid) ? r.what : "-";
         size_t len = strlen(what);
         line(sh, &c, width, what, len > most ? utf8_cut(what, len, most) : len);
@@ -199,7 +198,7 @@ found:
         shell_job_failed(sh);
         return;
     }
-    one_line(r.what);
+    one_line(&r);
     if ((why = core1_kill(id)) != NULL) {
         shell_eprintf(sh, "kill: %lu %s goes on: %s\n", (unsigned long)id, r.what, why);
         shell_job_failed(sh);

@@ -118,3 +118,25 @@ size_t termtext_flush(termtext_t *t, char *out) {
     out[0] = '.';
     return 1;
 }
+
+void termtext_line(char *out, size_t max, const char *in) {
+    termtext_t t = TERMTEXT_INIT;
+    size_t n = 0;
+    for (bool more = true; more;) {
+        char got[4];                            // of one byte: a character, or up to two of ASCII
+        more = *in != '\0';
+        size_t len = more ? termtext_filter(&t, (const uint8_t *)in++, 1, got) : termtext_flush(&t, got);
+        size_t whole = len && (uint8_t)got[0] >= 0x80 ? len : 1;
+        for (size_t i = 0; i < len; i += whole) {
+            if (n + whole > max) {
+                more = false;
+                break;
+            }
+            if (got[i] == '\n' || got[i] == '\t')
+                got[i] = ' ';
+            for (size_t k = 0; k < whole; k++)
+                out[n++] = got[i + k];
+        }
+    }
+    out[n] = '\0';
+}
