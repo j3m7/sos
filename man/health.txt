@@ -74,8 +74,9 @@ DESCRIPTION
                     took more than 2 s ("pass of 3.4 s, most by sshd, 5 min
                     ago; 3 in all"): SSH, the console and the network stood
                     still that long. The name is the part of the loop, as in
-                    the log's line ('dmesg'); 'console' and 'sshd' run the
-                    commands typed there. Work known to take long in one go
+                    the log's line ('dmesg'), which also says how much of
+                    it was the card; 'console' and 'sshd' run the commands
+                    typed there. Work known to take long in one go
                     doesn't count (a mount, the end of 'sd format')
         core1       every 10 s while a task runs on core 1 (a Lua script,
                     say): WARN when it has made no progress for 30 s and isn't

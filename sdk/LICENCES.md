@@ -13,13 +13,15 @@ for musl's internal headers, where SOS has no threads and no kernel (`atomic.h`,
 streams, networks, processes, time zones and `setlocale()`; in place of the last two are `libc/zone.c` and
 `libc/locale.c`, which are ours.
 
-`libc/heap/` is from https://github.com/matgla/yasos_libc, commit 7b5cd5f13995b43a1d3fb2d7d4a1c1f28991e07c (2026-11-25), by
-Mateusz Stadnik, under the MIT licence each file has at its top: `malloc.c`, where `realloc()` was changed to grow a block at
-the heap's end, and `aeabi_mem.c`. The code of `libc/setjmp.S` is ours.
+`libc/heap/aeabi_mem.c` is from https://github.com/matgla/yasos_libc, commit 7b5cd5f13995b43a1d3fb2d7d4a1c1f28991e07c (2026-11-25), by
+Mateusz Stadnik, under the MIT licence it has at its top. The heap itself, `libc/heap/heap.c`, is ours, by the method of TLSF
+(M. Masmano, I. Ripoll, A. Crespo and J. Real, 2004) but with no code of others. The code of `libc/setjmp.S` is ours too.
 
 Not in this repository, but fetched by `tools/build-cc.sh` from https://github.com/j3m7/tinycc (the commit is in that script): our compiler, TinyCC
 (https://repo.or.cz/tinycc.git) with a code generator for this processor, GNU Lesser General Public License 2.1. A program that uses doubles, or
-divides 64-bit numbers, has parts of its run time library in it; ours, `lib/thumb*`, may be copied and used in any way as long as their notice stays ("Copyright (c) 2026 Julio Martinez. Copying and distribution of this file, with or without modification, are permitted in any medium without royalty provided the copyright notice and this notice are preserved. This file is offered as-is, without any warranty."); `stdatomic.c` and `builtin.c` are TinyCC's. Whoever passes on `out/cc` has to
+divides 64-bit numbers, has parts of its run time library in it; ours, `lib/thumb*`, may be copied and used in any way as long as their notice stays ("Copyright (c) 2026 Julio Martinez. Copying and distribution of this file, with or without modification, are permitted in any medium without royalty provided the copyright notice and this notice are preserved. This file is offered as-is, without any warranty."); `stdatomic.c` and `builtin.c` are TinyCC's. One of ours, `lib/thumb-dcp.S`, for sums, differences and products of doubles, has sequences of
+instructions from the Raspberry Pi Pico SDK (https://github.com/raspberrypi/pico-sdk, BSD-3-Clause, Copyright (c) 2020 Raspberry Pi (Trading) Ltd.), and
+its text has to go with every program that has that code: it is in each package as `LICENCE.pico-sdk`. Whoever passes on `out/cc` has to
 pass on those sources as well: `cc-<version>-source.tgz` has them in `sdk/tinycc`, and those a board compiles in `board/tinycc`, unchanged.
 
 The compiler before ours, for comparisons only, is fetched by `tools/build-tcc.sh` from https://github.com/j3m7/tinycc-matgla: the TinyCC fork

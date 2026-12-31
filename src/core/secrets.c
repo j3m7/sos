@@ -401,7 +401,7 @@ static void forget(shell_t *sh, const char *name) {
 
 static void secret_command(shell_t *sh, int argc, char **argv) {
     if (!shell_uid(sh))
-        failed(sh, "root has none: its programs run as \"nobody\"");
+        failed(sh, "root has none: they are for the programs of other users");
     else if (argc >= 4 && !strcmp(argv[1], "add"))
         add(sh, argc - 2, argv + 2);
     else if (argc == 2 && !strcmp(argv[1], "list"))

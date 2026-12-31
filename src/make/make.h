@@ -51,10 +51,9 @@ typedef struct {
     bool (*resolve)(const char *cwd, const char *name, char *path, size_t size);
     // NULL, or why not. A file that isn't there is no failure: exists is false.
     const char *(*look)(const void *who, const char *path, make_stat_t *st);
-    // The whole file in *text (heap_release(HEAP_SHELL)), a byte of room after it. NULL, or why not.
+    // The whole file in *text (heap_release(HEAP_SHELL)), a byte of room after it. NULL, or why not (good until the
+    // next load): for root also that someone else can change the file, with what to do about it.
     const char *(*load)(const void *who, const char *path, size_t max, char **text, size_t *len);
-    // A root shell is told when others can change the file; true: it was.
-    bool (*warn)(shell_t *sh, const char *path);
     make_rm_t (*remove)(const void *who, const char *path, const char **why);
     bool (*now)(fs_time_t *t);                  // the clock files are dated with; false: it isn't set
     bool (*stopping)(void);                     // a program nobody waits for hasn't ended yet

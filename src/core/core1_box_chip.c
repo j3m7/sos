@@ -34,6 +34,14 @@ bool box_chip_ok(shell_t *sh) {
         {"XIP_CTRL.CTRL", xip_ctrl_hw->ctrl, XIP_CTRL_WRITABLE_M0_BITS | XIP_CTRL_MAINT_NONSEC_BITS},
     };
     bool all = true;
+    // And one that must be open: a program's start runs a routine of ours in flash, Secure and unprivileged (docs/design/native.md).
+    // Closed it would fault, and say that the program did.
+    bool flash = accessctrl_hw->xip_main & ACCESSCTRL_XIP_MAIN_SU_BITS;
+    if (!flash)
+        all = false;
+    if (sh)
+        shell_printf(sh, "%s ACCESSCTRL.XIP_MAIN = 0x%03lx, 1 where 0x%03lx\n", flash ? "OK  " : "FAIL",
+                     (unsigned long)accessctrl_hw->xip_main, (unsigned long)ACCESSCTRL_XIP_MAIN_SU_BITS);
     for (unsigned i = 0; i < count_of(r); i++) {
         bool ok = !(r[i].value & r[i].must_be_0);
         all = all && ok;

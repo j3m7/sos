@@ -63,7 +63,13 @@ void core1_tick_stop(void) { alarm_at = 0; }
 void core1_tick_start(void (*fn)(void)) { alarm_at = 1; alarm_fn = fn; }
 void core1_tick_at(uint64_t at, void (*fn)(void)) { alarm_at = at ? at : 1; alarm_fn = fn; }
 void core1_sleep(uint64_t until) { (void)until; naps++; __wfe(); }
-// This machine has no double coprocessor and its access bits stay 0: what the switch asks for is kept here.
+// This machine has no double coprocessor and its access bits stay 0: what the switch asks for is kept here,
+// and so is its state.
+static uint32_t dcp[CORE1_DOUBLES_WORDS];
+void __wrap_box_doubles_out(uint32_t *to);
+void __wrap_box_doubles_in(const uint32_t *from);
+void __wrap_box_doubles_out(uint32_t *to) { memcpy(to, dcp, sizeof dcp); }
+void __wrap_box_doubles_in(const uint32_t *from) { memcpy(dcp, from, sizeof dcp); }
 static bool doubles_open;
 void __real_box_doubles(bool open);
 void __wrap_box_doubles(bool open);
@@ -205,6 +211,7 @@ NAKED p_sleeps_then_counts(void) {      // nine sleeps of 20 ms, then work
 NAKED p_chats(void) { __asm volatile("1: movs r0, #7\n svc #0\n b 1b\n"); } // calls that never wait
 NAKED p_late_peek(void) { __asm volatile("ldr r3, =2500000\n 1: subs r3, #1\n bne 1b\n ldr r0, [r1]\n b .\n .ltorg\n"); }
 NAKED p_peeks(void) { __asm volatile("ldr r0, [r1]\n b .\n"); }              // the other's data
+NAKED p_peeks_late(void) { __asm volatile("ldr r2, [r1]\n movs r0, #11\n svc #0\n ldr r0, [r1]\n b .\n"); }  // may at first
 NAKED p_exit(void) { __asm volatile("movs r0, #1\n svc #0\n b .\n"); }
 NAKED p_work_short(void) { __asm volatile("ldr r2, =0x1234\n movs r3, #100\n 1: adds r2, #1\n subs r3, #1\n bne 1b\n str r2, [r0]\n movs r0, #1\n svc #0\n b .\n .ltorg\n"); }
 NAKED p_deep(void) { __asm volatile("1: push {r0-r7}\n b 1b\n"); }
@@ -259,6 +266,12 @@ static end_t serve(core1_place_t *p, unsigned i) {
         switch (f[0]) {
         case 1:
             return EXITED;
+        case 11:                        // as after the loader's routine: one region less
+            CHECK(p->table.n == 5);
+            p->table.n--;
+            core1_place_table(p);
+            job[i].told++;
+            break;
         case 2:
         case 4:
             job[i].answered = false;
@@ -358,9 +371,11 @@ static void start_later(unsigned i, void (*fn)(void), bool now) {
 static void start(unsigned i, void (*fn)(void)) { start_later(i, fn, true); }
 
 // One whose own code sees to a stop, as a script's does.
+static uint32_t doubles_of[CORE1_SLOTS][CORE1_DOUBLES_WORDS];
 static void start_staying(unsigned i, void (*fn)(void), uint32_t every) {
     start_later(i, fn, false);
     PLACE(i).stays = PLACE(i).doubles = true;
+    PLACE(i).doubles_kept = doubles_of[i];
     job[i].every = every;
     put(i);
 }
@@ -478,10 +493,10 @@ static void run(void) {
     for (unsigned i = 0; i < HAVE; i++)
         job[i].used = 0;
     ticks = 0;
+    REG(0xe000e014) = look_every - 1;
+    REG(0xe000e018) = 0;                // before the first look at the time: a count left from longer looks would make it stand still
     begun = time_us_64();
     used_before = 0;
-    REG(0xe000e014) = look_every - 1;
-    REG(0xe000e018) = 0;
     REG(0xe000e010) = 7;
     __asm volatile("mrs %0, msp" : "=r"(msp));
     __asm volatile("mrs %0, msplim" : "=r"(lim));
@@ -803,6 +818,7 @@ static void slots(void) {
     CHECK(job[0].end == FAULTED && fault.program && fault.pc && job[1].end == STOPPED);
 
     doing = "every slot in use";
+    look_every = 1800;                  // or core 0 has nearly all of the instructions, as it has more to look at
     for (unsigned i = 0; i < HAVE; i++)
         start(i, p_work);
     static core1_place_t one_more;
@@ -810,6 +826,8 @@ static void slots(void) {
     run();
     for (unsigned i = 0; i < HAVE; i++)
         CHECK(job[i].end == EXITED && is_right(i));
+
+    look_every = 600;
 
     doing = "all compute, in every slot";
     fine = true;
@@ -996,6 +1014,18 @@ int tests(void) {
         run();
         CHECK(job[0].end == FAULTED && fault.program && job[1].end == EXITED && is_right(1));
         CHECK(!(doing_n & 1) || fault.addr == NUM(data[1]));
+    }
+
+    doing = "a region taken away";      // alone, and beside one whose turns load a table between
+    for (doing_n = 0; doing_n < 40; doing_n++) {
+        start_later(0, p_peeks_late, false);
+        core1_regions_add(&PLACE(0).table, (core1_span_t){NUM(data[1]), NUM(data[1]) + sizeof data[1]}, CORE1_MAY_USER);
+        put(0);
+        if (doing_n & 1)
+            start(1, p_work);
+        run();
+        CHECK(job[0].told == 1 && job[0].end == FAULTED && fault.addr == NUM(data[1]));
+        CHECK(!(doing_n & 1) || (job[1].end == EXITED && is_right(1)));
     }
 
     doing = "sleeps";

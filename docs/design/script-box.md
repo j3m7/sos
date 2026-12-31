@@ -335,7 +335,7 @@ faults at its first touch of anything outside the regions.
 
 Each core has its own, and core 1's is given to the script: the box opens coprocessor 4 for it
 and writes zero to its three state registers before the start, so nothing is left of an earlier
-user. Coprocessor 5 stays closed. Native programs keep it closed; the same rule would open it
+user. Coprocessor 5 stays closed. Native programs kept it closed until 2026-12-31 (#2104); the same rule opened it
 for them later.
 
 - **The rule:** privileged code on core 1 uses no doubles while a script is in its box: the

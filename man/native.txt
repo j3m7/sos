@@ -27,12 +27,20 @@ DESCRIPTION
     directory. 'which <name>' says "native" for one.
 
     It works on the card's files as the user who started it, and what it
-    writes is that user's. One that root starts works as "nobody" (uid
-    65534): it never has root's rights, and it doesn't start from /root, which
-    only root may enter: keep root's programs in /var/bin. A program may have
-    6 files and 2 directories open at once.
+    writes is that user's. A program may have 6 files and 2 directories open
+    at once.
 
-    Ctrl-C stops it, as 'kill <id>' does from any shell ('man kill').
+    A PROGRAM THAT ROOT STARTS HAS ROOT'S RIGHTS, as on Linux, also with
+    'sudo', in root's schedule and in root's 'sh' scripts. It can read,
+    change and delete every file on the card, and by root's schedule it can
+    take over the board. SOS keeps it from the rest of memory, not from the
+    files. So start games and programs you don't know as an ordinary user.
+    Keep what root runs in /var/bin, where only root can write. If SOS warns
+    that others can change a program, don't run it as root. The log says when
+    such a program changes something in /sys or /var/conf.
+
+    Ctrl-C stops it, as 'kill <id>' does from any shell ('man kill'). In a
+    full screen Ctrl-C is a key for the program, and Ctrl-\ stops it.
     Its output can go to a file or a pipe, and after a '|' it reads what the
     command before writes. With nothing piped into it, one whose output goes
     to a file or a pipe finds the end of its input at once, and so does one
@@ -51,12 +59,15 @@ DESCRIPTION
     A program may take the whole terminal and read single keys, as a script
     does with sos.screen: an editor or a game. It says what each row shows;
     colours and attributes are SOS's to write, and any other escape shows as
-    '?'. Ctrl-C ends it and gives the screen back, and so does every other
-    end; Ctrl-L draws the screen again. Each program can have such a screen,
-    in a session of its own. There is none for one in a pipe, an 'sh' script
-    or the background. What a program prints meanwhile isn't shown; if it
-    then fails, the last 256 bytes are, once the screen is back. The calls
-    are in src/edit/taskscreen_abi.h.
+    '?'. Ctrl-\ always ends it, whatever it does; Ctrl-C asks it to. That is
+    a key like the others: most programs end on it, an editor copies. A
+    program that hangs, and doesn't take it for 5 seconds, not counting the
+    time SOS works for it, is ended by it. Every end gives the screen back;
+    Ctrl-L draws the screen again. Each program can have such a screen, in a
+    session of its own. There is none for one in a pipe, an 'sh' script or
+    the background. What a program prints meanwhile isn't shown; if it then
+    fails, the last 256 bytes are, once the screen is back. The calls are in
+    src/edit/taskscreen_abi.h.
 
     A program may open two connections at once, over TLS or plain, to any
     server the board reaches, and have a stored password sent on one ('man

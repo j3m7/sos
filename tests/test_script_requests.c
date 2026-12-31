@@ -475,12 +475,36 @@ TEST(no_screen_without_a_terminal) {
     }
 }
 
+// What others see of a script's row: its file's name, without the directories and the arguments. A path that is cut
+// before its last part gives no name, and not a directory's.
+TEST(the_name_in_a_scripts_row) {
+#define D50 "private-private-private-private-private-private-xx"
+    static const struct { const char *path; int at, len; } S[] = {
+        {"/d/f.lua", 3, 5}, {"/" D50 "/f.lua", 52, 5}, {"/" D50 "/" D50 "/f.lua", 95, 0},
+    };
+    begin();
+    collect();
+    CHECK(fs_mkdir(&FS_SYSTEM, "/d") == FS_OK && fs_mkdir(&FS_SYSTEM, "/" D50) == FS_OK &&
+          fs_mkdir(&FS_SYSTEM, "/" D50 "/" D50) == FS_OK);
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        char lua[] = "lua", path[128], word[] = "secret", *argv[] = {lua, path, word, NULL};
+        snprintf(path, sizeof path, "%s", S[i].path);
+        CHECK_EQ(fs_mem_put(path, "x", 1), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, path, 0777), FS_OK);
+        lua_command(&stub_sh, 3, argv);
+        core1_row_t r = {0};
+        CHECK(fake_core1_row(&r) && strstr(r.what, " secret") && r.name_at == S[i].at && r.name_len == S[i].len);
+        collect();
+    }
+}
+
 // `ps`: a script's own part of its row.
 TEST(a_scripts_row) {
     begin();
     core1_row_t r = {.state = CORE1_ROW_RUNS};
     CHECK(fake_core1_row(&r) && r.shell == &stub_sh && r.line && !r.cron && r.state == CORE1_ROW_RUNS);
     CHECK(r.mem_bytes && !strcmp(r.what, "lua -e x"));
+    CHECK(!r.name_at && r.name_len == 6);                       // others see "lua -e", not the code
     static const char prompt[] = "name: ";
     fake_core1_ask(LR_INPUT, "", 0, 0, prompt, sizeof(prompt));
     stub_shell_step();
@@ -496,7 +520,7 @@ TEST(a_scripts_row) {
     CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, 1000, "ann", &handle));
     r = (core1_row_t){0};
     CHECK(fake_core1_row(&r) && r.cron && !r.shell && !r.line && r.uid == 1000 && !strcmp(r.user, "ann"));
-    CHECK(!strcmp(r.what, "/f.lua"));
+    CHECK(!strcmp(r.what, "/f.lua") && r.name_at == 1 && r.name_len == 5);
     collect();
     start();                            // the next one isn't cron's
     CHECK(fake_core1_row(&r) && !r.cron && r.shell == &stub_sh);
@@ -1102,7 +1126,7 @@ TEST(two_prompts_in_one_session) {
 TEST_MAIN(RUN(refused_reboots_have_the_scripts_limit); RUN(an_errors_lines_have_a_limit);
           RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
-          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
+          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(the_name_in_a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
           RUN(each_has_its_own_file_and_hash); RUN(a_question_goes_with_its_script); RUN(a_sessions_end_ends_all_of_its_own);
           RUN(a_shells_job_serves_its_own); RUN(one_that_is_over_keeps_no_connection); RUN(messages_to_all_have_one_limit);
           RUN(each_has_its_own_user); RUN(a_session_has_several); RUN(a_script_does_not_read_another); RUN(an_end_while_anothers_files_are_closed); RUN(a_screen_is_one_scripts); RUN(two_prompts_in_one_session); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);

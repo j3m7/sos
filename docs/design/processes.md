@@ -88,7 +88,7 @@ the code and tells the parent. Children go on without a parent. A session's end 
 | Script | an interpreter with a file | none on the Plus 2 W; the kernel's on the Pico 2 W, as today (§7.3) |
 | Kernel job | work the kernel does in steps, or a card job: `sd check`, `update`, `wifi scan` | the kernel's |
 
-So `ps` shows all that runs, and `kill` stops all that can be stopped. The `core1` command goes. Everybody sees a process's number, user and time. Its path and
+So `ps` shows all that runs, and `kill` stops all that can be stopped. The `core1` command goes. Everybody sees a process's number, name, user and time. Its path and
 arguments, and the right to stop it, are its user's and root's (permissions.md §8). A kernel job can refuse, as `sd format` does.
 
 **Left out at first:** threads, shared memory, signal handlers, swapping, priorities. §3.1 relies on the first two.
@@ -109,6 +109,8 @@ buffer and the 2 KB of output for each program go. This changes a rule of native
 directories 720, a working directory of up to 512, the rest its names and figures. Today it is 6.9 KB and 2.3 KB for its files.
 
 ### 3.2 Whose rights
+
+*Since 2026-12-31 root's native programs have root's rights (native.md §10). What follows is from before.*
 
 The user decided that root's scripts and native programs run as "nobody" (native.md, permissions.md §8). With "a child has its parent's
 user" alone, all of them would become root's, since the shell is a program too. With "nobody" for all, root's `cp` couldn't write root's files. So the kernel decides at the start:
@@ -281,7 +283,7 @@ switched away from. Its waits, which are loops today (`run_core1.c`), become sta
 - **From the experiment** (branch `boxcall-qemu`), each a hole that a test showed: a supervisor call left pending is cleared, or it runs in the
   next process; `FPCCR.CLRONRET` keeps an interrupt's values from the process, and `core1_box.c` doesn't set it. Late saves are off already.
 - **At each switch** all registers change, the floating point ones too. The coprocessors for pins and redundancy stay closed. The one for doubles is open to scripts and
-  closed to native programs, so it changes with the process, and its contents are cleared.
+  (since #2104) to programs, and closed to services, so it changes with the process, and its contents are saved, or cleared for a new one.
 - **Card jobs** can take hours, and the shell will be on that core. They are privileged and take locks, and a lock's owner is known by the core alone, so a second user on
   that core would get in or wait for ever. So they are never interrupted for a switch: they **give way themselves**, between two blocks, where they hold no lock. They
   need a stack of their own.

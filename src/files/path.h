@@ -8,6 +8,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 
 // Resolve `path` against the working directory `cwd` (absolute, e.g. "/" or "/docs") into an
 // absolute, normalized path: '/' separates ('\\' is a byte of a name, as on the card), "." and
@@ -29,6 +30,14 @@ bool path_ends_in_dots(const char *path);
 
 // The last component of a normalized path ("" for "/").
 const char *path_basename(const char *path);
+
+// Where the last part of `path` begins, in a copy that kept its first `kept` bytes; `kept` if it isn't in there.
+// Here, not in path.c: scripts ask it in an image without a card too, which has no path.c.
+static inline size_t path_name_at(const char *path, size_t kept) {
+    const char *slash = strrchr(path, '/');
+    size_t at = slash ? (size_t)(slash - path) + 1 : 0;
+    return at < kept ? at : kept;
+}
 
 // Append "/<name>" to the directory `dir` (absolute, normalized) in `out`; false if too long.
 bool path_join(const char *dir, const char *name, char *out, size_t n);

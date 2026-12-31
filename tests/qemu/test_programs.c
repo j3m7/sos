@@ -39,6 +39,7 @@ static const struct {
     { "hello", "hello\n", NATIVE_EXITED, 0, 0 },
     { "tables", "good\n", NATIVE_EXITED, 0, 0 },
     { "doubles", "good\n", NATIVE_EXITED, 0, 0 },
+    { "pointers", "good\n", NATIVE_EXITED, 0, 0 },
     { "args", "one two\n", NATIVE_EXITED, 0, 0 },
     { "bad_calls", "held\n", NATIVE_EXITED, 0, 0 },
     { "bad_spans", "", NATIVE_EXITED, 0, 0 },
@@ -48,6 +49,7 @@ static const struct {
     { "read_sram", "", NATIVE_FAULTED, 0, 0x20000000 },
     { "write_flash", "", NATIVE_FAULTED, 0, 0x10000000 },
     { "write_code", "", NATIVE_FAULTED, 0, ANY },
+    { "write_constant", "", NATIVE_FAULTED, 0, ANY },
     { "run_data", "", NATIVE_FAULTED, 0, ANY },
     { "loop", "", NATIVE_CUT, 0, 0 },   // or NATIVE_STOPPED, when it was in a call
     { "flood", NULL, NATIVE_CUT, 0, 0 },
@@ -131,7 +133,6 @@ static void load(void) {
     memset(arena, 0, l->mem.code.end - ARENA);
     for (int i = 0; i < LOAD_PIECES; i++)
         memcpy((void *)(uintptr_t)l->piece[i].to, prog->from + l->piece[i].from, l->piece[i].len);
-    native_fix_copy((uint8_t *)(uintptr_t)l->routine_at);
     memcpy((void *)(uintptr_t)l->stack_top, words, words_n);
     uint32_t *dynamic = (uint32_t *)(uintptr_t)(l->elf.base + l->elf.dynamic), rel = 0;
     if (damage == 1 && l->elf.base) {   // the dynamic section asks for a library
@@ -140,7 +141,7 @@ static void load(void) {
         for (uint32_t i = 0; damage && i < l->elf.dynamic_len / 4 && dynamic[i]; i += 2)
             rel += dynamic[i] == 17 ? dynamic[i + 1] : dynamic[i] == 18 ? dynamic[i + 1] - 4 : 0;
         if (damage)
-            *(uint32_t *)(uintptr_t)(l->elf.base + rel) = 2;
+            *(uint32_t *)(uintptr_t)(l->elf.base + rel) = damage == 2 ? 2 : l->elf.two ? 23 : 114;     // 3: the other sort of file's
     }
     if (damage && !l->elf.base)
         *(uint32_t *)(uintptr_t)l->piece[LOAD_RELOCS].to = 2;
@@ -164,6 +165,10 @@ void core1_place_wait(core1_place_t *p, uint64_t until) {
 }
 void core1_place_pause(core1_place_t *p) { (void)p; }
 
+static bool no_code;
+static unsigned tables_changed;         // the routine's region goes before the program's first instruction
+void core1_place_table(core1_place_t *p) { tables_changed++, CHECK(p->table.n == 2); }
+
 void agent(void) {                      // SysTick: the program is to be left
     REG(0xe000e010) = 0;
     place.mark = true;
@@ -177,7 +182,11 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
         uint32_t rings = box_rings();
         if (p->mark)
             return BOX_LOOK;
-        mpu_load(&p->table);
+        CHECK(p->table.n == (tables_changed ? 2 : 3));
+        core1_regions_t t = p->table;
+        if (no_code)                    // the routine faults where it lies, in the firmware's own code
+            t.may[0] = 0, t.at[0] = (core1_span_t){ 0x60000000, 0x60000020 };
+        mpu_load(&t);
         back = box_go(regs, rings);
         mpu_load(&none);
     } while (back == BOX_LOOK && !p->mark);
@@ -201,7 +210,7 @@ static const char *run(const program_t *g, bool cut) {
         return why;
     memcpy(more, g->from + at, len);
     uint32_t args = native_args(NULL, 0, 3, argv, 1, env);
-    why = load_layout(&task.at, head, more, size, (core1_span_t){ ARENA, ARENA + BYTES }, native_fix_size(), args);
+    why = load_layout(&task.at, head, more, size, (core1_span_t){ ARENA, ARENA + BYTES }, args);
     if (why)
         return why;
     CHECK(args <= sizeof words);
@@ -212,10 +221,11 @@ static const char *run(const program_t *g, bool cut) {
     task.envp = task.at.stack_top + 16;
     place.arg = &task;
     place.frames = task.at.mem.data;
-    CHECK(box_regions(&place.table, &task.at.mem));
+    CHECK(box_regions(&place.table, &task.at.mem, native_fix_at()));
     memset((void *)ARENA, 0x5e, BYTES);
     fault_contain((const void *)(uintptr_t)place.frames.start, place.frames.end - place.frames.start, true, true, false);
     cut_off = cut;
+    tables_changed = 0;
     native_entry(&place);
     REG(0xe000e010) = 0;
     core1_place_wait(&place, 0);        // what it said last
@@ -267,9 +277,18 @@ int tests(void) {
             CHECK(!run(g, false));
             CHECK(task.end == NATIVE_DAMAGED && !said_n);
             if (task.at.elf.base && is(g->name, "tables")) {
-                damage = 2;
+                for (damage = 2; damage <= 3; damage++) {
+                    CHECK(!run(g, false));
+                    CHECK(task.end == (damage == 3 && task.at.elf.two ? NATIVE_NOT_OUR_TWO : NATIVE_DAMAGED) && !said_n);
+                }
+                damage = 0;
+                no_code = true;
                 CHECK(!run(g, false));
-                CHECK(task.end == NATIVE_DAMAGED && !said_n);
+                no_code = false;
+                core1_span_t fix = native_fix_at();
+                CHECK(task.end == NATIVE_FAULTED && !said_n && !tables_changed);
+                CHECK(task.fault.pc >= fix.start && task.fault.pc < fix.end);
+                CHECK(task.fault.addr >= task.at.mem.code.start && task.fault.addr < task.at.mem.code.end);
             }
         }
     }

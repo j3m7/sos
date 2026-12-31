@@ -86,12 +86,12 @@ Nothing says that a program needs floating point: the unit is open to every prog
 ## 4. In memory
 
 ```
-arena: | fix-up routine | code, constants, relocations | data, .bss | heap ... | stack | arguments |
-       |<------- read, run -------------------------->|<---------- read, write --------------------->|
+arena: | code, constants, relocations | data, .bss | heap ... | stack | arguments |
+       |<------- read, run --------->|<---------- read, write --------------------->|
 ```
 
-- The program's addresses start at 0, and everything in it moves by one number, the **base**. The routine goes before the
-  program, as the distance between code and data is the file's.
+- The program's addresses start at 0, and everything in it moves by one number, the **base**, as the distance between
+  code and data is the file's. A file in two parts has two (§8.1).
 - **The protection's two regions** meet at the start of the writable data, rounded down to 32 bytes.
 - **Constants are read-only**, which YAFF couldn't do. They can be run too, as they share a region with the code; so it is today
   for constants inside code. Constants that hold addresses lie in the writable data.
@@ -123,6 +123,10 @@ program.
 
 **A program starts** with argc, argv and the environment in r0 to r2, as now. r9 holds nothing.
 
+**r3 says what the chip has that this program may use,** one bit each, as `HWCAP` does on Linux (since 2026-12-31, #2104). Bit 0
+(`SOS_HAS_DOUBLES`, `native/abi.h`): the double-precision coprocessor. All other bits are reserved and 0. Firmware from before gave 0 in
+r3, so a program that looks first runs there too, and in the emulator.
+
 **Both formats side by side** until the switch: the magic number chooses. Starting by name (`BYNAME_NATIVE_MAGIC`) gets the
 second one.
 
@@ -152,7 +156,8 @@ These programs are the tests' input, and the check of what our compiler writes (
 **Tests:**
 - the layout and the routine on the PC, with files by GCC and by hand: each refusal, each number at its limits, cut-off files,
   one or several segments, unaligned places;
-- a fuzz target for all of it: header and note with the layout, then the routine over memory of exactly the size it was told;
+- a fuzz target for all of it: header and note with the layout, then the routine over memory of exactly the size it was told, the two parts
+  of a file that has two each in memory of its own;
 - **what tells on a bad file:** relocations at the routine, the heap, the stack, the arguments, the table itself, and near 2^32; an entry
   without its Thumb bit or between two parts; a hole in the code region, over memory that was used before. Each check was taken
   out once, and a test failed;
@@ -184,7 +189,8 @@ that needs what it has: a function pointer that brings its library's data addres
 | Linker for GCC's programs | another build of GNU ld, for its FDPIC target: tried (§9.3) |
 
 The other way was r9 set once at the start, with function pointers as always: within 1 % of the size and less work, but with one table of
-addresses for the whole program, so without libraries. The loader refuses OS/ABI 65 until that step is built.
+addresses for the whole program, so without libraries. The first part of it is built: a program in two parts, still with its own
+copy of everything (§8.1).
 
 **What comes with it:**
 - **Constants with addresses in them** can't be shared: the addresses differ per copy. They stay in each copy's data, as in §4.
@@ -194,7 +200,7 @@ addresses for the whole program, so without libraries. The loader refuses OS/ABI
 - **Several copies at once:** the code needs a count of its users and goes when the last one ends. Two copies are the same program if
   they come from the same unchanged file. That is a question of rights, so it goes by the content's hash, not by name, place or time:
   otherwise one user's file becomes another's code.
-- **The fix-up routine** no longer fits behind the code, which isn't written any more: it gets a place of its own.
+- **The fix-up routine** no longer fits behind the code, which isn't written any more: it runs in the firmware's flash (native.md §4).
 - **The protection:** the code's region covers exactly this program's code, in PSRAM or flash; its grain is 32 bytes in both. The
   number of regions stays.
 
@@ -218,11 +224,30 @@ files go on working beside it.
 
 | Place | Assumes |
 |---|---|
-| `src/native/run_core1.c`, `run()` | the code's start is the arena's start, for the routine's description |
-| `src/native/run_host.c`, `load_step()` | the same, for all it copies: code, data, routine, arguments |
+| `src/native/run_core1.c`, `run()` | the code's start is the arena's start, for the description the routine gets |
+| `src/native/run_host.c`, `load_step()` | the same, for all it copies: code, data, arguments |
 | `src/native/run_host.c`, `native_row()` | a program's memory is from its code's start to its data's end |
 | `src/core/core1_places.c`, `core1_place_part()` (test builds) | the code runs from the arena's start to the data |
 | `src/native/box_check.h`, `box_mem_t` | says so in its comment; its code takes any two spans |
+
+### 8.1 A program in two parts
+
+Our compiler makes one with `-mfdpic`. The file has OS/ABI 65 and version 0 of it; all of §3 holds but this:
+
+| Part | What the loader accepts |
+|---|---|
+| Dynamic section | must be there, in the part that can't be written. `DT_PLTGOT` says where r9 points: on a word, from the data's start to its end |
+| Relocations | the table is in the part that can't be written too. 114: the word there moves with the code; 115: with the data; 164: a descriptor, a code address and then r9. No other |
+| `R_ARM_RELATIVE` (23), or a dynamic section elsewhere | refused, with words of its own: SOS's compiler didn't make this file |
+| Code and data | may be any distance apart in the file, none included; the memory has them one behind the other |
+
+- **Why not 23:** its word alone says where an address points to. The address behind the last constant can be that of the first datum, and
+  one just before an object lies in no part. The compiler knows which object was meant, so the file says it. 114 and 115 are numbers of our
+  own. GCC's files of this form have 23, so they aren't taken.
+- **Two bases:** the code's as in §4. The data's is the smallest for which the data comes behind the code with its alignment.
+- **r9** at the start is the data's base plus `DT_PLTGOT`. The routine finds it, in the program's memory and with its rights: a wrong
+  one hurts this program only.
+- **Privileged code reads nothing more than before:** the OS/ABI byte, and whether the dynamic section lies in the first part.
 
 ## 9. Shared libraries, a sketch for the FDPIC step
 

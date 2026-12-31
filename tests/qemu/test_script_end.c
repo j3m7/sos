@@ -297,6 +297,14 @@ static void table(core1_regions_t *t, const void *st, size_t st_len, const void 
     core1_regions_add(t, (core1_span_t){NUM(d), NUM(d) + ((d_len + 31) & ~31u)}, CORE1_MAY_USER | CORE1_MAY_WRITE);
 }
 
+// This machine has no double coprocessor.
+static uint32_t dcp[CORE1_DOUBLES_WORDS];
+void __wrap_box_doubles_out(uint32_t *to);
+void __wrap_box_doubles_in(const uint32_t *from);
+void __wrap_box_doubles_out(uint32_t *to) { memcpy(to, dcp, sizeof dcp); }
+void __wrap_box_doubles_in(const uint32_t *from) { memcpy(dcp, from, sizeof dcp); }
+static uint32_t doubles_of_script[CORE1_DOUBLES_WORDS];
+
 static core1_user_end_t run(void (*entry)(void *), bool with_tick) {
     uint32_t before, after, lim, lim_after, control;
     memset((void *)&data, 0, sizeof data);
@@ -314,6 +322,7 @@ static core1_user_end_t run(void (*entry)(void *), bool with_tick) {
     script->entry = core1_user_entry;
     script->arg = &user;
     script->stays = script->doubles = true;
+    script->doubles_kept = doubles_of_script;
     script->stack = NUM(runner);
     script->state = CORE1_START;
     core1_place_put(script);

@@ -27,6 +27,7 @@ CORE1_PRIV static core1_stand_t loop;           // core1_places_run(), while a p
 CORE1_PRIV static core1_place_t *turn;          // whose it is
 CORE1_PRIV static core1_place_t *ready;         // whose table the MPU has, and the fault handler its bounds
 CORE1_PRIV static core1_place_t *loaded;        // whose values the variables have (`vars`); NULL: nobody's who goes on
+CORE1_PRIV static core1_place_t *computes;      // ... and whose state is in the double coprocessor
 CORE1_PRIV static uint64_t turn_from;
 CORE1_PRIV static const core1_place_t *counts;  // whose turn is going on, for core 0; NULL: nobody's
 CORE1_PRIV static volatile uint32_t changes;    // of that and of `used`: odd while they are made
@@ -168,21 +169,37 @@ static void CORE1_FAST(copy)(uint32_t *to, const uint32_t *from, uint32_t bytes)
 _Static_assert(CORE1_REGION_STEP == 32, "copy() moves whole lines of a region");
 
 // `p`'s variables, if another one's are in place. Only here do they change owner, in thread mode: a flash write that
-// stops core 1 in between goes on where it was. The coprocessor is open.
+// stops core 1 in between goes on where it was.
 static void CORE1_FAST(vars_in)(core1_place_t *p) {
     if (!p->kept || loaded == p)
         return;
     core1_place_t *was = loaded;
     loaded = NULL;
-    if (was) {
-        uint32_t len = was->vars.end - was->vars.start;
-        copy(was->kept, (const uint32_t *)(uintptr_t)was->vars.start, len);
-        box_doubles_out(was->kept + len / 4);
-    }
-    uint32_t len = p->vars.end - p->vars.start;
-    copy((uint32_t *)(uintptr_t)p->vars.start, p->kept, len);
-    box_doubles_in(p->kept + len / 4);
+    if (was)
+        copy(was->kept, (const uint32_t *)(uintptr_t)was->vars.start, was->vars.end - was->vars.start);
+    copy((uint32_t *)(uintptr_t)p->vars.start, p->kept, p->vars.end - p->vars.start);
     loaded = p;
+}
+
+// The double coprocessor's state, likewise and on its own: a program has that and no variables. It may be half way through an
+// operation. Privileged code may use the coprocessor while it is closed to the others.
+static void CORE1_FAST(doubles_out)(void) {
+    core1_place_t *was = computes;
+    computes = NULL;
+    if (was)
+        box_doubles_out(was->doubles_kept);
+}
+static void CORE1_FAST(doubles_in)(core1_place_t *p) {
+    if (!p->doubles || computes == p)
+        return;
+    doubles_out();
+    box_doubles_in(p->doubles_kept);    // also over what the last one left that is over
+    computes = p;
+}
+
+void core1_place_table(core1_place_t *p) {
+    if (ready == p)                     // else it is loaded with the next turn
+        core1_mpu_box(&p->table);
 }
 
 void core1_place_pause(core1_place_t *p) {
@@ -208,6 +225,7 @@ box_back_t CORE1_FAST(core1_place_go)(core1_place_t *p, box_regs_t *regs) {
             core1_mpu_box(&p->table);
             box_doubles(p->doubles);
             vars_in(p);
+            doubles_in(p);
             meter_core1_is(p->line);
             ready = p;
         }
@@ -324,6 +342,8 @@ static void ended(core1_place_t *p) {
     }
     if (loaded == p)
         loaded = NULL;
+    if (computes == p)
+        computes = NULL;
     turn = NULL;
     __dmb();
     p->state = CORE1_DONE;
@@ -371,7 +391,7 @@ void CORE1_FAST(core1_places_run)(void *stack) {
     uint32_t low = (uint32_t)(uintptr_t)stack, limit;
     core1_tick_stop();                  // core 1's loop has just started it
     box_switch_init(false);
-    turn = ready = loaded = NULL;
+    turn = ready = loaded = computes = NULL;
     counts = NULL;
     changes = 0;
     alarm = OFF;

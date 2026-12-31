@@ -7,6 +7,7 @@
 #include "files/script_fs.h"
 
 #include "core/heaptag.h"
+#include "cron/cron.h"
 #include "files/files.h"
 #include "files/holds.h"
 #include "files/asdir.h"
@@ -32,6 +33,8 @@ static bool script_resolve(shell_t *sh, const char *name, char *path, size_t siz
         shell_eprintf(sh, "sh: %s: %s\n", name, fs_strerror(err));
         return false;
     }
+    if (cron_refuses(sh, path))               // root's schedule: said in the log
+        return false;
     files_warn_untrusted(sh, "sh", path);     // root's shell runs it with root's rights
     return true;
 }

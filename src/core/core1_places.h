@@ -43,6 +43,7 @@ struct core1_held;
 struct core1_place {
     struct core1_held *held;            // core 0's alone: what it knows of it (below)
     // Core 0 writes these before CORE1_START, and nothing of it but `stop`, `news` and `mark` until CORE1_DONE.
+    // (Its own code may change `table`: core1_place_table().)
     void (*entry)(core1_place_t *p);    // on core 1, on the place's own stack; returns when its program is over
     void *arg;
     core1_regions_t table;              // the MPU's, while it is its turn
@@ -51,8 +52,9 @@ struct core1_place {
     meter_id_t line;                    // whose time it is (core/meter.h)
     bool stays;                         // a stop is news for it and no reason to leave: a script ends by its own code
     bool doubles;                       // the double coprocessor is open to it, in its turns
+    uint32_t *doubles_kept;             // ... and what was in it is here while another one's is, CORE1_DOUBLES_WORDS, zeros at first. NULL: not open
     // Variables at fixed addresses that others of its sort use too, whole regions' lines, and where its values of them are while another
-    // one's are in place, with the coprocessor's state behind them (core1_place_kept()). They are swapped in before its code goes on, and only
+    // one's are in place. They are swapped in before its code goes on, and only
     // if another one's are there. NULL: it has none.
     core1_span_t vars;
     uint32_t *kept;
@@ -84,11 +86,7 @@ extern core1_place_t *volatile core1_slot[CORE1_SLOTS];
 // Core 0's alone: none from this one on is filled. Core 1 looks through them at each call of a program, so it stops there.
 extern volatile uint32_t core1_slots_to;
 
-// The bytes of `kept` for variables of this length.
 #define CORE1_DOUBLES_WORDS 6u
-static inline size_t core1_place_kept(size_t vars) {
-    return vars + CORE1_DOUBLES_WORDS * sizeof(uint32_t);
-}
 
 // Core 0. False: they are all taken.
 static inline bool core1_place_put(core1_place_t *p) {
@@ -125,6 +123,10 @@ void core1_place_wait(core1_place_t *p, uint64_t until);
 // `mark` not set, `look_at` has come or there is a stop its own code hasn't seen. Gives the
 // other place its turn first when that is due. Nothing else may call box_go() for a place.
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
+
+// Its own code has changed its `table`: the MPU has the new one before anything of its program runs again. Nothing comes between
+// the change and this call: turns change only in the calls that a place makes itself (core1_place_go(), its waits and pauses).
+void core1_place_table(core1_place_t *p);
 
 // It has long work of its own to do: another place has its turn first if that is due.
 void core1_place_pause(core1_place_t *p);

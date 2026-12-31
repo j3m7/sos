@@ -32,6 +32,10 @@ uint16_t script_uid(const shell_t *sh) {
     return script_uid_of(shell_uid(sh));
 }
 
+uint16_t program_uid(const shell_t *sh) {
+    return sh && sh->io ? shell_uid(sh) : SHELL_UID_NOBODY;
+}
+
 uint16_t script_gate_uid(const shell_t *sh, uint16_t bg_uid) {
     if (sh)
         return sh->io ? shell_uid(sh) : SHELL_UID_NOBODY;

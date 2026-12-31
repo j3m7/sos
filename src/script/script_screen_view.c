@@ -145,8 +145,11 @@ done:
 // --- keys ----------------------------------------------------------------------------------------
 
 static void push(lsv_t *v, uint32_t k) {
-    if (v->khead - v->ktail >= LSV_KEYS)
-        return;                             // the script isn't reading: dropped
+    if (v->khead - v->ktail >= LSV_KEYS) {
+        if (k != 0x03)
+            return;                         // the script isn't reading: dropped
+        v->khead--;                         // ... but Ctrl-C, for the last one
+    }
     v->keys[v->khead++ % LSV_KEYS] = k;
 }
 
@@ -221,6 +224,13 @@ int lsv_take(lsv_t *v, uint32_t *out, int max) {
 
 bool lsv_has_keys(const lsv_t *v) {
     return v->ktail != v->khead;
+}
+
+bool lsv_has_key(const lsv_t *v, uint32_t k) {
+    for (uint32_t i = v->ktail; i != v->khead; i++)
+        if (v->keys[i % LSV_KEYS] == k)
+            return true;
+    return false;
 }
 
 void lsv_free(lsv_t *v) {

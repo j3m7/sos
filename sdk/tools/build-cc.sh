@@ -8,7 +8,7 @@
 # which has the sources in tinycc/, nor when SOS_TINYCC names a directory with them. Nothing is installed. A build that is there
 # already is made again only if something changed; a directory that is no such build is refused.
 set -euo pipefail
-commit=01a27323b9bd4406618bcefe78c150d7de1f39b6
+commit=cc1c3a23c98feb921e7fb14eb5ed3fd67b5c27b2
 dir=${1:?usage: build-cc.sh <directory>}
 sdk=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 from=${SOS_TINYCC:-}
@@ -38,6 +38,7 @@ else
     [[ $(git -C source rev-parse HEAD) == "$commit" ]]
 fi
 source=source
+# {B} is -B's directory. `cc` on a board (apps/cc/cc.c) finds all it needs there; cc.sh names each file itself.
 cat > config.h << 'H'
 #define TCC_VERSION "0.9.28rc"
 #define CC_NAME CC_gcc
@@ -45,6 +46,10 @@ cat > config.h << 'H'
 #define CONFIG_TCC_SEMLOCK 0
 #define CONFIG_TCC_BACKTRACE 0
 #define CONFIG_TCC_BCHECK 0
+#define CONFIG_TCC_SYSINCLUDEPATHS "{B}/include:{B}/lib/include"
+#define CONFIG_TCC_LIBPATHS "{B}/lib"
+#define CONFIG_TCC_CRTPREFIX "{B}/lib"
+#define TCC_LIBTCC1 "thumb-libtcc1.a"
 H
 target=(-DTCC_TARGET_ARM -DTCC_ARM_VFP -DTCC_ARM_EABI -DTCC_TARGET_THUMB)
 gcc -w -DC2STR "$source/conftest.c" -o c2str

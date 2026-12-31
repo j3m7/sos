@@ -33,6 +33,7 @@
 #include "core/secrets.h"
 #include "core/settings.h"
 #include "core/utf8cut.h"
+#include "cron/cron.h"
 #include "edit/taskscreen.h"
 #include "files/files.h"
 #include "files/path.h"
@@ -71,12 +72,16 @@ typedef struct {
     uint16_t starter_uid;
     char starter_name[CONFIG_USER_NAME_MAX + 1];
     char desc[96];                      // the program's path, cut to fit
+    uint8_t name_at;                    // where its last part begins there; at the end: that was cut off
     char *args;                         // argv and envp as they go into its memory
     uint32_t args_len;
     openfiles_t *calls;                 // the program's open files
     openfiles_req_t req;                // the call being served, core 0's own copy
     bool serving;
+    uint64_t served_us, served_from;    // core 0's work on its calls until now; since when on this one (0: on none)
     progconn_t *conns;                  // the program's connections; NULL until its first (docs/design/program-net.md §2)
+    uint32_t noted_path;                // a hash of the protected path that was recorded (notes_change())
+    uint8_t noted;                      // lines written of them, 2 at most
     char close_error[64];               // of a file the program left open; "": none
     // Its standard input.
     bool piped;                         // a pipe comes into its line
@@ -89,6 +94,7 @@ typedef struct {
     bool tail_ok;                       // it is all there, and nothing in it but text
     uint32_t last_len;                  // of task->last
     bool last_cut;                      // more was printed before it
+    bool had_screen;                    // it opened one: its Ctrl-C was a key
     bool words_due;                     // its last words are to be shown: settled when its screen's view stops
 #ifdef SOS_TEST_COMMANDS
     uint64_t look_us;                   // a look at its request began; 0: none is timed
@@ -160,6 +166,11 @@ static void native_cut(void *of, const char *why) {
     snprintf(p->cut_why, sizeof p->cut_why, "%s", why);
 }
 
+// Its name for core 1's messages and `health`, which everybody reads: without its directories, as in `ps`.
+static const char *short_name(const prog_t *p) {
+    return p->desc[p->name_at] ? p->desc + p->name_at : "a program";
+}
+
 static void native_row(void *of, core1_row_t *r) {
     const prog_t *p = of;
     r->uid = p->starter_uid;
@@ -170,6 +181,7 @@ static void native_row(void *of, core1_row_t *r) {
         r->state = CORE1_ROW_ASKS;
     r->mem_bytes = p->task->at.mem.data.end - p->task->at.mem.code.start;
     snprintf(r->what, sizeof r->what, "%s", p->desc);
+    core1_row_name(r, p->name_at, strlen(p->desc));
 }
 
 static void native_kill(void *of) {
@@ -179,7 +191,7 @@ static void native_kill(void *of) {
 
 #define PATIENCE_S 1                    // a program that never calls can't see a stop
 static const core1_place_kind_t native_kind = {
-    .name = "native", .entry = native_entry, .patience_s = PATIENCE_S, .program = true, .stops_by_cut = true,
+    .name = "native", .entry = native_entry, .patience_s = PATIENCE_S, .program = true, .stops_by_cut = true, .doubles = true,
     .cut = native_cut, .row = native_row, .kill = native_kill,
 };
 
@@ -208,7 +220,7 @@ static bool read_at(prog_t *p, uint32_t at, void *to, uint32_t n) {
 
 // The arena without -m. What is wrong with the file is prepare()'s to say.
 static uint32_t own_size(const prog_t *p, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE]) {
-    uint32_t n = load_wish(head, more, fs_size(&p->file), native_fix_size(), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
+    uint32_t n = load_wish(head, more, fs_size(&p->file), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
     return n ? n : NATIVE_MEM;
 }
 
@@ -237,7 +249,6 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     char *pwd = heap_alloc(HEAP_NATIVE, sizeof sh->cwd + 8);
     if (!pwd)
         return "out of memory";
-    // Root's program runs as "nobody", who has no home.
     bool nobody = cred->uid == SHELL_UID_NOBODY || !shell_user(sh)[0];
     snprintf(user, sizeof user, "USER=%s", nobody ? "nobody" : shell_user(sh));
     snprintf(pwd, sizeof sh->cwd + 8, "PWD=%s", sh->cwd);
@@ -258,7 +269,7 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     uint32_t len = native_args(NULL, 0, argc, argv, envc, env);
     core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena,
                            (uint32_t)((uintptr_t)mem->arena + mem->arena_len) };
-    why = len ? load_layout(&p->task->at, head, more, fs_size(&p->file), arena, native_fix_size(), len)
+    why = len ? load_layout(&p->task->at, head, more, fs_size(&p->file), arena, len)
               : "too many arguments (256 words, 4 KB)";
     if (!why) {
         p->args = heap_alloc(HEAP_NATIVE, len);
@@ -296,6 +307,23 @@ static const char *no_memory(size_t arena) {
     return why;
 }
 
+// A program of root's is about to change `path`: recorded as a command's change is (files_note_change()), the first protected
+// path and then once that there are more.
+static void notes_change(void *of, const char *path) {
+    prog_t *p = of;
+    if (p->noted > 1 || !path_is_protected(path))
+        return;
+    uint32_t h = 2166136261u;
+    for (const char *c = path; *c; c++)
+        h = (h ^ (unsigned char)*c) * 16777619u;
+    if (p->noted && p->noted_path == h)
+        return;
+    const char *more = p->noted++ ? "more protected paths: " : "";
+    p->noted_path = h;
+    // As root: this is no step of its line's job, whose rights shell_log_change() would go by.
+    shell_log_change_as(p->owner, SHELL_UID_ROOT, "native: %.60s: asks to change %s%.100s", p->desc, more, path);
+}
+
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
 static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit) {
     static char why_not[64];
@@ -310,7 +338,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     why = core1_places_refusal(false);
     if (why)
         return why;
-    const fs_cred_t *cred = files_cred_own(script_uid(sh));
+    const fs_cred_t *cred = files_cred_own(program_uid(sh));
     if (!cred)
         return "no credential record for this user: the board needs a restart";
     fs_err_t err = fs_open(&p->file, cred, path, FS_O_READ | FS_O_EXEC);
@@ -346,11 +374,16 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
             why = "out of memory";
         else if (!openfiles_begin(p->calls, cred, sh->cwd))
             why = "path too long";
+        else if (fs_cred_is_root(cred)) {
+            p->calls->changes = notes_change;
+            p->calls->changes_of = p;
+            p->noted = 0;
+        }
     }
     if (!why) {
         p->piece = p->piece_done = p->cleared = 0;
         p->load_error[0] = p->cut_why[0] = p->close_error[0] = '\0';
-        p->serving = p->asking = p->over_told = p->end_noted = false;
+        p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = false;
         p->line_len = p->line_at = p->tail_len = p->last_len = 0;
         p->tail_ok = true;
         p->piped = shell_input_piped(sh);
@@ -364,6 +397,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->starter_uid = shell_uid(sh);
         snprintf(p->starter_name, sizeof p->starter_name, "%s", shell_user(sh));
         utf8_copy(p->desc, sizeof p->desc, path);
+        p->name_at = (uint8_t)path_name_at(path, strlen(p->desc));
         p->line = sh->job.chain;
         p->owner = sh;
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own
@@ -372,8 +406,9 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         place->arg = p->task;
         place->frames = p->task->at.mem.data;
         place->table = (core1_regions_t){0};
-        why = box_regions(&place->table, &p->task->at.mem)
-                  ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = p->desc, .id = p->gen, .of = p })
+        place->doubles_kept = p->task->doubles;     // zeros: the whole task is
+        why = box_regions(&place->table, &p->task->at.mem, native_fix_at())
+                  ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = short_name(p), .id = p->gen, .of = p })
                   : "its memory can't be protected (a bug)";
     }
     if (why) {
@@ -438,7 +473,6 @@ static bool load_part(prog_t *p) {
         return true;
     }
     file_done(p);
-    native_fix_copy(arena + (l->routine_at - l->mem.code.start));
     memcpy(arena + (l->stack_top - l->mem.code.start), p->args, p->args_len);
     heap_release(HEAP_NATIVE, p->args);
     p->args = NULL;
@@ -508,9 +542,26 @@ static void look_dropped(prog_t *p) { (void)p; }
 static void look_ends(prog_t *p, bool has_answer) { (void)p; (void)has_answer; }
 #endif
 
+// Its wait, and not core 0's work: for a key, a connection, a person's line.
+static bool waits_itself(const prog_t *p) {
+    return p->req.number == SOS_CALL_POLL || p->req.number == SOS_CALL_SCREEN_KEY ||
+           (p->req.number == SOS_CALL_READ && p->req.arg[0] == 0);
+}
+
+static void served_begins(prog_t *p) {
+    p->served_from = waits_itself(p) ? 0 : time_us_64();
+}
+
+static void served_ends(prog_t *p) {
+    if (p->served_from)
+        p->served_us += time_us_64() - p->served_from;
+    p->served_from = 0;
+}
+
 static void answered(prog_t *p, int32_t value, uint32_t len) {
     look_ends(p, true);
     p->task->ans = (openfiles_ans_t){ .value = value, .len = len };
+    served_ends(p);
     p->serving = false;
     __dmb();
     p->task->mail = NATIVE_ANSWERED;
@@ -658,6 +709,7 @@ static void serve_now(prog_t *p) {
         __dmb();
         p->req = p->task->req;
         p->serving = true;
+        served_begins(p);
         if (serve_own(p))
             return;
     }
@@ -676,6 +728,7 @@ static void serve_now(prog_t *p) {
     }
     look_ends(p, true);
     p->task->ans = ans;
+    served_ends(p);
     p->serving = false;
     __dmb();
     p->task->mail = NATIVE_ANSWERED;
@@ -844,11 +897,14 @@ static void report(prog_t *p, shell_t *sh) {
     } else if (p->task->end == NATIVE_EXITED) {
         if (p->task->status)                    // it ran to its own end
             shell_job_failed_whole(sh);
+        if (p->task->status == 130 && p->had_screen)    // as a program ends that answers a Ctrl-C by it
+            shell_drop_rest(sh);
         return;
     } else {
         shell_eprintf(sh, "native: %s: %s\n", p->desc,
                       p->task->end == NATIVE_STOPPED   ? "stopped"
                       : p->task->end == NATIVE_DAMAGED ? "the program file is damaged"
+                      : p->task->end == NATIVE_NOT_OUR_TWO ? LOAD_NOT_OUR_TWO
                       : p->task->end == NATIVE_BAD_CHIP
                           ? "core 1's security settings aren't as SOS expects: not started"
                                                     : "a call from a stack that isn't its own");
@@ -943,10 +999,11 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p)
         return job_step(sh, arg, cancel);       // says so. A Ctrl-C may be the next program's
-    bool interrupted = taskscreen_interrupted(arg);
-    if (cancel || interrupted) {
-        if (interrupted)
-            shell_printf(sh, "^C\n");
+    int key = taskscreen_ended_by(arg);
+    if (cancel || key) {
+        if (key)
+            shell_printf(sh, "^%c\n", key + '@');
+        shell_drop_rest(sh);
         return job_step(sh, arg, true);
     }
     if (p->words_due && p->last_len)
@@ -964,6 +1021,11 @@ static bool screen_waits(void *job) {
     return p && p->serving && p->req.number == SOS_CALL_POLL;
 }
 
+static uint64_t screen_served_us(void *job) {
+    const prog_t *p = prog_of(job);
+    return p ? p->served_us + (p->served_from ? time_us_64() - p->served_from : 0) : 0;
+}
+
 static const taskscreen_ops_t screen_ops = {
     .there = screen_there,
     .serve = screen_serve,
@@ -973,6 +1035,7 @@ static const taskscreen_ops_t screen_ops = {
     .answer = screen_answer,
     .shows_dropped = screen_failed,
     .waits = screen_waits,
+    .served_us = screen_served_us,
     .then = screen_then,
 };
 
@@ -992,7 +1055,7 @@ static bool screen_step(prog_t *p, shell_t *sh) {
     p->last_len = 0;
     p->last_cut = p->words_due = false;
     if (taskscreen_start(sh, &screen_ops, job_of(p), "native"))
-        return true;
+        return p->had_screen = true;
     answered(p, -SOS_ENOMEM, 0);
     return false;
 }
@@ -1153,6 +1216,8 @@ void native_command(shell_t *sh, int argc, char **argv) {
             why = "out of memory";
         else if (!path_resolve(sh->cwd, argv[at], path, sizeof sh->cwd))
             why = "path too long";
+        else if (cron_refuses(sh, path))
+            why = "refused";
         else
             why = start(p, sh, path, argc - at, argv + at, limit);
         heap_release(HEAP_NATIVE, path);

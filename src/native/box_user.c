@@ -289,6 +289,7 @@ static void u_row(void *of, core1_row_t *r) {
     r->uid = SHELL_UID_ROOT;
     r->user = "root";
     snprintf(r->what, sizeof r->what, "user box");
+    core1_row_name(r, 0, strlen(r->what));
 }
 
 static const core1_place_kind_t u_kind = {

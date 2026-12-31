@@ -3,7 +3,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-/* musl's, but for one thing, marked SOS below. */
+/* musl's, but for two things, marked SOS below. */
 
 /* The basic idea of this implementation is to open a new FILE,
  * hack the necessary parts of the new FILE into the old one, then
@@ -28,6 +28,8 @@ FILE *freopen(const char *restrict filename, const char *restrict mode, FILE *re
 		fl &= ~(O_CREAT|O_EXCL|O_CLOEXEC);
 		if (syscall(SYS_fcntl, f->fd, F_SETFL, fl) < 0)
 			goto fail;
+		/* SOS: ftell() looks at it, and musl leaves it as it was */
+		f->flags = (f->flags & ~F_APP) | (fl & O_APPEND ? F_APP : 0);
 	} else {
 		int e = errno;
 		f2 = fopen(filename, mode);

@@ -885,6 +885,7 @@ struct shell_list {
     bool asked;                 // it has asked something
     bool ctrl_c;                // the last key a part got that reads its own keys was Ctrl-C; or one of a pass's, if
                                 // that ends the program (shell_raw_ctrl_c_first())
+    bool dropped;               // shell_drop_rest(): whatever keys come after it
     bool pass;                  // no key of this pass has come yet
     char text[SHELL_LINE_MAX + 1];
 };
@@ -958,7 +959,7 @@ static const char *list_rest(const shell_t *sh) {
 // A part has ended, or asks. True: another one follows, and no prompt comes between them.
 static bool list_goes_on(shell_t *sh) {
     struct shell_list *l = sh->list;
-    if (l->ctrl_c) {                    // it ended `watch`, a password's check, ...
+    if (l->ctrl_c || l->dropped) {      // it ended `watch`, a password's check, ...
         list_end(sh);
         return false;
     }
@@ -4606,8 +4607,8 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
                 }
             }
             if (sh->job.elevated && !shell_user_is_root(shell_login_uid(sh)) &&
-                (!strcmp(cmd, "lua") || (!strcmp(cmd, "native") && argc > 1)))
-                own_word(sh, "sudo: a program runs as \"nobody\", not as root\n");
+                !strcmp(cmd, "lua"))
+                own_word(sh, "sudo: a Lua script runs as \"nobody\", not as root\n");
             unsigned granted = shell_rights(sh);
             unsigned need = c->flags & (SHELL_ROOT | SHELL_CONSOLE);
             int upto = 0, saves = c->flags & SHELL_SAVES ? 0 : -1;  // the word flagged SHELL_SAVES
@@ -6525,6 +6526,11 @@ void shell_raw_pass_full(shell_t *sh) {
 
 void shell_raw_ctrl_c_first(shell_t *sh, bool on) {
     sh->job.ctrl_c_first = on;
+}
+
+void shell_drop_rest(shell_t *sh) {
+    if (sh->list && !sh->jobs.cur)      // a background job's end is no word on the line in front
+        sh->list->dropped = true;
 }
 
 // What waits in the channel goes into the type-ahead, as far as that has room, though the channel holds

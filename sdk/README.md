@@ -72,13 +72,14 @@ is needed: `native -m 4M /var/bin/cc ...`.
 A program that says what heap it needs gets that and its code, data and stack, however small; one that doesn't gets 2 MB:
 `cc -heap-size=16384 hello.c -o hello`. Past that heap `malloc()` returns NULL, so leave some room.
 
-The math functions work out doubles in software; those for floats (`sinf`, `sqrtf`) are faster.
+`+`, `-` and `*` of doubles use the chip's coprocessor when the firmware opens it to programs, and software otherwise, with the same
+results to the last bit. The math functions are made of them; those for floats (`sinf`, `sqrtf`) are faster still.
 
 The C library is musl, without threads, wide-character streams, networks, processes and locales other than "C". What differs from Linux:
 
-- `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted, 16 files each time. Without `$HOME`, as in root's programs, which run as `nobody`, both fail.
+- `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted, 16 files each time. Without `$HOME` both fail.
 - SOS opens no file twice while it is being written: the second `open()` fails with `EBUSY`. `freopen()` of a stream's own file works, as the stream closes it first; when it then can't be opened, the file is closed all the same.
-- After `close(1)` the next `open()` doesn't give the number 1; `freopen()` of `stdout` works.
+- A program may have 64 files open, though SOS gives it six: those only read are closed and opened again as needed. When their directory gets another name meanwhile, they aren't found any more.
 - `clock()` begins again after 35.8 minutes of a run, as its microseconds have 32 bits.
 - `time_t` and `off_t` have 64 bits: objects and libraries made with the library before have to be compiled again.
 - A function of your own with external linkage called `memcpy`, `memset`, `memchr` or `strnlen` takes the place of the library's in `printf()` too.

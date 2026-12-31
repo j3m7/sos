@@ -81,6 +81,7 @@ script_told_t script_told_static;       // core 0's (script_bridge.h), which cor
 // The large parts, from the heap while there is a script: 1.5 KB of each place's SRAM.
 typedef struct {
     char desc[96];                      // what's running, for `ps` and its start and end
+    uint8_t name_at, name_end;          // everybody's part of it: a file's name, or "lua -e" without the code
     // What its own log lines are tagged with: the script's path, or "lua -e" for code given
     // on the command line (its code would make a long, noisy prefix on every line). Core 1's place has it as the name.
     char tag[48];
@@ -1849,7 +1850,7 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     job_t *j = job_of(arg);
     if (!j)
         return job_gone_say(sh, "script", cancel);
-    bool interrupted = taskscreen_interrupted(arg);
+    bool interrupted = taskscreen_ended_by(arg);
     if (cancel || interrupted) {
         if (interrupted)
             shell_printf(sh, "^C\n");
@@ -2288,11 +2289,13 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
         give_memory(j);
         return no_room ? no_room : psram ? SCRIPT_START_REFUSED_PSRAM : SCRIPT_START_REFUSED;
     }
+    size_t name_at = 0, name_end;
     if (code) {
         memcpy(line, code, code_len + 1);
         j->job->code = line;
         j->job->code_len = code_len;
         snprintf(j->more->desc, sizeof(j->more->desc), "%s %s %s", l->name, l->code_opt, code);
+        name_end = strlen(l->name) + 1 + strlen(l->code_opt);
         snprintf(j->more->tag, sizeof(j->more->tag), "%s %s", l->name, l->code_opt);
     } else if (path) {
         if (args_len) {
@@ -2308,12 +2311,17 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
         }
         snprintf(j->job->path, sizeof(j->job->path), "%s", path);
         utf8_copy(j->more->desc, sizeof(j->more->desc), path);
+        name_end = strlen(j->more->desc);
+        name_at = path_name_at(path, name_end);
         snprintf(j->more->tag, sizeof(j->more->tag), "%s", tag ? tag : path);
     } else {
         j->job->repl = true;
         snprintf(j->more->desc, sizeof(j->more->desc), "the prompt");
+        name_end = strlen(j->more->desc);
         snprintf(j->more->tag, sizeof(j->more->tag), "%s prompt", l->name);
     }
+    j->more->name_at = (uint8_t)name_at;
+    j->more->name_end = (uint8_t)name_end;
     snprintf(j->job->cwd, sizeof(j->job->cwd), "%s", cwd);
 #if SOS_HAVE_FILES
     job_home(j->job->home, sizeof(j->job->home), sh);
@@ -2589,6 +2597,7 @@ bool script_host_row(script_run_t *run, core1_row_t *r) {
         r->state = CORE1_ROW_ASKS;
     r->mem_bytes = j->job->mem_limit;
     snprintf(r->what, sizeof r->what, "%.*s%s", (int)sizeof j->more->desc - 1, j->more->desc, words);
+    core1_row_name(r, j->more->name_at, j->more->name_end);
     return true;
 }
 

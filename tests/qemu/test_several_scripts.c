@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Several scripts at once, with a program beside them: all use variables at the same addresses, and the double
-// coprocessor, and each has an arena. Each must find its own values after every turn of another's, and zeros when it starts, whoever was
+// Several scripts at once, with a program beside them: the scripts use variables at the same addresses, all of them the double
+// coprocessor, and each script has an arena. Each must find its own values after every turn of another's, and zeros when it starts, whoever was
 // there before and however that one ended. The runner, the turns, the switch and the fault handler are the board's.
 
 #include <string.h>
@@ -28,7 +28,7 @@
 static A32 uint32_t runner[CORE1_PLACES_STACK / 4];
 // Below the variables, as in the PSRAM of a Pico Plus 2 W: above them, a stack pointer there is under its limit.
 static A32 uint32_t __attribute__((section(".data.stacks"))) stack[SCRIPTS][128];
-static A32 uint32_t other_stack[64], other_data[8];
+static A32 uint32_t other_stack[64], other_data[8];      // the program's: its rounds, wrong values, and whether it found zeros
 static A32 volatile uint32_t arena[SCRIPTS][16];
 static A32 volatile uint32_t vars[VARS];
 static A32 volatile uint32_t dcp[8];    // the coprocessor's six words: this machine has none
@@ -36,7 +36,7 @@ static struct A32 {
     volatile uint32_t rounds, bad, not_zero, done;
 } data[SCRIPTS];
 static core1_user_t user[SCRIPTS];
-static uint32_t kept[SCRIPTS][VARS + CORE1_DOUBLES_WORDS];
+static uint32_t kept[SCRIPTS][VARS + CORE1_DOUBLES_WORDS], other_kept[CORE1_DOUBLES_WORDS];
 static volatile uint32_t clock_us;
 static uint32_t step = 300;             // instructions from one SysTick to the next, 50 of them a microsecond
 static int failed, checks;
@@ -143,8 +143,20 @@ static void s_elsewhere(void *arg) {
 static void s_ends(void *arg) { begin(NUM(arg)); round_of(NUM(arg), 3); }
 static void s_goes_on(void *arg) { begin(NUM(arg)); for (uint32_t n = 0;; n++) round_of(NUM(arg), n & 0xffff); }
 
-static void __attribute__((naked, noinline)) p_counts(void) {
-    __asm volatile("movs r1, #0\n 1: adds r1, #1\n str r1, [r0]\n b 1b\n");
+// The program has the coprocessor and no variables of the scripts'.
+static void p_computes(volatile uint32_t *d) {
+    uint32_t any = 0;
+    for (uint32_t i = 0; i < 6; i++)
+        any |= dcp[i];
+    d[2] = any ? 2 : 1;
+    for (uint32_t n = 1;; n++) {
+        for (uint32_t i = 0; i < 6; i++)
+            dcp[i] = n << 8 | i;
+        for (int look = 0; look < 4; look++)
+            for (uint32_t i = 0; i < 6; i++)
+                d[1] += dcp[i] != (n << 8 | i);
+        d[0] = n;
+    }
 }
 static box_regs_t other_regs;
 static void other_entry(core1_place_t *p) {
@@ -175,6 +187,7 @@ static void put(unsigned i, void (*fn)(void *)) {
     p->frames = (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]};
     p->vars = (core1_span_t){NUM(vars), NUM(vars) + sizeof vars};
     p->kept = kept[i];
+    p->doubles_kept = kept[i] + VARS;
     p->entry = core1_user_entry;
     p->arg = &user[i];
     p->stays = p->doubles = true;
@@ -190,17 +203,21 @@ static void put_program(void) {
     uint32_t *f = other_stack + 64 - 8;
     memset(f, 0, 32);
     f[0] = NUM(other_data);
-    f[6] = NUM(p_counts) & ~1u;
+    f[6] = NUM(p_computes) & ~1u;
     f[7] = 1u << 24;
     other_regs = (box_regs_t){.psp = NUM(f), .psplim = NUM(other_stack), .exc_return = BOX_EXC_BASIC};
     p->table = (core1_regions_t){0};
     core1_regions_add(&p->table, (core1_span_t){NUM(__flash_binary_start), NUM(__flash_binary_end)}, CORE1_MAY_USER | CORE1_MAY_RUN);
     core1_regions_add(&p->table, (core1_span_t){NUM(other_stack), NUM(other_stack) + sizeof other_stack}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(&p->table, (core1_span_t){NUM(other_data), NUM(other_data) + sizeof other_data}, CORE1_MAY_USER | CORE1_MAY_WRITE);
+    core1_regions_add(&p->table, (core1_span_t){NUM(dcp), NUM(dcp) + sizeof dcp}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     p->frames = (core1_span_t){NUM(other_stack), NUM(other_stack) + sizeof other_stack};
     p->kept = NULL;
+    memset(other_kept, 0, sizeof other_kept);
+    p->doubles_kept = other_kept;
     p->entry = other_entry;
-    p->stays = p->doubles = p->stop = p->mark = p->news = false;
+    p->doubles = true;
+    p->stays = p->stop = p->mark = p->news = false;
     p->stack = NUM(runner) + SCRIPTS * CORE1_PLACE_STACK;
     p->state = CORE1_START;
     core1_place_put(p);
@@ -262,7 +279,7 @@ int tests(void) {
         memset((void *)vars, 0xa5, sizeof vars);        // whoever had core 1 before
         memset((void *)dcp, 0xa5, sizeof dcp);
         memset((void *)arena, 0xa5, sizeof arena);
-        other_data[0] = 0;
+        memset(other_data, 0, sizeof other_data);
         ticks = 0;
         leaving = false;
         turns_left = 16;
@@ -283,13 +300,15 @@ int tests(void) {
         }
         for (unsigned i = 0; i < SCRIPTS - 1; i++)
             CHECK(data[i].done && user[i].end == CORE1_USER_FINE, i);
-        CHECK(other_data[0] > 100, other_data[0]);
+        CHECK(other_data[0] > 20, other_data[0]);          // (one round is six words written and 24 compared)
+        CHECK(!other_data[1], other_data[1]);
+        CHECK(other_data[2] == 1, other_data[2]);
     }
     CHECK(ended_as[CORE1_USER_FAULTED] >= 100, ended_as[CORE1_USER_FAULTED]);
     CHECK(ended_as[CORE1_USER_CUT] >= 100, ended_as[CORE1_USER_CUT]);
     CHECK(ended_as[CORE1_USER_FINE] >= 100, ended_as[CORE1_USER_FINE]);
     CHECK(swaps > 1000, swaps);
     CHECK(came_back == 160, came_back);
-    say("%lu rounds, %lu changes from script to script; %d checks, %d failed\n", (unsigned long)rounds, (unsigned long)swaps, checks, failed);
+    say("%lu rounds, %lu times another one had the coprocessor; %d checks, %d failed\n", (unsigned long)rounds, (unsigned long)swaps, checks, failed);
     return failed;
 }

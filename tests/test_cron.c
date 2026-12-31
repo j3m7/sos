@@ -208,6 +208,7 @@ static const char *const user_names[4] = {"alice", "bob", "carol", "dave"};
 static int no_cred_uid = -1, removed_uid = -1;
 static const char *untrusted_path, *untrusted_path2, *untrusted_why;
 static char untrusted_asked[64];
+static const char *untrusted_at = "";
 bool cron_port_user(uint16_t uid, char *name, size_t size) {
     const char *n = uid == 0 ? "root" : uid >= 1000 && uid < 1004 ? user_names[uid - 1000] : NULL;
     if (!n || (int)uid == removed_uid)
@@ -241,7 +242,9 @@ void cron_port_home(uint16_t uid, const char *name, char *out, size_t cap) {
     }
     snprintf(out, cap, "%s%s", uid ? "/home/" : "/root", uid ? name : "");
 }
-const char *cron_port_untrusted(uint16_t uid, const char *path) {
+const char *cron_port_untrusted(uint16_t uid, const char *path, char *at, size_t at_size) {
+    if (at)
+        snprintf(at, at_size, "%s", untrusted_at);
     snprintf(untrusted_asked, sizeof(untrusted_asked), "%u %s", (unsigned)uid, path);
     return (untrusted_path && !strcmp(untrusted_path, path)) ||
                    (untrusted_path2 && !strcmp(untrusted_path2, path))
@@ -534,16 +537,28 @@ static void ask_answer(shell_t *s, char *answer, void *arg) {
 
 static const shell_cmd_t *const *tables(void);
 
+// As script_fs.c's.
+static bool card_resolve(shell_t *s, const char *name, char *path, size_t size) {
+    return ff_fs.resolve(s, name, path, size) && !cron_refuses(s, path);
+}
+static script_fs_t card_fs;
+
 bool shell_execute(shell_t *s, int argc, char **argv) {
     if (!strcmp(argv[0], "cron")) {
         cron_commands[0].runv(s, argc, argv);
         return true;
     }
     if (!strcmp(argv[0], "sh")) {
-        script_command(s, argc, argv, &ff_fs);
+        card_fs = ff_fs;
+        card_fs.resolve = card_resolve;
+        script_command(s, argc, argv, &card_fs);
         return true;
     }
     if (!strcmp(argv[0], "native")) {
+        if (cron_refuses(s, argv[argc > 3 ? 3 : 1])) {     // as run_host.c's
+            shell_job_failed(s);
+            return true;
+        }
         native_runs++;
         return true;
     }
@@ -560,11 +575,11 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
     }
     if (!strcmp(argv[0], "luacheck")) {        // what script_host.c asks of the shell that starts a script
         shell_printf(s, "schedule=%d stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d "
-                        "as=%u gate=%u\n",
+                        "as=%u gate=%u prog=%u\n",
                      script_started_by_schedule_or_boot(s), script_may_control(s, 1000),
                      script_may_control(s, 1001), script_may_control(s, SHELL_UID_NOBODY),
                      script_may_control(s, SHELL_UID_ROOT), (unsigned)script_uid(s),
-                     (unsigned)script_gate_uid(s, SHELL_UID_NOBODY));
+                     (unsigned)script_gate_uid(s, SHELL_UID_NOBODY), (unsigned)program_uid(s));
         return true;
     }
     if (!strcmp(argv[0], "reboot")) {          // as shell.c's run_reboot() decides (#769)
@@ -734,6 +749,7 @@ static void fresh(void) {
     no_cred_uid = removed_uid = -1;
     untrusted_path = untrusted_path2 = untrusted_why = NULL;
     untrusted_asked[0] = 0;
+    untrusted_at = "";
     ulog[0] = 0;
     ulog_why = NULL;
     lua_uid = 9999;
@@ -1204,6 +1220,9 @@ TEST(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot
     shell_t unbound = {0};                                      // a shell on no channel: no one's
     shell_set_user(&unbound, 1000, "alice");
     CHECK_EQ(script_uid(&unbound), SHELL_UID_NOBODY);
+    // A native program is its starter's, root's too, and "nobody"'s without a shell or a channel.
+    CHECK_EQ(program_uid(NULL), SHELL_UID_NOBODY);
+    CHECK_EQ(program_uid(&unbound), SHELL_UID_NOBODY);
     // Whose credential the gate of Lua is tested with (groups.md §5.1): the starter's, never the
     // script's. No shell: cron's task of a user's is that user's, root's schedule and the boot
     // are root's; a shell on no channel is "nobody"'s.
@@ -1214,24 +1233,28 @@ TEST(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot
     CHECK(script_may_control(&con, 1000));                         // root: any script
     CHECK(script_may_control(&con, SHELL_UID_NOBODY));
     CHECK(says(&con, &con_chan, "luacheck",
-               "schedule=0 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=65534 gate=0"));
+               "schedule=0 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=65534 gate=0 prog=0"));
     shell_set_user(&ssh, 1000, "alice");
     CHECK(says(&ssh, &ssh_chan, "luacheck",                     // a user: her own, no one else's
-               "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000 gate=1000"));
+               "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000 gate=1000 prog=1000"));
+    ssh.job.elevated = SHELL_ELEVATED;                          // her `sudo`: root's program, still no root's script
+    CHECK(script_uid(&ssh) == SHELL_UID_NOBODY && program_uid(&ssh) == SHELL_UID_ROOT);
+    ssh.job.elevated = 0;
     ff_put("/s.sh", "luacheck\n");                             // a `lua` line in her `sh` script
     CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 "
-                                            "stop(root)=0 as=1000 gate=1000"));
+                                            "stop(root)=0 as=1000 gate=1000 prog=1000"));
     shell_set_user(&ssh, 1001, "bob");
     CHECK(says(&ssh, &ssh_chan, "luacheck",
                "schedule=0 stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0 as=1001 gate=1001"));
     shell_set_user(&ssh, SHELL_UID_ROOT, "root");               // root's own, by hand: no, and
     CHECK(says(&ssh, &ssh_chan, "luacheck", "schedule=0"));     // "nobody" over SSH too
-    CHECK(says(&ssh, &ssh_chan, "luacheck", "as=65534 gate=0"));  // but starts it as root
+    CHECK(says(&ssh, &ssh_chan, "luacheck", "as=65534 gate=0 prog=0"));  // but starts it as root
+    CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "as=65534 gate=0 prog=0"));     // and in root's `sh` script
     CHECK(says(&con, &con_chan, "cron add every 1h -- luacheck", "added"));
     log_clear();
     CHECK(run_now(1));                                          // a `lua` line of root's runner
     CHECK(in_log("cron 1: schedule=1 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 "
-                 "as=65534 gate=0"));                           // root's runner is root: any script
+                 "as=65534 gate=0 prog=0"));                    // root's runner is root: any script
     cron_reset();
 }
 
@@ -1816,7 +1839,7 @@ TEST(a_program) {
     CHECK(says(&con, &con_chan, "cron add every 1m -- native -m 4M", "cron: native needs a file"));
     CHECK_EQ(probes, 0);
     CHECK(says(&con, &con_chan, "cron add every 1m -- native -m 4M /bin/prog sync", "entry 1 added"));
-    CHECK(probes == 1 && probe_uid == SHELL_UID_NOBODY);        // root's program is nobody's
+    CHECK(probes == 1 && probe_uid == SHELL_UID_ROOT);          // root's program is root's
     CHECK(says(&con, &con_chan, "cron add -u alice every 1m -- 'say a | native prog'", "entry 2 added"));
     CHECK(probes == 2 && probe_uid == 1000);
     CHECK(says(&con, &con_chan, "cron del 2", ""));
@@ -2465,6 +2488,40 @@ TEST(entries_per_user) {
     cron_reset();
 }
 
+// What root reads of a user's line is one line of text, also in a session that passes every byte on (`ssh board cron`).
+static const char *plain(uint16_t uid, const char *line) {
+    static const shell_io_t io = {.name = "ssh", .read = chan_read, .write = chan_write, .plain = true};
+    shell_init(&ssh, &io, &ssh_chan);
+    as_user(uid);
+    ssh_chan.out_len = 0;
+    ssh_chan.out[0] = 0;
+    shell_exec(&ssh, line);
+    for (int i = 0; i < 20 && ssh.job.fn; i++)
+        shell_poll(&ssh);
+    return ssh_chan.out;
+}
+
+TEST(another_users_line_moves_no_terminal) {
+    fresh();
+    CHECK(strstr(plain(1000, "cron add every 1h -- say a\xe2\x80\xae" "b\xc3\xa4"), "entry 1 added"));
+    CHECK(strstr(tab_file, "say a\xe2\x80\xae" "b\xc3\xa4"));      // the line itself stays as it was given
+    static const char *const lines[] = {"cron", "cron status"};
+    for (unsigned i = 0; i < 2; i++) {
+        const char *out = plain(0, lines[i]);
+        CHECK(strstr(out, "say a.b\xc3\xa4") && !strstr(out, "\xe2\x80\xae"));
+    }
+    // A line that didn't load, and a long one, cut at a character's end.
+    snprintf(tab_file, sizeof(tab_file), "1 weekly on say c\xe2\x80\xae" "\xc2\x9b" "d\n2 every 1h on say %s\n",
+             "\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4"
+             "\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4\xc3\xa4");
+    tab_len = (int)strlen(tab_file);
+    cron_reset();
+    cron_poll();
+    CHECK(strstr(plain(0, "cron"), "kept in the file: 1 weekly on say c..d\n"));
+    CHECK(strstr(plain(0, "cron status"), "\xc3\xa4...'"));
+    shell_init(&ssh, &io_ssh, &ssh_chan);
+}
+
 // A user can't see, change, run or remove another user's entry: its number answers as one that
 // isn't there, and what the answers say tells nothing of it.
 TEST(a_user_cant_reach_another_users_entries) {
@@ -2618,11 +2675,11 @@ TEST(a_users_entry_has_no_roots_reach) {
     CHECK(as_says(1000, "cron run 1", "queued"));
     cron_poll();
     CHECK(in_ulog("cron 1: schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 "
-                  "as=1000 gate=1000"));      // the gate is tested as the entry's user
+                  "as=1000 gate=1000 prog=1000"));      // the gate is tested as the entry's user
     log_clear();
     CHECK(run_now(2));
     CHECK(in_log("cron 2: schedule=1"));
-    CHECK(in_log("as=65534 gate=0"));
+    CHECK(in_log("as=65534 gate=0 prog=0"));
     // A user's script that has a line that needs root: stopped there when it runs.
     cron_reset();
     ff_put("/home/alice/r.sh", "say first\nreboot\nsay never\n");
@@ -2897,17 +2954,13 @@ TEST(a_tilde_without_a_home) {
     cron_reset();
 }
 
-// A root entry that runs a file that someone else can change says so: at adding, and in the log at
-// each run of a Lua task (it has no shell to say it on); a user's own file only at adding.
+// Root's Lua task that runs a file that someone else can change says so: at adding, and in the log at
+// each run (it has no shell to say it on); a user's own file only at adding. (A script or program of root's:
+// roots_schedule_runs_nothing_others_can_change.)
 TEST(a_root_entry_running_a_file_others_can_write_warns) {
     fresh();
-    ff_put("/var/conf/w.sh", "say w\n");
-    untrusted_path = "/var/conf/w.sh";
     untrusted_why = "isn't root's, or group or others can write it";
-    CHECK(as_says(0, "cron add every 1h -- sh /var/conf/w.sh",
-                  "cron: warning: /var/conf/w.sh isn't root's, or group or others can write it: "
-                  "whoever can change it gets root's rights at every run"));
-    CHECK_EQ(strcmp(untrusted_asked, "0 /var/conf/w.sh"), 0);
+    CHECK(as_says(0, "cron add every 1h -- say w", "entry 1 added"));
     untrusted_path = "/var/conf/w.lua";
     CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "warning: /var/conf/w.lua"));
     log_clear();
@@ -2926,6 +2979,109 @@ TEST(a_root_entry_running_a_file_others_can_write_warns) {
     CHECK(as_says(1000, "cron run 3", "queued"));
     cron_poll();
     CHECK(!strstr(logged, "warning"));                                   // the log's is for root's
+    cron_reset();
+}
+
+static bool lacks(const char *what) {
+    as_user(0);
+    return !strstr(type(&ssh, &ssh_chan, "cron"), what);
+}
+
+// Runs entry n to its end.
+static bool run_out(unsigned n) {
+    bool ran = run_now(n);
+    for (int i = 0; i < 20 && cron_task_running(); i++)
+        pass(1);
+    return ran && !cron_task_running();
+}
+
+// Root's `sh` scripts and programs that someone else can change: refused at adding and at each run, once in the log,
+// and the list says so, before the next run too.
+TEST(roots_schedule_runs_nothing_others_can_change) {
+    fresh();
+    ff_put("/srv/a.sh", "say ran a\nsh /srv/b.sh\nsay after b\n");
+    ff_put("/srv/b.sh", "say ran b\n");
+    CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh", "entry 1 added"));
+    CHECK(as_says(0, "cron add every 1h -- native -m 4M /srv/prog", "entry 2 added"));
+    CHECK(as_says(0, "cron add every 1h -- 'sh /srv/a.sh; sh /srv/a.sh; say last'", "entry 3 added"));
+    log_clear();
+    CHECK(run_out(1));
+    CHECK(in_log("ran b") && in_log("after b") && in_log("ended: ok"));
+    // Added before, changed since: the list says so at once, and the run is refused.
+    untrusted_path = "/srv/a.sh";
+    untrusted_path2 = "/srv/prog";
+    untrusted_why = "is in a directory that isn't root's alone";
+    untrusted_at = "/srv";
+#define SAID "/srv/a.sh is in a directory that isn't root's alone (/srv): root's schedule doesn't run it. " \
+             "Move it to a directory of root's, as /root"
+    CHECK(as_says(0, "cron", "    refused: " SAID));
+    CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh", "cron: " SAID));
+    CHECK(as_says(0, "cron add every 1h -- 'say x | native /srv/prog'", "cron: /srv/prog is in a directory"));
+    CHECK(lacks("say x"));
+    log_clear();
+    CHECK(run_out(1));
+    CHECK(in_log("cron: entry 1 refused: /srv/a.sh\n") && !in_log("ran a"));
+    CHECK(in_log("cron: entry 1: it is in a directory that isn't root's alone\n"));
+    for (const char *l = logged; *l; l = strchr(l, '\n') + 1)
+        CHECK(strcspn(l, "\n") < 130);                          // the log has 160 for it and what it puts before it
+    CHECK(in_log("cron: entry 1 'sh /srv/a.sh' ended: refused after"));
+    native_runs = 0;
+    log_clear();
+    CHECK(run_out(2));
+    CHECK(in_log("cron: entry 2 refused: /srv/prog") && !native_runs && in_log("ended: refused"));
+    // Twice in a run: said once, and the rest of the line runs.
+    log_clear();
+    CHECK(run_out(3));
+    const char *once = strstr(logged, "refused: /srv/a.sh\n");
+    CHECK(once && !strstr(once + 1, "refused: /") && in_log("last") && !in_log("ran a"));
+    untrusted_path2 = NULL;                                     // put right since: the list has the last run's
+    CHECK(as_says(0, "cron", "    refused: someone other than root could change what it runs"));
+    // A script that such a script runs.
+    untrusted_path = "/srv/b.sh";
+    log_clear();
+    CHECK(run_out(1));
+    CHECK(in_log("ran a") && !in_log("ran b") && in_log("cron: entry 1 refused: /srv/b.sh") && in_log("ended: refused"));
+    // Put right: it runs, and the list is as before.
+    untrusted_path = untrusted_path2 = NULL;
+    log_clear();
+    CHECK(run_out(1) && run_out(2) && run_out(3));
+    CHECK(in_log("ran b") && !in_log("refused"));
+    CHECK(lacks("refused: /") && lacks("could change"));
+    // The file itself, or no place to name.
+    untrusted_path = untrusted_at = "/srv/a.sh";
+    CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh",
+                  "root's schedule doesn't run it. First 'chown root' and 'chmod go-w' it"));
+    static char deep[SHELL_PATH_MAX];                           // a long path loses its start, not what to do
+    memset(deep, 'd', sizeof(deep) - 1);
+    memcpy(deep, "/srv/", 5);
+    memcpy(deep + sizeof(deep) - 6, "/z.sh", 6);
+    for (int above = 0; above < 2; above++) {
+        char line[SHELL_PATH_MAX + 40];
+        ff_put(deep, "say z\n");
+        untrusted_path = deep;
+        untrusted_at = above ? "/srv" : deep;
+        snprintf(line, sizeof(line), "cron add every 1h -- sh %s", deep);
+        CHECK(as_says(0, line, above ? "as /root\n" : "'chmod go-w' it\n"));
+        CHECK(as_says(0, line, "/z.sh is in"));
+    }
+    untrusted_path = "/srv/a.sh";
+    untrusted_at = "";
+    CHECK(as_says(0, "cron add every 1h -- sh /srv/a.sh", "isn't root's alone: root's schedule doesn't run it. Move"));
+    // What the list says of the run before stays, unless it was this.
+    core1_is = CRON_CORE1_TAKEN;
+    untrusted_path = "/srv/prog";
+    CHECK(run_now(2));
+    core1_is = CRON_CORE1_FREE;
+    CHECK(as_says(0, "cron", "    refused: /srv/prog"));
+    CHECK(as_says(0, "cron", "    skipped: another program"));
+    untrusted_path = "/srv/a.sh";
+    // A user's entry is asked for that user and only warned of, and root's shell by hand isn't the schedule's.
+    CHECK(as_says(0, "cron add -u alice every 1h -- sh /srv/a.sh", "entry 4 added"));
+    CHECK(!strcmp(untrusted_asked, "1000 /srv/a.sh"));
+    log_clear();
+    CHECK(run_out(4) && !in_log("refused"));
+    CHECK(as_says(0, "sh /srv/a.sh", "ran a"));
+#undef SAID
     cron_reset();
 }
 
@@ -3165,7 +3321,7 @@ TEST(the_open_script_warning_without_memory) {
     untrusted_why = "is open";
     allocs_fail_from = 400;
     allocs_fail_below = 2000;
-    CHECK(as_says(0, "cron add every 1h -- sh /var/conf/w.sh",
+    CHECK(as_says(0, "cron add -u alice every 1h -- sh /var/conf/w.sh",
                   "cron: warning: 1 script the line runs can be changed by others too"));
     allocs_fail_from = allocs_fail_below = 0;
     cron_reset();
@@ -3397,12 +3553,12 @@ TEST(add_warns_of_each_script) {
     untrusted_path2 = "/var/conf/b.sh";
     untrusted_why = "isn't root's, or group or others can write it";
     as_user(0);
-    const char *out = type(&ssh, &ssh_chan, "cron add every 1h -- 'sh /var/conf/a.sh | sh /var/conf/b.sh'");
+    const char *out = type(&ssh, &ssh_chan, "cron add -u alice every 1h -- 'sh /var/conf/a.sh | sh /var/conf/b.sh'");
     CHECK(strstr(out, "entry 1 added"));
     CHECK(strstr(out, "cron: warning: /var/conf/a.sh isn't root's"));
     CHECK(strstr(out, "cron: warning: /var/conf/b.sh isn't root's"));
     // The one that is fine is not named; a line with a trusted last script still warns of the first.
-    out = type(&ssh, &ssh_chan, "cron add every 1h -- 'sh /var/conf/a.sh | sh /var/conf/c.sh'");
+    out = type(&ssh, &ssh_chan, "cron add -u alice every 1h -- 'sh /var/conf/a.sh | sh /var/conf/c.sh'");
     CHECK(strstr(out, "warning: /var/conf/a.sh") && !strstr(out, "c.sh isn't"));
     cron_reset();
 }
@@ -3505,6 +3661,7 @@ TEST_MAIN(
     RUN(a_time_in_a_dst_gap_shows_the_change);
     RUN(a_task_short_of_the_reserve_is_refused);
     RUN(entries_per_user);
+    RUN(another_users_line_moves_no_terminal);
     RUN(a_user_cant_reach_another_users_entries);
     RUN(a_task_runs_as_its_entrys_user);
     RUN(a_tasks_changes_are_recorded_as_its_entrys);
@@ -3518,6 +3675,7 @@ TEST_MAIN(
     RUN(a_line_with_an_operator_isnt_taken);
     RUN(a_tilde_without_a_home);
     RUN(a_root_entry_running_a_file_others_can_write_warns);
+    RUN(roots_schedule_runs_nothing_others_can_change);
     RUN(a_lua_task_is_its_users);
     RUN(sd_adopt_removes_the_entries_that_arent_roots);
     RUN(a_task_whose_file_cant_be_written_failed);

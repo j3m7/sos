@@ -123,7 +123,9 @@ flash and write and execute all of the programs' memory: its box is wider than t
   change it.
 - **Coprocessors** (`CPACR`): the floating point unit is open, the double coprocessor (4) too if
   nothing on core 1's privileged side uses it meanwhile. GPIO (0) and redundancy (7) are closed to
-  unprivileged code (lua-arena.md §13). As built, 4 is closed too, and phase 3 starts that way (§12.1).
+  unprivileged code (lua-arena.md §13). In the first version 4 was closed too (§12.1). It is open to a program in its turns
+  since 2026-12-31 (#2104, [scripts-beside-programs.md](scripts-beside-programs.md) §4), and r3 at the start says so
+  ([program-file.md](program-file.md) §5).
 - **Nothing left over is readable.** A program can read memory it never wrote, which a Lua script
   can't. So the runner clears the whole arena before the start (the pool's blocks keep what their
   last user left: mail, another user's file), and every register, the floating point unit's and
@@ -177,8 +179,8 @@ its own frame resumed with the runner's privilege.
   mailbox before core 0 sees them. Core 0 never follows a pointer of the program's.
 - **Core 0 trusts the runner, not the values.** Lengths, handles and flags are checked there too.
 - **Every file call carries the starter's credential**, held by core 0, and the file layer tests
-  owners and modes with it, as for a script's. Root's programs run as "nobody",
-  as root's scripts do (question 1).
+  owners and modes with it, as for a script's. A program that root starts has root's (question 1), and its
+  first change to a protected path (`/sys`, `/var/conf`) is recorded in the log, as a command's is.
 
 **The calls**, sized by what a compiler and ordinary command-line programs use:
 
@@ -283,8 +285,8 @@ works over a fixed heap. All of it is built the way §6 ends up needing. The lib
 and the startup code live on the card, under `/var` like other installed files; where exactly is
 settled with the layout (fs-layout.md).
 
-**Since then:** musl took its place, function by function and then as a whole; of yasos_libc the heap is left
-(`sdk/LICENCES.md`).
+**Since then:** musl took its place, function by function and then as a whole; of yasos_libc one
+small file is left (`sdk/LICENCES.md`). The heap is SOS's own, by TLSF's method (`sdk/libc/heap/heap.c`).
 
 ## 8. Starting a program
 
@@ -360,7 +362,12 @@ host like the rest of SOS.
 ## 10. Questions for the user, all answered
 
 1. **Who does a program run as?** *Decided 2026-12-22:* as scripts do: a user's as the user, root's
-   as "nobody". Root then compiles in a directory "nobody" may write, or as a user.
+   as "nobody". *Changed 2026-12-31:* a program that root starts has root's rights, as on Linux, whatever program it
+   is: from a root shell, with `sudo`, in root's schedule and in root's `sh` scripts. Commands such as `tar` and
+   `edit` are to become programs, and as "nobody" root couldn't use them on root's files. Such a program can take over
+   the board through the card, by root's schedule for one; the box keeps it from memory, the settings and the board's own keys, not from key files on
+   the card. Lua
+   and Python scripts of root's stay "nobody".
 2. **Does a secured board run native programs?** *Decided 2026-12-22:* yes, behind the gate, root
    only by default, and not before phase 2's escape tests have all passed.
 3. **The compiler:** *Decided 2026-12-22:* the TinyCC fork, pinned to one commit, without its
@@ -383,7 +390,7 @@ host like the rest of SOS.
    it may make one, and `chmod` one that is there, as the user it runs as may from the shell. That
    is what a compiler is for. It means any program can, as a Lua script can't today, so one can
    leave a runnable file among its user's own. Run later, its rights come from who runs it, as for
-   any script: a shell script root runs has root's, a program or Lua script root starts runs as
+   any script: a shell script or a program root runs has root's, a Lua script root starts runs as
    "nobody".
 
 ## 11. Not verified
@@ -431,7 +438,7 @@ has a fuzzer from its first PR.
 
 | Region | Contents |
 |---|---|
-| Code | code, PLT, the fix-up routine |
+| Code | code, PLT |
 | Data | constants, data, `.bss`, GOT, the file's tables until they are used, heap, stack |
 
 **Refused:**
@@ -477,10 +484,14 @@ thing that runs, unprivileged, under the program's own MPU table. In the format'
 An offset into **code** counts from the start of the code, PLT included. An offset into **data**, of a value
 or of the place to patch, counts from the start of the constants. A place needn't be on a word: a pointer
 in a packed structure isn't. A code address has its Thumb bit already. A local relocation names
-its place by the GOT entry's number, 8 bytes each. Then the routine clears the tables, sets r9 and jumps
-to the entry. A hostile table makes it fault or damage its own program, as a wrong pointer in the program
+its place by the GOT entry's number, 8 bytes each. Then the routine clears the tables and gives back r9, with which
+privileged code starts the program. A hostile table makes it fault or damage its own program, as a wrong pointer in the program
 would. It checks its bounds all the same, to say "damaged" and not "fault".
-- **It may use nothing outside itself**, not even a `memcpy` the compiler puts in: the firmware's code
+- **It runs in flash, where it lies in the firmware**, and isn't copied. For it alone the program's table has a third region, read and
+  run, over exactly its section (`native_fix`, whole lines of 32 bytes, filled with `udf`). Privileged code takes that region away
+  again when the routine has ended, before the program's first instruction, and a program that faults or is stopped inside the
+  routine never gets there. The routine's last instruction is a call, so it ends in privileged code whatever it found.
+- **It may use nothing outside itself**, not even a `memcpy` the compiler puts in: the rest of the firmware's code
   can't be reached from the box. The build checks that its object refers to nothing else.
 - **Nothing needs §6's "seal"**: the code is read-only and executable from the program's first instruction.
 
@@ -488,7 +499,7 @@ would. It checks its bounds all the same, to say "damaged" and not "fault".
 `FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the data region first and waits; core 0 then
 clears the code region, which core 1 can't write any more, not even privileged, puts the rest of the file
 straight where it goes, for up to 20 ms per pass of its loop, as the file commands work, a block of the file
-at a time (a read across two blocks takes three card commands instead of one), with the routine and the
+at a time (a read across two blocks takes three card commands instead of one), with the
 arguments, and tells core 1 to go on. Core 1 is the task's from the start, so nothing else can take it or
 its memory meanwhile, and a stop works as at any other time.
 
@@ -569,7 +580,7 @@ way to a DMA channel, so what was checked stays as it was.
 
 - **Who:** `/sys/bin/native` is made `root:root` 0700, with the record of a later `chmod` that groups.md §5
   describes. Nobody but root starts a program until root gives the gate to a group. The program runs as
-  its starter, root's as "nobody" (question 1). Core 0 keeps a pointer to that user's credential, no copy: `user del`
+  its starter, root included (question 1). Core 0 keeps a pointer to that user's credential, no copy: `user del`
   makes it "nobody"'s, for a program that still runs too.
   Starting by name tests the same gate.
 - **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is
@@ -582,7 +593,7 @@ way to a DMA channel, so what was checked stays as it was.
 - **Arguments** are put on the program's stack: at most 256 words (a pattern's names count) and 4 KB. Its environment is `USER` (the
   user it runs as), `HOME` if that user has one, `PWD`, and `TZ`, the board's time zone as
   a POSIX rule (`PST8PDT,M3.2.0,M11.1.0`), if one is set: `localtime()` goes by it.
-- **Ctrl-C and `core1 stop`:** there are no signals, so a program can't clean up, and a half-written
+- **Ctrl-C and `core1 stop`** (with a full screen Ctrl-C is a key first, §13.5): there are no signals, so a program can't clean up, and a half-written
   file stays. It ends at its next call. Every wait of the runner's looks for the stop itself: for
   input, in a `sleep`, for room in the output ring, for core 0's answer; the stop rule gives one
   unbroken wait up to 60 s, and an idle prompt any time. Before it goes back into the program, the
@@ -656,7 +667,7 @@ Nothing was reset.
 
 ## 13. A full screen for programs
 
-Status (2026-12-25): steps 1 to 3 of §13.6 are written and were tried on a board (§13.6). Without these calls a program reads whole
+Status (2026-12-25): steps 1 to 3 of §13.7 are written and were tried on a board (§13.7). Without these calls a program reads whole
 lines and prints text, so an editor, a pager or a game can't be written for it. Scripts have what those need:
 `sos.screen` ([lua.md](../lua.md), "A full screen"). Programs get the same, over the same code on core 0.
 The first program to use it is Tetris, whose rules are written and tested in `apps/tetris`.
@@ -686,7 +697,7 @@ answer, and the job to go on with. MicroPython has no screen yet and can use the
   its shell (`finish_unseen()`) makes the view forget it, or the next program would find the screen taken.
 - **A request for the screen waits** as a read of the person's line does, and doesn't fall through to the
   file calls. Without an open view, draw, key and close are answered at once: no step of the job would do it.
-- **A view that is closing answers nothing.** After Ctrl-C it stays until the shell's next pass.
+- **A view that is closing answers nothing.** After Ctrl-\ it stays until the shell's next pass.
 
 **Errors** are numbers in the shared view. `script_host.c` turns them into the sentences scripts get now.
 
@@ -752,7 +763,7 @@ shell after `core1 stop` belongs to that shell until its next step, as today; th
   an escape, a character that hides or reorders others, or a broken one shows as `?`. Core 0 writes
   the switches for the attributes itself. A row is cut at the right edge.
 - **A program can draw what looks like a prompt of the board's own**, over the whole terminal. A script can
-  today. Ctrl-C always leaves it, and no key typed there reaches anything but the program.
+  today. Ctrl-\ always leaves it, and no key typed there reaches anything but the program.
 - **Memory on core 0:** a row keeps at most 15 bytes a column. A program can make 80 x 24 hold about 29 KB for as
   long as it runs, and a terminal of 200 x 400 all that the heap has above its reserve, which is never touched.
   It is so for scripts today.
@@ -765,7 +776,8 @@ The terminal's state is core 0's, in the shell's full-screen host. The program i
 |---|---|
 | `SCREEN_CLOSE` | the shell's screen comes back; the program goes on |
 | `exit` with the screen open, a fault, a bad call | the view sees that core 1 is done and closes; then the job says how it ended, on the shell's screen |
-| Ctrl-C | the view takes the key itself: it closes, `^C`, and the program is stopped as without a screen |
+| Ctrl-\ | the view takes the key itself: it closes, `^\`, and the program is stopped as by Ctrl-C without a screen |
+| Ctrl-C | the program's key, which it answers (§13.5). Not taken for 5 s: as Ctrl-\, with `^C` |
 | `core1 stop`, `user del` | the wait for a key ends at once, as any wait of the runner's; the view closes at its next step |
 | A program without calls, cut off after 1 s | the same: nothing is asked of core 1 |
 | A dropped connection | detached and drawn again (above); if its shell ends, the program is stopped |
@@ -773,7 +785,7 @@ The terminal's state is core 0's, in the shell's full-screen host. The program i
 **Its last words.** What is printed while the screen is open can't be shown there. A script's error comes another way,
 but a C program's are such prints: `perror()` and `exit(1)`, a failed `assert`. So core 0 keeps the last 256 bytes of
 what it drops, and shows them once the screen is gone, if the program ended with a failure while it was open: a
-status other than 0, a fault, a bad call or a cut-off, not the person's Ctrl-C. They start on a line of
+status other than 0, a fault, a bad call or a cut-off, not the person's Ctrl-C or Ctrl-\. They start on a line of
 their own and at a whole character, and go out as its normal output does, through the same filter. That needs no help
 from the program and covers `abort()` and libraries. Otherwise the number of bytes dropped is said, as for scripts. Dropped text never goes into the note of what stands in front of a
 question (`note_tail()`), so that stays true after a close.
@@ -782,7 +794,25 @@ question (`note_tail()`), so that stays true after a close.
 for the stop, it is one unbroken wait however long, and core 0 drops the answer to a request that a
 stop has overtaken. Core 0 keeps the time limit, as for scripts.
 
-### 13.5 What it costs
+### 13.5 Ctrl-C is the program's key
+
+*Decided by the user on 2026-12-31.* In an editor Ctrl-C copies, in a pager it stops a search, and both are to become
+programs. So a program with a screen gets it as the key 0x03 and answers it; `mail`, `irc` and Tetris end. A
+script doesn't: there it ends the script, as before.
+
+- **A program that hangs doesn't hold the terminal.** If it hasn't asked for its keys 5 s after a Ctrl-C, that ends it.
+  The time core 0 works on its calls doesn't count: whoever copies while a slow card saves must not lose the
+  text. A wait that it chose itself, for a connection without its keys, does count.
+- **One that takes its keys and ignores Ctrl-C** is ended by Ctrl-\, as on Linux, at once and whatever it does. The
+  program never sees that key. `kill` from another session does the same.
+- **`ssh` to another machine** isn't such a program. There both keys go to the other side, and `~.` leaves.
+- **SOS drops nothing that was typed before a Ctrl-C,** since it may be a key like the others. When the 64 keys that wait
+  leave no room, it takes the last one's place.
+- **The rest of the typed line doesn't run** (`tetris; rm x`) when Ctrl-\ or the 5 s end a program, or when it ends itself
+  with 130, as one does that answers Ctrl-C by it.
+- **A program built before this** ignores the key, so its own way to quit or Ctrl-\ ends it.
+
+### 13.6 What it costs
 
 - **Without a screen in use:** no memory but two or three words. The code is there already for
   scripts; what programs add is measured in step 2. If scripts are left out of a build, programs bring it in.
@@ -794,7 +824,7 @@ stop has overtaken. Core 0 keeps the time limit, as for scripts.
   request is at most 4 KB, one is served per pass, and rows go out only as the connection takes them, so
   frames in between are skipped.
 
-### 13.6 The steps
+### 13.7 The steps
 
 | | What | Tested |
 |---|---|---|
@@ -821,7 +851,7 @@ On a board (Pico Plus 2 W, over SSH, 2026-12-25, one short run each):
 Every wrong call got its error, a fault and a failed `exit` gave the terminal back with the last words, and so did
 Ctrl-C, `core1 stop` and Ctrl-C after a dropped connection. The program built by `cc` on the board was as fast.
 
-### 13.7 Not verified
+### 13.8 Not verified
 
 - That one pass per call is fast enough at the highest levels, where a row takes 7 ms: several rows
   would then fall between two frames, which is right for the game if it looks right.

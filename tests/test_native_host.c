@@ -19,6 +19,7 @@
 #include "core/settings.h"
 #include "edit/fshost.h"
 #include "edit/taskscreen.h"
+#include "cron/cron.h"
 #include "files/files.h"
 #include "files/stage.h"
 #include "fs/fs_mem.h"
@@ -99,6 +100,7 @@ core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     return &place;
 }
 const core1_mem_t *core1_place_memory(const core1_place_t *p) { return &memories[no(p)]; }
+core1_span_t native_fix_at(void) { return (core1_span_t){ 0x10012340, 0x10012580 }; }
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     const core1_place_kind_t *k = j->kind;
     CHECK(p == &place && (!kind || kind == k) && j->id == last_id);
@@ -107,7 +109,10 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     const core1_regions_t *r = &p->table;
     const uint32_t base = BASE + cur * MOST;
     CHECK(k->patience_s == 1 && k->entry == native_entry && k->program && k->stops_by_cut);
-    CHECK_EQ(r->n, 2);
+    CHECK_EQ(r->n, 3);
+    CHECK_EQ(r->at[2].start, native_fix_at().start);
+    CHECK_EQ(r->at[2].end, native_fix_at().end);
+    CHECK_EQ(r->may[2], CORE1_MAY_USER | CORE1_MAY_RUN);
     CHECK_EQ(r->at[0].start, base);
     CHECK_EQ(r->at[0].end, r->at[1].start);
     CHECK_EQ(r->at[1].end, base + memory.arena_len);
@@ -201,10 +206,6 @@ static void core1_prints(const char *s) {
 
 void native_entry(core1_place_t *p) { (void)p; }  // never called: the test is core 1
 
-// The made-up routine: room for more than one step of the clearing, of which little is written.
-#define FIX 24u
-uint32_t native_fix_size(void) { return 40000; }
-void native_fix_copy(uint8_t *to) { memset(to, 0x77, FIX); }
 
 // A call of the program's: its answer once core 0 has it, within `passes`.
 static openfiles_ans_t call_in(unsigned passes, uint32_t number, uint32_t a0, uint32_t a1, const char *data,
@@ -275,6 +276,8 @@ void shell_ewrite(shell_t *s, const char *buf, size_t len) {
     }
 }
 void shell_job_failed(shell_t *s) { (void)s; failed = true; }
+static int dropped_rest;
+void shell_drop_rest(shell_t *s) { (void)s; dropped_rest++; }
 const void *shell_job_owner(shell_t *s) { return &s->cwd; }
 void shell_run_job(shell_t *s, shell_job_fn step, void *arg) { (void)s; job = step; job_arg = arg; }
 
@@ -438,12 +441,23 @@ void log_msg(int pri, const char *fmt, ...) {
     vsnprintf(logged, sizeof logged, fmt, ap);
     va_end(ap);
 }
+static char recorded[4][256];           // the changes to protected paths
+static unsigned records;
+static int recorded_as = -1;
+void shell_log_change_as(const shell_t *s, uint16_t uid, const char *fmt, ...) {
+    recorded_as = uid;
+    CHECK(s == &sh && records < 4);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(recorded[records++], sizeof recorded[0], fmt, ap);
+    va_end(ap);
+}
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
 bool script_may_control(const shell_t *s, uint16_t starter) { return !s->login_uid || s->login_uid == starter; }
-uint16_t script_uid(const shell_t *s) { return s->login_uid ? s->login_uid : SHELL_UID_NOBODY; }
+uint16_t program_uid(const shell_t *s) { return s->login_uid; }
 uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->login_uid; }
+static fs_cred_t own;                   // the record of who started the last one
 const fs_cred_t *files_cred_own(uint16_t uid) {
-    static fs_cred_t own;
     own = uid ? FS_USER : FS_ROOT;
     own.uid = uid;
     return no_cred ? NULL : &own;
@@ -455,9 +469,10 @@ const fs_cred_t *files_cred_of(uint16_t uid) {
     return &of;
 }
 void files_home_dir(uint16_t uid, const char *name, char *to, size_t cap) {
-    (void)uid;
-    snprintf(to, cap, "/home/%s", name);
+    snprintf(to, cap, uid ? "/home/%s" : "/%s", name);
 }
+static bool scheduled;
+bool cron_refuses(const shell_t *s, const char *path) { (void)s; return scheduled && !strcmp(path, "/prog"); }
 bool files_warn_untrusted(shell_t *s, const char *cmd, const char *path) { (void)s, (void)cmd, (void)path; return false; }
 static const stage_gate_t gate = { "native", "/sys/bin/native", 0700 };
 const stage_gate_t *stage_gate_find(const char *name) { return strcmp(name, "native") ? NULL : &gate; }
@@ -587,13 +602,12 @@ static void one_run(void) {
     CHECK_EQ(arena[0], 0xa5);
     loaded();
     CHECK_EQ(fs_mem_open_files(), 0);
-    // Every byte is the file's, the routine's, the arguments' or zero.
+    // Every byte is the file's, the arguments' or zero.
     static uint8_t want[256 * 1024];
     const load_t *l = &t->at;
     memset(want, 0, sizeof want);
     for (int i = 0; i < LOAD_PIECES; i++)
         memcpy(want + (l->piece[i].to - BASE), file + l->piece[i].from, l->piece[i].len);
-    memset(want + (l->routine_at - BASE), 0x77, FIX);
     CHECK(!memcmp(want, arena, l->stack_top - BASE));
     // The arguments.
     CHECK_EQ(t->argc, 3);
@@ -762,21 +776,21 @@ static void elf(const char *name) {     // in place of the program fresh() put t
 
 // An ELF file (docs/design/program-file.md): what isn't of the file is zero, also between its parts.
 TEST(an_elf_file) {
-    for (int far = 0; far < 2; far++) {
+    for (int far = 0; far < 3; far++) {
         fresh();
-        elf("tables.elf");
+        elf(far == 2 ? "tables-two.elf" : "tables.elf");
         uint32_t data = 0;
         for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
             if (file[at] == 1)
                 data = at;              // the last PT_LOAD
         CHECK(data);
-        uint32_t gap = far ? 0x8000 : 0;  // its data, further away: a hole in the code region
+        uint32_t gap = far == 1 ? 0x8000 : 0;  // its data, further away: a hole in the code region
         uint32_t v;
         memcpy(&v, file + data + 8, 4);
         v += gap;
         memcpy(file + data + 8, &v, 4);
         for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
-            if (file[at] == 2)          // no relocations: it isn't run
+            if (file[at] == 2 && far < 2)       // no relocations: it isn't run
                 memset(file + at, 0, 32);
         CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
         native("native -m 256K /prog one two");
@@ -792,9 +806,8 @@ TEST(an_elf_file) {
             abort();
         for (int i = 0; i < LOAD_PIECES; i++)
             memcpy(want + (l->piece[i].to - l->mem.code.start), file + l->piece[i].from, l->piece[i].len);
-        uint32_t routine = native_fix_size();
         for (uint32_t i = 0; i < n; i++)
-            if (i >= routine && i < l->stack_top - l->mem.code.start && mem[i] != want[i]) {
+            if (i < l->stack_top - l->mem.code.start && mem[i] != want[i]) {
                 CHECK_EQ(i, n);
                 break;
             }
@@ -849,6 +862,7 @@ TEST(how_it_ends) {
     static const struct { native_end_t end; int status; const char *says; } S[] = {
         { NATIVE_EXITED, 3, "" }, { NATIVE_STOPPED, 0, "native: /prog: stopped\n" },
         { NATIVE_DAMAGED, 0, "native: /prog: the program file is damaged\n" },
+        { NATIVE_NOT_OUR_TWO, 0, "native: /prog: the program is in two parts (FDPIC), but SOS's compiler didn't make it\n" },
         { NATIVE_BAD_STACK, 0, "native: /prog: a call from a stack that isn't its own\n" },
         { NATIVE_BAD_CHIP, 0, "native: /prog: core 1's security settings aren't as SOS expects: not started\n" },
     };
@@ -949,14 +963,10 @@ TEST(refusals) {
                 nothing_held();
             }
         }
-    for (int root = 0; root < 2; root++) {      // someone else's, for them alone: root's runs as nobody
+    {                                   // someone else's, for them alone
         fresh();
         CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/prog", 1001, 1001), FS_OK);
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0700), FS_OK);
-        if (root) {
-            sh.login_uid = 0;
-            strcpy(sh.login_user, "root");
-        }
         native("native /prog");
         CHECK(failed && !job && strstr(said, fs_strerror(FS_ACCES)));
         nothing_held();
@@ -1124,6 +1134,113 @@ TEST(user_del_and_a_second_start) {
     CHECK(!step(true));
     core1_ends(NATIVE_STOPPED, 0);
     polls(1);
+    nothing_held();
+}
+
+static void by_root(void) {
+    fresh();
+    sh.login_uid = 0;
+    strcpy(sh.login_user, "root");
+    records = 0;
+}
+
+static bool has_env(const char *want) {
+    for (uint32_t i = 0;; i++) {
+        uint32_t at;
+        memcpy(&at, arena + (t->envp - BASE) + 4 * i, 4);
+        if (!at)
+            return false;
+        if (!strcmp((char *)arena + (at - BASE), want))
+            return true;
+    }
+}
+
+TEST(roots_program_has_roots_rights) {
+    by_root();
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/prog", 1001, 1001), FS_OK);     // someone else's, for them alone
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0700), FS_OK);
+    CHECK_EQ(fs_mem_put("/theirs", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/theirs", 1001, 1001), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/theirs", 0600), FS_OK);
+    native("native /prog");
+    CHECK(!failed && job);
+    loaded();
+    CHECK(has_env("USER=root") && has_env("HOME=/root") && !has_env("USER=nobody"));
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/theirs").value, 3);
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0600, "/new").value, 4);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/new", &st), FS_OK);
+    CHECK_EQ(st.uid, 0);
+    CHECK_EQ(records, 0);
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(20);
+    nothing_held();
+    by_root();                          // others can change it: not from root's schedule
+    scheduled = true;
+    native("native /prog");
+    CHECK(failed && !job && strstr(said, "native: /prog: refused"));
+    scheduled = false;
+    by_root();                          // no mark to run: not root's either
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0600), FS_OK);
+    native("native /prog");
+    CHECK(failed && !job);
+    nothing_held();
+}
+
+// The record is kept, no copy of it: a program whose user is deleted goes on as "nobody" (files_cred_removed()).
+TEST(a_program_whose_user_is_deleted) {
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    CHECK_EQ(fs_mem_put("/mine", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/mine", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/mine", 0600), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/mine").value, 3);
+    CHECK_EQ(call(SOS_CALL_CLOSE, 3, 0, NULL).value, 0);
+    own = FS_USER;
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/mine").value, -SOS_EACCES);
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0600, "/new").value, 3);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, "/new", &st), FS_OK);
+    CHECK_EQ(st.uid, SHELL_UID_NOBODY);
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(20);
+    nothing_held();
+}
+
+TEST(roots_changes_to_protected_paths_are_recorded) {
+    by_root();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/conf"), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "/var/conf/motd").value, -SOS_ENOENT);       // a look isn't a change
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "/ordinary").value, 3);
+    CHECK_EQ(records, 0);
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "var/conf/motd").value, 4);
+    CHECK_EQ(call(SOS_CALL_CHMOD, 0600, 0, "/var/conf/motd").value, 0);
+    CHECK(records == 1 && !strcmp(recorded[0], "native: /prog: asks to change /var/conf/motd") && recorded_as == 0);
+    CHECK_EQ(call(SOS_CALL_MKDIR, 0700, 0, "/var/conf/a").value, 0);
+    CHECK_EQ(call(SOS_CALL_RMDIR, 0, 0, "/var/conf/a").value, 0);
+    CHECK_EQ(call(SOS_CALL_UNLINK, 0, 0, "/var/conf/none").value, -SOS_ENOENT);
+    CHECK(records == 2 && !strcmp(recorded[1], "native: /prog: asks to change more protected paths: /var/conf/a"));
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(20);
+    nothing_held();
+    fresh();                            // an ordinary user's: refused, and nothing to record
+    records = 0;
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_MKDIR, 0700, 0, "/var/a").value, -SOS_EACCES);
+    CHECK_EQ(records, 0);
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(20);
     nothing_held();
 }
 
@@ -1981,13 +2098,13 @@ TEST(a_forgotten_screen_and_the_next) {
     memset(&fs, 0, sizeof fs);
     job = NULL;
     screen_open();
-    key(0x03);
+    key(0x1c);
     typeof(fs) second = fs;
     fs = first;
     screen_ends(false);                 // says that it was stopped, and leaves the Ctrl-C alone
     CHECK(!place.stop);
     fs = second;
-    CHECK(!view() && place.stop && strstr(said, "^C"));
+    CHECK(!view() && place.stop && strstr(said, "^\\"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -1995,16 +2112,16 @@ TEST(a_forgotten_screen_and_the_next) {
 
 // Every other way out gives the terminal back.
 TEST(screen_stops) {
-    // Ctrl-C, with a key asked for: nothing is answered any more.
+    // Ctrl-\, with a key asked for: nothing is answered any more.
     fresh();
     screen_open();
     core1_prints("words");
     screen_asks(SOS_CALL_SCREEN_KEY, 100, SOS_SCREEN_FOREVER, NULL, 0);
     CHECK(view());
-    key(0x03);
+    key(0x1c);
     native_poll();
     CHECK(waits() && !view() && !job);
-    CHECK(place.stop && waits() && strstr(said, "^C") && !strstr(out, "words"));
+    CHECK(place.stop && waits() && strstr(said, "^\\") && !strstr(out, "words"));
     core1_ends(NATIVE_STOPPED, 0);
     polls(3);
     nothing_held();
@@ -2243,6 +2360,136 @@ static int both_got(void) {
     return l[0].got | l[1].got << 4;
 }
 
+// Ctrl-C is the program's key. One it doesn't take ends it, 5 s of its own time later.
+static bool ctrl_c_ends(void) {
+    if (view())
+        return false;
+    CHECK(place.stop && !job && strstr(said, "^C") && dropped_rest == 1);
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    nothing_held();
+    return true;
+}
+
+TEST(ctrl_c_is_a_key) {
+    uint32_t k[SOS_SCREEN_KEYS_MAX];
+    fresh();
+    screen_open();
+    // Asked for: it comes as any key, in its turn, and the program goes on for as long as it likes.
+    screen_asks(SOS_CALL_SCREEN_KEY, 100, SOS_SCREEN_FOREVER, NULL, 0);
+    key('a'), key(0x03), key('b');
+    CHECK(view());
+    CHECK_EQ(answer(), 3);
+    memcpy(k, t->data + 4, 12);
+    CHECK(k[0] == 'a' && k[1] == 0x03 && k[2] == 'b');
+    now += 60000000;
+    CHECK(view());
+    // Not asked for: it waits, and is taken in time.
+    key(0x03);
+    now += 4900000;
+    CHECK(view());
+    screen_asks(SOS_CALL_SCREEN_KEY, 100, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    now += 60000000;
+    CHECK(view());
+    // With no room among the keys that wait it takes the last one's.
+    for (int i = 0; i < 200; i++)
+        key('x');
+    key(0x03);
+    int got_c = 0;
+    for (int n = 1; n > 0;) {
+        screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * SOS_SCREEN_KEYS_MAX, 0, NULL, 0);
+        CHECK(view());
+        n = answer();
+        memcpy(k, t->data + 4, 4 * (size_t)n);
+        for (int i = 0; i < n; i++)
+            got_c += k[i] == 0x03;
+    }
+    CHECK_EQ(got_c, 1);
+    // Behind more keys than are asked for: it waits still, and has 5 s from then.
+    for (int i = 0; i < 16; i++)
+        key('x');
+    key(0x03);
+    now += 4000000;
+    screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * 16, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 16);
+    now += 4900000;
+    CHECK(view());
+    screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * 16, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    now += 60000000;
+    CHECK(view());
+    // Never taken: not before 5 s, and more presses don't put it off.
+    said[0] = '\0';
+    dropped_rest = 0;
+    key(0x03);
+    for (int i = 0; i < 4; i++) {
+        now += 1200000;
+        key(0x03);
+        CHECK(view());
+    }
+    CHECK(!strstr(said, "^C"));
+    now += 200000;
+    CHECK(ctrl_c_ends());
+}
+
+// The time that core 0 works on its calls isn't its own: a save on a slow card is no hang. What it waits for is.
+TEST(ctrl_c_and_a_slow_call) {
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    screen_open();
+    CHECK_EQ(call(SOS_CALL_OPEN, SOS_O_RDWR | SOS_O_CREAT, 0644, "text").value, 3);
+    key(0x03);
+    now += 1000000;
+    CHECK(view());
+    // A write far behind the end: the gap is filled a piece per pass, and each pass takes 2 s here.
+    CHECK_EQ(call(SOS_CALL_LSEEK, 3, SOS_SEEK_SET, NULL).value, 0);
+    t->req = (openfiles_req_t){ .number = SOS_CALL_LSEEK, .arg = { 3, SOS_SEEK_SET, 200000, 0 } };
+    t->mail = NATIVE_ASKED;
+    native_poll();
+    CHECK(answer() >= 0);
+    screen_asks(SOS_CALL_WRITE, 3, 0, "x", 1);
+    int slow = 0;
+    while (t->mail == NATIVE_ASKED && slow < 100) {
+        now += 2000000;
+        CHECK(view());
+        native_poll();
+        slow++;
+    }
+    CHECK_EQ(answer(), 1);
+    CHECK(slow > 3);
+    CHECK(view());
+    // Its own again: 1 s of it was gone.
+    now += 3900000;
+    CHECK(view());
+    now += 200000;
+    dropped_rest = 0;
+    CHECK(ctrl_c_ends());
+    // A wait for a connection that never answers, without the keys in it.
+    connects();
+    t->mail = NATIVE_NO_MAIL;
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    sos_poll_t l = { .handle = SOS_CONN_FIRST, .want = SOS_POLL_READ };
+    screen_asks(SOS_CALL_POLL, SOS_POLL_FOREVER, 0, &l, sizeof l);
+    CHECK(view());
+    said[0] = '\0';
+    key(0x03);
+    uint64_t due = fs.ops->step(fs.h, fs.self);
+    CHECK(due > now + 4900000 && due <= now + 5000000);     // it wakes for that
+    now += 5000001;
+    CHECK(!view() && place.stop && strstr(said, "^C"));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    nothing_held();
+}
+
 TEST(keys_and_connections) {
     connects();
     waits_for_both(SOS_CONN_FIRST, 0);
@@ -2322,7 +2569,7 @@ TEST(calls_are_timed) {
     tick = 1000;                        // each look at the clock
     CHECK_EQ(call(SOS_CALL_GETCWD, 100, 0, NULL).value, 2);
     tick = 0;
-    CHECK_EQ(timed("getcwd").max_us, 1000);
+    CHECK_EQ(timed("getcwd").max_us, 2000);        // one look for served_us, one at the end
     CHECK_EQ(timed("getcwd").slow, 1);
     // A write behind a gap: a look in each pass, answered in the last. A pass without a request is no look.
     CHECK_EQ(call(SOS_CALL_LSEEK, 3, SOS_SEEK_SET, NULL).value, 0);
@@ -2525,6 +2772,29 @@ TEST(kill_with_two) {
     all_over();
 }
 
+// What others see of a program's row when its path is cut: the name if it is still in there, and never a directory's.
+TEST(the_name_of_a_long_path) {
+#define D50 "private-private-private-private-private-private-xx"
+    static const struct { const char *path; int at, len; } S[] = {
+        {"/" D50 "/prog", 52, 4}, {"/" D50 "/" D50 "/prog", 95, 0},
+    };
+    fresh();
+    CHECK(fs_mkdir(&FS_SYSTEM, "/" D50) == FS_OK && fs_mkdir(&FS_SYSTEM, "/" D50 "/" D50) == FS_OK);
+    CHECK(fs_set_mode(&FS_SYSTEM, "/" D50, 0755) == FS_OK && fs_set_mode(&FS_SYSTEM, "/" D50 "/" D50, 0755) == FS_OK);
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        char words[160];
+        core1_row_t r = {0};
+        CHECK_EQ(fs_mem_put(S[i].path, file, file_len), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, S[i].path, 0755), FS_OK);
+        snprintf(words, sizeof words, "native %s secret", S[i].path);
+        native(words);
+        loaded();
+        CHECK(row(0, &r) && !strstr(r.what, "secret") && r.name_at == S[i].at && r.name_len == S[i].len);
+        CHECK(!strcmp(job_of_place.name, S[i].len ? "prog" : "a program"));     // `health`'s, which everybody reads
+        all_over();
+    }
+}
+
 // `ps`: one row for each, numbers that don't come back, and what each is at.
 TEST(the_rows_of_two) {
     core1_row_t r = {0}, q = {0};       // as core1_row() hands them over
@@ -2534,7 +2804,7 @@ TEST(the_rows_of_two) {
     CHECK(r.id >= 100 && q.id == r.id + 1);
     CHECK(r.uid == sh.login_uid && !strcmp(r.user, "ann") && r.shell == &sh && r.line == &sh.cwd && !r.cron);
     CHECK(r.age_s == 5 && q.age_s == 6 && r.cpu_us == 7000 && q.cpu_us == 7001 && r.mem_bytes == 2 * 1024 * 1024);
-    CHECK(!strcmp(r.what, "/prog"));
+    CHECK(!strcmp(r.what, "/prog") && r.name_at == 1 && r.name_len == 4);
     places[0].waiting = CORE1_WAIT_NONE;
     CHECK(row(0, &r) && r.state == CORE1_ROW_RUNS);
     places[0].waiting = CORE1_WAIT_SLEEP;
@@ -2657,8 +2927,8 @@ TEST(two_screens) {
     look_at(1);
     CHECK(view());
     CHECK_EQ(answer(), 1);
-    // Ctrl-C there, and the other's screen closes between it and its view's end: only the second is stopped.
-    key(0x03);
+    // Ctrl-\ there, and the other's screen closes between it and its view's end: only the second is stopped.
+    key(0x1c);
     look_at(0);
     key('q');
     CHECK(view());
@@ -2785,7 +3055,8 @@ TEST_MAIN(
     RUN(ctrl_c);
     RUN(stopped_from_elsewhere);
     RUN(user_del_and_a_second_start);
-    RUN(files);
+    RUN(roots_program_has_roots_rights); RUN(a_program_whose_user_is_deleted);
+    RUN(roots_changes_to_protected_paths_are_recorded); RUN(files);
     RUN(files_of_a_stopped_one);
     RUN(messages);
     RUN(much_output);
@@ -2804,10 +3075,13 @@ TEST_MAIN(
     RUN(last_words_and_the_line_before);
     RUN(a_forgotten_screen_and_the_next);
     RUN(screen_stops);
+    RUN(ctrl_c_is_a_key);
+    RUN(ctrl_c_and_a_slow_call);
     RUN(two_at_once);
     RUN(all_places_taken);
     RUN(kill_with_two);
     RUN(the_rows_of_two);
+    RUN(the_name_of_a_long_path);
     RUN(ctrl_c_and_user_del_with_two);
     RUN(two_questions);
     RUN(two_screens);

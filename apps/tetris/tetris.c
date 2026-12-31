@@ -73,7 +73,7 @@ static void best_write(int score) {
     const char *path = best_file();
     FILE *f = path ? fopen(path, "w") : NULL;
     if (!f)
-        return;                         // no home, as root's programs: only this game's
+        return;                         // no home: only this game's
     fprintf(f, "%d\n", score);
     fclose(f);
 }
@@ -204,8 +204,8 @@ int main(int argc, char **argv) {
         if (key == SCREEN_RESIZED) {
             screen_size(&rows, &cols);
             small = rows < 21 || cols < 24;
-        } else if (key == 'q' || key == 'Q') {
-            quit = 1;
+        } else if (key == 'q' || key == 'Q' || key == 0x03) {
+            quit = key == 0x03 ? 130 : 1;
         } else if (key == 'p' && !g.over) {
             paused = !paused;
         } else if (key == 'r' && g.over) {
@@ -240,5 +240,5 @@ int main(int argc, char **argv) {
         say("frames drawn", &draws);
         say("waits that ended by time, how late", &late);
     }
-    return 0;
+    return quit == 130 ? 130 : 0;
 }

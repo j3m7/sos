@@ -538,6 +538,16 @@ TEST(key_add_with_a_line) {
     CHECK(strstr(logged, " desk), by root on the console"));
 }
 
+// Every user may read the list: a key's comment is one line of text there.
+TEST(key_list_shows_a_comment_as_text) {
+    fresh(true);
+    run("key", "add root " KEY_A);
+    CHECK_EQ(config.key_count, 1);
+    snprintf(config.keys[0].comment, sizeof(config.keys[0].comment), "lap\x1b[2J\nt\xe2\x80\xaeop \xc3\xa4");
+    run("key", "");
+    CHECK(strstr(out, "  lap.[2J t.op \xc3\xa4\n") && !strchr(out, '\x1b'));
+}
+
 TEST(key_add_is_console_only) {
     fresh(false);
     run("key", "add root " KEY_A);
@@ -1384,6 +1394,7 @@ TEST_MAIN(
     RUN(user_del_refuses_root_and_strangers);
     RUN(key_list_shows_users);
     RUN(key_add_with_a_line);
+    RUN(key_list_shows_a_comment_as_text);
     RUN(key_add_is_console_only);
     RUN(key_add_the_old_form_says_how_to_write_it);
     RUN(key_add_for_a_user_named_like_a_key_type);

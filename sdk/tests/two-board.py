@@ -242,7 +242,7 @@ def screens():
     a, b = shell(args.user, "-tt"), shell(args.user, "-tt")
     ends = {
         "q": (lambda s, name: s.write("q"), r"is done"),
-        "Ctrl-C": (lambda s, name: s.write("\x03"), r"stopped|\^C"),
+        "Ctrl-\\": (lambda s, name: s.write("\x1c"), r"stopped|\^\\"),
         "kill": (lambda s, name: stop("in_screen", True), r"stopped"),
     }
 
@@ -485,10 +485,10 @@ def ps():
     time.sleep(1.5)
     box = []
     t = threading.Thread(target=lambda: box.append(r.run("lua -e 'while true do end'", 60)))
-    t.start()                                       # root's, which others see but for its text
+    t.start()                                       # root's, which others see without its text
     time.sleep(3)
     mine = list(rows(p).values())
-    say(len(mine) == 1 and mine[0]["user"] == "root" and mine[0]["what"] == "-" and mine[0]["state"] == "runs" and
+    say(len(mine) == 1 and mine[0]["user"] == "root" and mine[0]["what"] == "lua -e" and mine[0]["state"] == "runs" and
         1.5 < seconds(mine[0]["cpu"]) < 4 and "while" not in str(mine), f"root's script, as {args.user} sees it: {mine}")
     second = shell("root")
     say("while true" in str(rows(second)), f"and root: {rows(second)}")

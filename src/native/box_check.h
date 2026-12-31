@@ -19,9 +19,9 @@ typedef struct {
     core1_span_t data;                  // read and write, not run
 } box_mem_t;
 
-// The table: these two and nothing else, so that unprivileged code reaches nothing else. False when it
-// can't be made: the program must not start.
-bool box_regions(core1_regions_t *t, const box_mem_t *m);
+// The table: these two and nothing else, so that unprivileged code reaches nothing else. During a start `routine` too, code
+// that it may read and run; else it is empty. False when it can't be made: the program must not start.
+bool box_regions(core1_regions_t *t, const box_mem_t *m, core1_span_t routine);
 
 // May the program read (or write) all of these bytes? None at all is fine, wherever they are.
 bool box_may(const box_mem_t *m, uint32_t at, uint32_t len, bool write);

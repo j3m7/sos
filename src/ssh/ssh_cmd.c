@@ -18,6 +18,7 @@
 #include "core/config.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "shell/termtext.h"
 #include "ssh/sshd.h"
 #if SOS_HAVE_FILES
 #include "cron/cron.h"
@@ -286,11 +287,12 @@ void user_command(shell_t *sh, char *args) {
 // --- keys ----------------------------------------------------------------------------------------
 
 static void print_key(shell_t *sh, unsigned index, const config_key_t *k) {
-    char type[32], fp[64], users[USERS_TEXT_MAX];
+    char type[32], fp[64], users[USERS_TEXT_MAX], comment[sizeof(k->comment)];
     sshd_fingerprint(k->blob, k->len, fp, sizeof(fp));
     users_text(settings(), k, users, sizeof(users));
+    termtext_line(comment, sizeof(comment) - 1, k->comment);
     shell_printf(sh, "%2u  %-20s %s  %s  %s\n", index + 1, config_key_type(k, type, sizeof(type)),
-                 fp, users, k->comment);
+                 fp, users, comment);
 }
 
 // A key as the record of changes names it (users.md §8.4): its fingerprint and its comment, if it

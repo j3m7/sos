@@ -43,6 +43,10 @@ size_t termtext_flush(termtext_t *t, char *out);
 // session itself passes every byte on (`ssh board ps`).
 void termtext_line(char *out, size_t max, const char *in);
 
+// termtext_line() for a text of any length, a piece at a time: the next piece of *in into out[size]
+// (size >= 8), cut at a character's end, and *in moved past it. False at the end of the text.
+bool termtext_piece(char *out, size_t size, const char **in);
+
 // A code point the filter replaces even though it's valid UTF-8 (C1 controls, bidi controls,
 // invisible characters; see termtext.c). For other programs that show text, like the editor.
 bool termtext_hidden(uint32_t cp);

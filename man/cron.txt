@@ -103,11 +103,22 @@ WHAT RUNS
     rights: a line that needs more refuses the whole script then.
 
     Whoever can change a script an entry runs gets the entry's user's
-    rights at every run: a script in root's schedule that someone else
-    can write is a way to root. 'cron add' warns when the script, or a
-    directory on the way to it, isn't theirs or root's to change, and a
-    root entry running such a file says so in the log at each run. Keep
-    a scheduled script private to its owner ('chmod go-w').
+    rights at every run. So root's schedule doesn't run a program or an
+    'sh' script that someone else can change: one that isn't root's, that
+    group or others can write, or that has such a directory anywhere above
+    it. 'cron add' refuses it, a run refuses it too, also as a line of
+    another script. The log says which file and why, and 'cron' shows it at
+    the entry with what to do: for a file
+
+        chown root /srv/backup.sh
+        chmod go-w /srv/backup.sh
+
+    and if a directory above it is someone else's, move the script to one of
+    root's, such as /root. A Makefile is asked the same by 'make'. A Lua
+    script of root's runs as "nobody" and is only warned of, at 'cron add'
+    and in the log at each run. For a user's entry 'cron add' warns when
+    others than the user and root can change the file. Keep a scheduled
+    script private to its owner.
 
     A command that asks a question stops the task ("it asks a question").
 
@@ -133,7 +144,7 @@ WHAT RUNS
     on with other entries.
 
     'native [-m <size>] <file> [<arg>...]' runs a compiled program as the
-    entry's user ("nobody" for root's), also after a '|' (Pico Plus 2 W;
+    entry's user (root's with root's rights), also after a '|' (Pico Plus 2 W;
     'man native'), beside what runs already. While all four places on core 1
     are taken, or a card job has the core, the entry is skipped, and the log
     and your list say so; in an 'sh' script the 'native' line fails instead. One
@@ -160,8 +171,8 @@ WHAT RUNS
         cron: entry 4 of alice 'native bin/mail sync work' ended: ok after 12 s
 
     Its working directory is its user's home (/root for root's). A shell
-    script of root's runs from there. A Lua script or a program doesn't:
-    root's run as "nobody", who can't enter /root, so keep them in /var/bin
+    script or a program of root's runs from there. A Lua script doesn't:
+    root's runs as "nobody", who can't enter /root, so keep them in /var/bin
     and give the whole path.
 
     A change a task makes to the board is recorded as the task's: "by root

@@ -9,6 +9,7 @@
 #ifdef CORE1_USER
 
 #include <stdio.h>
+#include <string.h>
 
 #include "hardware/sync.h"
 #include "pico/time.h"
@@ -72,6 +73,7 @@ static void row(void *of, core1_row_t *r) {
     r->line = a->line;
     r->mem_bytes = (uint32_t)(m->priv_len + m->told_len + m->stack_len + m->block_len + m->arena_len);
     snprintf(r->what, sizeof r->what, "unpacking (%s)", a->cmd);
+    core1_row_name(r, 0, strlen(r->what));                      // the command's name, and no file's
 }
 
 static void was_cut(void *of, const char *why) {
