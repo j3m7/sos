@@ -7,6 +7,8 @@
 
 #include <string.h>
 
+#include "shell/termtext.h"
+
 void wifi_names_add(wifi_name_t *list, unsigned *count, const uint8_t *ssid, size_t len,
                     int rssi) {
     if (len == 0 || len > WIFI_NAME_LEN_MAX || memchr(ssid, 0, len))
@@ -119,4 +121,5 @@ void wifi_station_name(const wifi_station_t *s, char *out) {
     for (size_t i = 0; i < len; i++)
         out[i] = s->ssid[i] < 0x20 || s->ssid[i] == 0x7f ? '.' : (char)s->ssid[i];
     out[len] = '\0';
+    termtext_line(out, len, out);
 }

@@ -460,7 +460,9 @@ TEST(a_certificates_name_is_one_line) {
     tls_name_text(out, sizeof(out), "Caf\xc3\xa9 R11", 9);
     CHECK(!strcmp(out, "Caf\xc3\xa9 R11"));
     tls_name_text(out, sizeof(out), "a\nb\tc\x1b[m\x7f", 9);
-    CHECK(!strcmp(out, "a?b?c?[m?"));
+    CHECK(!strcmp(out, "a b c.[m."));
+    tls_name_text(out, sizeof(out), "a\xc2\x9b" "b\xe2\x80\xae" "c", 8);
+    CHECK(!strcmp(out, "a.b.c"));
     tls_name_text(out, sizeof(out), "0123456789abcdef", 16);        // cut to fit
     CHECK(!strcmp(out, "0123456789a"));
     tls_name_text(out, sizeof(out), "ab\0cd", 5);                   // up to a NUL
