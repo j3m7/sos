@@ -8,7 +8,7 @@
 The board needs an image with the test commands, and the user (--user, claude) must be allowed to run native programs.
 Build the programs first: `just test-sdk`, or sdk/tests/programs.sh, sdk/tools/libc.sh, in_screen and ways (this says how).
 
-Steps, all of them if none is named: hostile, ways, two, scripts, screen, after, flash, many, time. Files go to ~/ends and are removed
+Steps, all of them if none is named: hostile, ways, spins, two, scripts, screen, after, flash, many, time. Files go to ~/ends and are removed
 at the end; `flash` adds and removes the group `endstest` over and over. No flashing, no restart.
 Exit status 0: every line was as it must be, the board never restarted, and core 1 was reset as often as --resets says (0).
 """
@@ -35,7 +35,7 @@ ap.add_argument("--resets", type=int, default=0, help="how many resets of core 1
 ap.add_argument("--stop", action="store_true", help="end at the first line that isn't as it must be")
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "ways", "two", "scripts", "screen", "after", "flash", "many", "time"]
+STEPS = args.steps or ["hostile", "ways", "spins", "two", "scripts", "screen", "after", "flash", "many", "time"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -205,9 +205,9 @@ def ways():
     for beside in (False, True):
         with contextlib.ExitStack() as others:
             if beside:
-                others.enter_context(Beside(args.user, ["native hello"] * 5, [r"^hello$"], ["cd ends"]))
-                for _ in range(2):
-                    others.enter_context(Beside(args.user, [SUM], want))
+                # Two sessions, as the board has four shells: one script all the time, another in turns with a program.
+                others.enter_context(Beside(args.user, [SUM], want))
+                others.enter_context(Beside(args.user, [SUM, *["native hello"] * 5], [*want, r"^hello$"], ["cd ends"]))
             for at in PLACES:
                 for how in ("svc", "udf", "bkpt", "bxns", "load"):
                     one(f"sp {at} {how}")
@@ -225,6 +225,10 @@ def ways():
             for name in ("vlstm", "vlstm_now", "vlldm_ones", "many", "half", "events", "masks"):
                 one(name, "held")
             fine("those")
+
+
+def spins():
+    """Those that then do nothing of their own, until `kill`."""
     for what in [*(f"sp {at} spin" for at in PLACES), "vlstm_spin"]:      # nothing of its own happens: a tick or the bell finds it
         out = stopped_by_other(f"native ways {what}", 0.5)
         say(re.search("(?m)" + STOPPED, out), f"ways {what}: {out.strip()[-110:]!r}")
@@ -385,7 +389,7 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "ways": ways, "two": two, "scripts": scripts, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
+        {"hostile": hostile, "ways": ways, "spins": spins, "two": two, "scripts": scripts, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
 finally:
     p.close()                           # and new sessions, whatever these two were in the middle of
     r.close()
