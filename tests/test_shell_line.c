@@ -1664,6 +1664,7 @@ static const struct {
     {"/home/alice", {"notes.txt", "docs/"}},
     {"/tilde", {"~odd"}},
     {"/signs", {"a&b;c<d"}},
+    {"/amp", {"&1", "&1x"}},
     {"/marks", {"photo (1).jpg", "st*r", "wh?t"}},
     {"/hash", {"#notes"}},
     {"/bs", {"a\\\"b", "c\\\\d", "e$?f", "g\\$?h", "i\\j", "k\\"}},
@@ -7076,6 +7077,26 @@ TEST(tab_echo_text_is_free) {
     start(&io_plain);
     type("echo hi > readme.txt and\t");
     CHECK_OUT("echo hi > readme.txt and\a");
+}
+
+// 2>&1 is an operator, not a path that starts with &: such a name is quoted.
+TEST(tab_offers_no_file_for_2_to_1) {
+    static const char *const none[] = {"echo hi 2>&1", "echo hi 2>&", "echo hi >&1", "echo hi > &1"};
+    for (size_t i = 0; i < sizeof(none) / sizeof(none[0]); i++) {
+        start(&io_plain);
+        strcpy(sh.cwd, "/amp");
+        feed(none[i]);
+        type("\t");
+        CHECK(line_is(none[i]));
+    }
+    start(&io_plain);
+    strcpy(sh.cwd, "/amp");
+    type("echo hi 2>\\&1x\t");
+    CHECK(line_is("echo hi 2>\\&1x "));
+    start(&io_plain);
+    strcpy(sh.cwd, "/amp");
+    type("echo hi 2>'&\t");
+    CHECK(line_is("echo hi 2>'&1"));
 }
 
 TEST(tab_a_word_that_ends_with_nothing) {
@@ -16506,6 +16527,7 @@ TEST_MAIN(
     RUN(tab_completes_the_file_after_echo_redirect);
     RUN(tab_spells_a_name_that_means_itself);
     RUN(tab_echo_text_is_free);
+    RUN(tab_offers_no_file_for_2_to_1);
     RUN(tab_a_word_that_ends_with_nothing);
     RUN(tab_values_from_a_function);
     RUN(tab_completes_a_question_from_its_completer);
