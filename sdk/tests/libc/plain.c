@@ -39,11 +39,11 @@ static const size_t longs[] = { 255, 256, 257, 1023, 4095, 4096, 4097, 65535, 65
 #define LONGS (sizeof longs / sizeof longs[0])
 #define SHORT 70
 
-// Each length up to SHORT with each pair of alignments, then the long ones.
+// Each length up to SHORT with each pair of alignments, then the long ones with some; those of 64 KB with four, as they take the most time.
 #define EACH(n, x, y) \
     for (size_t i_ = 0, n = 0; i_ < SHORT + LONGS; i_++) \
-        for (unsigned x = (n = i_ < SHORT ? i_ : longs[i_ - SHORT], 0); x < 8; x++) \
-            for (unsigned y = 0; y < 8; y += i_ < SHORT ? 1 : 3)
+        for (unsigned x = (n = i_ < SHORT ? i_ : longs[i_ - SHORT], 0); x < 8; x += n > 5000 ? 5 : 1) \
+            for (unsigned y = 0; y < 8; y += i_ < SHORT ? 1 : n > 5000 ? 5 : 3)
 
 static const char *const sets[] = { "", "a", "ab", "abAB", "\x80\xff", "abAB\x80\xff\x01z", "zq", "\x01" };
 

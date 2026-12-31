@@ -56,9 +56,28 @@ test *ctest_args: test-build
 test-apps:
     apps/tests/all.sh
 
-# The tests of sdk/ and the apps in C, with the PC's build of the compiler (sdk/README.md), made in <tcc> if it isn't there;
+# The tests of sdk/ and the apps in C, with the PC's build of our compiler (sdk/README.md), made in <cc> if it isn't there;
 # needs Python's unicorn package ($PYTHON: a Python that has it)
-test-sdk tcc="build-tcc":
+test-sdk cc="build-cc":
+    sdk/tools/build-cc.sh {{ quote(cc) }}
+    sdk/tests/programs.sh {{ quote(cc) }}
+    sdk/tests/libc.sh {{ quote(cc) }}
+    sdk/tests/bool.sh {{ quote(cc) }}
+    sdk/tests/screen.sh {{ quote(cc) }}
+    sdk/tests/views.sh {{ quote(cc) }}
+    sdk/tests/self.sh {{ quote(cc) }}
+    apps/tetris/tests/test.sh {{ quote(cc) }}
+    apps/mail/tests/test.sh {{ quote(cc) }}
+    apps/mail/tests/sync.sh {{ quote(cc) }}
+    apps/mail/tests/send.sh {{ quote(cc) }}
+    apps/mail/tests/reader.sh {{ quote(cc) }}
+    apps/mail/tests/write.sh {{ quote(cc) }}
+    apps/tests/make.sh {{ quote(cc) }} mail mail "no accounts" accounts
+    apps/irc/tests/test.sh {{ quote(cc) }}
+    apps/tests/make.sh {{ quote(cc) }} irc irc "usage: irc" --help
+
+# The same for the compiler before ours, made in <tcc>: it builds the library and the programs still, to compare with
+test-sdk-old tcc="build-tcc":
     sdk/tools/build-tcc.sh {{ quote(tcc) }}
     sdk/tests/programs.sh {{ quote(tcc) }}
     sdk/tests/libc.sh {{ quote(tcc) }}
@@ -67,18 +86,6 @@ test-sdk tcc="build-tcc":
     sdk/tests/flags.sh {{ quote(tcc) }}
     sdk/tests/bool.sh {{ quote(tcc) }}
     sdk/tests/many.sh {{ quote(tcc) }}
-    sdk/tests/screen.sh {{ quote(tcc) }}
-    sdk/tests/views.sh {{ quote(tcc) }}
-    sdk/tests/card-source.sh {{ quote(tcc) }}
-    apps/tetris/tests/test.sh {{ quote(tcc) }}
-    apps/mail/tests/test.sh {{ quote(tcc) }}
-    apps/mail/tests/sync.sh {{ quote(tcc) }}
-    apps/mail/tests/send.sh {{ quote(tcc) }}
-    apps/mail/tests/reader.sh {{ quote(tcc) }}
-    apps/mail/tests/write.sh {{ quote(tcc) }}
-    apps/tests/make.sh {{ quote(tcc) }} mail mail "no accounts" accounts
-    apps/irc/tests/test.sh {{ quote(tcc) }}
-    apps/tests/make.sh {{ quote(tcc) }} irc irc "usage: irc" --help
 
 # Every app's package, Tetris, mail, irc and cc built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
 packages key="" directory="":

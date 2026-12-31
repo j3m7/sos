@@ -539,6 +539,7 @@ static bool line_result(shell_t *sh, make_t *j, shell_sub_result_t r) {
             return recipe_failed(sh, j, "failed");
         shell_eprintf(sh, "make: %s:%u: %s: failed, ignored\n", j->file, j->line, j->cur->name);
         return true;
+    case SHELL_SUB_WAITS:                   // (never here)
     case SHELL_SUB_ASKED:
         return recipe_failed(sh, j, "asks a question");
     case SHELL_SUB_SCREEN:
@@ -599,6 +600,7 @@ static bool recipe_step(shell_t *sh, make_t *j) {
     memcpy(j->line_cwd, j->cwd, sizeof(j->cwd));
     cwd_swap(sh, j);
     const char *bad = shell_sub_check(sh, j->scratch, false, j->why, sizeof(j->why));
+    j->sub.last = SHELL_OK;                     // $?: a shell of its own, as each line has under make
     j->sub.goes_on = true;                      // the line's result counts, as with sh -c
     shell_sub_result_t r = bad ? SHELL_SUB_FAILED : shell_sub_start(sh, &j->sub, j->scratch);
     cwd_swap(sh, j);

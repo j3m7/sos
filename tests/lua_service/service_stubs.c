@@ -90,6 +90,8 @@ bool shell_output_piped(const shell_t *sh) { (void)sh; return stub_piped_out; }
 void shell_hide_input(shell_t *sh) { (void)sh; }
 void shell_show_input(shell_t *sh) { (void)sh; }
 int shell_write_space(shell_t *sh) { (void)sh; return stub_room; }
+int shell_ewrite_space(shell_t *sh) { (void)sh; return stub_room; }
+void shell_ewrite(shell_t *sh, const char *buf, size_t len) { shell_write(sh, buf, len); }
 void shell_write(shell_t *sh, const char *buf, size_t len) {
     (void)sh;
     volatile char sum = 0;
@@ -112,6 +114,7 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     read_all(fmt, ap);
     va_end(ap);
 }
+bool stub_http_root;
 static unsigned reads;
 int shell_read_in(shell_t *sh, void *buf, size_t len) {
     (void)sh;
@@ -326,6 +329,7 @@ http_req_t *http_start(const http_opts_t *o, const char **err) {
     http_open++;
     http_now = r;
     stub_http_starts++;
+    stub_http_root = o->root;
     if (http_open > 1) {
         fprintf(stderr, "a script has two HTTP requests\n");
         abort();

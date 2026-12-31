@@ -55,6 +55,8 @@ static const struct {
                        "if type(t[n]) == 'table' then names(t[n], at .. n .. '.') end end end names(sos, 'sos.')"}},
     {"print", {.code = "print(1, 2.5, 'three', nil, true) print() print(('x'):rep(300))"}},
     {"output-full", {.code = "for i = 1, 3 do print(('line %d '):format(i):rep(300)) end print('end')"}},
+    {"output-and-messages", {.code = "io.write('one ') io.stderr:write('no ', 'good\\n') print('two') "
+                                     "io.stderr:write(('e'):rep(3000)) print('end')"}},
     {"log", {.code = TRY "try(1, sos.log, 'hello') try(2, sos.log, 'bad', 'err') try(3, sos.log, 'x', 'loud') "
                          "try(4, sos.log, ('long'):rep(1500))"}},
     {"time", {.code = TRY "try(1, sos.time) try(2, os.date, '!%F %T') try(3, os.date, '!%Y', 0) try(4, os.date, '%F %T') "

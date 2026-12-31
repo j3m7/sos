@@ -79,6 +79,20 @@ static unsigned starts(uint8_t kind) {
     return kind == LR_HTTP_REQUEST ? stub_http_starts : stub_net_starts;
 }
 
+// Whose a request is: the starter's, as core 0 has it.
+TEST(roots_requests) {
+    for (int root = 0; root < 2; root++) {
+        begin();
+        collect();
+        stub_sh.login_uid = root ? 0 : 1000;
+        start();
+        ask(LR_HTTP_REQUEST);
+        script_host_poll(true);
+        CHECK(stub_http_starts == 1 && stub_http_root == root);
+        collect();
+    }
+}
+
 TEST(one_taken_back_is_let_go_of) {
     for (size_t k = 0; k < NKINDS; k++) {
         begin();
@@ -404,6 +418,35 @@ TEST(a_questions_prompt_is_one_line) {
     collect();
 }
 
+// As a part of `a && b &` (shell_part_asks()) it asks, though its output isn't the terminal's; in a shell script's
+// line and in a pipe it can't.
+TEST(a_part_of_a_background_list_may_ask) {
+    static const char prompt[] = "name: ";
+    static pipe_stage_t stage;
+    for (int i = 0; i < 4; i++) {           // as a part; a script's line; before a filter; into a file
+        shell_sub_t line = {.asks = i != 1};
+        begin();
+        stub_piped_out = true;
+        stub_sh.job.route = &line;
+        stub_sh.job.pipe.first = i == 2 ? &stage : NULL;
+        stub_sh.job.pipe.to_file = i == 3;
+        fake_core1_ask(LR_INPUT, "", 0, 0, prompt, sizeof(prompt));
+        stub_shell_step();
+        if (i) {
+            CHECK(!stub_shell_question() && answered() && strstr((const char *)script_ans.error, "nobody to ask"));
+        } else {
+            CHECK(stub_shell_question());
+            CHECK(!strcmp(stub_asked, prompt));
+            stub_shell_answer(SHELL_EOF);
+        }
+        stub_sh.job.route = NULL;
+        stub_sh.job.pipe.first = NULL;
+        stub_sh.job.pipe.to_file = false;
+        stub_piped_out = false;
+        collect();
+    }
+}
+
 // `ps`: a script's own part of its row.
 TEST(a_scripts_row) {
     begin();
@@ -470,9 +513,10 @@ TEST(a_reboot_that_might_find_no_image) {
 
 TEST_MAIN(RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
-          RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+          RUN(a_reboot_that_might_find_no_image); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);
           RUN(a_failed_scripts_output_is_whole_unless_it_was_stopped);
-          RUN(a_time_sync_needs_the_scripts_session); RUN(a_questions_prompt_is_one_line);)
+          RUN(a_time_sync_needs_the_scripts_session); RUN(a_questions_prompt_is_one_line);
+          RUN(a_part_of_a_background_list_may_ask);)

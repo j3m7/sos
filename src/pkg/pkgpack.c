@@ -262,7 +262,7 @@ static const char *add_app(job_t *j, const char *rel, bool of_cc) {
 }
 
 // The licences that go with a program in C: the files right in the directory of the package cc, as its PKG lists
-// them (sdk/tools/card.sh); the rest of it is in directories. NULL, or why not.
+// them (sdk/tools/build-self.sh); the rest of it is in directories. NULL, or why not.
 static const char *add_licences(shell_t *sh, job_t *j) {
     static const char in[] = "apps/cc/", none[] = "they are in the package cc, which isn't installed";
     pkgarea_t area;

@@ -36,7 +36,7 @@ with `2>` is still refused and nothing of it runs (`words_unsupported()`, [shell
 | `echo a 2> /nosuch/f && b` | says why, `a` doesn't run, `b` doesn't either | same |
 | `a > /full/f && b` | the file is opened first: `a` doesn't run if that fails | same |
 | `a \| head -1 && b` | `b` runs: `head` had enough, and `a` was ended for it | same |
-| `echo $?` | the last status | 0 or 1 (decision 4) |
+| `echo $?` | the last status | the same: 0, 1, 2 or 127 (decision 4) |
 | `(a; b)`, `{ a; b; }`, `! a`, `a \|& b`, `<`, `if`, `for`, `$(a)`, `[ -f x ]` | work | left out: a line that has one is refused whole |
 | `$x`, backquotes | replaced | left out: ordinary characters, as today |
 
@@ -101,9 +101,17 @@ before the question is dropped, as `sudo` does today: a `y` typed during `a` nev
 
 **Elsewhere** the list is one job, built in three places: scripts, cron, `make` and `pkg build` share the code
 that runs a script's line, and the background and `watch` run the list as one job on top of it (`list_job_step()`). In a script, cron,
-`watch` and `make` a question or a full-screen program ends the line, as today. The same goes for a
-list in the background (a command alone there stops until `fg`, as before; a list would need its rest carried along). Each part starts with no failure noted, so
+`watch` and `make` a question or a full-screen program ends the line, as today. Each part starts with no failure noted, so
 `false || true &` ends as done and not as failed.
+
+**A question in a background list** waits for `fg`, as that of a command alone does, and the list goes on after the answer. The
+job keeps the part, its words and the rest of the line, and puts a question of its own in the part's place (`list_answer()`),
+so that for everything else it is a job that asked as it ended. The answer goes to the part in the
+part's context, with the rights the question was asked with, and the next part starts with its own: after
+`sudo a && b &` the answer to a's question acts as root, however late it comes, and b is the user's. Ctrl-C, `kill`, a
+logout and another shell's take-over end the whole line. When the connection goes, a question of root's ends with
+its line (sudo.md §5.3), and the user's own waits. If the program that asked is killed, its part has failed: `|| c` runs. A full-screen
+program still ends such a list.
 
 - A script stops at the first failure (decision 3). That holds inside a list too: a part that fails before a `;`
   stops it. If not, `cd /nosuch; rm *` would delete in the wrong directory. `||` allows a failure,
@@ -139,19 +147,36 @@ Messages and output are already apart: about 1,080 calls print messages (`shell_
 1,160 print output. That is why an error shows on the screen in `ls /x > f` today. `2>` gives the messages a
 destination of their own: a file, the output, or nothing.
 
-What it takes: what a command says about itself, its errors, its usage, a progress line, "unknown command",
-"path too long". What it doesn't take, as on Linux: what the shell says about the whole line (a syntax error,
-a file for `2>` that can't be opened), `^C`, notices of jobs, questions, and messages from other users.
+What it takes: what a command says about itself, its errors, its usage, "path too long". (A progress line isn't
+drawn then.) What it doesn't take, as on Linux: what the shell says about the whole line (a syntax error,
+a file of the line that can't be written), `^C`, notices of jobs, questions, and messages from other users. "Unknown command"
+stays on the terminal too, unlike on Linux: it ends the whole line here (§7.7), so `nosuch 2>/dev/null || b` would end without a word.
 
 The messages that were printed as output have moved: the usage lines of `grep`, `head`, `tail`, `wc` and `tee`,
 those of `sd` and `edit`, "unknown command" under `watch`, and what a cancelled question says. `tools/lint-messages.py`
 keeps it so. A check's result ("not served", "differ") is output, bad news or not.
-A Lua script's `io.stderr` is the same as its output today, and it gets its own way here.
+What a program writes to its error output is a message too: `io.stderr` in Lua, `sys.stderr` in Python, file 2 in a native
+program. It shares one buffer with the output, which holds only one of the two at a time, so the order is kept.
 
 `/dev/null` isn't a file on the card. The name is understood after `>`, `>>`, `2>` and `2>>`, and nowhere
 else: `cat /dev/null` says "no such file".
 
-When the file itself can't be written, that message goes to the terminal, and the line has failed.
+When the file can't be opened, the command doesn't start. When it can't be written later, that is said on the terminal,
+with every message from then on, and the command goes on; the line has failed.
+
+A command that the shell refuses before it starts leaves this file as it was too, and the refusal is on the terminal. Messages
+in the output's place (`2>&1`) don't count as output: a command that failed with nothing else to show has cut nothing,
+also where the command after a `|` then reads the message in place of the output, as under sh.
+`a 2> f | b > f` isn't noticed: two commands that write one file, as with `tee f | b > f`.
+
+Each command of a line has its own: it is kept in the pipeline that takes the command's output (`pipeline_t.err`), and
+`shell_ewrite()` asks there first. `2>&1` writes as output is written; before a `>`, as it would be without that.
+`grep x <file> 2>&1` puts its messages behind its own filter.
+A filter has no messages but its usage, which is said before anything runs: `| grep x 2>/dev/null` is taken and changes nothing,
+a file there is refused. `grep x <file> 2> f` is a command's.
+
+A command that asks a question loses its filters (it isn't one to pipe), but not this: `python game.py 2> log` asks many times. The
+line's end closes the file (`line_over()`). A program that takes the screen loses it.
 
 A file for `2>` is written as one for `>` is, by the same code. A name may be a pattern under the same rule: it must match one file.
 
@@ -170,11 +195,10 @@ the rest of its line, and each session one byte for `$?`. Without memory the lin
    Everywhere else they are still refused.
 3. **The same in the background, scripts, cron, `watch` and `make`**, in two or three PRs.
 4. **Messages on the right side** (§4), without any new operator.
-5. **`2>`, `2>>`, `2>&1` and `/dev/null`.**
-6. `$?`: small, after step 2.
+5. **`2>`, `2>>`, `2>&1` and `/dev/null`.** Done.
+6. **`$?`.** Done.
 
-`ssh board <command>` isn't part of this: SOS refuses it today. When it is built, the list's result is its exit
-status, and this note is what it needs first.
+The result of a list is the exit status of `ssh board <command>` ([ssh-exec.md](ssh-exec.md)).
 
 ## 7. Decisions (2026-12-30)
 
@@ -185,7 +209,12 @@ status, and this note is what it needs first.
 3. **A script stops at the first failure** (the user's decision), also at a `;` inside a line. On Linux it goes on
    unless it says `set -e`, and even then goes on after `a && b` whose `a` failed. `|| true` allows a failure;
    `true` and `false` become commands.
-4. **`$?` is the last status**, 0 or 1, and there is no other variable. `echo '$?'` prints the characters.
+4. **`$?` is the last status**, by the numbers `ssh board <command>` gives (the user's decision): 0 worked, 1 failed, 2 a
+   wrong option or word, 127 no such command. There is no other variable. It is that of the last command that ran, of a pipe
+   its last one's; an empty line or a comment changes nothing. A command stopped by
+   Ctrl-C or Ctrl-Z gives 1, and `sh x.sh` the exit code of the command that stopped it. `echo '$?'` and `echo \$?` print the characters, `echo "$?"` the
+   number. The number is put in as a part starts, before anything reads its words. A script, a line of cron's, each
+   line of a recipe and each run of `watch` start with 0.
 5. **Ctrl-Z during `a; b` or `a || b`:** on Linux `b` starts at once. Here the rest of the line ends with it (the user's
    decision), as `b` may delete what `a` was still writing. The notice says what was left out:
    `[1] stopped: tar cf big.tar x; not run: rm -r x`.

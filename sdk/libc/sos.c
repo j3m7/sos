@@ -557,8 +557,34 @@ static void nothing(void) {}
 __attribute__((weak, alias("nothing"), visibility("hidden"))) void __funcs_on_exit(void);
 __attribute__((weak, alias("nothing"), visibility("hidden"))) void __stdio_exit(void);
 
+#ifdef SOS_ELF
+// Constructors and destructors (C has none, but __attribute__((constructor)) makes them): the linker's lists of
+// them, in their order. The destructors run after everything atexit() was given, as in musl.
+typedef void start_fn(int argc, char **argv, char **envp);
+extern start_fn *__preinit_array_start[], *__preinit_array_end[], *__init_array_start[], *__init_array_end[];
+extern void (*__fini_array_start[])(void), (*__fini_array_end[])(void);
+static unsigned to_end;                     // destructors that haven't run: none twice, if one calls exit()
+
+static void begin_all(int argc, char **argv, char **envp) {
+    to_end = (unsigned)(__fini_array_end - __fini_array_start);
+    for (unsigned i = 0; i < (unsigned)(__preinit_array_end - __preinit_array_start); i++)
+        __preinit_array_start[i](argc, argv, envp);
+    for (unsigned i = 0; i < (unsigned)(__init_array_end - __init_array_start); i++)
+        __init_array_start[i](argc, argv, envp);
+}
+
+static void end_all(void) {
+    while (to_end)
+        __fini_array_start[--to_end]();
+}
+#else
+static void begin_all(int argc, char **argv, char **envp) { (void)argc, (void)argv, (void)envp; }
+static void end_all(void) {}
+#endif
+
 __attribute__((noreturn)) void exit(int status) {
     __funcs_on_exit();
+    end_all();
     __stdio_exit();
     _exit(status);
 }
@@ -579,5 +605,6 @@ __attribute__((noreturn)) void __chk_fail(void) {
 void _start(int argc, char **argv, char **envp) {
     __environ = envp;
     started_at = since_start();
+    begin_all(argc, argv, envp);
     exit(main(argc, argv, envp));
 }

@@ -148,6 +148,9 @@ typedef struct ssh_session_t {
 	                                      allocated; moved into rb_tcp_in by setup */
 	ssh_ringbuffer_t rb_in;            /* Decrypted input buffer */
 	ssh_ringbuffer_t rb_out;           /* Unencrypted output buffer */
+	uint8_t *out_err;                  /* which of its bytes are messages, a bit each; NULL: the
+	                                      session has one stream (a login, `ssh -t`, SFTP) */
+	size_t out_err_queued;             /* how many are */
 	char login[MAX_LOGIN_LENGTH + 1];  /* Logged in user */
 	uint8_t auth_key[SSH_AUTH_KEY_MAX];  /* public key (SSH wire format) whose signature
 	                                        logged the user in; empty if too long */
@@ -323,6 +326,9 @@ ssh_session_t *ssh_server_session(ssh_server_t *st, unsigned index);
    buffer has drained. */
 int ssh_session_read(ssh_session_t *ss, char *buf, int length);
 int ssh_session_write(ssh_session_t *ss, const char *buf, int length);
+/* A message: for a command without a terminal it goes to the client's stderr, for any other session
+   where the output goes. In the buffer it keeps its place among the output, and takes its room. */
+int ssh_session_write_err(ssh_session_t *ss, const char *buf, int length);
 /* ssh_session_read() without its output flow control: for a shell that looks for a Ctrl-C while
    output is queued, and keeps the rest for later. */
 int ssh_session_read_now(ssh_session_t *ss, char *buf, int length);

@@ -201,7 +201,7 @@ static bool open_conn(shell_t *sh, add_job_t *j, const uint8_t *extra, size_t ex
         .chain_fn = extra ? NULL : on_chain,
         .chain_arg = j,
     };
-    j->conn = tls_open_ex(j->host, j->port, &o, TLS_TIMEOUT_MS, TLS_USER);
+    j->conn = tls_open_ex(j->host, j->port, &o, TLS_TIMEOUT_MS, TLS_ROOT);      // (its command is root's)
     if (!j->conn) {
         shell_eprintf(sh, CMD ": out of memory\n");
         shell_job_failed(sh);
@@ -426,6 +426,7 @@ static bool begin_get(add_job_t *j, const char *url, const char **err) {
         .timeout_ms = FETCH_TIMEOUT_MS,
         .max_redirects = REDIRECTS_MAX,
         .allow_plain = true,
+        .root = true,
     };
     j->req = http_start(&o, err);
     j->body_len = 0;

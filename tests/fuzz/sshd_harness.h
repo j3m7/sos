@@ -14,6 +14,7 @@
 #ifndef SOS_FUZZ_SSHD_HARNESS_H
 #define SOS_FUZZ_SSHD_HARNESS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -38,6 +39,8 @@ fake_conn_t *sh_conn(unsigned i);               // the script's connection i (0.
 // sshd_stop() does (#485). sh_end() must not follow sh_destroy().
 void sh_pass(void);
 void sh_destroy(void);
+// `ssh host <command>` isn't ended by the application, for a test that writes for it. sh_begin(): off.
+void sh_command_stays(bool stays);
 struct ssh_server_t *sh_server(void);           // the server sh_begin() started
 // The stack room server.c sees (core/stackmon.h's stackmon_room()): SIZE_MAX (plenty) until a
 // test sets less; sh_begin() puts it back.

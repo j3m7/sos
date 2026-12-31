@@ -30,13 +30,13 @@ NOTES
     exactly '-a' is taken as the option: write './-a'.
 
     '<command> > <path>' is a quiet tee: the shell adds one as the last
-    stage that writes the file and passes nothing on, so nothing reaches the
-    screen ('dmesg | grep wifi > /w.txt'); '>>' appends. Its messages are
-    tee's. The command's own messages (its usage, its errors) go into the
-    file too; only an unknown command is said on the screen, and then no
-    file is made. The file is opened before the command starts, which
-    doesn't run if that fails. A '>' ends its command, and doesn't go with
-    '| more'. More about pipes in 'man more'.
+    stage that writes the file and passes nothing on, so no output reaches
+    the screen ('dmesg | grep wifi > /w.txt'); '>>' appends. Its messages are
+    tee's. The command's own messages (its usage, its errors) stay on the
+    screen, and '2>' puts them elsewhere (MESSAGES in 'man more'). The file
+    of an unknown command isn't made. The file is opened before the command
+    starts, which doesn't run if that fails. A '>' ends its command, and
+    doesn't go with '| more'. More about pipes in 'man more'.
 
 SEE ALSO
     echo, cat, more, head, grep

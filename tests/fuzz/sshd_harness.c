@@ -127,14 +127,25 @@ void sh_stack_room(size_t room) {
 }
 static fake_conn_t *conn[NCONN];
 
+static bool command_stays;
+
+void sh_command_stays(bool stays) {
+    command_stays = stays;
+}
+
 static void app_pass(void) {
     for (unsigned i = 0; i < MAX_SESSIONS; i++) {
         ssh_session_t *ss = ssh_server_session(st, i);
         if (!ss || ss->cstate != CS_CONNECT || ss->sftp)
             continue;
         char buf[256];
+        if (ss->exec && command_stays) {
+            ssh_session_send_output(ss);
+            continue;
+        }
         if (ss->exec) {                     // `ssh host <command>`: the command is its output, its status 7
             const char *cmd = ssh_session_command(ss);
+            ssh_session_write_err(ss, "a message\n", 10);
             ssh_session_write(ss, cmd ? cmd : "(none)", cmd ? (int)strlen(cmd) : 6);
             ss->exit_status = 7;
             ss->busy = false;
@@ -376,6 +387,7 @@ static void run_event(const uint8_t **d, size_t *n) {
 void sh_begin(int start_state) {
     init_once();
     stack_room = SIZE_MAX;
+    command_stays = false;
     start = start_state;
     reached = SH_NONE;
     server_up();

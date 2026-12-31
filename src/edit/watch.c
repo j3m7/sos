@@ -120,7 +120,7 @@ static bool start(shell_t *sh, watch_t *w, uint64_t now) {
     memcpy(w->run, w->line, sizeof(w->run));
     w->started = now;
     w->next = now + (uint64_t)w->f.interval * 100000;
-    const char *why = shell_capture_start(sh, w->run, cap);
+    const char *why = shell_capture_start(sh, w->run, sizeof(w->run), cap);
     if (why && !strcmp(why, "not enough free memory for its output")) {
         w->f.note = "not enough memory";    // the last frame stays; tried again next time
         screen_changed(&w->scr);

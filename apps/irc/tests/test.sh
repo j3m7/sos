@@ -190,7 +190,7 @@ $(spell 'later')ctrl-n ?_zed_| ctrl-o ?new show q w o r d ctrl-w ctrl-y ctrl-y e
     wait "$rest"
     echo "$l: the sessions and the settings are as they should be"
 }
-one -O0 & first=$!
+[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
 one -O2 & second=$!
 failed=
 wait "$first" || failed=1

@@ -33,6 +33,7 @@ typedef struct {
     const char *name;                                   // channel name, e.g. "console", "ssh"
     int (*read)(void *ctx, char *buf, int len);         // non-blocking; bytes read, 0 if none
     void (*write)(void *ctx, const char *buf, int len);
+    void (*write_err)(void *ctx, const char *buf, int len);     // the same for messages, where they go apart; NULL: with the rest
     void (*logout)(void *ctx);                          // end the session; NULL if not possible
     bool crlf;                                          // translate "\n" to "\r\n" on output
     bool console;                                       // the serial console (a fact about the channel)
@@ -246,7 +247,7 @@ typedef struct {
     bool whole;                 // ... from shell_job_failed_whole(), now
     bool misused;               // ... from shell_job_misused()
     unsigned char status;       // SHELL_OK and its like: what && and || go by
-    unsigned char before;       // the status of the part before this one (`false ; exit`)
+    unsigned char before;       // $?: the status of the part or line before this one (`false ; exit`)
     bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
                                 // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
@@ -681,9 +682,9 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len);
 // becomes a job it is kept aside and stepped by shell_capture_feed(). Refused, with nothing left
 // running: a full-screen program (it is ended at once), a command that asks a question, a stage
 // that doesn't parse, a line ending in a word `&` (no background here), no memory for the
-// capture. NULL when it runs, else why not. `line` is
-// split in place.
-const char *shell_capture_start(shell_t *sh, char *line, size_t cap);
+// capture. NULL when it runs, else why not. `line`
+// (`size` bytes) is split in place.
+const char *shell_capture_start(shell_t *sh, char *line, size_t size, size_t cap);
 
 // The work of a capture that is a C function, not a command line (the mail reader's sync, its
 // render: a folder name with a space in it is a word here, not something to quote).
@@ -937,6 +938,9 @@ bool shell_raw_mode(const shell_t *sh);
 // the screen, not the pipeline. Meant to be asked from the command and from its job's steps.
 bool shell_output_piped(const shell_t *sh);
 
+// Do this command's messages go into a file or nowhere (`2> f`, `2>/dev/null`)? Then no progress line.
+bool shell_errors_kept(shell_t *sh);
+
 // Reading a pipe (docs/design/binary-pipes.md §2), for commands flagged SHELL_STDIN that follow
 // a '|' in a line (`cat f | sha256sum`). Up to `len` bytes of what the command before wrote, into
 // `buf`: > 0, the bytes; 0, none yet (return from the job's step and read again next pass, never
@@ -959,6 +963,9 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len);
 // and the ones after it read SHELL_IN_FAILED; a `tee` or `>` file of the line says it is
 // incomplete (binary-pipes.md §6). Call from the command or its job's step, before it ends.
 void shell_job_failed(shell_t *sh);
+
+// After shell_job_failed(), for a job that ran a line of its own (`sh x.sh`): $? is what that line's was.
+void shell_job_failed_as(shell_t *sh, unsigned status);
 // The same for a command that did its work to the end, with a bad result (`sha256sum -c` and a file
 // that differs, `cat` and one of its files missing): the line fails, but all it had to write is
 // written. So the commands after it read a normal end and a file of the line isn't said to be cut.
@@ -1020,6 +1027,8 @@ bool shell_has_terminal(shell_t *sh);
 // The same of the session a background job belongs to: can `fg` bring the job before a person?
 bool shell_session_terminal(shell_t *sh);
 int shell_write_space(shell_t *sh);
+// The same for messages (shell_ewrite()): the terminal's room though the output goes into a pipe or a file.
+int shell_ewrite_space(shell_t *sh);
 // The same for text that isn't the command's, between shell_hide_input() and shell_show_input(): the
 // room of the terminal itself, also while a job writes into a file, a pipe or a script.
 int shell_message_space(shell_t *sh);
@@ -1127,6 +1136,8 @@ void shell_question_drop(shell_t *sh, shell_answer_fn fn);
 // The same two for one of several jobs that ask with the same `fn`: only the question asked with `arg`.
 bool shell_question_pending_by(const shell_t *sh, shell_answer_fn fn, const void *arg);
 void shell_question_drop_by(shell_t *sh, shell_answer_fn fn, const void *arg);
+// Is it the one on screen, not a stopped job's?
+bool shell_question_shown(const shell_t *sh, shell_answer_fn fn);
 // True if `fn`, started with `arg`, runs as a job of this shell: the foreground's, or a background
 // one, stopped too.
 bool shell_job_is(const shell_t *sh, shell_job_fn fn, const void *arg);
@@ -1216,7 +1227,9 @@ typedef struct shell_sub {
     char part[24];              // the command of the part that runs, or ran last, for messages
     bool typed;                 // the caller's: someone typed the line, so a ~ in it is their home, `sudo` or not
     bool log_names;             // the caller's: what a pattern of `sudo`'s part named goes to the log
+    unsigned char last;         // $? for the next part or line: how the last one went; the caller may set it
     bool goes_on;               // the caller's: a part that failed before a ';' doesn't end the line
+    bool asks;                  // the caller's: a part that asks as it ends waits (SHELL_SUB_WAITS)
     bool wrote;                 // some of the line's output went where the outer job's goes
     bool cut;                   // ... and the line ended before that output's end
 } shell_sub_t;
@@ -1227,6 +1240,7 @@ typedef enum {
     SHELL_SUB_FAILED,           // it failed (said why), or didn't start (an unknown command)
     SHELL_SUB_ASKED,            // it asked a question: the question was dropped, the line ended
     SHELL_SUB_SCREEN,           // it wanted the screen (raw mode): ended
+    SHELL_SUB_WAITS,            // it asked, and the question is where it asked it: only with shell_sub_t.asks
 } shell_sub_result_t;
 
 // Check a line, all its parts (`a && b; c`), before it is run as an inner line: it splits (quotes),
@@ -1260,6 +1274,14 @@ shell_sub_result_t shell_sub_start(shell_t *sh, shell_sub_t *s, const char *line
 // One step of the inner line while it RUNS; with `cancel`, end it (Ctrl-C, kill, the session's
 // end): its job hears the cancel and the result is SHELL_SUB_FAILED.
 shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel);
+
+// Is it a part of `a && b &`, which may ask though it runs inside another job: `fg` poses its question? Not where
+// its output goes into a pipe or a file, nor on a channel with nobody to ask (`ssh -T`).
+static inline bool shell_part_asks(const shell_t *sh) {
+    const pipeline_t *p = &sh->job.pipe;
+    return sh->job.route && sh->job.route->asks && !sh->job.chain && !p->first && !p->to_file &&
+           p->sink == PIPE_SINK_TERMINAL && !(sh->io && sh->io->plain);
+}
 
 // The depth of the script whose line runs now: 0 at the prompt.
 static inline unsigned shell_sub_depth(const shell_t *sh) {

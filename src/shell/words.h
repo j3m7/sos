@@ -11,9 +11,9 @@
 // Rules, a subset of POSIX sh word splitting:
 // - Words are separated by one or more spaces.
 // - '...': everything up to the next ' is literal, including ", \, |, > and spaces.
-// - "...": literal, except that \" is " and \\ is \; any other backslash is kept as it is.
+// - "...": literal, except that \" is ", \\ is \ and \$? is $?; any other backslash is kept as it is.
 // - \x outside quotes: x is literal, whatever it is (a space, a quote, |, >, \).
-// - |, > and >> outside quotes are operators. They end the word before them and need no spaces
+// - |, >, >>, 2>, 2>> and 2>&1 outside quotes are operators, the last three where a word would start. They end the word before them and need no spaces
 //   ("a|b" is a, |, b); ">>" is one operator, ">>>" is ">>" then ">".
 // - Quotes may open and close inside a word: a"b c"d is the one word "ab cd"; "" and '' are a
 //   word that is the empty string.
@@ -24,9 +24,9 @@
 //   the word is marked WORD_HOME. Quoted, escaped (\~, '~', ~"/x") or anywhere else (a~, x/~,
 //   ~bob), it is an ordinary character.
 // - What sh would take for an operator that isn't here is an error, not a word: ;, &&, ||, <, >&, a
-//   number right before > (2>), and a & that isn't the line's last byte with a space before it
+//   number right before > (but 2, above), and a & that isn't the line's last byte with a space before it
 //   (words_unsupported()). As words they would be arguments: `rm a && cp b c` would delete b and c.
-// - Nothing else is special: no variables, #, backquotes or $(...).
+// - Nothing else is special: no variables (but $?, words_put_status()), #, backquotes or $(...).
 // - An unmatched quote, a line ending in an unescaped backslash, or a 33rd word is an error.
 
 #include <stdbool.h>
@@ -34,7 +34,12 @@
 
 #define SHELL_WORDS_MAX 32                      // words in a line, operators included
 
-typedef enum { WORD_PLAIN, WORD_PIPE, WORD_REDIRECT, WORD_APPEND } word_kind_t;
+typedef enum {
+    WORD_PLAIN, WORD_PIPE,
+    WORD_REDIRECT, WORD_APPEND,                 // > and >>: a path follows
+    WORD_ERR, WORD_ERR_APPEND,                  // 2> and 2>>: the same, for messages
+    WORD_ERR_OUT,                               // 2>&1: nothing follows
+} word_kind_t;
 
 // Marks on a plain word's kind, above word_kind_t's values: test a kind with word_kind(), not
 // with == WORD_PLAIN. Operators never carry them.
@@ -61,6 +66,11 @@ typedef struct {
 // Word i's kind without its marks.
 static inline word_kind_t word_kind(const words_t *w, int i) {
     return (word_kind_t)(w->kind[i] & WORD_KIND_MASK);
+}
+
+// Is the word after an operator of this kind a path?
+static inline bool word_before_path(word_kind_t kind) {
+    return kind >= WORD_REDIRECT && kind <= WORD_ERR_APPEND;
 }
 
 // Does `line` hold, outside quotes and not after a backslash, an operator of sh's that this shell
@@ -99,6 +109,11 @@ bool words_next_part(const char *line, size_t *at, char *part, size_t size);
 // open quote, what words_unsupported() refuses but ;, && and ||, and what would make parts of a line that
 // sh reads as one thing: ( and ), and {, }, !, `if`, `for`, `test` and their like where a command starts.
 const char *words_list_check(const char *line);
+
+// Puts `status` in the place of every $? in the first `len` bytes of `line` (`size` bytes) that is outside '...' and not after a
+// backslash; before the split, so that its ? is no pattern. Before a > and behind an & the number is
+// quoted, or it would be taken for a stream's (`echo $?>f`). False: no room, for the line or on the way to it; `line` is as it was.
+bool words_put_status(char *line, size_t len, size_t size, unsigned status);
 
 // Split `line` in place. Returns NULL, or why not: words_unsupported()'s texts (`line` is as it
 // was then), "unmatched quote", "line ends in \", "too many words". `line` is

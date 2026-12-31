@@ -23,8 +23,12 @@ bool sudo_session_word(int argc, char **argv) {
     for (unsigned i = 0; i < sizeof(own) / sizeof(own[0]); i++)
         if (!strcmp(argv[0], own[i]))
             return true;
-    if (!strcmp(argv[0], "kill"))               // a job of this shell; by its ID anything is root's to stop
-        return argc < 2 || argv[1][0] == '%';
+    if (!strcmp(argv[0], "kill")) {             // a job of this shell; by its ID anything is root's to stop
+        bool job = argc < 2;
+        for (int i = 1; i < argc; i++)          // `kill -9 %1` too
+            job |= argv[i][0] == '%';
+        return job;
+    }
     return !strcmp(argv[0], "logout") && argc < 2;
 }
 

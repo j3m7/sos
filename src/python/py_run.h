@@ -20,11 +20,13 @@ typedef enum {
     PY_ABORT,                           // end the script now; it can't catch this
 } py_stop_t;
 
+typedef enum { PY_OUT, PY_ERR, PY_REPORT } py_text_t;
+
 typedef enum { PY_IS_NOTHING, PY_IS_FILE, PY_IS_DIR } py_kind_t;
 
 typedef struct {
-    // Text from the script, or (err) the interpreter's report of an error nothing caught.
-    void (*write)(void *ctx, const char *s, size_t len, bool err);
+    // Text from the script, its messages (sys.stderr), or the interpreter's report of an error nothing caught.
+    void (*write)(void *ctx, const char *s, size_t len, py_text_t what);
     // Asked at every branch the script takes, so it must be quick.
     py_stop_t (*poll)(void *ctx);
     // The piece at `offset` of a module's file, or of the script's own (path NULL): good until the next call;
@@ -57,5 +59,8 @@ typedef struct {
 // carries over from one run to the next (on the board core 0 clears `random`'s state before a start).
 py_result_t py_run(const py_script_t *script, void *heap, size_t heap_len, size_t stack_limit,
                    const py_ops_t *ops, size_t *used);
+
+// What the running script writes to sys.stderr.
+void py_write_err(const char *s, size_t len);
 
 #endif

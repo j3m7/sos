@@ -39,7 +39,7 @@
 #define SCRIPT_REBOOT_WHY_MAX 100      // the most of sos.reboot()'s reason that's logged
 
 // Who writes what decides where it is (docs/design/lua-arena.md §5.4). What core 1 writes is in
-// script_own_t (below): script_left, script_req, script_out_head. What core 0 writes is in script_told_t,
+// script_own_t (below): script_left, script_req, script_out_head, script_out_err. What core 0 writes is in script_told_t,
 // which nothing on core 1 can change: script_job, script_ans, script_out_tail. A bug on core 1 can leave anything at all in the first kind and
 // in the two buffers, at any moment: core 0 copies what it is about to use once, checks the copy
 // and uses only that.
@@ -302,6 +302,7 @@ typedef struct {
     script_left_t left;
     script_req_t req;
     volatile uint32_t out_head;
+    volatile uint8_t out_err;       // what is in the ring is messages (stderr); changes only while it is empty
     volatile uint32_t beats;        // the script's progress, its own count: the Lua hook's calls, Python's steps
 } script_own_t;
 
@@ -349,6 +350,7 @@ void script_core1_told(script_told_t *told);
 #define script_left     (script_mine->left)
 #define script_req      (script_mine->req)
 #define script_out_head (script_mine->out_head)
+#define script_out_err  (script_mine->out_err)
 
 // The prompt's line, or its Tab, is with core 1.
 static inline bool script_repl_busy(void) {

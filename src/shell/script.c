@@ -206,6 +206,7 @@ static bool line_result(shell_t *sh, script_t *j, shell_sub_result_t r) {
             return true;
         shell_eprintf(sh, "sh: %s:%u: %s failed; stopped\n", j->name, j->at, j->sub.part);
         break;
+    case SHELL_SUB_WAITS:                   // (never here)
     case SHELL_SUB_ASKED:
         shell_eprintf(sh, "sh: %s:%u: %s asks a question; stopped\n", j->name, j->at, j->sub.part);
         break;
@@ -213,7 +214,10 @@ static bool line_result(shell_t *sh, script_t *j, shell_sub_result_t r) {
         shell_eprintf(sh, "sh: %s:%u: %s needs the screen; stopped\n", j->name, j->at, j->sub.part);
         break;
     }
-    return script_end(sh, j, j->sub.cut ? END_CUT : END_FAILED);
+    const unsigned status = r == SHELL_SUB_FAILED ? j->sub.last : SHELL_FAILED;
+    script_end(sh, j, j->sub.cut ? END_CUT : END_FAILED);
+    shell_job_failed_as(sh, status);
+    return false;
 }
 
 // The next command line: read, checked again and started. Blank lines and comments are passed

@@ -286,7 +286,7 @@ sshc_t *sshc_open(const sshc_opts_t *o, const char **err) {
         wolfSSH_SetChannelType(c->ssh, types[o->what], (byte *)(uintptr_t)name,
                                (word32)strlen(name)) != WS_SUCCESS)
         goto bad;
-    c->tls = tls_open_plain(o->to->host, o->to->port, NULL, CONNECT_MS, TLS_USER);
+    c->tls = tls_open_plain(o->to->host, o->to->port, NULL, CONNECT_MS, o->root ? TLS_ROOT : TLS_USER);
     if (!c->tls)
         goto bad;
     *err = NULL;

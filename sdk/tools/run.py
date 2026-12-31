@@ -13,6 +13,7 @@ a space between: a character, `space`, `left` and the like, `.500` for 500 ms wi
 Ctrl-C comes. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
 their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the user's (one with a port is for no other),
+NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words"."""
 import fcntl
@@ -84,7 +85,7 @@ class Program:
         self.calls = self.most = 0
         with open(argv[0], "rb") as f:
             image = f.read()
-        strings = [os.path.basename(argv[0])] + argv[1:]
+        strings = [os.environ.get("NAME", os.path.basename(argv[0]))] + argv[1:]
         env = ["USER=ann", "HOME=/"] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
         block = b"".join(s.encode() + b"\0" for s in strings + env)
         words = len(strings) + len(env) + 2
@@ -390,6 +391,8 @@ class Program:
         uc.reg_write(A.UC_ARM_REG_R0, r & 0xFFFFFFFF)
 
     def path(self, at, n):
+        if not n:
+            raise OSError(2, "")
         p = os.path.normpath("/" + bytes(self.uc.mem_read(at, n)).decode())
         return self.root + p
 

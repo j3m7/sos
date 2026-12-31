@@ -4,8 +4,11 @@
 // src/shell/words.c: a line typed at the shell (or pasted, or sent over SSH), split into words
 // in place, then each command or stage segment joined as shell_execute() joins it; and the word
 // Tab would complete at its end. Each plain word's wildcard marks, and the glob matcher on the
-// words (src/shell/glob.c).
+// words (src/shell/glob.c). A line of several parts, as the shell, cron and scripts take it apart, and
+// that a line made from words is one command for them too. The last status in the place of $?.
 
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,7 +17,118 @@
 #include "shell/words.h"
 
 // Checked in every build (NDEBUG or not).
-#define MUST(x) do { if (!(x)) abort(); } while (0)
+#define MUST(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); abort(); } } while (0)
+
+// The next part of `line` in a block of exactly its own size; NULL: none.
+static char *next_part(const char *line, size_t *at) {
+    const size_t size = strlen(line) + 1, was = *at;
+    char *part = malloc(size);
+    if (!words_next_part(line, at, part, size)) {
+        MUST(*at == was);
+        free(part);
+        return NULL;
+    }
+    MUST(*at > was && *at < size && strlen(part) < size);
+    return part;
+}
+
+// A line's parts, `a && b ; c`: each splits, and they are the same parts with ; between them.
+static void check_parts(const char *text) {
+    char *line = strdup(text);              // exactly as long as it is
+    const size_t len = strlen(line);
+    MUST(words_comment(line) <= len);
+    for (size_t from = 0, end, next; from <= len; from = next) {
+        const words_op_t op = words_part(line, from, &end, &next);
+        MUST(from <= end && end <= next && next <= len);
+        if (op == WORDS_LAST)
+            break;
+        MUST(end < next && (end >= words_comment(line) || words_many(line)));
+    }
+    char *alone = strndup(line, words_comment(line));   // the check is for a line without its comment
+    const char *no = words_list_check(alone);
+    free(alone);
+    if (no) {
+        free(line);
+        return;
+    }
+    char *again = calloc(1, 4 * len + 1), *part;
+    size_t used = 0, at = 0, parts = 0;
+    while ((part = next_part(line, &at))) {
+        words_t w;
+        char *copy = strdup(part);
+        words_trim(copy);
+        MUST(!strcmp(copy, part) && !words_many(part));
+        const char *why = words_split(copy, &w);
+        MUST(!why || !strcmp(why, "too many words"));
+        if (*part) {                        // empty: a line of spaces, or its comment
+            if (parts++)
+                used += (size_t)snprintf(again + used, 4 * len + 1 - used, " ; ");
+            used += (size_t)snprintf(again + used, 4 * len + 1 - used, "%s", part);
+        }
+        free(copy);
+        free(part);
+    }
+    MUST(!parts || !words_list_check(again));
+    for (size_t a = 0, b = 0; parts; parts--) {
+        char *one, *two = next_part(again, &b);
+        while ((one = next_part(line, &a)) && !*one)
+            free(one);
+        MUST(one && two && !strcmp(one, two));
+        free(one);
+        free(two);
+    }
+    free(again);
+    free(line);
+}
+
+// $?: in a block of exactly `size` bytes, against a scan of our own that puts two bytes no line has in its place.
+static void check_status(const char *line, size_t limit, size_t room, unsigned status) {
+    const size_t len = strlen(line), size = len + 1 + room;
+    if (strpbrk(line, "\x01\x02"))
+        return;
+    char digits[8], *mark = strdup(line), quote = '\0';
+    snprintf(digits, sizeof(digits), "%u", status);
+    size_t found = 0;
+    for (size_t i = 0; i < len && i < limit; i++) {
+        const char c = line[i], d = line[i + 1];
+        if (quote == '\'')
+            quote = c == '\'' ? '\0' : quote;
+        else if (c == '\\' && d && (!quote || d == '"' || d == '\\' || (d == '$' && line[i + 2] == '?')))
+            i++;
+        else if (c == '"')
+            quote = quote ? '\0' : '"';
+        else if (c == '\'' && !quote)
+            quote = '\'';
+        else if (c == '$' && d == '?') {
+            memcpy(mark + i++, "\x01\x02", 2);
+            found++;
+        }
+    }
+    char *put = malloc(size);
+    memcpy(put, line, len + 1);
+    if (!words_put_status(put, limit, size, status)) {
+        MUST(!strcmp(put, line) && room < found * 3);
+    } else {
+        MUST(strlen(put) < size && (found || !strcmp(put, line)));
+        words_t a, b;                       // the same words, but for the number
+        const char *no = words_split_any(put, &a), *no2 = words_split_any(mark, &b);
+        MUST(no == no2);
+        MUST(no || a.n == b.n);
+        for (int i = 0; !no && i < a.n; i++) {
+            MUST(a.kind[i] == b.kind[i] && !a.v[i] == !b.v[i]);
+            const char *is = a.v[i];
+            for (const char *p = b.v[i]; p && *p; p++) {
+                const size_t n = *p == '\x01' ? strlen(digits) : 1;
+                MUST(!strncmp(is, *p == '\x01' ? digits : p, n));
+                is += n;
+                p += *p == '\x01';
+            }
+            MUST(!is || !*is);
+        }
+    }
+    free(put);
+    free(mark);
+}
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char line[1024];
@@ -28,6 +142,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char text[1024], before[1024];
     word_at_t at;
     words_at(line, len, text, &at);
+    check_parts(line);
+    static const unsigned statuses[] = {0, 1, 2, 127};
+    for (unsigned i = 0; i < 4; i++) {
+        check_status(line, SIZE_MAX, size ? data[size - 1] % 64 : 0, statuses[i]);
+        check_status(line, size ? data[0] : 0, i, statuses[i]);
+    }
     MUST(at.start <= len && at.len <= len - at.start && text[at.len] == '\0');
     MUST(at.after <= WORD_AFTER_REDIRECT);
     MUST(at.quote == '\0' || at.quote == '\'' || at.quote == '"');
@@ -67,8 +187,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     size_t out = 0;
     for (int i = 0; i < w.n; i++) {
         if (word_kind(&w, i) != WORD_PLAIN) {
-            MUST(w.kind[i] == WORD_PIPE || w.kind[i] == WORD_REDIRECT ||
-                   w.kind[i] == WORD_APPEND);       // operators carry no marks
+            MUST(w.kind[i] <= WORD_ERR_OUT);        // operators carry no marks
             MUST(w.v[i] == NULL);
             continue;
         }
@@ -99,6 +218,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (plain) {
         words_t r;
         MUST(strlen(again) == used);
+        MUST(!words_list_check(again) && !words_many(again) && words_comment(again) == used);
         MUST(words_split(again, &r) == NULL && r.n == plain);
         for (int i = 0, k = 0; i < w.n; i++) {
             if (!w.v[i])

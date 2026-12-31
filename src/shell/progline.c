@@ -17,7 +17,7 @@
 #define ELLIPSIS "..."
 
 void progline_start(progline_t *p, shell_t *sh, bool want) {
-    p->on = want && shell_has_terminal(sh) && !shell_output_piped(sh);
+    p->on = want && shell_has_terminal(sh) && !shell_output_piped(sh) && !shell_errors_kept(sh);
     p->drawn = false;
     p->drawn_us = p->on ? time_us_64() : 0;
 }

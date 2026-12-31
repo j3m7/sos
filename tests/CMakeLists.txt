@@ -513,7 +513,7 @@ target_include_directories(test_wifi_sec PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_sec COMMAND test_wifi_sec)
 
 # src/net/wifi_names.c: the network names a scan saw, for Tab at an SSID question.
-add_executable(test_wifi_names test_wifi_names.c ${SOS_ROOT}/src/net/wifi_names.c)
+add_executable(test_wifi_names test_wifi_names.c ${SOS_ROOT}/src/net/wifi_names.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_wifi_names PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_names COMMAND test_wifi_names)
 
@@ -564,7 +564,7 @@ target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 add_test(NAME pin_cmd COMMAND test_pin_cmd)
 
 # `ps` and `kill`: the table, and what of it whom is shown (docs/design/ps-kill.md).
-add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/script/script_opts.c)
+add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/script/script_opts.c)
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
 add_test(NAME ps_cmd COMMAND test_ps_cmd)
@@ -2256,7 +2256,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     # memory, with a fresh chain of letsencrypt.org's shape; the verdicts must not change.
     if (TARGET OpenSSL::SSL)
         add_executable(test_tls_yield test_tls_yield.c tls_yield_server.c
-            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c)
+            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/tls/tls_versions.c)
         target_include_directories(test_tls_yield PRIVATE ${SOS_ROOT}/src)
         target_link_libraries(test_tls_yield PRIVATE wolfssl_host OpenSSL::SSL OpenSSL::Crypto)
         add_test(NAME tls_yield COMMAND test_tls_yield)
@@ -2264,7 +2264,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
         # (STARTTLS, docs/design/email.md §10.2), ordinary TLS and plain connections.
         add_executable(test_tls_conn test_tls_conn.c tls_yield_server.c ${SOS_ROOT}/src/tls/tls.c
             ${SOS_ROOT}/src/core/meter.c
-            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/tls/tls_versions.c
+            ${SOS_ROOT}/src/tls/tls_errtext.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/tls/tls_versions.c
             ${SOS_ROOT}/src/tls/tls_admit.c ${SOS_ROOT}/src/time/timeconv.c
             ${SOS_ROOT}/src/time/timetrust.c ${SOS_ROOT}/src/ssh/pico-sshd/ringbuffer.c
             ${SOS_ROOT}/apps/mail/proto/starttls.c ${SOS_ROOT}/apps/mail/proto/smtp_reply.c)
@@ -2456,7 +2456,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_compile_definitions(lua_core1_coro PRIVATE SOS_LUA_COROLIB STRCACHE_N=1 STRCACHE_M=1)
     target_compile_options(lua_core1_coro PRIVATE -w "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
     file(GLOB LUA_CORE1_SRC CONFIGURE_DEPENDS ${SOS_ROOT}/src/lua/lua_*.c)
-    list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
+    list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_heap|fp_pool)\\.c$")   # core 0's; newlib's
     foreach (t test_lua_core1 test_lua_core1_statics)   # the same again as on the Pico 2 W: the mailbox in statics
         add_executable(${t} test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
             $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
@@ -3298,6 +3298,15 @@ sos_fuzz_use(irc_conf INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_session INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz_use(irc_client INCLUDE ${SOS_ROOT}/apps/irc)
 sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
+sos_fuzz(globexp ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/glob.c
+    ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/options.c fuzz/heap_fail.c)
+sos_fuzz(complete ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/words.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c)
+# Whole sessions in the shell of test_shell_line.c, with its sources but for the heap's.
+get_target_property(SHELL_LINE_SRC test_shell_line SOURCES)
+list(REMOVE_ITEM SHELL_LINE_SRC test_shell_line.c ${SOS_ROOT}/src/core/heaptag.c)
+sos_fuzz(shell ${SHELL_LINE_SRC} fuzz/heap_fail.c)
+sos_fuzz_use(shell INCLUDE ${CMAKE_CURRENT_SOURCE_DIR} LINK -Wl,--wrap=heap_zalloc_in)
 sos_fuzz(mail_folder ${SOS_ROOT}/apps/mail/proto/folder.c ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c
     ${SOS_ROOT}/src/files/path.c)
 # mail_folder_pick(): Trash and move targets from a packed LIST (#374 2d).
@@ -3424,10 +3433,10 @@ if (TARGET wolfcrypt_host)
 endif()
 
 # The SFTP client's protocol, against OpenSSH's sftp-server where there is one.
-add_executable(test_sftpc test_sftpc.c ${SOS_ROOT}/src/ssh/sftpc.c)
+add_executable(test_sftpc test_sftpc.c ${SOS_ROOT}/src/ssh/sftpc.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_sftpc PRIVATE ${SOS_ROOT}/src)
 add_test(NAME sftpc COMMAND test_sftpc)
-sos_fuzz(sftpc ${SOS_ROOT}/src/ssh/sftpc.c)
+sos_fuzz(sftpc ${SOS_ROOT}/src/ssh/sftpc.c ${SOS_ROOT}/src/shell/termtext.c)
 
 # pico-sshd's real server.c, with real wolfSSH, over a fake lwIP (tests/fuzz/fake_lwip.c) and a
 # card in memory with a protected-path oracle (tests/fuzz/memcard.c), set up as sshd.c sets it
@@ -3535,6 +3544,10 @@ if (TARGET wolfssh_host)
     add_executable(test_sshd_write_wait test_sshd_write_wait.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_write_wait PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME sshd_write_wait COMMAND test_sshd_write_wait)
+    # A command's messages on SSH's second stream (docs/design/ssh-exec.md).
+    add_executable(test_sshd_err test_sshd_err.c ${SSHD_HARNESS_SRC})
+    target_include_directories(test_sshd_err PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME sshd_err COMMAND test_sshd_err)
     # The poll flags a session only while a send is stalled (#1225): idle sessions get no work.
     add_executable(test_sshd_poll test_sshd_poll.c ${SSHD_HARNESS_SRC})
     target_include_directories(test_sshd_poll PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -3552,7 +3565,7 @@ if (TARGET wolfssh_host)
     foreach (t ssh_replay_check sshd_tcp_record test_sshd_lifecycle test_sftp_setstat_wolfssh
              test_sftp_wolfssh_psram
              test_sftp_readdir_wolfssh test_sftp_long_wolfssh test_sftp_no_memory
-             test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_poll)
+             test_sshd_rings test_sshd_drain test_sshd_write_wait test_sshd_err test_sshd_poll)
         target_include_directories(${t} BEFORE PRIVATE ${SSHD_HARNESS_INCLUDE} ${SOS_ROOT}/src)
         target_link_libraries(${t} PRIVATE wolfssh_host)
         list(APPEND sshd_harness_targets ${t})
@@ -3851,7 +3864,7 @@ endforeach()
 # script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
 foreach(t test_cred test_cmp test_find test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
-          test_sftp_fs test_sshd_authlog test_sshd_write_wait
+          test_sftp_fs test_sshd_authlog test_sshd_write_wait test_sshd_err
           test_tail test_tar test_tar_limits test_tar_psram test_unzip replay_unzip fuzz_unzip
           test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
@@ -3888,6 +3901,7 @@ target_sources(test_sshd_lifecycle PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_poll PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_rings PRIVATE stub_shell_waits.c)
 target_sources(test_sshd_write_wait PRIVATE stub_shell_waits.c)
+target_sources(test_sshd_err PRIVATE stub_shell_waits.c)
 target_sources(test_sums PRIVATE stub_shell_waits.c)
 target_sources(test_tail PRIVATE stub_shell_waits.c)
 target_sources(test_tar_limits PRIVATE stub_shell_waits.c)

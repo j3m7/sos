@@ -72,6 +72,15 @@ typedef enum { PIPE_SINK_TERMINAL, PIPE_SINK_PAGER, PIPE_SINK_CAPTURE } pipe_sin
 // Where the last stage's bytes go (shell_core.c: the terminal, or the pager's capture).
 typedef void (*pipe_out_fn)(shell_t *sh, const char *buf, size_t len);
 
+// Where a command's messages go: `2>`, `2>>` and `2>&1`.
+typedef enum {
+    PIPE_ERR_TERMINAL,          // nothing was said about them
+    PIPE_ERR_OUT,               // 2>&1: with its output
+    PIPE_ERR_UNDER,             // 2>&1 before a `>`: where the output went without that
+    PIPE_ERR_NULL,              // 2>/dev/null
+    PIPE_ERR_FILE,              // into err_file
+} pipe_err_t;
+
 // One shell's pipeline (shell_t.pipe). Idle when `first` is NULL and `sink` is the terminal.
 struct pipeline {
     pipe_stage_t *first;        // the filters, or NULL when the line has none
@@ -95,6 +104,10 @@ struct pipeline {
     bool to_file;               // the line ends in `> path`: nothing reaches the terminal, so
                                 // its room is no measure of how much the line takes
     pipe_out_fn out;            // the sink's function
+    pipe_err_t err;             // the messages of the command before `first`
+    pipe_stage_t *err_file;     // a quiet tee, outside the chain: only messages reach it
+    bool output;                // the command has written some: what isn't a message
+    bool err_aside;             // the shell says something of the line's files: to the terminal
     shell_t *sh;
     bool pending;               // the producer is a job: the line ends when it does
     bool aside;                 // output from outside the line (a chat message, between
@@ -160,6 +173,9 @@ const char *pipe_file_close(pipe_file_t *f);
 // Build the chain from the words after the command: w->v[start] is the line's first operator
 // (a '|' or a redirect; words.h), and the rest follows the grammar of shell-quoting.md §3:
 //   [ '|' stage ]* [ ('>' | '>>') path ]
+// with one `2> path`, `2>> path` or `2>&1` after a command's or stage's words, or behind the last path.
+// It sets `err` if it is the command's; a filter has no messages but of its usage, so for one it changes
+// nothing, and a file is refused. The path /dev/null is no file: what goes there is dropped.
 // '|' is always a pipe, and the word after it must be a stage name (grep, head, tail, wc, tee,
 // more); `more` only last and never with a redirect; a redirect takes one path and ends the
 // line, and becomes a quiet tee (the file only, nothing passed on) after the last filter. The
@@ -173,6 +189,16 @@ bool pipe_open(shell_t *sh, pipeline_t *p, words_t *w, int start);
 // Open the file of the line's `> path` now, if it has one that isn't open: its command is about to run
 // (as in sh, it doesn't if the file can't be opened). False after printing why.
 bool pipe_redirect_open(pipeline_t *p);
+
+// A message of the line's command, for PIPE_ERR_NULL and PIPE_ERR_FILE. When the file can't be written, that is
+// said on the terminal, and so is this and what comes after it.
+void pipe_err_write(pipeline_t *p, const char *buf, size_t len);
+
+// A message of `grep x <file> 2>&1`, whose command and first filter are one: past that filter.
+void pipe_form_write(pipeline_t *p, const char *buf, size_t len);
+
+// The command's messages go to the terminal from now on, and their file is closed.
+void pipe_err_drop(pipeline_t *p);
 
 // The line's command is refused and doesn't run: the file of its `> path`, if not open yet, stays as it is.
 void pipe_redirect_never(pipeline_t *p);

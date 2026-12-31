@@ -2763,6 +2763,51 @@ static bool memguard_test_on_core1(const char *what) {
     return core1_done;
 }
 
+// `crash [core1] rcp` (test builds only, #2087): a check of the redundancy coprocessor that fails. The board
+// resets at once, and the next boot names what it was and where both cores were.
+static void core1_rcp(void *arg) { (void)arg; fault_test_rcp(); }
+static const core1_kind_t core1_rcp_kind = { .name = "rcp test", .entry = core1_rcp, .stack = 1024 };
+
+static void crash_rcp(shell_t *sh, bool core1) {
+    shell_log_change(sh, "crash: rcp asked on core %d (testing)", core1);
+#if SOS_HAVE_FILES
+    logfile_flush();
+    (void)fs_sync_for_reset();
+#endif
+    sleep_ms(100);
+    if (!core1) {
+        fault_test_rcp();
+    } else {
+        const char *why = core1_start(&core1_rcp_kind, NULL);
+        if (why) {
+            shell_eprintf(sh, "crash core1 rcp: %s\n", why);
+            shell_job_failed(sh);
+            return;
+        }
+        while (core1_running())
+            tight_loop_contents();
+        core1_end();
+    }
+    shell_eprintf(sh, "crash rcp: nothing came of it\n");
+    shell_job_failed(sh);
+}
+
+// `crash flash-off [rcp]` (test builds only): a fault while the flash can't be read, as in the middle of a write
+// to it. The record must be there all the same, and the reset at once.
+static void flash_off(void *nmi) { fault_test_flash_off(*(const bool *)nmi); }
+
+static void crash_flash_off(shell_t *sh, bool nmi) {
+    shell_log_change(sh, "crash: %s asked with the flash off (testing)", nmi ? "rcp" : "a fault");
+#if SOS_HAVE_FILES
+    logfile_flush();
+    (void)fs_sync_for_reset();
+#endif
+    sleep_ms(100);
+    (void)flashop_run(FLASHOP_HISTORY, flash_off, &nmi);
+    shell_eprintf(sh, "crash flash-off: core 1 didn't stop for it\n");
+    shell_job_failed(sh);
+}
+
 // `crash [core1] run-...|write-...` and `crash unguard|handlers|dma` (test builds only, docs/design/core0-mpu.md §9).
 // False: not one of them.
 static bool crash_memguard(shell_t *sh, const char *what) {
@@ -2822,6 +2867,14 @@ static void run_crash(shell_t *sh, char *args) {
     }
     if (args && !strcmp(args, "canary")) {
         crash_canary(sh);
+        return;
+    }
+    if (args && (!strcmp(args, "rcp") || !strcmp(args, "core1 rcp"))) {
+        crash_rcp(sh, *args == 'c');
+        return;
+    }
+    if (args && (!strcmp(args, "flash-off") || !strcmp(args, "flash-off rcp"))) {
+        crash_flash_off(sh, args[9] != '\0');
         return;
     }
 #ifdef SOS_PERMANENT_COMMANDS
@@ -3392,7 +3445,7 @@ static const shell_word_t health_words[] = {
     END};
 static const shell_word_t crash_words[] = {W("fault"), W("stack"), W("panic"), W("hang"),
 #ifdef SOS_TEST_COMMANDS
-                                           W("brownout"), W("canary"), W("run-heap"), W("run-stack"),
+                                           W("brownout"), W("canary"), W("rcp"), W("flash-off"), W("run-heap"), W("run-stack"),
                                            W("run-static"), W("run-psram"), W("write-vectors"),
                                            W("write-code"), W("write-image"), W("unguard"),
                                            W("handlers"), W("dma"),

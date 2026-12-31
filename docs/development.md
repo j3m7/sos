@@ -1229,6 +1229,13 @@ needs Lua): `lua -e 'sos.crash_canary()'` (test builds only). The boot log then 
 and `sp` is inside Lua's stack. On a Pico Plus 2 W there is no reset: core 1's memory protection
 is on, so only the script ends (`lua: lua -e stopped: stack smashing detected at 0x...`).
 
+`crash rcp` and `crash core1 rcp` make a check of the redundancy coprocessor fail, on core 0 and on core 1
+([fault record](../src/core/README.md#fault-record-faultc)). The board resets at once, not after the
+watchdog's 8 s, and the boot log says `last reset: redundancy coprocessor fault (RCP/NMI), core 0 at 0x...,
+core 1 at ?`. Core 1 has an address if it had a task in the last 30 s (run `lua -e 'x = 1'` first). A program can't do it: the coprocessor is closed to it, and `core1 box` tries.
+`crash flash-off` and `crash flash-off rcp` do a bad read and that check on core 0 while the flash can't be read,
+as in the middle of an erase: the record and the reset must not need it. Nothing is erased or written.
+
 `sos.fault(how)` (test builds, Pico Plus 2 W) does what that protection must refuse or contain
 ([lua-arena.md](design/lua-arena.md) §5.5 to §5.7). `how` is one of:
 
@@ -1528,8 +1535,8 @@ fails here fails locally too. Its jobs, side by side:
 
 - **apps** and **C programs:** `just test-apps` (the apps in Lua) and `just test-sdk` (`sdk/` and the apps in
   C), for a pull request that touches `apps/` or `sdk/` (and what of `src/` C programs or their emulator use). Files there start no
-  other job's work but lint. The compiler compiling all of itself (`sdk/tests/self.sh`, or `ALL=1
-  sdk/tests/card-source.sh`: half an hour of processor time) is run by hand.
+  other job's work but lint. The compiler makes itself there, in the emulator (`sdk/tests/self.sh`). `just test-sdk-old` is for the
+  compiler before ours, which stays for comparisons.
 
 - **host tests and lint:** `just test` and `just lint`. On a pull request the slow ext4 sweeps
   run only when it touches what they are built from (`tools/test-changed.py`,
@@ -1711,7 +1718,11 @@ settings record: what two copies in flash can hold, and saves, repairs and erase
 cut or a dead sector), `settab` (the fields of the three settings records: what is taken is within
 its bounds and saves the same again), `ping` (ICMP
 replies and errors), `terminal` (key sequences and text for display), `words` (the shell's
-tokenizer: a typed line split into words, quotes removed in place), `sums` (a checksum list for
+tokenizer: a typed line split into words, quotes removed in place, words made into a line again, and
+the parts of `a && b; c`), `globexp` (the shell's wildcards over a tree of files: every name or a refused line, never some of
+them), `complete` (Tab over names that may hold anything), `shell` (whole sessions in the shell of
+`tests/test_shell_line.c`: lines, keys, jobs, questions and pipes; after it, Ctrl-C still leads to a prompt
+and nothing is left open), `sums` (a checksum list for
 `sha256sum -c`, split into lines and each line parsed), `gz` (what `gunzip` and `zcat` read:
 each input is decoded in one piece and in pieces, which must agree), `unzip` (the whole command,
 listing and extracting, on any archive) and `tar` (what `tar tf` and
@@ -1863,6 +1874,9 @@ build-fuzz32/test_py_run && build-fuzz32/fuzz_python -max_total_time=600 -max_le
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
 ```
+
+`globexp` and `shell` can make each request for memory fail: `tests/fuzz/heap_fail.c`, which takes the place of
+`src/core/heaptag.c`.
 
 New interesting inputs collect in `build-fuzz/corpus/<target>/`; a crash is written to
 `build-fuzz/crashes/<target>/` and the run stops. To keep a crash fixed, fix the code and add

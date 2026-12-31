@@ -3,6 +3,7 @@
 //
 // Unit tests for src/shell/words.c: the shell's tokenizer and the join for flat-string handlers.
 
+#include <stdint.h>
 #include <stdbool.h>
 
 #include "shell/words.h"
@@ -22,8 +23,8 @@ static const char *split(const char *line) {
     out[0] = '\0';
     CHECK(w.n >= 0 && w.n <= SHELL_WORDS_MAX && w.v[w.n] == NULL);
     for (int i = 0; i < w.n; i++) {
-        const char *op = w.kind[i] == WORD_PIPE ? "|" : w.kind[i] == WORD_REDIRECT ? ">"
-                         : w.kind[i] == WORD_APPEND ? ">>" : NULL;
+        static const char *const ops[] = {NULL, "|", ">", ">>", "2>", "2>>", "2>&1"};
+        const char *op = ops[word_kind(&w, i)];
         CHECK((op == NULL) == (w.v[i] != NULL));
         CHECK(!w.v[i] || (w.v[i] >= buf && w.v[i] + strlen(w.v[i]) < buf + strlen(line) + 1));
         n += (size_t)snprintf(out + n, sizeof(out) - n, op ? "<%s>" : "[%s]", op ? op : w.v[i]);
@@ -38,8 +39,9 @@ TEST(refuses_the_operators_it_doesnt_have) {
         {"a || b", "||"}, {"a||b", "||"}, {"a | b || c", "||"},
         {"rm a; rm b", ";"}, {"a;b", ";"}, {"a ;", ";"}, {";", ";"}, {"'a';b", ";"}, {"a \\;;", ";"},
         {"wc < f", "<"}, {"wc <f", "<"}, {"a<<b", "<"}, {"i <3 you", "<"},
-        {"a 2>/dev/null", "a number before >"}, {"a 2>&1", "a number before >"},
-        {"a 12>>f", "a number before >"}, {"2>f", "a number before >"}, {"a|2>f", "a number before >"},
+        {"a 12>>f", "the only number"}, {"a 1>f", "the only number"}, {"a 3>&1", "the only number"},
+        {"a 2>&2", "the only number"}, {"a 2>&-", "the only number"}, {"a 2>&12", "the only number"},
+        {"a 2>&", "the only number"}, {"a 22>f", "the only number"},
         {"a >&2", ">&"}, {"a>&f", ">&"}, {"a >>&f", ">&"},
         {"rm a & cp b c", "& "}, {"rm a& cp b", "& "}, {"rm a &cp b", "& "}, {"a&", "& "}, {"a&b", "& "},
         {"a & ", "& "}, {"a &>f", "& "}, {"a |& b", "& "}, {"a >f&", "& "}, {"a\\ &", "& "},
@@ -60,6 +62,11 @@ TEST(refuses_the_operators_it_doesnt_have) {
         {"echo a2 >f", "[echo][a2]<>>[f]"}, {"echo a2>f", "[echo][a2]<>>[f]"},
         {"echo 2 >f", "[echo][2]<>>[f]"}, {"echo '2'>f", "[echo][2]<>>[f]"},
         {"echo 2a>f", "[echo][2a]<>>[f]"}, {"echo \\2>f", "[echo][2]<>>[f]"},
+        {"a 2>/dev/null", "[a]<2>>[/dev/null]"}, {"a 2>>f", "[a]<2>>>[f]"}, {"a 2>&1", "[a]<2>&1>"},
+        {"2>f", "<2>>[f]"}, {"a|2>f", "[a]<|><2>>[f]"}, {"a 2>f>g", "[a]<2>>[f]<>>[g]"},
+        {"a >f 2>&1", "[a]<>>[f]<2>&1>"}, {"a 2>&1|b", "[a]<2>&1><|>[b]"}, {"a 2>&1 &", "[a]<2>&1>[&]"},
+        {"a 2>&1>f", "[a]<2>&1><>>[f]"}, {"a \"2>f\" '2>&1'", "[a][2>f][2>&1]"}, {"a 2\\>f", "[a][2>f]"},
+        {"a 2 2>f", "[a][2]<2>>[f]"}, {"a b2>f", "[a][b2]<>>[f]"},
     };
     for (size_t i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
         const char *got = split(good[i].line);
@@ -477,6 +484,7 @@ TEST(what_a_list_may_be) {
     static const char *const good[] = {
         "", "a", "a;", "a && b", "a||b", "a; b &", "a | b && c > d", "a > b; c", "echo '(' \\) \"if\"", "echo if ! {",
         "a &", "&", "iffy; testing; !x", "a '&& ||' b", "a \"it\\\"s\"; b", "a 2 > b", "echo done; ls",
+        "a 2>&1; b", "a 2>&1&& b", "a 2>f || b", "a 2>/dev/null | b 2>>f && c",
     };
     static const struct { const char *line, *why; } bad[] = {
         {";", "; needs"}, {"a ;; b", "; needs"}, {"; a", "; needs"}, {"a &&", "each side"}, {"&& a", "each side"},
@@ -484,7 +492,7 @@ TEST(what_a_list_may_be) {
         {"a >; b", "after it"}, {"a > && b", "after it"}, {"(a; b)", "( and )"}, {"echo x (y)", "( and )"},
         {"a & b", "only at the end"}, {"a&", "only at the end"},
         {"if a; then b", "if, for"}, {"a || { b; }", "if, for"}, {"! a", "if, for"}, {"a; [ -f x ]", "if, for"},
-        {"a; test -f x", "if, for"}, {"a < b", "< isn't"}, {"a 2> b", "a number"}, {"a >&2", ">& isn't"},
+        {"a; test -f x", "if, for"}, {"a < b", "< isn't"}, {"a 3> b", "the only number"}, {"a 2>; b", "after it"}, {"a 2>&2", "the only number"}, {"a >&2", ">& isn't"},
         {"a 'b", "unmatched"}, {"a \"b\\\"", "unmatched"}, {"a; b '", "unmatched"}, {"a \\", "ends in"},
         {"a | &", "after it"},
     };
@@ -502,7 +510,58 @@ TEST(what_a_list_may_be) {
     }
 }
 
+TEST(puts_the_status_in_a_line) {
+    static const struct { const char *line, *with; } t[] = {
+        {"echo $?", "echo 7"}, {"$?", "7"}, {"echo a$?b $?", "echo a7b 7"}, {"echo \"was $?.\"", "echo \"was 7.\""},
+        {"echo '$?'", "echo '$?'"}, {"echo \\$?", "echo \\$?"}, {"echo \"\\$?\"", "echo \"\\$?\""},
+        {"echo \\\\$?", "echo \\\\7"}, {"echo \"it's $?\"", "echo \"it's 7\""}, {"echo 'a \"'$?'\" b'", "echo 'a \"'7'\" b'"},
+        {"echo $?>f", "echo '7'>f"}, {"echo 1$?>>f", "echo 1'7'>>f"}, {"echo $? > f", "echo 7 > f"}, {"echo \"$?>\"", "echo \"7>\""},
+        {"echo $?>f $?", "echo '7'>f 7"}, {"echo $?2>f", "echo '7'2>f"}, {"a 2>&$?", "a 2>&'7'"}, {"a&&$?", "a&&'7'"}, {"echo $?$?>f", "echo '7''7'>f"}, {"echo $?2 >f", "echo 72 >f"}, {"echo $ ? $a $$ $", "echo $ ? $a $$ $"}, {"echo $$?", "echo $7"}, {"echo $??", "echo 7?"},
+        {"", ""}, {"echo \\", "echo \\"}, {"echo '$?", "echo '$?"},
+    };
+    for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        char line[64];
+        snprintf(line, sizeof(line), "%s", t[i].line);
+        CHECK(words_put_status(line, SIZE_MAX, sizeof(line), 7));
+        if (strcmp(line, t[i].with))
+            fprintf(stderr, "  %s -> %s\n", t[i].line, line);
+        CHECK(!strcmp(line, t[i].with));
+        const size_t n = strlen(t[i].with) + 1;         // to the byte, and not one less
+        snprintf(line, sizeof(line), "%s", t[i].line);
+        const bool way = strstr(t[i].line, ">f $?");         // it needs more room on the way
+        CHECK(words_put_status(line, SIZE_MAX, n > strlen(t[i].line) && !way ? n : sizeof(line), 7));
+        if (n > strlen(t[i].line) + 1) {
+            snprintf(line, sizeof(line), "%s", t[i].line);
+            CHECK(!words_put_status(line, SIZE_MAX, n - 1, 7) && !strcmp(line, t[i].line));
+        }
+    }
+    char line[16] = "a $? $?";
+    CHECK(words_put_status(line, SIZE_MAX, sizeof(line), 127) && !strcmp(line, "a 127 127"));
+    snprintf(line, sizeof(line), "a $? $?");
+    CHECK(!words_put_status(line, SIZE_MAX, 9, 127) && !strcmp(line, "a $? $?"));
+    // Longer on the way than at the end: refused if that has no room, and nothing is written behind it.
+    static const char *const grows[] = {"$?>f $? $?", "$?>a $?>b $? $? $?", "$? $?>f $?", "$?>$?>$? $? $? $?"};
+    for (unsigned i = 0; i < sizeof(grows) / sizeof(grows[0]); i++)
+        for (size_t size = strlen(grows[i]) + 1; size < 40; size++) {
+            char b[64];
+            memset(b, '#', sizeof(b));
+            memcpy(b, grows[i], strlen(grows[i]) + 1);
+            const bool ok = words_put_status(b, SIZE_MAX, size, 1);
+            CHECK(ok ? !strstr(b, "$?") : !strcmp(b, grows[i]));
+            CHECK(size < strlen(grows[i]) + 3 || ok);
+            for (size_t k = size; k < sizeof(b); k++)
+                CHECK(b[k] == '#');
+        }
+    snprintf(line, sizeof(line), "$? $?;$?");           // the first bytes only
+    CHECK(words_put_status(line, 5, sizeof(line), 127) && !strcmp(line, "127 127;$?"));
+    words_t w;                                          // the characters, where they are quoted
+    char esc[] = "echo \"\\$?\" '$?' \\$? \"\\$a\"";
+    CHECK(!words_split(esc, &w) && w.n == 5 && !strcmp(w.v[1], "$?") && !strcmp(w.v[2], "$?") && !strcmp(w.v[3], "$?") &&
+          !strcmp(w.v[4], "\\$a"));
+}
+
 TEST_MAIN(
+    RUN(puts_the_status_in_a_line);
     RUN(refuses_the_operators_it_doesnt_have);
     RUN(puts_words_back_into_a_line);
     RUN(splits_every_rule);

@@ -349,7 +349,7 @@ the last row it is SOS's code to write, over the shared services:
   UTF-8 comes from `listdir` as bytes, and every call takes it so. Errors are `OSError` with `errno`.
 - **`input()`** asks the person at the shell; with a pipe before the script it reads a line of that, and the
   prompt's last line isn't printed, unless it is over 80 characters. `sys.stdin` is what is piped in, and is
-  empty without a pipe. `sys.stderr` is the same output as `sys.stdout`.
+  empty without a pipe. `sys.stderr` is for messages: never into a pipe or a `>` file.
 - **`time`** (`src/python/py_io.c`): `time` (whole seconds, `OSError` while the clock isn't set), `gmtime`,
   `localtime` and `mktime` (the board's zone; MicroPython's tuple of eight, Monday is 0), `sleep`, `sleep_ms`,
   `sleep_us`, `ticks_ms`, `ticks_us`, `ticks_diff`, `ticks_add`.

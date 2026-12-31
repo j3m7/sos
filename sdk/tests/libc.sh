@@ -4,7 +4,7 @@
 #
 # libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, ends.c and maths.c with the PC's library and, in the
 # emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours at -O0 and -O2. The outputs must agree.
-# edges.c, ours alone, must print edges.txt.
+# edges.c, ours alone, must print edges.txt. starts.c, with our own compiler: constructors and destructors.
 set -euo pipefail
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -16,7 +16,7 @@ mkdir -p "$work/root/tmp"
 status=0
 (cd "$work/root" && USER=ann "$work/check" arg) > "$work/pc" || status=$?
 [ "$status" = 3 ]
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/check.c -o "out/check$level"
     status=0
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/check$level" arg > "$work/sos$level" || status=$?
@@ -30,14 +30,14 @@ done
 # compiler calls helpers of its own runtime for many of them.
 gcc -w -O1 -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "$work/plain"
 "$work/plain" > "$work/pc"
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "out/plain$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/plain$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "plain, $level: $(wc -l < "$work/pc") lines agree" || failed=1
 done
 # Dates in zones north and south of the equator, without daylight saving time and with one that is behind, and the locale.
 gcc -w -O1 -D_GNU_SOURCE tests/libc/dates.c -o "$work/dates"
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/dates.c -o "out/dates$level"
     for zone in UTC0 PST8PDT,M3.2.0,M11.1.0 "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0" CET-1CEST,M3.5.0,M10.5.0/3 "<-03>3" IST-1GMT0,M10.5.0,M3.5.0/1; do
         hours=(hours)
@@ -48,7 +48,7 @@ for level in -O0 -O2; do
     done
 done
 gcc -w -std=gnu11 -O1 tests/libc/more.c -o "$work/more" -lm
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/more.c -o "out/more$level"
     for zone in UTC0 PST8PDT,M3.2.0,M11.1.0 "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0"; do
         (cd "$work/root" && TZ=$zone "$work/more") > "$work/pc"
@@ -63,7 +63,7 @@ for level in -O0 -O2; do
     done
 done
 # What only our library is asked.
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/edges.c -o "out/edges$level"
     truncate -s 3G "$work/root/big"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/edges$level" > "$work/sos$level" || true
@@ -72,7 +72,7 @@ for level in -O0 -O2; do
 done
 # printf(), scanf() and the streams.
 gcc -w -O1 -fno-builtin -funsigned-char tests/libc/stdio.c -lm -o "$work/stdio"
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/stdio.c -o "out/stdio$level"
     for part in whole doubles texts scans streams; do
         (cd "$work/root" && "$work/stdio" "$part") > "$work/pc"
@@ -91,7 +91,7 @@ ends() {    # <part> <command...>: what it prints, its status, and the files it 
     (cd "$work/root" && for f in a b c d gone pieces; do [ ! -e "$f" ] || cksum "$f"; done)
 }
 seq -f %02g 0 99 > "$work/all"
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/ends.c -o "out/ends$level"
     for part in return exit reopen closed rest grow0 grow16 grow100000 grow240000 grow300000; do
         ends "$part" "$work/ends" > "$work/pc"
@@ -127,6 +127,18 @@ for level in -O0 -O2; do
     card "fwrite 0 $now" "true" CARD_FREE=0 CARD_AGAIN=1 piece
     for free in 50 100; do card "fwrite 200 $fine" "cat '$work/all'" CARD_FREE=$free CARD_AGAIN=1 half; done
 done
+# Constructors and destructors, which the compiler before ours has no lists for.
+if [ -x "$tcc/thumb-tcc" ]; then
+    gcc -w tests/libc/starts.c tests/libc/starts2.c -o "$work/starts"
+    tools/cc.sh "$tcc" --libc tests/libc/starts.c tests/libc/starts2.c -o out/starts
+    for how in return exit now early many; do
+        status=0; (cd "$work/root" && USER=ann "$work/starts" "$how") > "$work/pc" || status=$?
+        echo "status $status" >> "$work/pc"
+        status=0; "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/starts "$how" > "$work/sos" || status=$?
+        echo "status $status" >> "$work/sos"
+        diff "$work/pc" "$work/sos" && echo "starts, $how: $(wc -l < "$work/pc") lines agree" || failed=1
+    done
+fi
 # The math functions: the same sources with the PC's compiler, bit for bit.
 mkdir "$work/inc" "$work/m"
 cp libc/musl/private/fenv.h "$work/inc/"
@@ -140,7 +152,7 @@ for c in libc/musl/*.c libc/math_small.c; do echo "$c"; done |
     xargs -P "${JOBS:-6}" -I{} sh -c 'o=$1/$(basename "$2" .c).o; shift 2; "$@" -o "$o"' - "$work/m" {} "${pc[@]}" -c {}
 "${pc[@]}" -o "$work/maths" tests/libc/maths.c "$work"/m/*.o -lm
 "$work/maths" > "$work/pc"
-for level in -O0 -O2; do
+for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/maths.c -o "out/maths$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/maths$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "maths, $level: $(wc -l < "$work/pc") lines agree" || failed=1
