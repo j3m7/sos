@@ -31,6 +31,7 @@
 #include "core/loopwake.h"
 #include "core/settings.h"
 #include "shell/record.h"
+#include "shell/termtext.h"
 #if SOS_HAVE_FILES
 #include "files/files.h"
 #include "files/motd.h"
@@ -697,7 +698,7 @@ static void key_label(const uint8_t *key, size_t key_len, char *out, size_t len)
         const config_key_t *c = &cfg->keys[k];
         if (c->len == key_len && !memcmp(c->blob, key, key_len)) {
             if (c->comment[0])
-                snprintf(out, len, "%s", c->comment);
+                termtext_line(out, len - 1, c->comment);
             else
                 snprintf(out, len, "key %u", k + 1);
             return;
@@ -1425,8 +1426,12 @@ void sshd_status(shell_t *sh) {
         snprintf(name, sizeof(name), "%s (%s)", d->who, label);     // the user, the key's label
         bool mine = shell_is_root(sh) ||
                     (self && detach_login_matches(d, self->uid, self->key, self->key_len));
-        shell_printf(sh, "    d%u %-36s %-10s %-5s %s%s%s\n", n + 1, name, "detached", t,
-                     detach_state(d), mine ? "  " : "", mine ? shell_last_command(&d->sh) : "");
+        shell_printf(sh, "    d%u %-36s %-10s %-5s %s%s", n + 1, name, "detached", t,
+                     detach_state(d), mine ? "  " : "");
+        const char *command = mine ? shell_last_command(&d->sh) : "";
+        for (char piece[64]; termtext_piece(piece, sizeof(piece), &command);)
+            shell_printf(sh, "%s", piece);      // root reads others'
+        shell_printf(sh, "\n");
     }
 }
 
