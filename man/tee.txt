@@ -34,8 +34,9 @@ NOTES
     screen ('dmesg | grep wifi > /w.txt'); '>>' appends. Its messages are
     tee's. The command's own messages (its usage, its errors) go into the
     file too; only an unknown command is said on the screen, and then no
-    file is made. A '>' ends the line, and doesn't go with '| more'. More about
-    pipes in 'man more'.
+    file is made. The file is opened before the command starts, which
+    doesn't run if that fails. A '>' ends its command, and doesn't go with
+    '| more'. More about pipes in 'man more'.
 
 SEE ALSO
     echo, cat, more, head, grep

@@ -77,6 +77,7 @@ static bool wrong(shell_t *sh) {
         hooks->failed(failures);
     shell_printf(sh, "wrong password\n");
     if (then_fn) {
+        shell_job_failed(sh);
         then_fn = NULL;
         return false;
     }
@@ -96,6 +97,7 @@ static void on_key(shell_t *sh, int key, void *arg) {
     not_before = hooks->now_ms() + failcount_delay_ms(failures);
     shell_printf(sh, "^C\n");
     if (then_fn) {                      // a command's check: back to the prompt
+        shell_job_failed(sh);
         then_fn = NULL;
         done = true;
     } else {
@@ -248,11 +250,13 @@ void login_check_password(shell_t *sh, char *answer, void (*then)(shell_t *sh)) 
     if (!hooks || locked || checking || waiting || then_fn || !then) {
         wipe(answer, n);
         shell_printf(sh, "wrong password\n");
+        shell_job_failed(sh);
         return;
     }
     if (hooks->now_ms() < not_before) {
         wipe(answer, n);
         shell_printf(sh, "too soon after a wrong password: try again in %u s\n", secs_left());
+        shell_job_failed(sh);
         return;
     }
     have_pending = n > 0 && n <= LOGIN_PASSWORD_MAX;    // empty or too long: wrong, unchecked

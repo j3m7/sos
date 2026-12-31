@@ -2513,7 +2513,7 @@ static void host_usage(shell_t *sh, const script_lang_t *l) {
     shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " %s%s <code>%s  (" SCRIPT_NO_CARD ": no script files)\n",
                   l->name, open, l->code_opt, close);
 #endif
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t *l) {
@@ -2579,7 +2579,7 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
         if (!code || !*code) {
             heap_release(HEAP_LUA, joined);
             shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " %s <code>\n", l->name, l->code_opt);
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
     } else if (opt) {
@@ -2596,7 +2596,7 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
                 return;
             }
             shell_eprintf(sh, "usage: %s " SCRIPT_OPTS_USE " -b <file> [<arg>...]\n", l->name);
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         nargs = argc - at - 1;

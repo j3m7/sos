@@ -215,6 +215,14 @@ typedef struct {
     bool ready;
 } shell_wait_t;
 
+// How a line went, as sh's $? has it: that of its last command, or of the last filter behind it.
+enum {
+    SHELL_OK = 0,
+    SHELL_FAILED = 1,           // shell_job_failed()
+    SHELL_MISUSED = 2,          // shell_job_misused(), or a line that is wrong as typed
+    SHELL_NO_COMMAND = 127,     // there is no such command
+};
+
 // What a line owns while it runs (shell_run_job): the foreground's is shell_t's own (`job`); a
 // background job's is parked in its entry and swapped in around its steps, so that inside a step
 // every shell call means what it always did (§3.1); a script's line parks the outer job's
@@ -234,6 +242,7 @@ typedef struct {
     bool failed;                // it called shell_job_failed()
     bool whole;                 // ... from shell_job_failed_whole(), now
     bool misused;               // ... from shell_job_misused()
+    unsigned char status;       // SHELL_OK and its like: what && and || go by
     bool cut;                   // a command of the line ended before its output's end (pipe.broken, which
                                 // is gone with the line's stages)
     // `time <line>` (#1001): report how long it took when it ends, from time_from_us;
@@ -423,6 +432,7 @@ struct shell {
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
     uint64_t answering_us;      // while an answer is being given: its question's started_us, or 0
     char *root_line;            // shell_run_elevated()'s, until the next pass runs it (HEAP_SHELL)
+    struct shell_list *list;    // the rest of a line of several parts (`a && b`), or NULL
     bool input_over;            // the answer being given is shell_input_ended()'s, not typed
     shell_jobs_t jobs;          // the background jobs
     // The session.
@@ -588,6 +598,9 @@ bool shell_execute(shell_t *sh, int argc, char **argv);
 // its subcommand words (shell_core.c): refuses a shell without the rights, as the bodies' own checks
 // do. True if the command exists, whether it ran or was refused.
 bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, char **argv);
+// The command was found and may run: opens its line's `> file` first. False if that failed (said and
+// marked): it doesn't run. Of a chain, the first command's to do, which starts last.
+bool shell_redirect_open(shell_t *sh);
 
 // Running a script by its name (shell/byname.h, docs/design/run-by-name.md): what `word`, a first
 // word no command table knows, names for this shell: a script or a native program found in its user's

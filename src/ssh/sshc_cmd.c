@@ -100,7 +100,7 @@ static void ssh_usage(shell_t *sh, const char *why) {
     shell_eprintf(sh, "usage: ssh [-p <port>] [-l <user>] [<user>@]<host> [<command>...]  (man ssh)\n"
                       "       ssh -O exit    end the board's outgoing connection\n"
                       "       ssh    the SSH server's status\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 static void ssh_run(shell_t *sh, int argc, char **argv) {
@@ -286,7 +286,7 @@ static void keygen(shell_t *sh, int argc, char **argv) {
     if (!make && !show && !host) {
         shell_eprintf(sh, "usage: ssh-keygen [-f | -y | -l | -F <host>[:<port>] | -R "
                           "<host>[:<port>]]  (man ssh-keygen)\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     sshc_place_t p;

@@ -463,5 +463,5 @@ void clocks_command(shell_t *sh, char *args) {
                   CONFIG_PSRAM_CLOCK_MIN, CONFIG_PSRAM_CLOCK_MAX,
 #endif
                   CONFIG_WIFI_CLOCK_MIN, CONFIG_WIFI_CLOCK_MAX);
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }

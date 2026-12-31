@@ -630,6 +630,10 @@ typedef struct {
 
 static void tee_tick(pipe_stage_t *st);
 
+static bool quiet_tee(const pipe_stage_t *st) {
+    return IS_TEE(st) && ((const tee_t *)st)->quiet;
+}
+
 // Say why as a message (shell_eprintf(): the terminal, or the pager's text under `| more`): not
 // down the line, where a later filter could drop it or a command take it for data, and not into
 // the file, which is closed by now. The line has failed: its file isn't what it was to be. The line
@@ -639,8 +643,10 @@ static void tee_say(tee_t *t, const char *what) {
     pipeline_t *p = t->st.pipe;
     p->failed = true;
     p->stopped = true;
-    if (p->sink != PIPE_SINK_CAPTURE)       // a capture's result is its pipeline's (`watch`)
+    if (p->sink != PIPE_SINK_CAPTURE) {     // a capture's result is its pipeline's (`watch`)
         p->sh->job.failed = true;
+        p->sh->job.status = SHELL_FAILED;
+    }
     shell_eprintf(t->st.pipe->sh, "tee: %s: %s\n", t->path, what);
 }
 
@@ -663,8 +669,8 @@ static void tee_finish(tee_t *t, bool report) {
         tee_say(t, err);
 }
 
-// The file is opened on the first output (or at the end, for an empty output): a line that
-// doesn't parse, or a command that refuses to run, leaves it as it was.
+// tee's file is opened on the first output (or at the end, for an empty output), the shell's `> path`
+// by then (pipe_redirect_open()): a line that doesn't parse leaves it as it was.
 static const char *tee_put(tee_t *t, const char *buf, size_t len) {
     if (t->done)
         return NULL;
@@ -729,6 +735,22 @@ static void tee_close(pipe_stage_t *st) {
     stage_free(st);
 }
 
+bool pipe_redirect_open(pipeline_t *p) {
+    for (pipe_stage_t *s = p->first; s; s = s->next) {
+        tee_t *t = (tee_t *)s;
+        if (!IS_TEE(s) || !t->quiet || t->file || t->done)
+            continue;
+        const char *err = tee_put(t, "", 0);
+        if (err) {
+            tee_finish(t, false);
+            tee_say(t, err);
+            p->done = true;
+            return false;
+        }
+    }
+    return true;
+}
+
 static void tee_cut(pipe_stage_t *st) {
     ((tee_t *)st)->cut = true;
 }
@@ -766,7 +788,27 @@ static pipe_stage_t *tee_open(shell_t *sh, int argc, char **argv) {
 
 static const pipe_filter_t tee_filter = {"tee", tee_open, tee_write, tee_end, tee_close,
                                         tee_tick, NULL};
+#else
+static bool quiet_tee(const pipe_stage_t *st) {
+    (void)st;
+    return false;
+}
+
+bool pipe_redirect_open(pipeline_t *p) {
+    (void)p;
+    return true;
+}
 #endif // SOS_HAVE_FILES
+
+bool pipe_filters(const pipeline_t *p) {
+    if (p->sink == PIPE_SINK_PAGER)
+        return true;
+    const pipe_stage_t *s = p->first;
+    for (s = s && p->file_form ? s->next : s; s; s = s->next)
+        if (!quiet_tee(s))
+            return true;
+    return false;
+}
 
 // --- parsing ---------------------------------------------------------------------------------
 

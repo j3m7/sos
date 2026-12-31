@@ -276,6 +276,8 @@ pasted are left out.
 | `df [-h \| -k] [<path>...]` | any | the card's size, what is used and what is free ([page](../man/df.txt)) |
 | `cmp [-s] <file> <file>`<br>`<command> \| cmp [-s] <file>` | any | do two files have the same bytes? ([page](../man/cmp.txt)) |
 | `echo [-n] <text>` | any | print text ([page](../man/echo.txt)) |
+| `true [<word> ...]` | any | do nothing, successfully ([page](../man/true.txt)) |
+| `false [<word> ...]` | any | do nothing, and fail ([page](../man/false.txt)) |
 | `sh <file>` | any | run a file of command lines (a shell script) ([page](../man/sh.txt)) |
 | `sha256sum <file>...`<br>`sha256sum -c [--ignore-missing] <list>`<br>`<command> \| sha256sum [-]`<br>`<command> \| sha256sum -c [--ignore-missing] [-]` | any | print or check SHA-256 checksums of files ([page](../man/sha256sum.txt)) |
 | `sha1sum <file>...`<br>`sha1sum -c [--ignore-missing] <list>`<br>`<command> \| sha1sum [-]`<br>`<command> \| sha1sum -c [--ignore-missing] [-]` | any | print or check SHA-1 checksums of files ([page](../man/sha1sum.txt)) |

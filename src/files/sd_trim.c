@@ -202,7 +202,7 @@ static card_job_t *prepare(shell_t *sh, const void *how) {
 void sd_trim_command(shell_t *sh, const char *arg, bool extra) {
     if (extra || (arg && strcmp(arg, "dry"))) {
         shell_eprintf(sh, "usage: sd trim [dry]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     bool dry = arg != NULL;
