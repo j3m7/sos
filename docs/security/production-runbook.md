@@ -86,6 +86,9 @@ the board with one key.
 - [ ] `picotool` 2.3.1.
 - [ ] The board's serial and chip revision are recorded from `version`, and the board is added
       to the board registry as the production board.
+- [ ] If the chip is newer than an A2: `sdk/tests/dcp-tables.c` was built and run on a board with that
+      chip, and says that the tables are the ones of the proofs. Programs' divisions and square roots of
+      doubles rely on it; how to run it is in its head.
 - [ ] `picotool otp dump` of the blank board is saved, as the record of its state before.
 - [ ] The signing keys exist, each has an offline backup that has been read back once, and the
       hash of each key has been computed twice, independently, and the two agree.

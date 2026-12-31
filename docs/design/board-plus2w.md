@@ -20,12 +20,14 @@ and CI, then an SD card and an RTC, then PSRAM. The user expects the Plus to bec
 board once A4 chips are the ones shipping, so this note treats it as a real target rather than
 a one-off variant. Nothing here may close off a Plus with a card or with PSRAM in use.
 
-The board: RP2350B (QFN80, GPIO0-GPIO47), revision A4, 16 MB QSPI flash (Winbond W25Q128,
+The board: RP2350B (QFN80, GPIO0-GPIO47), 16 MB QSPI flash (Winbond W25Q128,
 JEDEC `ef 40 18`), 8 MB PSRAM (APS6404L) on QMI chip select 1 at GPIO47, an RM2 module (the
 CYW43439, as on the Pico 2 W), the user LED on the CYW43's GPIO 0. SDK board header:
 `pico-sdk/src/boards/include/boards/pimoroni_pico_plus2_w_rp2350.h` (SDK 2.3.1). Schematic:
 `docs/boards/pimoroni_pico_plus2/Pimoroni_Pico_Plus_2_W_Schematic.pdf`. dev-3 is serial
 `0952B42A617AA974`, unsecured, and must stay that way: nothing in this note writes OTP.
+Its chip is an A4. That holds for this one board: Plus 2 W boards come with an A2 or an A4, and
+`version` says which.
 
 ## 1. What exists today
 

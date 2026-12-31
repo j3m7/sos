@@ -167,7 +167,10 @@ void core1_place_pause(core1_place_t *p) {
 
 static unsigned tables_changed;
 void core1_place_table(core1_place_t *p) {
-    CHECK(p == &place && p->table.n == 2);
+    CHECK(p == &place && p->table.n == (tables_changed ? 2u : 3u));
+    CHECK(tables_changed || t.stage == NATIVE_LOADED);     // where the code is may only be known then
+    CHECK(p->table.at[0].start == t.at.mem.code.start && p->table.at[0].end == t.at.mem.code.end && !(p->table.may[0] & CORE1_MAY_WRITE));
+    CHECK(p->table.at[1].start == t.at.mem.data.start && p->table.at[1].end == t.at.mem.data.end && !(p->table.may[1] & CORE1_MAY_RUN));
     tables_changed++;
 }
 
@@ -184,7 +187,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
         CHECK_EQ(frame[6], (uint32_t)(uintptr_t)load_fix & ~1u);
         CHECK_EQ(frame[5], (uint32_t)(uintptr_t)native_fix_back | 1);
         CHECK(p->table.n == 3 && p->table.at[2].start == native_fix_at().start && p->table.at[2].end == native_fix_at().end);
-        CHECK(!tables_changed);
+        CHECK_EQ(tables_changed, 1);
         load_fix_t f;                   // its pointers are 32 bits long only on a board
         memcpy(&f, (void *)(uintptr_t)frame[0], sizeof f);
         frame[0] = (uint32_t)load_fix(&f);
@@ -196,7 +199,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
         }
         return leave_at == 1 ? leave_how : BOX_CALL;
     }
-    CHECK(p->table.n == 2 && tables_changed == 1);      // the routine's region is gone, and the MPU knows
+    CHECK(p->table.n == 2 && tables_changed == 2);      // the routine's region is gone, and the MPU knows
     unsigned i = entries - 2;
     if (!i) {
         look_at_stack();
@@ -235,6 +238,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
     return leave_at == entries ? leave_how : BOX_CALL;
 }
 
+static bool code_apart;
 static native_end_t go(const char *name, const call_t *c, unsigned n) {
     char path[512];
     snprintf(path, sizeof path, "%s/%s", NATIVE_DATA, name);
@@ -267,7 +271,12 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
         CHECK(arch && !load_layout(&t.at, file, file + arch, file_len, (core1_span_t){ at, BASE + BYTES }, 64));
         at = BASE + ((at - t.at.mem.code.end) & 4095u);
     }
-    CHECK((t.at.mem.code.end & 4095u) == (t.at.elf.two ? 4064u : 0));      // the data of tables-two.elf is 32 bytes past a multiple of 64
+    if (code_apart) {                   // its code first, a page free, and its arena
+        uint32_t align, code = load_code(file, file + arch, file_len, &align);
+        CHECK(code && !(BASE % align));
+        CHECK(!load_layout_apart(&t.at, file, file + arch, file_len, BASE, (core1_span_t){ BASE + ((code + 8191) & ~4095u), BASE + BYTES }, 64));
+    }
+    CHECK(code_apart || (t.at.mem.code.end & 4095u) == (t.at.elf.two ? 4064u : 0));      // the data of tables-two.elf is 32 bytes past a multiple of 64
     t.argc = 3;
     t.argv = 0x1234;
     t.envp = 0x5678;
@@ -277,7 +286,7 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     memcpy(t.tty, tty, sizeof tty);
     place.arg = &t;
     place.waits = place.beats = 0;
-    CHECK(box_regions(&place.table, &t.at.mem, native_fix_at()));
+    CHECK(box_regions_loading(&place.table, &t.at.mem));
     tables_changed = 0;
     native_entry(&place);
     code_may(PROT_READ | PROT_WRITE);
@@ -326,10 +335,27 @@ TEST(a_run) {
     CHECK_EQ(t.status, 7);
     CHECK(t.at.elf.two && first_r9 > t.at.mem.data.start && first_r9 < t.at.heap && first_r9 % 4 == 0);
     CHECK_EQ(first_pc | 1, t.at.entry);
-    spoil = true;
-    CHECK_EQ(go("tables-two.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_DAMAGED);
-    CHECK_EQ(entries, 1);
-    spoil = false;
+    for (int i = 0; i < 2; i++) {
+        spoil = true;
+        CHECK_EQ(go("tables-two.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_DAMAGED);
+        CHECK_EQ(entries, 1);
+        spoil = false;
+        // Its code in memory of its own, which other copies of it use.
+        code_apart = true;
+        CHECK_EQ(go("tables-two.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
+        CHECK(t.at.apart && first_r9 > t.at.mem.data.start && first_r9 < t.at.heap);
+        CHECK_EQ(first_pc | 1, t.at.entry);
+        CHECK_EQ(first_sp, t.at.stack_top);
+        // A call that would write there, and one that reads there; and one with its stack there.
+        CHECK_EQ(go("tables-two.elf", (call_t[]){ { .number = SOS_CALL_READ, .a = { 0, BASE + 64, 4 } }, EXIT(0) }, 2), NATIVE_EXITED);
+        CHECK_EQ((int32_t)answers[0], -SOS_EFAULT);
+        CHECK_EQ(go("tables-two.elf", (call_t[]){ { .number = SOS_CALL_WRITE, .a = { 1, BASE + 64, 4 } }, EXIT(0) }, 2), NATIVE_EXITED);
+        CHECK_EQ(answers[0], 4);
+        CHECK_EQ(go("tables-two.elf", (call_t[]){ { .number = SOS_CALL_WRITE, .a = { 1, BASE + 64, 4 }, .lost = true } }, 1), NATIVE_BAD_STACK);
+        CHECK_EQ(go("tables-two.elf", (call_t[]){ { .number = SOS_CALL_WRITE, .a = { 1, t.at.mem.code.end, 4 } }, EXIT(0) }, 2), NATIVE_EXITED);
+        CHECK_EQ((int32_t)answers[0], -SOS_EFAULT);     // between the two
+    }
+    code_apart = false;
 }
 
 // A stack of the file's choice, which the routine may have written all over: zeros at the program's start, and a turn for

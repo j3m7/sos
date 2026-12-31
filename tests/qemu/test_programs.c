@@ -19,6 +19,7 @@
 #define NUM(p) ((uint32_t)(uintptr_t)(p))
 #define ARENA  0x70000000u              // the board's DDR memory, as the RP2350's PSRAM: outside SRAM
 #define BYTES  (is(prog->name, "dirty") ? 3u << 20 : 256u << 10)     // `dirty` has 1.6 MB of its own
+#define CODE   0x70800000u              // code in memory of its own, for several copies of a program
 #define ANY    0xffffffffu
 
 typedef struct {
@@ -43,6 +44,8 @@ static const struct {
     { "args", "one two\n", NATIVE_EXITED, 0, 0 },
     { "bad_calls", "held\n", NATIVE_EXITED, 0, 0 },
     { "bad_spans", "", NATIVE_EXITED, 0, 0 },
+    { "bad_shared", "held\n", NATIVE_EXITED, 0, 0 },
+    { "stack_in_code", "", NATIVE_FAULTED, 0, ANY },
     { "dirty", "clean\n", NATIVE_EXITED, 0, 0 },
     { "forged_return", "held\n", NATIVE_EXITED, 0, 0 },
     { "deep_stack", "", NATIVE_FAULTED, 0, ANY },
@@ -76,6 +79,8 @@ static const program_t *prog;
 static char said[64];
 static uint32_t said_n;
 static uint8_t damage;                  // spoils the relocations
+static uint32_t code_at;                // where its code lies, if not in its arena
+static bool code_there;                 // another copy has loaded it already
 static bool cut_off;                    // it is to be left while it runs
 static uint8_t words[256];              // its arguments
 static uint32_t words_n;
@@ -130,9 +135,12 @@ static void serve(void) {
 static void load(void) {
     const load_t *l = &task.at;
     uint8_t *arena = (uint8_t *)ARENA;
-    memset(arena, 0, l->mem.code.end - ARENA);
+    CHECK(l->apart == (code_at != 0) && l->mem.code.start == (code_at ? code_at : NUM(arena)));
+    if (!code_there)
+        memset((void *)(uintptr_t)l->mem.code.start, 0, l->mem.code.end - l->mem.code.start);
     for (int i = 0; i < LOAD_PIECES; i++)
-        memcpy((void *)(uintptr_t)l->piece[i].to, prog->from + l->piece[i].from, l->piece[i].len);
+        if (!code_there || l->piece[i].to < l->mem.code.start || l->piece[i].to >= l->mem.code.end)
+            memcpy((void *)(uintptr_t)l->piece[i].to, prog->from + l->piece[i].from, l->piece[i].len);
     memcpy((void *)(uintptr_t)l->stack_top, words, words_n);
     uint32_t *dynamic = (uint32_t *)(uintptr_t)(l->elf.base + l->elf.dynamic), rel = 0;
     if (damage == 1 && l->elf.base) {   // the dynamic section asks for a library
@@ -167,7 +175,7 @@ void core1_place_pause(core1_place_t *p) { (void)p; }
 
 static bool no_code;
 static unsigned tables_changed;         // the routine's region goes before the program's first instruction
-void core1_place_table(core1_place_t *p) { tables_changed++, CHECK(p->table.n == 2); }
+void core1_place_table(core1_place_t *p) { CHECK(p->table.n == (tables_changed++ ? 2 : 3)); }
 
 void agent(void) {                      // SysTick: the program is to be left
     REG(0xe000e010) = 0;
@@ -182,7 +190,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
         uint32_t rings = box_rings();
         if (p->mark)
             return BOX_LOOK;
-        CHECK(p->table.n == (tables_changed ? 2 : 3));
+        CHECK(p->table.n == (tables_changed > 1 ? 2 : 3));
         core1_regions_t t = p->table;
         if (no_code)                    // the routine faults where it lies, in the firmware's own code
             t.may[0] = 0, t.at[0] = (core1_span_t){ 0x60000000, 0x60000020 };
@@ -210,7 +218,8 @@ static const char *run(const program_t *g, bool cut) {
         return why;
     memcpy(more, g->from + at, len);
     uint32_t args = native_args(NULL, 0, 3, argv, 1, env);
-    why = load_layout(&task.at, head, more, size, (core1_span_t){ ARENA, ARENA + BYTES }, args);
+    core1_span_t arena = { ARENA, ARENA + BYTES };
+    why = code_at ? load_layout_apart(&task.at, head, more, size, code_at, arena, args) : load_layout(&task.at, head, more, size, arena, args);
     if (why)
         return why;
     CHECK(args <= sizeof words);
@@ -221,7 +230,7 @@ static const char *run(const program_t *g, bool cut) {
     task.envp = task.at.stack_top + 16;
     place.arg = &task;
     place.frames = task.at.mem.data;
-    CHECK(box_regions(&place.table, &task.at.mem, native_fix_at()));
+    CHECK(box_regions_loading(&place.table, &task.at.mem));
     memset((void *)ARENA, 0x5e, BYTES);
     fault_contain((const void *)(uintptr_t)place.frames.start, place.frames.end - place.frames.start, true, true, false);
     cut_off = cut;
@@ -233,12 +242,44 @@ static const char *run(const program_t *g, bool cut) {
     return NULL;
 }
 
+// The code in memory of its own is as it was in the file, with zeros behind it.
+static bool code_is_whole(void) {
+    const load_t *l = &task.at;
+    const load_piece_t *text = &l->piece[0];
+    for (int i = 0; i < LOAD_PIECES; i++)
+        if (l->piece[i].len && l->piece[i].to == l->mem.code.start)
+            text = &l->piece[i];
+    for (uint32_t at = text->to + text->len; at < l->mem.code.end; at++)
+        if (*(const uint8_t *)(uintptr_t)at)
+            return false;
+    return text->to == l->mem.code.start && !memcmp((const void *)(uintptr_t)text->to, prog->from + text->from, text->len);
+}
+
+// Three copies of it, the later two with the code that the first has loaded: each ends as the program does alone, and none
+// has changed a byte of it.
+static unsigned copies(const program_t *g, unsigned w) {
+    code_at = CODE;
+    for (int i = 0; i < 3; i++) {
+        code_there = i > 0;
+        CHECK(!run(g, WANT[w].end == NATIVE_CUT));
+        if (WANT[w].end == NATIVE_CUT && task.end == NATIVE_STOPPED)
+            task.end = NATIVE_CUT;
+        CHECK(task.end == WANT[w].end && (task.end != NATIVE_EXITED || (uint32_t)task.status == WANT[w].status));
+        CHECK(!WANT[w].says || !strcmp(said, WANT[w].says));
+        CHECK(code_is_whole());
+        CHECK(!m33_hw->cfsr && !m33_hw->hfsr);
+    }
+    code_at = 0;
+    code_there = false;
+    return 1;
+}
+
 int tests(void) {
     fault_boot();
     box_ring_init();
     box_ring_listen();
     box_switch_init(false);
-    unsigned ran = 0, ran_of[sizeof WANT / sizeof *WANT] = { 0 };
+    unsigned ran = 0, shared = 0, ran_of[sizeof WANT / sizeof *WANT] = { 0 };
     for (const program_t *g = programs; g < programs_end; g++) {
         doing = g->name;
         unsigned w = 0;
@@ -269,9 +310,11 @@ int tests(void) {
             CHECK(task.fault.addr == WANT[w].fault);
         CHECK(!WANT[w].says || !strcmp(said, WANT[w].says));
         CHECK(!m33_hw->cfsr && !m33_hw->hfsr);
+        if (task.at.elf.two && !is(g->name, "dirty"))       // (its memory takes seconds to clear)
+            shared += copies(g, w);
         // The same with its tables spoiled: found in the box, and the program never starts.
         damage = 1;
-        if (is(g->name, "dirty"))       // (its memory takes seconds to clear)
+        if (is(g->name, "dirty"))
             continue;
         if (!task.at.elf.base ? task.at.piece[LOAD_RELOCS].len : task.at.elf.dynamic_len) {
             CHECK(!run(g, false));
@@ -286,7 +329,7 @@ int tests(void) {
                 CHECK(!run(g, false));
                 no_code = false;
                 core1_span_t fix = native_fix_at();
-                CHECK(task.end == NATIVE_FAULTED && !said_n && !tables_changed);
+                CHECK(task.end == NATIVE_FAULTED && !said_n && tables_changed == 1);
                 CHECK(task.fault.pc >= fix.start && task.fault.pc < fix.end);
                 CHECK(task.fault.addr >= task.at.mem.code.start && task.fault.addr < task.at.mem.code.end);
             }
@@ -296,6 +339,7 @@ int tests(void) {
         doing = WANT[w].name;
         CHECK(ran_of[w]);
     }
-    say("programs from their files: %u ran, %d checks, %d failed\n", ran, checks, failed);
+    CHECK(shared);
+    say("programs from their files: %u ran, %u with their code shared, %d checks, %d failed\n", ran, shared, checks, failed);
     return failed;
 }

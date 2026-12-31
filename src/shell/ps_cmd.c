@@ -75,7 +75,7 @@ static void cpu_text(uint64_t us, char *to, size_t cap) {
         age_text(s, to, cap);
 }
 
-static const char *user_text(const core1_row_t *r) {
+const char *ps_user(const core1_row_t *r) {
     return r->user && r->user[0] ? r->user : shell_user_is_root(r->uid) ? "root" : "nobody";
 }
 
@@ -84,7 +84,7 @@ static void cells(const core1_row_t *r, cells_t *c) {
                                     [CORE1_ROW_STOPPING] = "stopping", [CORE1_ROW_ENDS] = "ends"};
     const size_t cap = sizeof c->at[0];
     snprintf(c->at[ID], cap, "%lu", (unsigned long)r->id);
-    snprintf(c->at[USER], cap, "%s", user_text(r));
+    snprintf(c->at[USER], cap, "%s", ps_user(r));
     where_text(r, c->at[WHERE], cap);
     snprintf(c->at[STATE], cap, "%s", state[r->state]);
     age_text(r->age_s, c->at[AGE], cap);
@@ -208,7 +208,7 @@ static void kill_one(shell_t *sh, uint32_t id) {
     return;
 found:
     if (!script_may_control(sh, r.uid)) {
-        shell_eprintf(sh, "kill: %lu was started by %s: only they and root may stop it\n", (unsigned long)id, user_text(&r));
+        shell_eprintf(sh, "kill: %lu was started by %s: only they and root may stop it\n", (unsigned long)id, ps_user(&r));
         shell_job_failed(sh);
         return;
     }
