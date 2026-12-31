@@ -167,7 +167,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
 | **4. Sharing** | §5 whole with `-m` as in §9 and `lslib` (§10), behind a build switch | emulator: one is killed in its start while another waits for the part; the last user goes while core 0 writes out one of its constants; core 1's reset with two users; `read()` into shared code; a user's copy of root's file; the file replaced between two readings, by one of the same length; a part that goes while another start hashes; a fault inside the routine; `lslib` after each of these, as root and as another user. Freed parts are filled with an instruction that faults | any of these fails for a reason of the design |
 | **5. dev-4** | `mail`, `irc`, `cc` twice, with the hostile programs beside them | memory back after the last end, and `lslib` shows nothing; the default and `-m` near the limit; start times first and second; the eight programs against today's form | a second start takes over 50 ms longer than today's; memory is missing at the end |
 
-**After step 1 there is something to keep** (smaller programs), and after step 2 the way to code in flash is open. Steps 3 to 5 are for sharing alone. The limits are proposals.
+**After step 1 there is something to keep** (smaller programs), and after step 2 the way to code in flash is open. Steps 3 to 5 are for sharing alone. The limits are decided (the user, 2026-12-31).
 
 **Effort:** the session that wrote the compiler estimated 150 lines in the generator and 400 in the linker for all of FDPIC. Without names and jumps they guess 200 to 250 for the linker; the generator's part stays. The runtime's word on the coprocessor (#2104) is found by pc in one macro, which gets a second form. The loader's part isn't estimated.
 

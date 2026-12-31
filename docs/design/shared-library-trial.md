@@ -297,7 +297,7 @@ the same number of instructions, and sharing moves code around.
   in full; the routine can't be bounded in time, or not without calls and data of its own;
 - effort: our compiler's part turns out to be much more than its estimate.
 
-There is no limit for memory any more: §2 has what it costs with few programs and brings with many, and the user has decided knowing it. The other limits are proposals.
+There is no limit for memory any more: §2 has what it costs with few programs and brings with many, and the user has decided knowing it. The other limits are decided too (the user, 2026-12-31).
 
 **Not in the trial:** a second library, versions of names, `dlopen()`, loading by a program's own path, threads, C++, sharing a program's own
 code, and the Pico 2 W.
@@ -310,7 +310,7 @@ code, and the Pico 2 W.
 - 2026-12-31: the files are FDPIC from the start, also for a program's own code.
 - 2026-12-31: a shared part counts toward nobody's `-m` (shared-code.md §9), and a command shows what is loaded and who uses it (§10 there).
 
-**Open:** the limits in §9. The form of that command. How many programs are to run at once: §11.
+**Open:** the form of that command. How many programs are to run at once: §11.
 
 ## 11. More than four at once
 
