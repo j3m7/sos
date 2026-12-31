@@ -64,6 +64,10 @@ static const char *card_load(const void *who, const char *path, size_t max, char
     return why;
 }
 
+static bool card_warn(shell_t *sh, const char *path) {
+    return files_warn_untrusted(sh, "make", path);
+}
+
 static make_rm_t card_remove(const void *who, const char *path, const char **why) {
     fs_err_t err = fs_remove(who, path);
     if (err == FS_OK)
@@ -90,7 +94,7 @@ static uint32_t card_id(void) {
 
 static const make_fs_t card = {
     .card = card_id, .mount = card_mount, .who = card_who, .resolve = path_resolve, .look = card_look, .load = card_load,
-    .remove = card_remove, .now = card_now, .stopping = native_stopping, .us = shell_now_us, .note = card_note,
+    .warn = card_warn, .remove = card_remove, .now = card_now, .stopping = native_stopping, .us = shell_now_us, .note = card_note,
 };
 
 static void run_make(shell_t *sh, int argc, char **argv) {

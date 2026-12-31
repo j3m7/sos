@@ -65,7 +65,8 @@
 #define MAN_USER_DIR    CARD_USER_MAN   // the user's own pages (#979)
 #define MAN_KEPT        CARD_MAN_ARCHIVE // the last complete install's archive (#979, #991)
 #define MAN_OLD_KEPT    CARD_SYS "/man.bundle" // the same before #991: removed by an install
-#define MAN_PAGES_MAX   128             // pages the listing can sort (both directories)
+#define MAN_PAGES_MAX   256             // pages the listing can sort, of each directory
+#define MAN_NAMES_BYTES 3072            // and their names: about 8 bytes each today
 #define MAN_HEAD_BYTES  256             // the start of a page: NAME and its description line
 #define MAN_DESC_MAX    64              // description shown in the listing
 // A listing line: 2 spaces, the name, a space, the description (the filter may grow it by a
@@ -73,14 +74,14 @@
 #define MAN_LIST_LINE   (MAN_TOPIC_MAX + MAN_DESC_MAX + 16)
 #define MAN_PER_PASS    4               // pages opened per job step
 #define MAN_ARCHIVE_PATH "man/pages.tar.gz"     // in the repository (core/repo_url.h)
-// The download's cap: the archive is ~72 KB (74 pages, 2026-12), so 256 KB leaves the pages room
-// to grow 3.5 times. Pages past that need a larger cap here; a download over it isn't the archive.
+// The download's cap: an archive of today's 117 pages is ~150 KB, so 256 KB leaves them room to
+// grow 1.7 times. Pages past that need a larger cap here; a download over it isn't the archive.
 #define MAN_ARCHIVE_MAX (256u * 1024)
 #define MAN_PAGE_MAX    (64u * 1024)            // one page (the longest, mail.txt, is 13.6 KB)
 #define MAN_INFLATED_MAX (1024u * 1024)         // the tar inflated (~270 KB today): no zip bomb
 #define MAN_SKIPS_SHOWN 8               // refused entries named; the rest are counted
 #define MAN_STEP_US     20000           // most of a main-loop pass the install job takes
-#define MAN_KEEP_MAX    192             // pages an archive may have (74 today)
+#define MAN_KEEP_MAX    192             // pages an archive may have (117 today; tools/man-bundle.sh)
 #define MAN_GONE_TEXT   160             // the names `removed N old pages:` lists
 #define MAN_CLEAN_MAX   64              // pages one `man install --clean` question lists
 
@@ -106,12 +107,12 @@ static void page_path(char *out, size_t cap, const char *dir, const char *topic)
     snprintf(out, cap, "%s/%s" MAN_EXT, dir, topic);
 }
 
-// A page's file name: "<topic>.txt", its ".txt" in any case (man_topic_of()).
+// A page's file name: "<topic>.txt" (man_topic_of()).
 #define MAN_NAME_CAP    (MAN_TOPIC_MAX + sizeof(MAN_EXT))
 
 // The next entry of `d`, one only (the jobs bound their steps by entries read): *end at the end;
-// else topic[0] and name[0] set when it is a page, a file named <topic>.txt (man_topic_of():
-// ".txt" in any case, as FAT matched it, and a topic's name), and both empty for anything else.
+// else topic[0] and name[0] set when it is a page, a file named <topic>.txt (man_topic_of()),
+// and both empty for anything else.
 // `topic` holds MAN_TOPIC_MAX + 1 bytes, `name` MAN_NAME_CAP. Not inlined: the fs_stat_t (296
 // bytes) is on this frame only while the entry is read, not under the steps' other calls.
 static __attribute__((noinline)) fs_err_t next_entry(fs_dir_t *d, char *topic, char *name,
@@ -469,6 +470,7 @@ static bool clean_step(shell_t *sh, void *arg, bool cancel) {
         else
             c->gone_more = true;
     }
+    shell_job_ready(sh);
     return true;
 }
 
@@ -590,6 +592,7 @@ static bool scan_step(shell_t *sh, install_job_t *j, bool cancel) {
             shell_eprintf(sh, "  %s\n", topic);
         }
     }
+    shell_job_ready(sh);
     return true;
 }
 
@@ -893,6 +896,7 @@ static bool unpack_step(shell_t *sh, install_job_t *j) {
         if (j->failed)
             return install_end(sh, j, false);
     }
+    shell_job_ready(sh);
     return true;
 }
 
@@ -1217,30 +1221,35 @@ static void offer_install(shell_t *sh) {
 // --- the listing ---------------------------------------------------------------------------------
 
 typedef struct {
-    char name[MAN_TOPIC_MAX + 1];
-    bool local;                             // in MAN_USER_DIR, the user's own (#979)
-} list_entry_t;
-
-typedef struct {
     fs_dir_t dir;
     bool dir_open;
-    bool reading_local;                     // phase 1 is in MAN_USER_DIR now
-    bool more;                              // more pages than fit the list
-    bool local_shown;                       // the local pages' heading is out
-    unsigned count, next;
-    list_entry_t names[MAN_PAGES_MAX];
+    bool local;                             // the user's own pages now, MAN_USER_DIR (#979)
+    bool titled;                            // the list's heading is out
+    unsigned count, next, more;             // names held, the next one shown, pages with no room
+    unsigned used;                          // of `names`
+    uint16_t at[MAN_PAGES_MAX];             // the names by name: where each starts in `names`
+    char names[MAN_NAMES_BYTES];
     char head[MAN_HEAD_BYTES + 1];
     char desc[MAN_DESC_MAX * 2 + 8];        // filtered: a replaced byte may grow to '.'
     fs_file_t f;
     files_hold_t hold;              // the files hold (files.h), given back at the end
 } list_job_t;
 
-// The installed pages first, then the user's own: each by name.
-static int by_name(const void *a, const void *b) {
-    const list_entry_t *x = a, *y = b;
-    if (x->local != y->local)
-        return x->local ? 1 : -1;
-    return strcmp(x->name, y->name);
+_Static_assert(MAN_PAGES_MAX >= MAN_KEEP_MAX, "an archive of the most pages fits the list, unless their names are long");
+
+// A name into its place among those held. A directory has few, and an insertion moves 2 bytes each.
+static void list_add(list_job_t *j, const char *name) {
+    size_t n = strlen(name) + 1;
+    if (j->count == MAN_PAGES_MAX || n > sizeof(j->names) - j->used) {
+        j->more++;
+        return;
+    }
+    memcpy(j->names + j->used, name, n);
+    unsigned i = j->count++;
+    for (; i && strcmp(j->names + j->at[i - 1], name) > 0; i--)
+        j->at[i] = j->at[i - 1];
+    j->at[i] = (uint16_t)j->used;
+    j->used += (unsigned)n;
 }
 
 // The description from the start of a page: the first non-empty line after NAME, without its
@@ -1281,14 +1290,23 @@ static bool list_done(shell_t *sh, list_job_t *j) {
     return false;
 }
 
+// The next directory: the user's own pages after the installed ones. False when there is none.
+static bool list_next_dir(shell_t *sh, list_job_t *j) {
+    if (j->local || fs_opendir(&j->dir, files_cred(sh), MAN_USER_DIR) != FS_OK)
+        return false;
+    j->dir_open = j->local = true;
+    j->count = j->next = j->more = j->used = 0;
+    return true;
+}
+
+// One directory after the other: its names (phase 1), then a line for each (phase 2).
 static bool list_step(shell_t *sh, void *arg, bool cancel) {
     list_job_t *j = arg;
     if (cancel)
         return list_done(sh, j);
-    if (j->dir_open) {                      // phase 1: the names, 16 entries per pass
+    if (j->dir_open) {                      // phase 1: 16 entries per pass
         for (int i = 0; i < 16; i++) {
-            // The same pages Tab offers: ".txt" in any case (as on FAT), a topic's name.
-            char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
+            char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];      // the pages Tab offers
             bool end;
             fs_err_t err = next_entry(&j->dir, topic, name, &end);
             if (err != FS_OK) {
@@ -1299,28 +1317,18 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
             if (end) {
                 fs_closedir(&j->dir);
                 j->dir_open = false;
-                if (!j->reading_local &&
-                    fs_opendir(&j->dir, files_cred(sh), MAN_USER_DIR) == FS_OK) {
-                    j->dir_open = j->reading_local = true;
-                    return true;            // then the user's own pages
+                if (j->count && !j->titled) {
+                    j->titled = true;
+                    shell_printf(sh, "manual pages ('man <topic>' shows one; in it, q quits, h lists the keys):\n");
                 }
-                if (!j->count) {            // (have_pages() saw some: gone meanwhile)
-                    how_to_install(sh);
-                    return list_done(sh, j);
-                }
-                qsort(j->names, j->count, sizeof(j->names[0]), by_name);
-                shell_printf(sh, "manual pages ('man <topic>' shows one; in it, q quits, h lists the keys):\n");
-                return true;
+                if (j->count && j->local)
+                    shell_printf(sh, "local pages (" MAN_USER_DIR "):\n");
+                break;
             }
-            if (!topic[0])
-                continue;
-            if (j->count == MAN_PAGES_MAX) {
-                j->more = true;
-                continue;
-            }
-            strcpy(j->names[j->count].name, topic);
-            j->names[j->count++].local = j->reading_local;
+            if (topic[0])
+                list_add(j, topic);
         }
+        shell_job_ready(sh);
         return true;
     }
     // Phase 2: a line per page.
@@ -1329,17 +1337,16 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
             return true;                    // wait for the client to read
         if (j->next == j->count) {
             if (j->more)
-                shell_eprintf(sh, "... and more: only %u are listed\n", MAN_PAGES_MAX);
+                shell_eprintf(sh, "... and %u more: only %u are listed\n", j->more, j->count);
+            if (list_next_dir(sh, j))
+                break;
+            if (!j->titled)                 // (have_pages() saw some: gone meanwhile)
+                how_to_install(sh);
             return list_done(sh, j);
         }
-        const list_entry_t *e = &j->names[j->next++];
-        const char *name = e->name;
-        if (e->local && !j->local_shown) {
-            j->local_shown = true;
-            shell_printf(sh, "local pages (" MAN_USER_DIR "):\n");
-        }
+        const char *name = j->names + j->at[j->next++];
         char path[sizeof(MAN_USER_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
-        page_path(path, sizeof(path), e->local ? MAN_USER_DIR : MAN_DIR, name);
+        page_path(path, sizeof(path), j->local ? MAN_USER_DIR : MAN_DIR, name);
         size_t got = 0;
         if (fs_open(&j->f, files_cred(sh), path, FS_O_READ) == FS_OK) {
             fs_read(&j->f, j->head, MAN_HEAD_BYTES, &got);
@@ -1347,6 +1354,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
         }
         shell_printf(sh, "  %-*s %s\n", 12, name, describe(j, name, got));
     }
+    shell_job_ready(sh);
     return true;
 }
 
@@ -1375,7 +1383,7 @@ static void list_pages(shell_t *sh) {
         return;
     }
     j->dir_open = true;
-    j->reading_local = !installed;
+    j->local = !installed;
     j->hold = files_hold();
     shell_run_job(sh, list_step, j);
 }

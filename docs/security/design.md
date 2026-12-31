@@ -275,12 +275,16 @@ and ASan in the host tests checks the code on the host, not on the board.
   the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH, SFTP,
   certificates), Lua, zlib, the SD card driver, lwext4 and SOS's code over it (since #1405),
   lwIP, the CYW43 Wi-Fi driver and TinyUSB; on the Plus 2 W also the PSRAM pool (`core/psheap`,
-  `core/psramcheck` and TLSF, since #1418);
-- not protected: the rest of the Pico SDK (runtime, hardware drivers, stdio), the C library, and
-  `src/core/stackguard.c`, which seeds the guard. The SDK's start-up code (`runtime_init()` and
-  the runtime initialisers) runs before the guard is seeded. A protected frame there would hold
-  the old guard and fail its check when it returned. The SDK's libraries are compiled inside the
-  `sos` target, so a target-wide flag would reach them too.
+  `core/psramcheck` and TLSF, since #1418), and on a build with MicroPython SOS's modules for it.
+  `cmake/source-flags.cmake` refuses to configure when a file under `src/` is compiled into `sos`
+  without the flag, or without SOS's warnings; the exceptions are named there;
+- not protected: the rest of the Pico SDK (runtime, hardware drivers, stdio), the C library,
+  MicroPython's interpreter with `src/python/py_run.c`, a test build's programs for the box on core 1
+  (`box.c`, `box_progs.c` and `box_user.c` in `src/native/`), and `src/core/stackguard.c`, which
+  seeds the guard. The SDK's start-up code (`runtime_init()` and the runtime initialisers) runs
+  before the guard is seeded. A protected frame there would hold the old guard and fail its check
+  when it returned. The SDK's libraries are compiled inside the `sos` target, so a target-wide flag
+  would reach them too.
 
 `-DSOS_STACK_PROTECTOR=OFF` builds an image without canaries, for comparisons.
 

@@ -158,7 +158,8 @@ static bool stop_now(int steps) {
     return !cancel_by_card && said_long_enough();
 }
 
-void shell_job_ready(shell_t *s) { (void)s; }  // the main loop's sleep (#1079): none here
+static unsigned readies;                // steps that said they have more to do (#1079)
+void shell_job_ready(shell_t *s) { (void)s; readies++; }
 
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     for (int steps = 1; step(sh, arg, stop_now(steps)); steps++)
@@ -849,7 +850,7 @@ TEST(a_refused_entry_installs_nothing) {
         {{{"notes.md", '0', "x\n", 0}}, "notes.md: not <topic>.txt at the top level"},
         {{{"bad\033[2Jname.txt", '0', "x\n", 0}}, "bad.[2Jname.txt: not <topic>.txt"},
         {{{"ls.txt", '0', "again\n", 0}}, "ls.txt: a second copy of a page"},
-        {{{"LS.TXT", '0', "again\n", 0}}, "LS.TXT: a second copy of a page"},
+        {{{"LS.TXT", '0', "again\n", 0}}, "LS.TXT: not <topic>.txt at the top level"},
         {{{"huge.txt", '0', big_page, 0}}, "huge.txt: over 64 KB: not a page"},
         {{{"././@LongLink", 'L', long_name, 0}, {"short", '0', "x\n", 0}}, "aaaa"},
         {{{"././@LongLink", 'L', very_long, 0}, {"short", '0', "x\n", 0}}, "the entry at byte 2560: name too long"},
@@ -1260,6 +1261,47 @@ TEST(user_pages_in_var_man) {
     finish();
 }
 
+// More pages than fit: each directory has room of its own, so the installed ones never push the
+// user's out, and what isn't listed is counted. Pages come sorted.
+TEST(the_list_has_room_for_each_directory) {
+    start();
+    files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
+    files_make_dirs(&FS_SYSTEM, CARD_MAN_DIR, true);
+    // 32 characters each: 93 fill the names' room (3072 bytes).
+    for (int i = 0; i < 95; i++) {
+        char path[96];
+        snprintf(path, sizeof(path), CARD_MAN_DIR "/p%03d-456789012345678901234567890.txt", 94 - i);
+        write_file(path, "NAME\n    p - installed\n");
+    }
+    write_file(CARD_USER_MAN "/zz.txt", "NAME\n    zz - my page\n");
+    write_file(CARD_USER_MAN "/aa.txt", "NAME\n    aa - my first\n");
+    readies = 0;
+    man("");
+    CHECK(strstr(out, "... and 2 more: only 93 are listed\n") != NULL);
+    const char *first = strstr(out, "  p010-"), *second = strstr(out, "  p011-");
+    CHECK(first && second && first < second);
+    const char *local = strstr(out, "local pages (" CARD_USER_MAN "):\n  aa ");
+    CHECK(local && strstr(local, "  zz           my page\n") && local > second);
+    CHECK(strstr(out, "manual pages (") == out);
+    CHECK(readies > 95 / 16 + 93 / 4);                  // no sleep between its steps
+    finish();
+}
+
+// A capital in a page's file name: `man` could never open it, so it isn't listed either.
+TEST(a_page_in_capitals_is_no_page) {
+    start();
+    files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
+    write_file(CARD_USER_MAN "/Backup.txt", "NAME\n    backup - x\n");
+    write_file(CARD_USER_MAN "/notes.TXT", "NAME\n    notes - x\n");
+    write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - x\n");
+    man("");
+    CHECK(strstr(out, "  mine ") != NULL);
+    CHECK(!strstr(out, "backup") && !strstr(out, "notes"));
+    man("Mine");                                        // the topic may be typed in any case
+    CHECK(!strcmp(shown, CARD_USER_MAN "/mine.txt"));
+    finish();
+}
+
 // Whose each call is (ext4.md §4.6 rule 9): the install writes /sys as the system from any
 // shell, and removes the bundle kept before #991 so; the pages and the archive are read, and
 // --clean's pages removed, as the shell. With the console's shell given a user's cred, the
@@ -1600,6 +1642,8 @@ TEST_MAIN(
     RUN(many_refused_entries_are_counted);
     RUN(a_stop_or_card_change_stops_the_removal);
     RUN(user_pages_in_var_man);
+    RUN(the_list_has_room_for_each_directory);
+    RUN(a_page_in_capitals_is_no_page);
     RUN(the_calls_go_as_the_shell_or_the_system);
     free(pages.data);
 )
