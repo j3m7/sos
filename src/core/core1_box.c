@@ -287,9 +287,11 @@ void box_switch_init(bool doubles) {
         exception_set_exclusive_handler(SVCALL_EXCEPTION, svc_entry);
 
     // A call comes before every interrupt, as after a reset: none finds a program half way out. And faults are
-    // the Secure state's: with BFHFNMINS the handler would be another one. box_faults_ok() looks whether that holds.
+    // the Secure state's, as after a reset: with BFHFNMINS the handler would be another one. box_faults_ok() looks
+    // whether that holds. The two bits that act when a 1 is written stay 0.
     m33_hw->shpr[1] &= ~0xff000000u;      // SHPR2: the whole byte, the SDK's name for it has three of the four bits
-    m33_hw->aircr = (m33_hw->aircr & ~(M33_AIRCR_VECTKEY_BITS | M33_AIRCR_BFHFNMINS_BITS)) | 0x05fau << M33_AIRCR_VECTKEY_LSB;
+    m33_hw->aircr = (m33_hw->aircr & ~(M33_AIRCR_VECTKEY_BITS | M33_AIRCR_BFHFNMINS_BITS | M33_AIRCR_SYSRESETREQ_BITS |
+                                       M33_AIRCR_VECTCLRACTIVE_BITS)) | 0x05fau << M33_AIRCR_VECTKEY_LSB;
 
     // 01: privileged code only. GPIO (0), the double coprocessor (4), redundancy (7).
     uint32_t cp = m33_hw->cpacr;
