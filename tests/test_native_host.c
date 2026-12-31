@@ -318,7 +318,7 @@ void shell_show_input(shell_t *s) { (void)s; }
 bool shell_has_terminal(shell_t *s) { (void)s; return terminal; }
 bool shell_session_terminal(shell_t *s) { (void)s; return session_terminal; }
 bool shell_input_piped(const shell_t *s) { (void)s; return in_pipe; }
-bool shell_errors_kept(shell_t *sh) { (void)sh; return errors_kept; }
+bool shell_errors_kept(shell_t *s) { (void)s; return errors_kept; }
 bool shell_output_piped(const shell_t *s) { (void)s; return out_pipe; }
 int shell_read_in(shell_t *s, void *buf, size_t len) {
     (void)s;

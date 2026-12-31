@@ -37,7 +37,7 @@ unsigned shell_width(shell_t *sh) {
 
 static bool kept;
 
-bool shell_errors_kept(shell_t *sh) { (void)sh; return kept; }
+bool shell_errors_kept(shell_t *s) { (void)s; return kept; }
 bool shell_output_piped(const shell_t *sh) {
     (void)sh;
     return piped;

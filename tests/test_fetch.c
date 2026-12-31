@@ -99,7 +99,7 @@ void shell_job_wait_room(shell_t *s, uint64_t at) { (void)s, (void)at; }
 bool shell_has_terminal(shell_t *s) { (void)s; return false; }
 unsigned shell_width(shell_t *s) { (void)s; return 80; }
 void shell_term_ctl(shell_t *s, const char *seq) { (void)s, (void)seq; }
-bool shell_errors_kept(shell_t *sh) { (void)sh; return false; }
+bool shell_errors_kept(shell_t *s) { (void)s; return false; }
 bool shell_output_piped(const shell_t *s) { (void)s; return false; }
 int shell_write_space(shell_t *s) { (void)s; return 4096; }
 const void *shell_job_owner(shell_t *s) { return s; }

@@ -141,7 +141,7 @@ bool shell_input_piped(const shell_t *s) {
     return false;
 }
 
-bool shell_errors_kept(shell_t *sh) { (void)sh; return false; }
+bool shell_errors_kept(shell_t *s) { (void)s; return false; }
 bool shell_output_piped(const shell_t *s) {
     (void)s;
     return false;

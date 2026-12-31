@@ -59,7 +59,7 @@ bool shell_has_terminal(shell_t *s) { (void)s; return false; }
 unsigned shell_width(shell_t *s) { (void)s; return 80; }
 void shell_term_ctl(shell_t *s, const char *seq) { (void)s; (void)seq; }
 int charwidth(uint32_t cp) { (void)cp; return 1; }
-bool shell_errors_kept(shell_t *sh) { (void)sh; return false; }
+bool shell_errors_kept(shell_t *s) { (void)s; return false; }
 bool shell_output_piped(const shell_t *s) { (void)s; return false; }
 uint64_t time_us_64(void) { return 0; }
 static int space = 4096;
