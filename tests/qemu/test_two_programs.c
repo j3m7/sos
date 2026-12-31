@@ -388,6 +388,9 @@ static void agent_does(void);
 void agent(void) {                       // core 0 is one: the timer's part of it waits
     __asm volatile("cpsid i");
     agent_does();
+    // A look in the middle of a change tries again some times, and may take longer than from one tick to the next: that
+    // one is left out, or core 1 would never get on.
+    REG(0xe000ed04) = 1u << 25;
     __asm volatile("cpsie i");
 }
 static void agent_does(void) {

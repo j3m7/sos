@@ -72,6 +72,8 @@ extern core1_place_t core1_place[CORE1_PLACES];
 // Which places take turns. Core 0 fills an empty slot, once all else of the place is written, CORE1_START too. Core 1's
 // loop empties it, and that is the last it has to do with the place: its record and its stack may be freed then.
 extern core1_place_t *volatile core1_slot[CORE1_SLOTS];
+// Core 0's alone: none from this one on is filled. Core 1 looks through them at each call of a program, so it stops there.
+extern volatile uint32_t core1_slots_to;
 
 // Core 0. False: they are all taken.
 static inline bool core1_place_put(core1_place_t *p) {
@@ -79,6 +81,12 @@ static inline bool core1_place_put(core1_place_t *p) {
         if (!core1_slot[i]) {
             __atomic_thread_fence(__ATOMIC_SEQ_CST);
             core1_slot[i] = p;
+            uint32_t to = CORE1_SLOTS;
+            while (!core1_slot[to - 1] && to > i + 1)   // one that core 1 empties meanwhile only makes it too high
+                to--;
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            core1_slots_to = to;
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
             return true;
         }
     return false;

@@ -22,6 +22,7 @@
 
 CORE1_PRIV core1_place_t core1_place[CORE1_PLACES];
 CORE1_PRIV core1_place_t *volatile core1_slot[CORE1_SLOTS];
+CORE1_PRIV volatile uint32_t core1_slots_to;
 CORE1_PRIV static core1_stand_t loop;           // core1_places_run(), while a place has its turn
 CORE1_PRIV static core1_place_t *turn;          // whose it is
 CORE1_PRIV static core1_place_t *ready;         // whose table the MPU has, and the fault handler its bounds
@@ -113,7 +114,7 @@ static uint64_t CORE1_FAST(due)(const core1_place_t *p, const core1_place_t *q) 
 
 static uint64_t CORE1_FAST(other_due)(const core1_place_t *p) {
     uint64_t at = UINT64_MAX;
-    for (unsigned i = 0; i < CORE1_SLOTS; i++) {
+    for (unsigned i = 0, to = core1_slots_to; i < to; i++) {
         const core1_place_t *q = core1_slot[i];     // one look: core 0 may fill it
         uint64_t t = !q || q == p ? UINT64_MAX : due(p, q);
         if (t < at)
@@ -202,7 +203,7 @@ static void put_on_stack(core1_place_t *p) {
     p->look_at = UINT64_MAX;
     p->used = 0;
     p->had = 0;                         // even with the one that has had most
-    for (unsigned i = 0; i < CORE1_SLOTS; i++) {
+    for (unsigned i = 0; i < core1_slots_to; i++) {
         const core1_place_t *q = core1_slot[i];
         if (q && q != p && q->state == CORE1_RUNNING && q->had > p->had)
             p->had = q->had;
@@ -233,7 +234,7 @@ static void CORE1_FAST(idle)(uint8_t waiting, uint64_t until) {
 // One that waited for long may not take as much now: two turns' length at most. One that computes keeps all it is
 // short of.
 static void CORE1_FAST(turn_begins)(core1_place_t *p) {
-    for (unsigned i = 0; p->idle && i < CORE1_SLOTS; i++) {
+    for (unsigned i = 0; p->idle && i < core1_slots_to; i++) {
         const core1_place_t *q = core1_slot[i];
         if (q && q != p && q->state == CORE1_RUNNING && q->had > p->had + 2 * CORE1_TURN_US)
             p->had = q->had - 2 * CORE1_TURN_US;
@@ -263,7 +264,7 @@ static void CORE1_FAST(turn_is_over)(core1_place_t *p) {
 // moment: else short waits could follow each other for ever.
 static core1_place_t *CORE1_FAST(next)(void) {
     core1_place_t *works = NULL, *woke = NULL;
-    for (unsigned i = 0; i < CORE1_SLOTS; i++) {
+    for (unsigned i = 0; i < core1_slots_to; i++) {
         core1_place_t *p = core1_slot[i];
         if (!p)
             continue;
@@ -356,7 +357,7 @@ void CORE1_FAST(core1_places_run)(void *stack) {
         bool any = false;
         uint8_t waiting = CORE1_WAIT_CORE0;
         uint64_t until = UINT64_MAX;
-        for (unsigned i = 0; i < CORE1_SLOTS; i++) {
+        for (unsigned i = 0; i < core1_slots_to; i++) {
             p = core1_slot[i];
             if (!p || p->state != CORE1_RUNNING)
                 continue;

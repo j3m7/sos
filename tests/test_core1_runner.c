@@ -76,6 +76,7 @@ void box_ring_listen(void) {}
 void box_ring(void) { rings++; }
 core1_place_t core1_place[CORE1_PLACES];
 core1_place_t *volatile core1_slot[CORE1_SLOTS];
+volatile uint32_t core1_slots_to;
 // What core 1's loop does when a place's own code has returned.
 static void core1_done_with(core1_place_t *p) {
     p->state = CORE1_DONE;
@@ -788,6 +789,22 @@ TEST(a_first_start_that_fails) {
     CHECK_EQ(core1_task.state, CORE1_IDLE);
 }
 
+// How far core 1 looks: past the last one in use, and no further than it must once others have ended.
+TEST(slots_to) {
+    static core1_place_t a, b, c, d;
+    CHECK(core1_place_put(&a) && core1_slots_to == 1);
+    CHECK(core1_place_put(&b) && core1_place_put(&c) && core1_slots_to == 3);
+    core1_done_with(&a);
+    CHECK(core1_place_put(&d) && core1_slot[0] == &d && core1_slots_to == 3);   // below the last one
+    core1_done_with(&c);
+    core1_done_with(&d);
+    CHECK(core1_place_put(&a) && core1_slot[0] == &a && core1_slots_to == 2);
+    core1_done_with(&b);
+    core1_done_with(&a);
+    CHECK(core1_place_put(&a) && core1_slots_to == 1);
+    core1_done_with(&a);
+}
+
 TEST(no_slot_left) {
     static core1_place_t others[CORE1_SLOTS];
     core1_place_t *p = begin_place("/prog", cut_text);
@@ -795,6 +812,7 @@ TEST(no_slot_left) {
     while (core1_place_put(&others[n]))
         n++;
     CHECK_EQ(n, CORE1_SLOTS - 1);
+    CHECK_EQ(core1_slots_to, CORE1_SLOTS);
     core1_place_t *q = core1_place_take(&(core1_mem_want_t){0});
     const char *why = core1_place_start(q, &(core1_place_job_t){ .kind = &placed, .name = "/two", .id = next_id++, .of = cut_text2 });
     CHECK(why && strstr(why, "no turn") && q->state == CORE1_IDLE && !core1_place_running(q));
@@ -809,6 +827,7 @@ TEST(no_slot_left) {
 TEST_MAIN(
     RUN(done_but_still_in_its_slot);
     RUN(a_reset_empties_the_slots);
+    RUN(slots_to);
     RUN(no_slot_left);
     RUN(a_first_start_that_fails);
     RUN(a_fault_that_core_1_doesnt_leave);
