@@ -240,7 +240,7 @@ else
 fi
 ends=false
 for f in "${changed[@]}"; do
-    [[ $f == src/core/@(core1_box|core1_user|core1_turns|core1_places|fault|mpu|core1_regions)* || $f == src/lua/lua_fp* || $f == tests/qemu/* ]] && ends=true
+    [[ $f == src/core/@(core1_box|core1_user|core1_turns|core1_places|fault|mpu|core1_regions)* || $f == src/native/@(load|run_core1|run_call|box_check)* || $f == sdk/tools/gcc.sh || $f == sdk/start/* || $f == sdk/tests/hostile/* || $f == src/lua/lua_fp* || $f == tests/qemu/* ]] && ends=true
 done
 if $ends; then
     if command -v qemu-system-arm > /dev/null; then

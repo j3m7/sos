@@ -105,7 +105,9 @@ void core0_turn(void) {
     memset(arena, 0, t.at.mem.code.end - BASE);
     for (int i = 0; i < LOAD_PIECES; i++)
         memcpy(arena + (t.at.piece[i].to - BASE), file + t.at.piece[i].from, t.at.piece[i].len);
-    if (spoil)                          // the first relocation names no place
+    if (spoil && t.at.elf.base)         // the dynamic section asks for a library
+        arena[t.at.elf.base + t.at.elf.dynamic - BASE] = 1;
+    else if (spoil)                     // the first relocation names no place
         arena[t.at.piece[LOAD_RELOCS].to - BASE] = 2;
     native_fix_copy(arena + (t.at.routine_at - BASE));
     code_may(PROT_READ);
@@ -208,7 +210,7 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     n_printed = 0;
     memset(&t, 0, sizeof t);
     const char *why;
-    uint32_t arch = load_arch_at(file, file_len, &why);
+    uint32_t len, arch = load_more_at(file, file_len, &len, &why);
     // Room after the code so that its region ends with a page: all of it can be protected.
     uint32_t room = 4096;
     for (int i = 0; i < 2; i++) {
@@ -260,6 +262,13 @@ TEST(a_run) {
     CHECK_EQ(first_pc | 1, t.at.entry);
     CHECK_EQ(place.waiting, CORE1_WAIT_NONE);
     CHECK(place.waits > 0 && place.beats > 0 && pauses);        // for the stop rule, and the other place
+    // An ELF file: no table of addresses, and its words are right.
+    CHECK_EQ(go("tables.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
+    CHECK_EQ(t.status, 7);
+    CHECK(t.at.elf.base && !first_r9);
+    CHECK_EQ(first_sp, t.at.stack_top);
+    CHECK_EQ(first_pc | 1, t.at.entry);
+    CHECK_EQ(first[1], 0x1234);
 }
 
 TEST(output) {
@@ -374,6 +383,8 @@ TEST(damage) {
     fresh();
     spoil = true;                       // found by load_fix(): the program never starts
     CHECK_EQ(go("tables-O2", NULL, 0), NATIVE_DAMAGED);
+    CHECK_EQ(entries, 1);
+    CHECK_EQ(go("tables.elf", NULL, 0), NATIVE_DAMAGED);
     CHECK_EQ(entries, 1);
     fresh();
     call_t lost[] = { { .number = SOS_CALL_EXIT, .lost = true } };

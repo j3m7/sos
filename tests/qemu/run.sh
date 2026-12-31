@@ -9,7 +9,36 @@ sdk=${PICO_SDK_PATH:-$HOME/sos-deps/pico-sdk}
 out=${OUT:-$(mktemp -d)}
 [ -n "${OUT:-}" ] || trap 'rm -rf "$out"' EXIT
 
-build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays or slots>
+# The examples and the programs that try to get out, as files, and the list of them: by GCC always, and by our compiler
+# when SOS_TCC says where it is (sdk/README.md).
+make_programs() {
+    local dir=$out/programs c level f name
+    mkdir -p "$dir"
+    for c in "$root"/sdk/examples/{hello,tables,doubles,args}.c \
+             "$root"/sdk/tests/hostile/{bad_calls,bad_spans,dirty,forged_return,deep_stack,read_sram,write_flash,write_code,run_data,loop,flood}.c; do
+        name=$(basename "$c" .c)
+        for level in -O0 -O2; do
+            [ "$name$level" != dirty-O0 ] || continue       # over a minute here
+            "$root/sdk/tools/gcc.sh" "$level" "$c" -o "$dir/$name.gcc$level"
+            [ "$name$level" != tables-O2 ] || ! command -v ld.lld > /dev/null ||     # LLVM's linker: more parts, in another order
+                "$root/sdk/tools/gcc.sh" "$level" -fuse-ld=lld "$c" -o "$dir/$name.lld$level"
+            [ -z "${SOS_TCC:-}" ] || "$root/sdk/tools/cc.sh" "$SOS_TCC" "$level" "$c" -o "$dir/$name.tcc$level"
+        done
+    done
+    {
+        echo '.section .rodata.programs,"a"'
+        for f in "$dir"/*; do
+            printf '.balign 4\n0: .incbin "%s"\n1:\n2: .asciz "%s"\n.pushsection .rodata.list,"a"\n.word 2b, 0b, 1b\n.popsection\n' "$f" "$(basename "$f")"
+        done
+        echo '.section .rodata.list,"a"'
+        echo '.balign 4'
+        echo '.global programs_end'
+        echo 'programs_end:'
+    } > "$out/programs.body"
+    printf '.section .rodata.list,"a"\n.balign 4\n.global programs\nprograms:\n' | cat - "$out/programs.body" > "$out/programs.S"
+}
+
+build_and_run() {       # <the sources' directory> <name> <program_end, script_end, script_beside, two_programs, several_programs, one_that_stays, slots or programs>
     local src=$root/src elf=$out/$2.elf more=() file=$3
     if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
         file=script_end
@@ -26,6 +55,9 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
     elif [ "$3" = slots ]; then
         more=("$1/core1_turns.c" -DSEVERAL -DSLOTS "-Wl,--wrap=box_doubles,--wrap=fault_contain")
         file=two_programs
+    elif [ "$3" = programs ]; then
+        make_programs
+        more=("$out/programs.S" "$src"/native/{run_core1,run_call,box_check,load,load_elf,load_fix}.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1)
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
         -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST \
@@ -35,7 +67,7 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         machine.c "test_$file.c" "${more[@]}" "$1/core1_box.c" "$1/fault.c" "$src/core/fault_rule.c" \
         "$src/core/core1_regions.c" "$src/core/mpu.c" -o "$elf"
     # One instruction, one tick: every one of them can be interrupted, and each run is the same.
-    timeout "${limit:-240}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
+    timeout "${limit:-600}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
         -semihosting-config enable=on,target=native -kernel "$elf"
 }
 
@@ -86,13 +118,13 @@ jobs=()
 case "${1:-}" in
 '')
     bad=0
-    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots; do
+    for t in program_end script_end script_beside two_programs several_programs one_that_stays slots programs; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
     fp_heap "$root/src/lua" > "$out/fp_heap.log" 2>&1 & jobs+=($!)
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
     [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
-    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,fp_heap}.log
+    cat "$out"/{program_end,script_end,script_beside,two_programs,several_programs,one_that_stays,slots,programs,fp_heap}.log
     exit $bad
     ;;
 repairs)

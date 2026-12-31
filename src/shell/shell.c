@@ -3418,7 +3418,7 @@ static const shell_cmd_t commands[] = {
     {"clocks", clocks_command, NULL, clocks_words, 0},
     {"ps", NULL, ps_command, NULL, 0},
 #ifdef SOS_TEST_COMMANDS
-    {"core1", NULL, core1_command, NULL, SHELL_HIDDEN},
+    {"core1", NULL, core1_command, NULL, SHELL_HIDDEN | SHELL_ROOT},
 #endif
     {"power", run_power, NULL, NULL, 0},
     {"version", run_version, NULL, NULL, 0},

@@ -784,6 +784,8 @@ TEST(which_names_the_reason_a_run_gives_gate_first_then_the_mark_for_the_runs_cr
 TEST(a_native_program_is_told_by_its_first_four_bytes) {
     char shown[BYNAME_SHOW_MAX + 1];
     CHECK_EQ(first("YAFF", 4, shown), BYNAME_NATIVE);
+    CHECK_EQ(first("\177ELF", 4, shown), BYNAME_NATIVE);
+    CHECK_EQ(first("\177EL", 3, shown), BYNAME_SH);
     CHECK(!shown[0]);
     CHECK_EQ(first("YAFF\x06\0\0#!/x\n", 12, shown), BYNAME_NATIVE);
     CHECK_EQ(first("YAF", 3, shown), BYNAME_SH);        // cut short: not one

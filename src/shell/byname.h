@@ -50,16 +50,17 @@ typedef enum {
 // (script_host.c, docs/design/groups.md §5).
 #define BYNAME_LUA_PATH CARD_GATE_LUA
 
-// What a native program's file starts with (native/load.c reads the rest). In a build without them too:
+// What a native program's file starts with, one or the other (native/load.c reads the rest). In a build without them too:
 // such a file is never taken for a shell script.
 #define BYNAME_NATIVE_MAGIC "YAFF"
+#define BYNAME_ELF_MAGIC "\177ELF"
 
 // Is `word` a name that may be looked for: ASCII letters, digits, '-', '_' and '.', not starting
 // with '-' or '.', 1 to BYNAME_NAME_MAX bytes. An option, a path, `.` and `..` are not.
 bool byname_name_ok(const char *word);
 
 // What the first `n` bytes of a file say (`n` <= BYNAME_READ_MAX; fewer than BYNAME_READ_MAX means
-// the end of the file was read): BYNAME_NATIVE for BYNAME_NATIVE_MAGIC; BYNAME_LUA for a first line of `#!`, spaces or tabs,
+// the end of the file was read): BYNAME_NATIVE for either magic; BYNAME_LUA for a first line of `#!`, spaces or tabs,
 // "/sys/bin/lua", `lua`'s options before a script (script_opts.h: -p, -m <size>) if any, between spaces
 // or tabs, an optional CR, and then LF or the end of the file, with the options in *opts (NULL: not
 // wanted; zeroed for the other kinds); BYNAME_SH for a file that doesn't start with `#!`;
