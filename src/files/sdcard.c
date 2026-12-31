@@ -324,8 +324,8 @@ static block_dev_err_t card_sync(sd_card_t *c) {
     uint32_t khz = spi_get_baudrate(spi.hw_inst) / 1000;    // clock_judge() may slow it
     uint32_t errors = bus_errors();
     block_dev_err_t r = c->sync(c);
-    card_timed(t0);
     clock_judge(c, errors, r);
+    card_timed(t0);                         // with what clock_judge() asked the card, as for a read and a write
     hold_told(c, r);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
         write_failures++;
