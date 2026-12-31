@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, stdio.c, ends.c and maths.c with the PC's library and, in
+# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, stdio.c, ends.c, numbers.c and maths.c with the PC's library and, in
 # the emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours, at each of the compiler's levels (tools/levels.sh). The outputs must agree.
 # edges.c, ours alone, must print edges.txt; connect.c has a connection. starts.c, with our own compiler: constructors and destructors.
 set -euo pipefail
@@ -77,6 +77,15 @@ for level in $(tools/levels.sh "$tcc"); do
     said=$(NET=$(cat "$work/port") timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/connect$level") || true
     wait || true
     if [ "$said" = "6 6 hello 0 1" ]; then echo "connect, $level: read(), write() and close()"; else echo "connect, $level: $said"; failed=1; fi
+done
+# File numbers: which are given, and what copies share.
+gcc -w -O1 tests/libc/numbers.c -o "$work/numbers"
+(cd "$work/root" && ulimit -n 64 && "$work/numbers" < /dev/null && cat last) > "$work/pc"
+for level in $(tools/levels.sh "$tcc"); do
+    tools/cc.sh "$tcc" --libc "$level" tests/libc/numbers.c -o "out/numbers$level"
+    rm -f "$work/root/last"
+    ("${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/numbers$level" < /dev/null && cat "$work/root/last") > "$work/sos$level" || true
+    diff "$work/pc" "$work/sos$level" && echo "numbers, $level: $(wc -l < "$work/pc") lines agree" || failed=1
 done
 # What only our library is asked.
 for level in $(tools/levels.sh "$tcc"); do
