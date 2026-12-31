@@ -734,6 +734,23 @@ static fs_err_t m_close(fs_file_store_t *s, const fs_time_t *mtime, unsigned mod
     return result;
 }
 
+static fs_err_t m_set_open(fs_file_store_t *s, const fs_time_t *mtime, unsigned mode) {
+    CALL(FS_MEM_SET_MODE);
+    mem_file_t *f = file_of(s);
+    int i = live(f->node, f->serial);
+    if (i < 0)
+        return FS_STALE;
+    if (mtime && !time_held(*mtime))
+        return FS_INVAL;
+    if (mtime) {
+        nodes[i].mtime = *mtime;
+        f->written = false;
+    }
+    if (mode != FS_CLOSE_KEEPS_MODE)
+        nodes[i].mode = (uint16_t)(mode & 07777);
+    return FS_OK;
+}
+
 // --- names and directories ------------------------------------------------------------------
 
 static fs_err_t m_stat(const fs_cred_t *who, const char *path, fs_stat_t *st) {
@@ -1136,7 +1153,7 @@ static void m_card_event(fs_card_event_t e) {
 const fs_backend_t fs_mem_backend = {
     .open = m_open, .read = m_read, .write = m_write, .seek = m_seek, .tell = m_tell,
     .size = m_size, .file_id = m_file_id, .fstat = m_fstat, .truncate = m_truncate, .sync = m_sync,
-    .close = m_close, .stat = m_stat, .opendir = m_opendir, .readdir = m_readdir,
+    .close = m_close, .set_open = m_set_open, .stat = m_stat, .opendir = m_opendir, .readdir = m_readdir,
     .dir_size = m_dir_size, .dir_id = m_dir_id, .dir_tell = m_dir_tell,
     .dir_seek = m_dir_seek,
     .closedir = m_closedir, .mkdir = m_mkdir, .remove = m_remove, .rename = m_rename,

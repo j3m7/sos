@@ -1497,7 +1497,7 @@ static fs_err_t e_sync_all(bool reset) {
     return commit_and_flush(reset);
 }
 
-// A close's stamp(): `what` is lwext4's EXT4_STAMP_MTIME for the time `t`, and for a close
+// A close's stamp(), and e_set_open()'s: `what` is lwext4's EXT4_STAMP_MTIME for the time `t`, and for a close
 // that gives the file a mode EXT4_STAMP_MODE with its bits. One write of the inode has both.
 static fs_err_t close_stamp(uint32_t ino, uint32_t what, struct ext4_time t) {
     call_start();
@@ -1505,6 +1505,22 @@ static fs_err_t close_stamp(uint32_t ino, uint32_t what, struct ext4_time t) {
     group_join(GROUP_PLAIN, FS_EXT4_RESERVE_INODE);
     int r = ext4_inode_stamp(MP, ino, t, what);
     return call_end(group_joined(r, 0), true);
+}
+
+static fs_err_t e_set_open(fs_file_store_t *s, const fs_time_t *mtime, unsigned mode) {
+    e4_file_t *h = hfile(s);
+    struct ext4_time t = { 0 };
+    uint32_t what = mode != FS_CLOSE_KEEPS_MODE ? EXT4_STAMP_MODE | (mode & 07777) : 0;
+    if (mtime && !time_held(*mtime, &t))
+        return FS_INVAL;
+    if (mtime)
+        what |= EXT4_STAMP_MTIME;
+    if (ro)
+        return FS_ROFS;
+    fs_err_t err = what ? close_stamp(h->f.inode, what, t) : FS_OK;
+    if (err == FS_OK && mtime)
+        h->written = false;
+    return err;
 }
 
 // While read-only, a written handle stamps nothing: it closes, and says FS_ROFS (§4.4). So does
@@ -2694,6 +2710,7 @@ const fs_backend_t fs_ext4_backend = {
     .sync = e_sync,
     .sync_all = e_sync_all,
     .close = e_close,
+    .set_open = e_set_open,
     .stat = e_stat,
     .opendir = e_opendir,
     .readdir = e_readdir,

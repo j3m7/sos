@@ -311,6 +311,14 @@ static void has_name(const char *path) {
     errno = e;
 }
 
+// attributes.c's
+__attribute__((visibility("hidden"))) int __on_file(int number, int fd, int b, int c, int d) {
+    return result(on_file(number, fd, b, c, d));
+}
+__attribute__((visibility("hidden"))) int __on_path(int number, const char *path, int c, int d) {
+    return on_path(number, path, c, d);
+}
+
 int fsync(int fd) { return result(on_file(SOS_CALL_FSYNC, fd, 0, 0, 0)); }
 int isatty(int fd) { return on_file(SOS_CALL_ISATTY, fd, 0, 0, 0) > 0; }
 int unlink(const char *path) {

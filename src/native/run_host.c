@@ -492,6 +492,7 @@ static const char *call_name(prog_t *p) {
         [SOS_CALL_LSEEK] = "lseek", [SOS_CALL_FSTAT] = "fstat", [SOS_CALL_STAT] = "stat", [SOS_CALL_ACCESS] = "access",
         [SOS_CALL_UNLINK] = "unlink", [SOS_CALL_RENAME] = "rename", [SOS_CALL_MKDIR] = "mkdir",
         [SOS_CALL_RMDIR] = "rmdir", [SOS_CALL_CHMOD] = "chmod", [SOS_CALL_FSYNC] = "fsync",
+        [SOS_CALL_UTIMENS] = "utimens", [SOS_CALL_FSETATTR] = "fsetattr",
         [SOS_CALL_OPENDIR] = "opendir", [SOS_CALL_READDIR] = "readdir", [SOS_CALL_CLOSEDIR] = "closedir",
         [SOS_CALL_GETCWD] = "getcwd", [SOS_CALL_TIME] = "time", [SOS_CALL_SCREEN_OPEN] = "screen open",
         [SOS_CALL_SCREEN_DRAW] = "screen draw", [SOS_CALL_SCREEN_KEY] = "screen key",

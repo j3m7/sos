@@ -68,7 +68,7 @@ The calls of `fs.h`, over one backend at a time (`fs_backend.h`), chosen at run 
   (`ext4_fopen_owned()`, `ext4_dir_mk_owned()`). `fs_set_mode()` is the owner's and root's,
   `fs_set_owner()` root's (fs.h). `fs_close_as()` closes a file with a date and a mode, the
   mode by `fs_set_mode()`'s rules and given to the open file: no name is looked up, and over
-  ext4 both are the close's one write of the inode.
+  ext4 both are the close's one write of the inode. `fs_set_open()` does the same to a file that stays open.
 - **The table:** files, not directories. An open that the table refuses changes nothing: when
   files are open, the layer asks the backend for the path's key first (`key_of()`) and takes the
   open in the table before the backend creates or empties anything. With nothing open it skips

@@ -778,6 +778,32 @@ fs_err_t fs_sync(fs_file_t *f) {
     return err;
 }
 
+// Why fs_close_as() and fs_set_open() give the open file no mode, or FS_OK: fs_set_mode()'s rules (permissions.md
+// §3, and §6's for a card that isn't adopted), with the owner read from the open file, so no
+// name is looked up. In a frame of its own: what it needs is not held across the close.
+static __attribute__((noinline)) fs_err_t mode_refused(const fs_file_t *f, const fs_cred_t *who,
+                                                       unsigned mode) {
+    if (!(f->flags & FS_O_WRITE) || card_refuses(who))
+        return FS_ACCES;
+    if (mode > 07777)
+        return FS_INVAL;
+    memset(&owned_st, 0, sizeof owned_st);
+    fs_err_t err = backend->fstat(&f->store, &owned_st);
+    return err != FS_OK ? err : owner_is(who) ? FS_OK : FS_ACCES;
+}
+
+fs_err_t fs_set_open(fs_file_t *f, const fs_cred_t *who, const fs_time_t *mtime, const unsigned *mode) {
+    assert(who);
+    fs_enter();
+    fs_err_t err = file_ready(f);
+    if (err == FS_OK)
+        err = mode_refused(f, who, mode ? *mode : 0);
+    if (err == FS_OK)
+        err = backend->set_open(&f->store, mtime, mode ? *mode & ~(FS_MODE_SETID | FS_MODE_STICKY) : FS_CLOSE_KEEPS_MODE);
+    fs_leave();
+    return err;
+}
+
 // A stale handle's close calls no backend: its card is gone, and the card change dropped its
 // record and its place in the table already.
 fs_err_t fs_close(fs_file_t *f) {
@@ -801,20 +827,6 @@ fs_err_t fs_close_at(fs_file_t *f, fs_time_t mtime) {
         f->part.cookie = 0;
     fs_leave();
     return err;
-}
-
-// Why fs_close_as() gives the open file no mode, or FS_OK: fs_set_mode()'s rules (permissions.md
-// §3, and §6's for a card that isn't adopted), with the owner read from the open file, so no
-// name is looked up. In a frame of its own: what it needs is not held across the close.
-static __attribute__((noinline)) fs_err_t mode_refused(const fs_file_t *f, const fs_cred_t *who,
-                                                       unsigned mode) {
-    if (!(f->flags & FS_O_WRITE) || card_refuses(who))
-        return FS_ACCES;
-    if (mode > 07777)
-        return FS_INVAL;
-    memset(&owned_st, 0, sizeof owned_st);
-    fs_err_t err = backend->fstat(&f->store, &owned_st);
-    return err != FS_OK ? err : owner_is(who) ? FS_OK : FS_ACCES;
 }
 
 // Everything that refuses the mode is asked before the close; then the close is fs_close_at()'s

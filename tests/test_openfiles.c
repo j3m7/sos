@@ -386,6 +386,46 @@ TEST(stat_and_fstat) {
     CHECK_EQ(c_stat("/").mode & SOS_S_IFDIR, SOS_S_IFDIR);
 }
 
+// utimensat(), futimens() and fchmod().
+TEST(dates_and_modes) {
+    setup();
+    put("a", "text");
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "a", 1700000000, 5000), 0);
+    CHECK(c_stat("a").mtime == 1700000000 && c_stat("a").mtime_nsec == 5000);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "dd", 0755, 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "dd/", 1700000001, 0), 0);
+    CHECK_EQ(c_stat("dd").mtime, 1700000001);
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "a/", 1, 0), -SOS_ENOTDIR);
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "none", 1, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "/etc", 1, 0), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "a", 1, 1000000000), -SOS_EINVAL);
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "a", 1, SOS_UTIME_OMIT), -SOS_EINVAL);
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "a", 0x80000000u, 0), -SOS_EINVAL);       // past 2038
+    CHECK_EQ(c_stat("a").mtime, 1700000000);
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "a", 1, SOS_UTIME_NOW), 0);
+    CHECK_EQ(c_stat("a").mtime, fs_now().sec);
+    int fd = c_open("a", SOS_O_WRONLY, 0);
+    CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, 0600, 1600000000, 7, 0), 0);
+    CHECK(c_stat("a").mtime == 1600000000 && (c_stat("a").mode & 07777) == 0600);
+    CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, 0640, 5, SOS_UTIME_OMIT, 0), 0);
+    CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, SOS_MODE_KEEP, 1600000009, 0, 0), 0);
+    CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, 010000, 5, SOS_UTIME_OMIT, 0), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, 0600, 5, 1000000000, 0), -SOS_EINVAL);
+    CHECK_EQ(c_close(fd), 0);
+    CHECK(c_stat("a").mtime == 1600000009 && (c_stat("a").mode & 07777) == 0640);
+    CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, 0600, 5, 0, 0), -SOS_EBADF);
+    fd = c_open("a", SOS_O_RDONLY, 0);
+    CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, 0600, 5, 0, 0), -SOS_EACCES);
+    c_close(fd);
+    // Another's file, though one may write it: Linux would allow "now", SOS doesn't.
+    CHECK_EQ(fs_set_mode(&ALICE, "/home/a", 0666), FS_OK);
+    CHECK(openfiles_begin(&c, &BOB, "/home"));
+    fd = c_open("a", SOS_O_WRONLY, 0);
+    CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, SOS_MODE_KEEP, 0, SOS_UTIME_NOW, 0), -SOS_EACCES);
+    CHECK_EQ(on_path(SOS_CALL_UTIMENS, "a", 0, SOS_UTIME_NOW), -SOS_EACCES);
+    c_close(fd);
+}
+
 // The starter's rights, never more.
 TEST(rights) {
     setup();
@@ -422,6 +462,7 @@ TEST(what_is_to_be_changed_is_told) {
     for (fs_err_t e; openfiles_close_one(&c, &e);)
         ;
     TOLD(on_path(SOS_CALL_CHMOD, "/f", 0600, 0), 1, "/f");
+    TOLD(on_path(SOS_CALL_UTIMENS, "/f", 5, 0), 1, "/f");
     TOLD(c_rename("/f", "/g"), 2, "/f");
     CHECK(!strcmp(told[1], "/g"));
     TOLD(on_path(SOS_CALL_MKDIR, "/d", 0755, 0), 1, "/d");
@@ -518,7 +559,7 @@ TEST(hostile_requests) {
     CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_RDONLY, 0, 0, 0, SOS_PATH_MAX), 3);
     CHECK_EQ(serve(SOS_CALL_READ, 3, 0xFFFFFFFFu, 0, 0, 0), SOS_IO_MAX);
     CHECK_EQ(serve(SOS_CALL_NONE, 0, 0, 0, 0, 0), -SOS_ENOSYS);
-    CHECK_EQ(serve(15, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(17, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(23, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(0xFFFFFFFFu, 0, 0, 0, 0, 0), -SOS_ENOSYS);
 }
@@ -747,6 +788,7 @@ TEST_MAIN(
     RUN(rename_while_open);
     RUN(names);
     RUN(stat_and_fstat);
+    RUN(dates_and_modes);
     RUN(rights);
     RUN(what_is_to_be_changed_is_told);
     RUN(numbers);
