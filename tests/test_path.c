@@ -68,6 +68,8 @@ TEST(too_long_is_refused) {
 TEST(basename) {
     CHECK(!strcmp(path_basename("/a/b.txt"), "b.txt"));
     CHECK(!strcmp(path_basename("/b"), "b"));
+    CHECK(path_name_at("/a/b.txt", 8) == 3 && path_name_at("b", 1) == 0);
+    CHECK(path_name_at("/a/b.txt", 4) == 3 && path_name_at("/a/b.txt", 3) == 3 && path_name_at("/a/b.txt", 2) == 2);   // cut
     CHECK(!strcmp(path_basename("/"), ""));
 }
 

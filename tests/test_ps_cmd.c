@@ -146,7 +146,7 @@ TEST(nothing_runs_and_wrong_words) {
     CHECK(!out[0] && !strcmp(err, "ps: -p: unknown option\nusage: ps\n") && failed == 1);
 }
 
-// Everything but the last column is everybody's.
+// Its name is everybody's, its path and arguments are its user's and root's.
 TEST(who_sees_the_path) {
     static const struct { uint16_t who, whose; bool seen; } S[] = {
         {ALICE, ALICE, true}, {BOB, ALICE, false}, {0, ALICE, true}, {ALICE, 0, false}, {0, 0, true},
@@ -154,13 +154,43 @@ TEST(who_sees_the_path) {
     };
     for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
         fresh(S[i].who);
-        row(104, S[i].whose, S[i].whose == ALICE ? "alice" : "", "/home/x secret");
+        row(104, S[i].whose, S[i].whose == ALICE ? "alice" : "", "/home/x/private/prog.lua secret");
+        core1_row_name(&rows[0], 16, 24);
         ps(1);
-        CHECK(!strstr(out, "secret") == !S[i].seen);
-        CHECK(S[i].seen || strstr(out, "2920 KB  -\n"));
+        CHECK(!strstr(out, "secret") == !S[i].seen && !strstr(out, "private") == !S[i].seen);
+        CHECK(strstr(out, S[i].seen ? "2920 KB  /home/x/private/prog.lua secret\n" : "2920 KB  prog.lua\n"));
         CHECK(strstr(out, S[i].whose == ALICE ? "104  alice  0" : S[i].whose ? "104  nobody  0" : "104  root  0"));
         CHECK(strstr(out, "runs") && strstr(out, "3s") && strstr(out, "2.8s"));
     }
+}
+
+// The name others see, as each kind gives it: at the front, whole, without one, or wrong.
+TEST(the_name_others_see) {
+    static const struct { const char *what; size_t at, end; const char *is; } S[] = {
+        {"lua -e secret", 0, 6, "lua -e"}, {"sd check, 1/2 blocks (50%)", 0, 8, "sd check"}, {"the prompt", 0, 10, "the prompt"},
+        {"/home/x/secret", 14, 14, "-"},   {"/home/x/secret", 0, 0, "-"},                    {"", 0, 0, "-"},
+        {"/a/b", 3, 200, "b"},             {"/a/b", 200, 210, "-"},                          {"/a/b", 9, 3, "-"},
+        {"/a/b\n105  root\xc2\x9b" "2J", 3, 18, "b 105  root.2J"},
+    };
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        char end[48];
+        fresh(BOB);
+        row(104, ALICE, "alice", S[i].what);
+        core1_row_name(&rows[0], S[i].at, S[i].end);
+        ps(1);
+        snprintf(end, sizeof end, "2920 KB  %s\n", S[i].is);
+        CHECK(strstr(out, end) && !strstr(out, "secret") && !strstr(out, "50%"));
+    }
+    fresh(BOB);                         // a kind that says nothing of it
+    row(104, ALICE, "alice", "/home/x/secret");
+    ps(1);
+    CHECK(strstr(out, "2920 KB  -\n"));
+    core1_row_name(&rows[0], 8, 14);    // seeing it is no right to stop it
+    char k[] = "kill", id[] = "104", *argv[] = {k, id};
+    err[0] = '\0';
+    n_killed = 0;
+    kill_command(&me, 2, argv);
+    CHECK(!n_killed && !strcmp(err, "kill: 104 was started by alice: only they and root may stop it\n"));
 }
 
 TEST(a_name_makes_no_row_of_its_own) {
@@ -409,6 +439,7 @@ TEST_MAIN(
     RUN(a_stack_in_psram_is_said_beside_the_memory);
     RUN(nothing_runs_and_wrong_words);
     RUN(who_sees_the_path);
+    RUN(the_name_others_see);
     RUN(a_name_makes_no_row_of_its_own);
     RUN(where);
     RUN(states_and_times);
