@@ -664,13 +664,28 @@ static enum {
 } card_kind;
 static uint8_t card_id[SDCRYPT_ID_LEN];
 
-// The layer's working memory, 7.5 KB, on the heap (HEAP_FILES) only while it's needed: for the
-// moment it takes to look at a card's header, and from then on if the card is encrypted, until
+// The sectors encrypted at a time before they are written. On the Plus 2 W a PSRAM buffer's reads
+// go through the same buffer (vol_sram()), and each chunk of a read is a command of its own: 8, an
+// ext4 block. The Pico 2 W has no PSRAM, so only writes use it, and the driver goes on with the
+// same write command from chunk to chunk: 4, for 2 KB of SRAM less and about 4 % of the speed of
+// long writes (docs/design/ext4.md §5.3).
+#if SOS_BOARD_PLUS2
+#define CRYPT_SECTORS 8
+#define CRYPT_STATE_KB "7.5"
+#else
+#define CRYPT_SECTORS 4
+#define CRYPT_STATE_KB "5.5"
+#endif
+_Static_assert(CRYPT_SECTORS >= 2, "open_card() reads two headers into it, and the driver ends the "
+               "write command at a chunk of one sector");
+
+// The layer's working memory, CRYPT_STATE_KB, on the heap (HEAP_FILES) only while it's needed: for
+// the moment it takes to look at a card's header, and from then on if the card is encrypted, until
 // it is unmounted, taken out or reformatted. A board with a plain card, or none, doesn't hold
 // it. KIND_ENCRYPTED implies it is there.
 typedef struct {
     sdcrypt_t crypt;
-    uint8_t buf[8 * SDCRYPT_SECTOR];        // sectors encrypted before writing; header sectors
+    uint8_t buf[CRYPT_SECTORS * SDCRYPT_SECTOR];    // sectors encrypted before writing; header sectors
 } crypt_state_t;
 static crypt_state_t *cs;
 
@@ -734,7 +749,7 @@ static bool in_psram(const void *p) {
 // The SRAM buffer a PSRAM buffer goes through, and its sectors; NULL when there is none.
 static uint8_t *vol_sram(uint32_t *sectors) {
     if (card_kind == KIND_ENCRYPTED && cs) {
-        *sectors = sizeof(cs->buf) / SDCRYPT_SECTOR;
+        *sectors = CRYPT_SECTORS;
         return cs->buf;
     }
     *sectors = VOL_BOUNCE / BOUNCE_SECTOR;
@@ -848,9 +863,8 @@ static block_dev_err_t write_volume(sd_card_t *c, const uint8_t *buf, uint32_t s
         return write_blocks_fed(c, buf, sector, count);
     // The caller's buffer must not change: encrypt into
     // cs->buf, a chunk at a time.
-    const uint32_t chunk = sizeof(cs->buf) / SDCRYPT_SECTOR;
     while (count) {
-        uint32_t n = count < chunk ? count : chunk;
+        uint32_t n = count < CRYPT_SECTORS ? count : CRYPT_SECTORS;
         if (!sdcrypt_encrypt(&cs->crypt, cs->buf, buf, sector, n))
             return SD_BLOCK_DEVICE_ERROR_UNSUPPORTED;
         block_dev_err_t r = write_blocks_fed(c, cs->buf, sector + SDCRYPT_OFFSET, n);
@@ -978,7 +992,7 @@ static void detect(void) {
     locked_no_memory = false;
     static bool no_memory_logged;
     if (!crypt_alloc()) {
-        no_memory("not enough memory to look at the card (7.5 KB): free some and try again",
+        no_memory("not enough memory to look at the card (" CRYPT_STATE_KB " KB): free some and try again",
                   &no_memory_logged);
         return;
     }

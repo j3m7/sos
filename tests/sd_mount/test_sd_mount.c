@@ -914,7 +914,7 @@ TEST(a_short_wait_after_a_write_that_never_ends) {
 static void psram_goes_through_sram(void) {
     enum { MAX = 65 };                          // over the SRAM buffers' size, and not a multiple
     static uint8_t pool[(MAX + 2) * 512], want[MAX * 512];
-    static const uint32_t counts[] = { 1, 2, 7, 8, 9, MAX };
+    static const uint32_t counts[] = { 1, 2, 3, 4, 5, 7, 8, 9, MAX };
     static const size_t offs[] = { 0, 4, 333 };
     psram = pool;
     psram_len = sizeof(pool);
@@ -939,6 +939,24 @@ static void psram_goes_through_sram(void) {
 }
 TEST(psram_goes_through_sram_on_a_plain_card) { plain_card(); psram_goes_through_sram(); }
 TEST(psram_goes_through_sram_on_an_encrypted_card) { encrypted_card(); psram_goes_through_sram(); }
+
+// A long write to an encrypted card is one write command, though it's encrypted a chunk at a time.
+TEST(a_long_encrypted_write_is_one_command) {
+    enum { SECTORS = 64 };
+    static uint8_t out[SECTORS * 512], in[SECTORS * 512];
+    encrypted_card();
+    run(BY_BOOT);
+    CHECK(result.mounted);
+    for (size_t i = 0; i < sizeof(out); i++)
+        out[i] = (uint8_t)(i * 5 + i / 512);
+    unsigned before = sd.writes;
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, SECTORS / 2, out));
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000 + SECTORS / 2, SECTORS / 2, out + sizeof(out) / 2));
+    CHECK_EQ(sd.writes - before, 1);
+    CHECK(sdcard_volume_sync());
+    CHECK(sdcard_volume_read(SB_SECTOR + 1000, SECTORS, in));
+    CHECK(!memcmp(in, out, sizeof(in)));
+}
 
 // Constants, in flash on the board: a block of zeros at the end of an archive, or in a hole.
 TEST(a_constant_goes_through_sram_on_a_plain_card) {
@@ -1959,6 +1977,7 @@ int main(int argc, char **argv) {
     RUN(a_format_of_a_card_that_stops_answering_leaves_it_unmounted_by_hand);
     RUN(psram_goes_through_sram_on_a_plain_card);
     RUN(psram_goes_through_sram_on_an_encrypted_card);
+    RUN(a_long_encrypted_write_is_one_command);
     RUN(a_constant_goes_through_sram_on_a_plain_card);
     RUN(shred_takes_a_mounted_encrypted_card);
     RUN(shred_erases_a_card);
