@@ -12,11 +12,11 @@ rm -rf out/libc
 mkdir -p out/libc
 flags=("-B$tcc/lib" -ccompat -O2 -fvisibility=hidden -mcpu=cortex-m33 -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -nostdinc
        -Ilibc/include -Ilibc/musl/include "-I$tcc/include" -Istart -I../src)
-own=""
+own="" by_chip=()
 cc=("$tcc/armv8m-tcc")
 rm -f out/note.o                            # it says that the library here is our own compiler's
 if [ -x "$tcc/thumb-tcc" ]; then
-    own=1 cc=("$tcc/thumb-tcc")
+    own=1 cc=("$tcc/thumb-tcc") by_chip=(libc/sqrt.S)
     flags=("-B$tcc" -nostdinc -Ilibc/include -Ilibc/musl/include "-I$tcc/include" -Istart -I../src -DSOS_ELF)
 fi
 # The firmware's names in localtime() become the library's own: a program may have functions called so.
@@ -24,7 +24,7 @@ for name in $(grep -ohE '\b(tzrule|timeconv)_[a-z_]+\(' ../src/time/tzrule.h ../
     flags+=("-D$name=__libc_$name")
 done
 objects=()
-for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/setjmp.S; do
+for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/setjmp.S "${by_chip[@]}"; do
     [ "$c" = libc/sos.c ] && continue               # out/sos.o, in every program
     o=out/libc/$(basename "$(dirname "$c")")_$(basename "${c%.*}").o
     text=()
@@ -32,8 +32,10 @@ for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc
     "${cc[@]}" "${flags[@]}" "${text[@]}" -c "$c" -o "$o"
     objects+=("$o")
 done
-# musl's functions, one object each: a program gets those it uses.
-printf '%s\n' libc/musl/*.c libc/musl/*/*.c | xargs -P "${JOBS:-6}" -I{} sh -c 'o=out/libc/musl_$(basename "$1" .c).o; shift; "$@" -o "$o"' - {} \
+# musl's functions, one object each: a program gets those it uses. With our own compiler its sqrt() has another name, as libc/sqrt.S
+# calls it.
+printf '%s\n' libc/musl/*.c libc/musl/*/*.c | xargs -P "${JOBS:-6}" -I{} sh -c 'o=out/libc/musl_$(basename "$1" .c).o own=$2
+    [ "$own$1" = 1libc/musl/sqrt.c ] && set -- "$@" -Dsqrt=__sqrt_soft; shift 2; "$@" -o "$o"' - {} "$own" \
     "${cc[@]}" -Ilibc/musl/private -Ilibc/musl/src/internal -Ilibc/musl/src/include "${flags[@]}" -c {}
 objects+=(out/libc/musl_*.o)
 "${cc[@]}" "${flags[@]}" -c libc/sos.c -o out/sos.o
