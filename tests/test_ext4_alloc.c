@@ -26,6 +26,7 @@
 #include <ext4_errno.h>
 #include <ext4_fs.h>
 #include <ext4_inode.h>
+#include <ext4_journal.h>
 #include <ext4_super.h>
 
 #include "ext4_ramdisk.h"
@@ -607,20 +608,43 @@ TEST(a_size_that_rounds_past_the_end) {
 // A file whose map or extent names a block that can't be a file's: reading it, writing in it and
 // removing it are refused, and the block is as it was.
 TEST(a_files_block_is_never_a_structure) {
-    enum { B = 4096, DIRECT, INDIRECT, DOUBLE, EXTENT, KINDS };
-    static const uint32_t bad[] = { 1, 32768, 32769, 0x00FFFFFF };
+    enum { B = 4096, DIRECT, INDIRECT, DOUBLE, EXTENT, INDEX, KINDS };
+    uint32_t bad[16] = { 1, 32768, 32769, 0x00FFFFFF };
     static uint8_t buf[B], got[B], was[B];
     memset(buf, 'n', B);
     start(260 * MB);
     CHECK_EQ(write_file("/a", 20 * B, 'a'), FS_OK);
     fs_stat_t st;
     CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    // Both groups' bitmaps, and the first and last block of their inode tables; the log's ends.
+    struct ext4_fs *fs = ext4_mount_fs("/");
+    CHECK(fs->plain_layout);
+    size_t bads = 4;
+    for (uint32_t g = 0; g < 2; g++) {
+        const uint64_t d = B + g * 32;
+        const uint32_t table = get32(d + 8);
+        bad[bads++] = get32(d), bad[bads++] = get32(d + 4), bad[bads++] = table;
+        bad[bads++] = table + ext4_get32(&fs->sb, inodes_per_group) * 256 / B - 1;
+    }
+    const struct jbd_run *log = fs->jbd_fs->runs;
+    CHECK(fs->jbd_fs->run_count > 0);
+    bad[bads++] = (uint32_t)log[0].fblock;
+    bad[bads++] = (uint32_t)(log[fs->jbd_fs->run_count - 1].fblock +
+                             log[fs->jbd_fs->run_count - 1].count - 1);
+    bad[bads] = ext4_inode_get_indirect_block(&fs->jbd_fs->inode, 0);     // the log's map
+    CHECK(bad[bads++] != 0);
+    // Data at its start, and group 2's bitmap further on: only an extent is that long.
+    const uint32_t crosses = 65536 - 10;
+    bad[bads++] = crosses;
+    CHECK_EQ(bads, sizeof bad / sizeof bad[0]);
     fs_unmount();
     uint8_t *clean = malloc(rd.bytes);
     memcpy(clean, rd.image, rd.bytes);
     for (int kind = DIRECT; kind < KINDS; kind++)
-        for (size_t n = 0; n < sizeof bad / sizeof bad[0]; n++)
+        for (size_t n = 0; n < bads; n++)
             for (int op = 0; op < 3; op++) {
+                if (bad[n] == crosses && kind != EXTENT)
+                    continue;
                 memcpy(rd.image, clean, rd.bytes);
                 mount_it();
                 struct ext4_inode_ref ref;
@@ -628,7 +652,10 @@ TEST(a_files_block_is_never_a_structure) {
                 uint32_t *map = ref.inode->blocks;
                 if (kind == EXTENT)
                     map[5] = bad[n];            // the first extent's start
-                else {
+                else if (kind == INDEX) {       // one entry, a level of extents below it
+                    map[0] = 0xF30A | 1u << 16, map[1] = 4 | 1u << 16, map[2] = 0;
+                    map[3] = 0, map[4] = bad[n], map[5] = 0;
+                } else {
                     ext4_inode_clear_flag(ref.inode, EXT4_INODE_FLAG_EXTENTS);
                     memset(map, 0, 60);
                     map[kind == DIRECT ? 3 : kind == INDIRECT ? 12 : 13] = bad[n];
@@ -654,9 +681,116 @@ TEST(a_files_block_is_never_a_structure) {
                     fs_close(&f);
                 }
                 fs_unmount();
-                if (inside)
+                if (inside && (n < bads - 4 || n >= bads - 2))    // the log writes in its own
                     CHECK(memcmp(was, rd.image + where, B) == 0);
+                else if (inside)
+                    CHECK(memcmp(buf, rd.image + where, B) != 0);
             }
+    free(clean);
+    ramdisk_close(&rd);
+}
+
+// A file whose attribute block is the log's, a bitmap or in the inode table: its removal is
+// refused, and the block stays in use.
+TEST(a_removal_frees_no_structures_block) {
+    start(64 * MB);
+    CHECK_EQ(write_file("/a", 20000, 'a'), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    struct ext4_fs *fs = ext4_mount_fs("/");
+    const uint32_t bitmap = get32(4096);
+    const uint32_t blocks[] = { (uint32_t)fs->jbd_fs->runs[0].fblock,
+                                ext4_inode_get_indirect_block(&fs->jbd_fs->inode, 0),
+                                bitmap, get32(4096 + 8) + 1 };
+    fs_unmount();
+    uint8_t *clean = malloc(rd.bytes);
+    memcpy(clean, rd.image, rd.bytes);
+    for (size_t i = 0; i < sizeof blocks / sizeof blocks[0]; i++) {
+        CHECK(blocks[i] > 0 && blocks[i] < 32768);
+        memcpy(rd.image, clean, rd.bytes);
+        mount_it();
+        fs = ext4_mount_fs("/");
+        struct ext4_inode_ref ref;
+        CHECK_EQ(ext4_fs_get_inode_ref(fs, st.id.ino, &ref), EOK);
+        ext4_inode_set_file_acl(ref.inode, &fs->sb, blocks[i]);
+        ref.dirty = true;
+        CHECK_EQ(ext4_fs_put_inode_ref(&ref), EOK);
+        CHECK_EQ(fs_remove(&FS_USER, "/a"), FS_CORRUPT);
+        fs_unmount();
+        CHECK(rd.image[bitmap * 4096ull + blocks[i] / 8] >> blocks[i] % 8 & 1);
+    }
+    free(clean);
+    ramdisk_close(&rd);
+}
+
+// 1 KB blocks begin at block 1: a volume whose last group is whole has no group after it. It fills to
+// the end, stays writable and is sound.
+TEST(a_whole_last_group_is_the_last) {
+    static const uint32_t groups[] = { 1, 2, 3, 8, 33 };
+    made_as = &ext4_format_small;
+    for (size_t i = 0; i < sizeof groups / sizeof groups[0]; i++) {
+        start((groups[i] * 8192ull + 1) * 1024);
+        struct ext4_fs *fs = ext4_mount_fs("/");
+        CHECK_EQ(ext4_block_group_cnt(&fs->sb), groups[i]);
+        CHECK_EQ(ext4_blocks_in_group_cnt(&fs->sb, groups[i] - 1), 8192);
+        CHECK(fs->plain_layout);
+        CHECK_EQ(write_file("/a", 20000, 'a'), FS_OK);
+        CHECK(holds("/a", 20000, 'a'));
+        if (groups[i] <= 8) {
+            CHECK_EQ(write_file("/full", 65 * MB, 'f'), FS_NOSPC);
+            CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+            CHECK_EQ(fs_remove(&FS_USER, "/full"), FS_OK);
+        }
+        fs_unmount();
+        sound();
+        ramdisk_close(&rd);
+    }
+    made_as = &ext4_format_default;
+}
+
+// A group whose descriptor has a bitmap or the inode table where it can't be: what needs the group
+// is refused, what doesn't goes on, and the block named there is as it was.
+TEST(a_group_with_its_structures_elsewhere_is_not_used) {
+    enum { B = 4096 };
+    static uint8_t was[B];
+    start(260 * MB);
+    CHECK_EQ(write_file("/a", 20 * B, 'a'), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_USER, "/a", &st), FS_OK);
+    const uint32_t per_group = ext4_get32(&ext4_mount_fs("/")->sb, inodes_per_group);
+    CHECK(st.id.ino <= per_group);              // in group 0
+    fs_unmount();
+    uint8_t *clean = malloc(rd.bytes);
+    memcpy(clean, rd.image, rd.bytes);
+    const uint32_t table1 = get32(B + 32 + 8);
+    const uint32_t bad[] = { 0, 1, 20000, 32768, table1 + 1, 0x00FFFFFF };
+    for (unsigned field = 0; field < 3; field++)
+        for (size_t n = 0; n < sizeof bad / sizeof bad[0]; n++) {
+            memcpy(rd.image, clean, rd.bytes);
+            memcpy(rd.image + B + 32 + 4 * field, &bad[n], 4);
+            mount_it();
+            struct ext4_fs *fs = ext4_mount_fs("/");
+            CHECK(!fs->plain_layout);
+            const uint64_t where = (uint64_t)bad[n] * B;
+            const bool inside = where + B <= rd.bytes;
+            if (inside)
+                memcpy(was, rd.image + where, B);
+            struct ext4_block_group_ref group;
+            // The table one block further is still in the group: its last block tells, not its first.
+            const bool can_be = field == 2 && bad[n] == table1 + 1;
+            CHECK_EQ(ext4_fs_get_block_group_ref(fs, 1, &group), can_be ? EOK : EIO);
+            if (can_be)
+                CHECK_EQ(ext4_fs_put_block_group_ref(&group), EOK);
+            struct ext4_inode_ref ref;
+            if (!can_be)
+                CHECK_EQ(ext4_fs_get_inode_ref(fs, per_group + 1, &ref), EIO);
+            CHECK(holds("/a", 20 * B, 'a'));
+            fs_unmount();
+            if (inside && bad[n] > 1)
+                CHECK(memcmp(was, rd.image + where, B) == 0);
+        }
     free(clean);
     ramdisk_close(&rd);
 }
@@ -698,6 +832,9 @@ TEST_MAIN(
     RUN(a_file_never_gets_a_reserved_inode);
     RUN(blocks_past_the_size_come_back);
     RUN(a_files_block_is_never_a_structure);
+    RUN(a_removal_frees_no_structures_block);
+    RUN(a_whole_last_group_is_the_last);
+    RUN(a_group_with_its_structures_elsewhere_is_not_used);
     RUN(a_size_the_format_cannot_count);
     RUN(a_directory_shorter_than_its_blocks);
     RUN(a_size_that_rounds_past_the_end);
