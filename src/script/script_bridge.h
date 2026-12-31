@@ -65,7 +65,7 @@ typedef struct {
     char tz_rule[CONFIG_TZ_RULE_MAX + 1];
     uint32_t mem_limit;             // bytes the script may allocate
     bool psram;                     // its state in the PSRAM pool (psram.md §6), else SRAM
-    const core1_mem_t *mem;         // the block and the arena, the runner's (lua_mem_begin())
+    const core1_mem_t *mem;         // the block and the arena (lua_mem_begin())
     uint8_t *data;                  // the requests' payload, SCRIPT_REQ_DATA bytes, and the output
     char *out;                      // ring, SCRIPT_OUT_SIZE: in the block, written by both cores
     bool repl;                      // interactive prompt (`lua` alone) instead of code or path
@@ -107,6 +107,9 @@ const char *script_host_kill(uint32_t id);
 bool script_host_at_prompt(void);
 // What the script on core 1 was started with; NULL: none runs. For core 0, whose word it is (a kind's `detail`).
 const script_job_t *script_host_job(void);
+const char *script_host_name(void);     // the kinds' `detail`
+// All of these bytes are in the running script's own memory (script_run_owns()).
+bool script_host_owns(const void *p, size_t len);
 
 // --- requests: core 1 asks, core 0 answers ----------------------------------------------------
 
@@ -296,6 +299,7 @@ typedef struct {
     script_left_t left;
     script_req_t req;
     volatile uint32_t out_head;
+    volatile uint32_t beats;        // the script's progress, its own count: the Lua hook's calls, Python's steps
 } script_own_t;
 
 // What core 0 tells it: a part of its own, which it reads and can't write.
@@ -303,7 +307,9 @@ typedef struct {
     script_job_t job;
     script_ans_t ans;
     volatile uint32_t out_tail;
+    volatile bool stop;             // the script is asked to stop (SCRIPT_IN_PIECE; else core1_stop_asked())
     script_own_t *own;
+    core1_mem_t mem;                // where its memory is, for `job.mem`: core 0's own record of it is closed to the script
 } script_told_t;
 
 // On the Plus 2 W, and in the host's tests, both parts are in the piece of memory the runner takes for the

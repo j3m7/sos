@@ -23,6 +23,7 @@ extern uint32_t stub_card;              // the card's number: another one is a c
 
 // Called for a reboot, and doesn't return.
 extern void (*stub_reboot)(void);
+extern const char *stub_no_restart;     // why a restart is refused; NULL: it isn't
 
 // The stand-ins as at boot, but for the clock, which never goes back. (The service keeps a few
 // statics of its own from one script to the next, as on the board: when it last synced, say.) It starts past

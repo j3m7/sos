@@ -33,8 +33,13 @@ void fake_core1_unask(void);
 void fake_core1_files(void);
 // No request waits, and none is written by a scribble at a barrier.
 bool fake_core1_quiet(void);
-// The runner says that the script isn't in its wait for a line (core1_not_in_line_wait()).
+// The runner says that the script isn't in its wait for a line (script_run_not_in_line()).
 extern bool fake_core1_not_waiting;
+// How often core 0 has said that there is something new (core1_place_news()). Always 0 in the Pico 2 W's form.
+extern unsigned fake_core1_news;
+// The stop as the main loop asks it (core1_places_stop(), core1_stop()) or takes it back, and whether it is asked.
+void fake_core1_stop(bool on);
+bool fake_core1_stopping(void);
 // The same with a number that repeats, jumps or goes back.
 void fake_core1_request_number(uint32_t seq);
 // An HTTP request as script_http_pack() makes it, some bytes of it changed.

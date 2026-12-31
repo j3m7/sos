@@ -3,9 +3,11 @@
 
 #include "shell/core1_cmd.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/core1.h"
+#include "core/core1_places.h"
 #include "core/core1_user.h"
 #ifdef SOS_BOX_TEST
 #include "native/box.h"
@@ -27,11 +29,10 @@ static void user_command(shell_t *sh, int argc, char **argv) {
         shell_job_misused(sh);
         return;
     }
-    const core1_user_stats_t *s = core1_user_stats();
-    shell_printf(sh, "the last task without privilege: %lu calls, %lu ticks and %lu skipped, its arena cleared in %lu us, "
-                     "%lu of %u bytes of the privileged stack\n",
+    const core1_user_stats_t *s = &core1_user_last;
+    shell_printf(sh, "the last task without privilege: %lu calls, %lu ticks and %lu skipped, its arena cleared in %lu us\n",
                  (unsigned long)s->calls, (unsigned long)s->ticks, (unsigned long)s->ticks_skipped,
-                 (unsigned long)s->clear_us, (unsigned long)s->stack_priv, (unsigned)CORE1_STACK_PRIV);
+                 (unsigned long)s->clear_us);
 }
 #endif
 
@@ -48,7 +49,29 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         return;
     }
 #endif
+#if defined(SOS_TEST_COMMANDS) && defined(CORE1_MPU)
+    if (argc == 2 && !strcmp(argv[1], "places")) {      // for tools/board/beside.py
+        core1_part_t part;
+        for (unsigned i = 0; i < CORE1_PLACES; i++)
+            for (unsigned n = 0; n < CORE1_PARTS; n++)
+                if (core1_place_part(i, n, &part))
+                    shell_printf(sh, "%lu %s %08lx %08lx\n", (unsigned long)part.id, part.name, (unsigned long)part.at.start,
+                                 (unsigned long)part.at.end);
+        return;
+    }
+#endif
 #ifdef SOS_TEST_COMMANDS
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "arena")) {    // where in the cache the next arenas start
+        uint32_t at = argc == 3 ? (uint32_t)strtoul(argv[2], NULL, 0) : core1_arena_start;
+        if (at >= CORE1_ARENA_WAY || at % CORE1_MEM_ALIGN) {
+            shell_eprintf(sh, "core1 arena: a multiple of %u below %u\n", CORE1_MEM_ALIGN, CORE1_ARENA_WAY);
+            shell_job_failed(sh);
+            return;
+        }
+        core1_arena_start = at;
+        shell_printf(sh, "arenas in PSRAM start at %lu of each %u bytes\n", (unsigned long)at, CORE1_ARENA_WAY);
+        return;
+    }
     if (argc == 2 && !strcmp(argv[1], "resets")) {
         unsigned no_limit, n = core1_resets(&no_limit);
         shell_printf(sh, "core 1 was reset %u times since boot, parking left out; %u tasks began without a stack limit\n", n,
@@ -57,6 +80,6 @@ void core1_command(shell_t *sh, int argc, char **argv) {
     }
 #endif
     (void)argc, (void)argv;
-    shell_eprintf(sh, "usage: core1 resets|box|user  (testing; what runs: 'ps')\n");
+    shell_eprintf(sh, "usage: core1 resets|places|arena|box|user  (testing; what runs: 'ps')\n");
     shell_job_misused(sh);
 }

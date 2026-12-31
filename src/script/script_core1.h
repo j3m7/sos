@@ -10,7 +10,7 @@
 // - A payload is given as a pointer into script_job.data and a text as script_error(): both are good
 //   until the next request, so a finaliser makes none: it marks what is to be closed, and the next
 //   operation sends it.
-// - Where a function says nothing about a stop, the caller looks for one (core1_stop_asked()).
+// - Where a function says nothing about a stop, the caller looks for one (script_stop_asked()).
 // - A path is absolute: script_path()'s, or a buffer the caller filled with script_path_to(). What takes
 //   two paths needs buffers. script_path()'s may be used again (a file's next piece, a list's next page)
 //   until a request with another path or name overwrites it.
@@ -25,6 +25,35 @@
 #include "net/http.h"
 #include "script/script_bridge.h"
 #include "script/script_health.h"
+#include "core/core1.h"
+
+// The script is asked to stop: every loop of its own code looks.
+static inline bool script_stop_asked(void) {
+#if SCRIPT_IN_PIECE
+    return script_me->stop;
+#else
+    return core1_stop_asked();
+#endif
+}
+
+// It makes progress: the stop rule's (core/core1_stoprule.h), and `health`'s.
+static inline void script_beat(void) {
+#if SCRIPT_IN_PIECE
+    script_mine->beats++;
+#else
+    core1_pulse.beats++;
+#endif
+}
+
+// What it waits for, CORE1_WAIT_*. In a place the runner knows, since the wait is its own.
+static inline void script_waits(uint8_t what) {
+#if SCRIPT_IN_PIECE
+    (void)what;
+#else
+    core1_pulse.waits += what == CORE1_WAIT_CORE0;
+    core1_pulse.waiting = what;
+#endif
+}
 
 typedef enum {
     SCRIPT_OK,

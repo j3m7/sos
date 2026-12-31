@@ -17,7 +17,7 @@ cd "$sos/sdk"
 JOBS=${JOBS:-4}
 export JOBS tcc sos
 tools/libc.sh "$tcc" > /dev/null
-tools/build-self.sh "$tcc" > /dev/null
+TCC_CHECK_FLAGS=1 tools/build-self.sh "$tcc" > /dev/null
 tools/card.sh "$tcc"
 tools/card-source.sh "$tcc"
 work=$(mktemp -d)

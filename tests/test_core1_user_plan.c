@@ -81,6 +81,21 @@ TEST(a_task_reaches_what_is_listed_and_nothing_else) {
             CHECK_EQ(closed[i], 0);
 }
 
+// Wherever in the cache an arena starts (core1_mem.h), the task reaches its own from the first byte to the last, and none
+// of the memory in front of it, which the start's place leaves free, or behind it, which may be another's.
+TEST(an_arena_is_reached_from_its_start_to_its_end) {
+    for (uint32_t at = 0; at < CORE1_ARENA_WAY; at += CORE1_MEM_ALIGN) {
+        core1_user_mem_t m = mem();
+        core1_regions_t t;
+        m.arena = (core1_span_t){0x11200000 + at, 0x11400000 + at};
+        CHECK(core1_user_plan(&t, &m));
+        CHECK_EQ(may(&t, m.arena.start), READ | WRITE);
+        CHECK_EQ(may(&t, m.arena.end - 1), READ | WRITE);
+        CHECK_EQ(may(&t, m.arena.start - 1), NOTHING);
+        CHECK_EQ(may(&t, m.arena.end), NOTHING);
+    }
+}
+
 TEST(nothing_is_both_written_and_run) {
     core1_user_mem_t m = mem();
     core1_regions_t t;
@@ -176,23 +191,6 @@ TEST(a_ticks_frame_goes_on_the_stack_part_or_nowhere) {
         CHECK_EQ(core1_user_tick_at(stack, stack.end - 256, other[i]), 0);
 }
 
-// §3.1, rules 1 and 5: from the handler only when the tick interrupted the task itself, and one at a time.
-TEST(a_tick_enters_only_the_task_and_one_at_a_time) {
-    const uint32_t task = 0xfffffffdu, task_fp = 0xffffffedu;
-    CHECK_EQ(core1_user_tick_way(true, false, task), CORE1_USER_TICK_ENTER);
-    CHECK_EQ(core1_user_tick_way(true, false, task_fp), CORE1_USER_TICK_ENTER);
-    // The runner (thread mode on the main stack), a handler, the switch: noted for the runner.
-    const uint32_t runner[] = {0xfffffff9u, 0xffffffe9u, 0xfffffff1u, 0xffffffe1u, 0xfffffff5u};
-    for (size_t i = 0; i < sizeof runner / sizeof *runner; i++)
-        CHECK_EQ(core1_user_tick_way(true, false, runner[i]), CORE1_USER_TICK_NOTE);
-    // While the last tick's function runs, wherever this one comes: dropped, not kept for later.
-    CHECK_EQ(core1_user_tick_way(true, true, task), CORE1_USER_TICK_DROP);
-    CHECK_EQ(core1_user_tick_way(true, true, runner[0]), CORE1_USER_TICK_DROP);
-    // A kind with nothing to run in a tick (Python's: the alarm is for its sleeps).
-    CHECK_EQ(core1_user_tick_way(false, false, task), CORE1_USER_TICK_DROP);
-    CHECK_EQ(core1_user_tick_way(false, false, runner[0]), CORE1_USER_TICK_DROP);
-}
-
 TEST(a_table_that_can_not_be_exact_is_refused) {
     core1_regions_t t;
     core1_user_mem_t m = mem();
@@ -221,11 +219,11 @@ TEST(a_table_that_can_not_be_exact_is_refused) {
 
 TEST_MAIN(
     RUN(a_task_reaches_what_is_listed_and_nothing_else);
+    RUN(an_arena_is_reached_from_its_start_to_its_end);
     RUN(nothing_is_both_written_and_run);
     RUN(an_arena_in_sram_or_none);
     RUN(a_table_that_reaches_what_privileged_code_keeps_is_refused);
     RUN(what_core_0_tells_a_task_is_read_only);
     RUN(a_table_that_can_not_be_exact_is_refused);
     RUN(a_ticks_frame_goes_on_the_stack_part_or_nowhere);
-    RUN(a_tick_enters_only_the_task_and_one_at_a_time);
 )

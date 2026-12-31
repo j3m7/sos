@@ -433,6 +433,30 @@ static int group_hook(void) {
     return EOK;
 }
 
+// How many blocks lwext4 may cache: its threshold, and the open group's blocks on top while the heap
+// has them above its reserve (HEAP_RESERVE: what a login or a TLS handshake needs). A group's
+// blocks can't leave the cache before its commit: counted in the threshold, 7 of the Pico 2 W's 8 left
+// one for all the lookups. Asked between calls, so what the group grows by in a call counts.
+static void cache_size_for_group(void) {
+    if (!mounted || !dev.bd || !dev.bd->bc)
+        return;
+    struct ext4_bcache *bc = dev.bd->bc;
+    const uint32_t most = CONFIG_BLOCK_DEV_CACHE_SIZE;
+    const int held = ext4_trans_group_blocks(MP);
+    uint32_t more = held > 0 ? (uint32_t)held : 0;
+    if (more) {
+        // Those not in the cache yet; one at least, so a heap that got short is noticed.
+        uint32_t lack = bc->ref_blocks < most + more ? most + more - bc->ref_blocks : 1;
+        void *p = ext4_mem_raw_alloc((lack < more ? lack : more) * (ext4_mem_big + EXT4_MEM_HEADER),
+                                     true, false);
+        if (p)
+            ext4_mem_raw_free(p);
+        else
+            more = 0;
+    }
+    bc->cnt = most + more;
+}
+
 // The open group committed now (lwext4's error number; EOK when none is open). A commit that
 // fails sets the device's write_error, which call_end() reads: the caller is inside a call.
 static int group_commit(void) {
@@ -452,6 +476,7 @@ static int group_commit(void) {
         group_bytes = 0;
         group_changes = 0;
     }
+    cache_size_for_group();
     return r;
 }
 
@@ -462,6 +487,7 @@ static void group_settle(void) {
     if (!group_held || group_is_open())
         return;
     group_held = false;
+    cache_size_for_group();
     if (dev.bd && !dev.bd->write_error) {
         group_stats.commits++;
         group_bytes = 0;
@@ -555,6 +581,7 @@ static int group_joined(int r, size_t n) {
         if (r == EOK)
             r = c;
     }
+    cache_size_for_group();
     return r;
 }
 
@@ -640,6 +667,7 @@ static void go_read_only(fs_ext4_ro_t why) {
     group_held = false;
     if (mounted)
         ext4_trans_group_abort(MP);
+    cache_size_for_group();             // no group: the first read that needs room empties the cache
 }
 
 // Allocations the budget or the heap refused so far.
@@ -2274,6 +2302,9 @@ static fs_err_t e_background(bool *more) {
         if (err != FS_OK)
             return err;
     }
+    cache_size_for_group();
+    if (mounted && dev.bd->bc->ref_blocks > dev.bd->bc->cnt)
+        ext4_cache_trim(MP, false);             // the group is committed, or the heap got short
     if (!mounted || ro || !rm_pending)
         return FS_OK;
     *more = true;
