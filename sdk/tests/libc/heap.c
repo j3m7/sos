@@ -209,6 +209,18 @@ static void places(void) {
     whole();
     errno = 0;
     MUST(!h_malloc(68) && errno == ENOMEM);
+    // Of two free blocks of one list the smaller, so that the larger is there for who needs it.
+    again(1 << 16);
+    char *less = h_malloc(1100);
+    first = BLOCK(less);
+    MUST(h_malloc(20));
+    char *more = h_malloc(1200);
+    MUST(h_malloc(20) && list_of(SIZE(BLOCK(less))) == list_of(SIZE(BLOCK(more))));
+    h_free(less);
+    h_free(more);
+    top = at;
+    MUST(h_malloc(1090) == less && h_malloc(1190) == more);
+    whole();
     // The last block grows where it is, with a free one before it, and with one behind it.
     again(1 << 16);
     char *a = h_malloc(100), *b = h_malloc(100);

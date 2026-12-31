@@ -166,10 +166,15 @@ void *malloc(size_t n) {
     if (!size)
         return NULL;
     unsigned l = list_of(size);
-    struct block *b = lists[l];
-    for (int looked = 0; b && looked < 4; b = b->next, looked++)
-        if (SIZE(b) >= size)
-            goto found;
+    struct block *b = NULL, *c = lists[l];
+    for (int looked = 0; c && looked < 4; c = c->next, looked++)    // the smallest of these that will do
+        if (SIZE(c) >= size && (!b || SIZE(c) < SIZE(b))) {
+            b = c;
+            if (SIZE(c) == size)
+                break;
+        }
+    if (b)
+        goto found;
     l++;                                    // of the lists behind it any block will do
     uint32_t bits = ~0u << (l & 31);
     for (l >>= 5; l < sizeof some / sizeof *some; l++, bits = ~0u)
