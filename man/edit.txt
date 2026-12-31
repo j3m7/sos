@@ -19,7 +19,8 @@ DESCRIPTION
 
 KEYS
     typing, Enter, Tab          insert (UTF-8 text is fine)
-    Backspace / Delete, Ctrl-D  delete before / at the cursor
+    Backspace / Delete, Ctrl-D  delete before / at the cursor, or the
+                                selection
     arrows, Home/End (Ctrl-A/Ctrl-E), PgUp/PgDn
                                 move
     Ctrl-Left/Right (Alt-Left/Right, Alt-B/F)
@@ -50,8 +51,8 @@ KEYS
     Ctrl-K                      cut the selection, or else the line (with
                                 its newline)
     Ctrl-U                      paste at the cursor
-    Ctrl-Z                      undo the last cut, paste or replacement;
-                                again: redo it
+    Ctrl-Z                      undo the last cut, paste, replacement or
+                                deleted selection; again: redo it
 
 NOTES
     Saving writes a copy first, <file>.~save, names it <file>.~edit once it is
@@ -73,9 +74,11 @@ NOTES
     The clipboard holds up to 32 KB, taken from memory at the first copy or
     cut and given back when the editor closes; a bigger selection isn't
     copied ('selection too large to copy'). A paste that doesn't fit the
-    file's room is refused whole. Typing or deleting ends a selection (it
-    doesn't replace it). Only the last cut, paste or single replacement can
-    be undone, and only until the next edit or copy ('nothing to undo').
+    file's room is refused whole. Typing ends a selection (it doesn't
+    replace it). Deleting a selection leaves the clipboard as it is, and has
+    no limit. Only the last cut, paste, single replacement or deleted
+    selection can be undone, and only until the next edit; a copy ends it
+    too, but not for a deleted selection ('nothing to undo').
 
     A replacement is never searched again, so replacing 'a' with 'aa' ends.
     Replace-all can't be undone, and it is refused whole when the text would
