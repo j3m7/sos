@@ -50,6 +50,59 @@ cc $small -v > said || fail "-v: exit status $?"
 grep -q version said || fail "-v: $(cat said)"
 echo "cc: compiles, links and says errors"
 
+# Whether a program is made is for the whole command to say: options in a file, a source from the input, one of another name.
+says_hello() { "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . "$1" > said || true; grep -qi hello said || fail "$2: $(cat said)"; }
+mkdir w/new
+echo '-c' > w/c.opts
+cc $small @w/c.opts w/hello.c -o w/new/hello.o
+cmp w/hello.o w/new/hello.o
+[ "$(ls w/new)" = hello.o ] || fail "@file with -c makes $(ls w/new)"
+cc $small - -o w/from_input < w/hello.c
+says_hello w/from_input "from the input"
+cp w/hello.c w/hello.txt
+cc $small -x c w/hello.txt -o w/as_c
+says_hello w/as_c "-x c"
+cc $small -pthread w/hello.c -lm -o w/with_m
+says_hello w/with_m "-pthread and -lm"
+cc $small -E w/two.c > said
+grep -q 'int twice' said || fail "-E: $(cat said)"
+cc $small -r w/two.o w/hello.o -o w/new/both.o
+status=0
+cc $small -nostdlib w/two.o -o w/new/bare > said 2>&1 || status=$?
+[ "$status" = 1 ] || fail "-nostdlib: exit status $status"
+grep -q _start said || fail "-nostdlib brings a start: $(cat said)"
+# A header of the user's own that has the name of one of ours.
+mkdir w/inc w/src
+echo '#define MINE 1' > w/inc/screen.h
+printf '#include "screen.h"\n#include <stdio.h>\nint mine[MINE];\n#if !__STDC_HOSTED__\n#error\n#endif\n' > w/src/mine.c
+cc $small -Iw/inc -c w/src/mine.c -o w/new/mine.o
+for option in -h -hh -v -vv --version -print-search-dirs; do
+    cc $small $option > said 2>&1 || fail "$option: $(cat said)"
+done
+grep -q /var/cc/include said || fail "-print-search-dirs: $(cat said)"
+echo "cc: takes its options as they come"
+
+# Archives: the members that are there stay, and so does the archive when something fails.
+members() { [ "$(cc $small -ar t w/some.a | xargs)" = "$1" ] || fail "an archive has $(cc $small -ar t w/some.a | xargs), not $1"; }
+cc $small -ar rcs w/some.a w/two.o
+cc $small -ar r w/some.a w/hello.o
+cc $small -ar r w/some.a w/two.o
+echo mine > w/some.a.0.tmp                  # a name it would take itself
+cc $small -ar r w/some.a w/hello.o
+[ "$(cat w/some.a.0.tmp)" = mine ] || fail "-ar writes over some.a.0.tmp"
+rm w/some.a.0.tmp
+members "two.o hello.o"
+! cc $small -ar r w/some.a w/two.o w/missing.o > said 2>&1 || fail "no error for a missing file"
+for free in 0 1 1000 $(($(stat -c %s w/some.a) + 100)); do
+    ! MEM=$small CARD_FREE=$free "${PYTHON:-python3}" "$sdk/tests/fullcard.py" "$sos" . "$sdk/out/cc" -ar r w/some.a w/two.o > said 2>&1 || fail "no error for an archive on a full card ($free)"
+    members "two.o hello.o"
+done
+[ "$(echo w/some.a*)" = w/some.a ] || fail "left behind: $(echo w/some.a*)"
+cp w/two.o w/copy.o
+! cc $small -ar rcs w/copy.o w/hello.o > said 2>&1 || fail "an object is no archive"
+cmp w/two.o w/copy.o
+echo "cc: keeps an archive's members"
+
 # A card that is full at some place of the file: a message and no file.
 size=$(stat -c %s w/hello)
 for free in 0 1 $((size / 3)) $((size / 2)) $((size - 1)); do

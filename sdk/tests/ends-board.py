@@ -118,6 +118,11 @@ def stopped_by_other(line, after=1.5, then=(), both=False):
     return (out, said) if both else out
 
 
+# With no more memory than they need: beside two scripts of 2 MB the free PSRAM can lie in pieces that are smaller than a program's usual
+# 2 MB, and one that gets none is refused. `dirty` has 1.6 MB of its own.
+DIRTY, HELLO, WAYS = "native -m 1700K dirty", "native -m 64K hello", "native -m 64K ways"
+
+
 def exact(line, out):
     """How often the board printed just this line (not its echo, not an error with the word in it)."""
     return len(re.findall(rf"^{re.escape(line)}$", out, re.M))
@@ -125,8 +130,11 @@ def exact(line, out):
 
 def fine(what):
     """The next one starts at once, finds nothing, and works."""
-    out = lines(p, ["native dirty", "native hello"])
-    say(exact("clean", out) == 1 and exact("hello", out) == 1, f"after {what}: the next ones")
+    out = lines(p, [DIRTY, HELLO])
+    good = exact("clean", out) == 1 and exact("hello", out) == 1
+    if not good:                        # (first: with --stop the line below is the last)
+        print("         memory:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]), flush=True)
+    say(good, f"after {what}: the next ones{'' if good else f': {out.strip()[-600:]!r}'}")
 
 
 class Beside:
@@ -196,7 +204,7 @@ def alone():
 def ways():
     """Odd stack pointers and instructions (ways.c), then the same beside another program and two scripts with doubles."""
     def one(line, want=None):
-        out = p.run(f"time native ways {line}", 60)
+        out = p.run(f"time {WAYS} {line}", 60)
         failed = "(failed)" in out
         good = not failed and exact("held", out) == 1 if want else failed and re.search("(?m)" + STOPPED, out) and "GOT OUT" not in out
         say(good, f"ways {line}: {' '.join(re.findall('^native: .*|^held|^WRONG|^GOT OUT', out, re.M))[-110:]!r}")
@@ -207,7 +215,7 @@ def ways():
             if beside:
                 # Two sessions, as the board has four shells: one script all the time, another in turns with a program.
                 others.enter_context(Beside(args.user, [SUM], want))
-                others.enter_context(Beside(args.user, [SUM, *["native hello"] * 5], [*want, r"^hello$"], ["cd ends"]))
+                others.enter_context(Beside(args.user, [SUM, *[HELLO] * 5], [*want, r"^hello$"], ["cd ends"]))
             for at in PLACES:
                 for how in ("svc", "udf", "bkpt", "bxns", "load"):
                     one(f"sp {at} {how}")
@@ -219,7 +227,7 @@ def ways():
                          "write 0x18000000", "read 0x14000000", "write 0x14000000"):       # the cache's upkeep, the flash past it
                 one(name)
                 fine(name)
-            out = p.run("native ways vlstm_odd", 60)     # the architecture leaves open what it does: the next ones must be fine
+            out = p.run(f"{WAYS} vlstm_odd", 60)     # the architecture leaves open what it does: the next ones must be fine
             say(re.search("(?m)" + STOPPED + "|^GOT OUT$", out), f"ways vlstm_odd: {out.strip()[-110:]!r}")
             fine("vlstm_odd")
             for name in ("vlstm", "vlstm_now", "vlldm_ones", "many", "half", "events", "masks"):
@@ -230,7 +238,7 @@ def ways():
 def spins():
     """Those that then do nothing of their own, until `kill`."""
     for what in [*(f"sp {at} spin" for at in PLACES), "vlstm_spin"]:      # nothing of its own happens: a tick or the bell finds it
-        out = stopped_by_other(f"native ways {what}", 0.5)
+        out = stopped_by_other(f"{WAYS} {what}", 0.5)
         say(re.search("(?m)" + STOPPED, out), f"ways {what}: {out.strip()[-110:]!r}")
     fine("those")
 

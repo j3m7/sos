@@ -78,7 +78,7 @@ The C library is musl, without threads, wide-character streams, networks, proces
 
 - `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted, 16 files each time. Without `$HOME`, as in root's programs, which run as `nobody`, both fail.
 - SOS opens no file twice while it is being written: the second `open()` fails with `EBUSY`. `freopen()` of a stream's own file works, as the stream closes it first; when it then can't be opened, the file is closed all the same.
-- After `close(1)` the next `open()` doesn't give the number 1; `freopen()` of `stdout` works.
+- A program may have 64 files open, though SOS gives it six: those only read are closed and opened again as needed. When their directory gets another name meanwhile, they aren't found any more.
 - `clock()` begins again after 35.8 minutes of a run, as its microseconds have 32 bits.
 - `time_t` and `off_t` have 64 bits: objects and libraries made with the library before have to be compiled again.
 - A function of your own with external linkage called `memcpy`, `memset`, `memchr` or `strnlen` takes the place of the library's in `printf()` too.

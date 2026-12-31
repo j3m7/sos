@@ -36,6 +36,7 @@ const char *core1_user_end_text(core1_user_end_t e) {
     switch (e) {
     case CORE1_USER_BAD_STACK: return "it asked the runner for something with its stack pointer outside its stack";
     case CORE1_USER_BAD_CALL: return "it asked the runner for something the runner doesn't know";
+    case CORE1_USER_LEFT: return "it ended by itself, before core 0 was done with it";
     case CORE1_USER_BAD_CHIP: return "core 1's security settings aren't as SOS expects";
     default: return "nothing";
     }
@@ -129,7 +130,8 @@ bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars) {
                             ~(CORE1_REGION_STEP - 1)},
         .code = {(uint32_t)(uintptr_t)__core1_reads_start, (uint32_t)(uintptr_t)__core1_reads_data},
         .reads = {(uint32_t)(uintptr_t)__core1_reads_data, (uint32_t)(uintptr_t)__core1_reads_end},
-        .statics = statics_of(vars),
+        .no_statics = vars == CORE1_VARS_NONE,
+        .statics = vars == CORE1_VARS_NONE ? (core1_span_t){0} : statics_of(vars),
         .stack = span(mem->stack, mem->stack_len),
         .told = span(mem->told, mem->told_len),
         .block = span(mem->block, mem->block_len),
@@ -245,6 +247,8 @@ static void wait_for_line(core1_place_t *p, core1_user_t *u) {
 // One call of the task's, whose frame has been checked.
 static core1_user_end_t CORE1_FAST(serve)(core1_place_t *p, core1_user_t *u, uint32_t *frame) {
     uint32_t what = frame[4];                           // r12
+    if (u->serves && what != CALL_WAKE && what != CALL_ROOM)
+        return CORE1_USER_BAD_CALL;     // it could sleep for ever, and core 0 would take that for others' turns
     if (what == CALL_NOW) {
         uint64_t now = time_us_64();
         frame[0] = (uint32_t)now;
@@ -262,12 +266,16 @@ static core1_user_end_t CORE1_FAST(serve)(core1_place_t *p, core1_user_t *u, uin
     } else if (what == CALL_LINE && u->line) {
         wait_for_line(p, u);
     } else if (what == CALL_WAKE) {
+        u->stats.wakes++;               // first: at the wake core 0 goes by it
+        __dmb();
         core1_wake();
     } else if (what == CALL_ASK && u->answered) {
         uint32_t n = frame[0];
         core1_wake();
         wait_for(p, u->answered(u->mem), n, false);
     } else if (what == CALL_ROOM && u->taken) {
+        u->room_after = frame[0];
+        __dmb();
         wait_for(p, u->taken(u->mem), frame[0], true);
     } else {
         return CORE1_USER_BAD_CALL;     // a tick's return with no tick among them (rule 5)
@@ -302,7 +310,7 @@ static core1_user_end_t __attribute__((noinline)) CORE1_FAST(goes)(core1_place_t
         u->stats.calls++;
         if (frame[4] == CALL_END) {
             u->stats.status = frame[0];
-            return CORE1_USER_FINE;
+            return u->serves ? CORE1_USER_LEFT : CORE1_USER_FINE;
         }
         core1_user_end_t end = serve(p, u, frame);
         if (end != CORE1_USER_FINE)

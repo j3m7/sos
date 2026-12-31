@@ -190,6 +190,7 @@ NAKED p_naps_long(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: adds r4, 
 #define WORK_6MS "ldr r3, =75000\n 2: subs r3, #1\n bne 2b\n"
 NAKED p_bursts(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: " WORK_6MS "adds r4, #1\n str r4, [r2]\n movs r0, #8\n svc #0\n b 1b\n .ltorg\n"); }      // 6 ms, then 50 us
 NAKED p_bursts_far(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: " WORK_6MS "adds r4, #1\n str r4, [r2]\n movs r0, #9\n svc #0\n b 1b\n .ltorg\n"); }  // ... 1 ms
+NAKED p_pieces(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: ldr r3, =37500\n 2: subs r3, #1\n bne 2b\n adds r4, #1\n str r4, [r2]\n movs r0, #8\n svc #0\n b 1b\n .ltorg\n"); }      // 3 ms, then 50 us
 NAKED p_naps_4ms(void) { __asm volatile("mov r2, r0\n mov r4, #0\n 1: adds r4, #1\n str r4, [r2]\n movs r0, #10\n svc #0\n b 1b\n"); }
 NAKED p_works_and_naps(void) {          // most of a turn's length, then a nap
     __asm volatile("mov r2, r0\n mov r4, #0\n 1: ldr r3, =100000\n 2: subs r3, #1\n bne 2b\n adds r4, #1\n str r4, [r2]\n movs r0, #5\n svc #0\n b 1b\n .ltorg\n");
@@ -587,6 +588,20 @@ static void more_than_two(void) {
             }
         }
     }
+    // One that waits for a moment after each short piece of work, as a decoder does for core 0: it has its part, and no more.
+    doing = "3 ms pieces, 50 us apart";
+    for (doing_n = 2; doing_n <= CORE1_PLACES; doing_n++)
+        for (doing_m = 0; doing_m < doing_n; doing_m++) {
+            for (unsigned i = 0; i < doing_n; i++)
+                start(i, i == doing_m ? p_pieces : p_counts);
+            run_for(15000);             // 180 ms
+            uint32_t least = UINT32_MAX, its = (uint32_t)job[doing_m].used, part = 180000 / doing_n;
+            for (unsigned i = 0; i < doing_n; i++)
+                if (i != doing_m && job[i].used < least)
+                    least = (uint32_t)job[i].used;
+            say("  %s, %lu %lu: %lu us, the others %lu at least\n", doing, (unsigned long)doing_n, (unsigned long)doing_m, (unsigned long)its, (unsigned long)least);
+            CHECK(least > part - 3 * CORE1_TURN_US / 2 && its > part - 3 * CORE1_TURN_US / 2);
+        }
     fine = false;
 
     static const struct { const char *name; void (*fn)(void); act_t what; end_t want; } cases[] = {
