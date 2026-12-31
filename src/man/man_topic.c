@@ -25,10 +25,9 @@ bool man_topic_of(const char *file, char *topic, size_t cap) {
     size_t n = strlen(file), ext = strlen(MAN_EXT);
     if (n <= ext || n - ext > MAN_TOPIC_MAX || n - ext >= cap)
         return false;
-    for (size_t i = 0; i < ext; i++)
-        if (tolower((unsigned char)file[n - ext + i]) != MAN_EXT[i])
-            return false;
+    if (strcmp(file + n - ext, MAN_EXT) != 0)
+        return false;
     memcpy(topic, file, n - ext);
     topic[n - ext] = '\0';
-    return man_topic_ok(topic);
+    return man_topic_ok(topic) && !memcmp(topic, file, n - ext);    // as it is, not lower-cased
 }
