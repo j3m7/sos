@@ -181,13 +181,19 @@ def ask(words, state, path):
 
 
 def keys():
+    """A screen's keys, Ctrl-C (which ends the list) among them; Ctrl-\\ ends the program."""
     import termios
     import tty
     was = termios.tcgetattr(0)
     tty.setcbreak(0)
+    now = termios.tcgetattr(0)
+    now[3] &= ~termios.ISIG
+    termios.tcsetattr(0, termios.TCSANOW, now)
     try:
         while True:
             b = os.read(0, 1)
+            if b == b"\x1c":
+                raise End("stopped (Ctrl-\\)")
             yield b.decode()
     finally:
         termios.tcsetattr(0, termios.TCSANOW, was)
@@ -197,8 +203,12 @@ def in_screen(words, state, path):
     print("in the screen")
     if words[0] == "fault":
         fault(words, state, path)
-    if words[0] == "loop":
-        forever(words, state, path)
+    if words[0] == "loop":                      # SOS ends it 5 s after a Ctrl-C
+        state("waits")
+        for k in keys():
+            if k == "\x03":
+                time.sleep(5)
+                raise End("stopped (Ctrl-C)")
     print(f"\r\n{words[1]} got -, 0", flush=True)
     for i, k in enumerate(keys(), 1):
         if k == "q":
@@ -243,6 +253,8 @@ def irc(words, state, path):
         print("logged in: /join #channel, /help", flush=True)
         line = ""
         for k in keys():
+            if k == "\x03":
+                return 130
             if k not in "\r\n":
                 line += k
                 continue
@@ -260,6 +272,8 @@ def irc(words, state, path):
     else:
         print("connecting", flush=True)
         for k in keys():
+            if k == "\x03":
+                return 130
             print("\r\nEnter: go there" if k == "\x0f" else "\r\nconnecting", flush=True)
     return 0
 

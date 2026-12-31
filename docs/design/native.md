@@ -663,7 +663,7 @@ Nothing was reset.
 
 ## 13. A full screen for programs
 
-Status (2026-12-25): steps 1 to 3 of §13.6 are written and were tried on a board (§13.6). Without these calls a program reads whole
+Status (2026-12-25): steps 1 to 3 of §13.7 are written and were tried on a board (§13.7). Without these calls a program reads whole
 lines and prints text, so an editor, a pager or a game can't be written for it. Scripts have what those need:
 `sos.screen` ([lua.md](../lua.md), "A full screen"). Programs get the same, over the same code on core 0.
 The first program to use it is Tetris, whose rules are written and tested in `apps/tetris`.
@@ -820,7 +820,7 @@ script doesn't: there it ends the script, as before.
   request is at most 4 KB, one is served per pass, and rows go out only as the connection takes them, so
   frames in between are skipped.
 
-### 13.6 The steps
+### 13.7 The steps
 
 | | What | Tested |
 |---|---|---|
@@ -847,7 +847,7 @@ On a board (Pico Plus 2 W, over SSH, 2026-12-25, one short run each):
 Every wrong call got its error, a fault and a failed `exit` gave the terminal back with the last words, and so did
 Ctrl-C, `core1 stop` and Ctrl-C after a dropped connection. The program built by `cc` on the board was as fast.
 
-### 13.7 Not verified
+### 13.8 Not verified
 
 - That one pass per call is fast enough at the highest levels, where a row takes 7 ms: several rows
   would then fall between two frames, which is right for the game if it looks right.

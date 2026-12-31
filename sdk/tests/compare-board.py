@@ -676,7 +676,7 @@ def screens():
             t.keys(f"../{v}/in_screen fault\r", FAULT + r"(.*\n)*.*" + PROMPT)
             back(f"{v} in_screen, a fault")
             t.keys(f"../{v}/in_screen keys bob\r", r"bob got -, 0")
-            t.keys("\x03", r"bob got -, 1")       # a key; Ctrl-\\ isn't
+            t.keys("\x03", r"bob got [^,]*, 1")       # a key; Ctrl-\\ isn't
             t.keys("\x1c", PROMPT)
             back(f"{v} in_screen, Ctrl-\\")
             for key, name, least, most in (("\x03", "Ctrl-C", 5, 8), ("\x1c", "Ctrl-\\", 0, 3)):    # and 1 s for its stop

@@ -117,6 +117,8 @@ ROOT
 
     That is the way for a program that everybody is to have: only its
     installation needs root, and what is installed is root's ('man pkg').
+    'sh' and 'native' only warn root at the prompt, where the file is named;
+    'make' takes the Makefile that lies there, so it refuses.
     Only the Makefiles are looked at: what their lines start, a compiler or
     a script, is yours to know.
 

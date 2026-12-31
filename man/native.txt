@@ -59,14 +59,15 @@ DESCRIPTION
     A program may take the whole terminal and read single keys, as a script
     does with sos.screen: an editor or a game. It says what each row shows;
     colours and attributes are SOS's to write, and any other escape shows as
-    '?'. Ctrl-C is a key like the others: most programs end on it, an editor
-    copies. If the program doesn't take it for 5 seconds, not counting the
-    time SOS works for it, it is ended. Ctrl-\ ends it at once, whatever it
-    does. Every end gives the screen back; Ctrl-L draws the screen again.
-    Each program can have such a screen, in a session of its own. There is
-    none for one in a pipe, an 'sh' script or the background. What a program
-    prints meanwhile isn't shown; if it then fails, the last 256 bytes are,
-    once the screen is back. The calls are in src/edit/taskscreen_abi.h.
+    '?'. Ctrl-\ always ends it, whatever it does; Ctrl-C asks it to. That is
+    a key like the others: most programs end on it, an editor copies. A
+    program that hangs, and doesn't take it for 5 seconds, not counting the
+    time SOS works for it, is ended by it. Every end gives the screen back;
+    Ctrl-L draws the screen again. Each program can have such a screen, in a
+    session of its own. There is none for one in a pipe, an 'sh' script or
+    the background. What a program prints meanwhile isn't shown; if it then
+    fails, the last 256 bytes are, once the screen is back. The calls are in
+    src/edit/taskscreen_abi.h.
 
     A program may open two connections at once, over TLS or plain, to any
     server the board reaches, and have a stored password sent on one ('man

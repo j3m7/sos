@@ -6529,7 +6529,7 @@ void shell_raw_ctrl_c_first(shell_t *sh, bool on) {
 }
 
 void shell_drop_rest(shell_t *sh) {
-    if (sh->list)
+    if (sh->list && !sh->jobs.cur)      // a background job's end is no word on the line in front
         sh->list->dropped = true;
 }
 
