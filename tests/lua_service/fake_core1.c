@@ -170,6 +170,7 @@ static void task_over(const char *why) {    // by its own code, or taken off cor
     cut_whys[cur] = why;
     ((core1_user_t *)mine.arg)->end = why ? CORE1_USER_CUT : CORE1_USER_FINE;
     in_slots[cur] = 1;
+    mine.waiting = CORE1_WAIT_NONE;     // as the runner says before the end (core1_turns.c)
     mine.state = CORE1_DONE;
 }
 bool fake_core1_row(struct core1_row *r) {
