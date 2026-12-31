@@ -1127,7 +1127,8 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         bool digits = !w3 || (strlen(w3) <= 4 && strspn(w3, "0123456789") == strlen(w3));
         int secs = digits && w3 ? atoi(w3) : 0;
         if (!digits || secs > 3600) {
-            shell_printf(sh, "mem release first: 0 to 3600 seconds\n");
+            shell_eprintf(sh, "mem release first: 0 to 3600 seconds\n");
+            shell_job_misused(sh);
             return;
         }
         heap_pool_t pool = memhold_first_pool();     // before it goes
@@ -1175,7 +1176,8 @@ static void cmd_mem_test(shell_t *sh, char *args) {
     // The PSRAM pool (docs/design/psram.md §9): up to 8 MB, the Plus 2 W's.
     if (!strcmp(w1, "hold") && w2 && !strcmp(w2, "psram")) {
         if (!heap_pool_ready(HEAP_POOL_PSRAM)) {
-            shell_printf(sh, "mem hold psram: this board has no PSRAM pool\n");
+            shell_eprintf(sh, "mem hold psram: this board has no PSRAM pool\n");
+            shell_job_failed(sh);
             return;
         }
         if (w3 && !strcmp(w3, "leave") && kb_upto(w4, 8192, &n) && !strtok(NULL, " ")) {
@@ -1184,9 +1186,11 @@ static void cmd_mem_test(shell_t *sh, char *args) {
             return;
         }
         if (kb_upto(w3, 8192, &n) && n > 0 && !w4) {
-            if (!memhold_block_psram(n))
-                shell_printf(sh, "mem hold psram: no block of %u bytes to be had\n",
-                             (unsigned)n);
+            if (!memhold_block_psram(n)) {
+                shell_eprintf(sh, "mem hold psram: no block of %u bytes to be had\n",
+                              (unsigned)n);
+                shell_job_failed(sh);
+            }
             mem_psram_summary(sh);
             return;
         }
@@ -1200,7 +1204,8 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         && !strtok(NULL, " ")) {
         int want = atoi(w3);
         if (want < 1 || want > 32) {
-            shell_printf(sh, "mem hold holes: 1 to 32 holes\n");
+            shell_eprintf(sh, "mem hold holes: 1 to 32 holes\n");
+            shell_job_misused(sh);
             return;
         }
         int made = memhold_holes(want, n);
@@ -1209,8 +1214,10 @@ static void cmd_mem_test(shell_t *sh, char *args) {
         return;
     }
     if (!strcmp(w1, "hold") && kb_arg(w2, &n) && n > 0 && !w3) {
-        if (!memhold_block(n))
-            shell_printf(sh, "mem hold: no block of %u bytes to be had\n", (unsigned)n);
+        if (!memhold_block(n)) {
+            shell_eprintf(sh, "mem hold: no block of %u bytes to be had\n", (unsigned)n);
+            shell_job_failed(sh);
+        }
         mem_held_summary(sh);
         return;
     }
@@ -1728,7 +1735,7 @@ static void cmd_glitch(shell_t *sh, char *args) {
 static void on_rootsecret_forget(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
-        shell_printf(sh, "the record is kept\n");
+        shell_eprintf(sh, "the record is kept\n");
         shell_job_failed(sh);
         return;
     }
@@ -1788,13 +1795,15 @@ static bool burn_job(shell_t *sh, void *arg, bool cancel) {
     (void)arg;
     uint64_t now = time_us_64() / 1000;     // 64-bit: no wrap at 49.7 days (#544)
     if (cancel) {
-        shell_printf(sh, "\ncancelled: nothing was written\n");
+        shell_eprintf(sh, "\ncancelled: nothing was written\n");
+        shell_job_failed(sh);
         return false;
     }
     if (!rootburn_button()) {
         burn_held_since_ms = 0;
         if (now >= burn_deadline_ms) {
-            shell_printf(sh, "\nthe button wasn't held in time: nothing was written\n");
+            shell_eprintf(sh, "\nthe button wasn't held in time: nothing was written\n");
+            shell_job_failed(sh);
             return false;
         }
         return true;
@@ -1816,6 +1825,8 @@ static bool burn_job(shell_t *sh, void *arg, bool cancel) {
     uint32_t took_ms = (uint32_t)((time_us_64() - started_us) / 1000);
     glitchdet_apply(config_glitch_mode(settings()->glitch_detector));
     burn_report(sh, &rep);
+    if (rep.result != ROOTBURN_OK && rep.result != ROOTBURN_REHEARSED && rep.result != ROOTBURN_RELOCKED)
+        shell_job_failed(sh);
     // How long OTP programming takes on this chip isn't known until it has been done once:
     // worth writing down (dev-1's was not: docs/otp/dev-1/RECORD.md, #100).
     shell_printf(sh, "It took %lu ms.\n", (unsigned long)took_ms);
@@ -1846,7 +1857,7 @@ static void on_burn_serial(shell_t *sh, char *answer, void *arg) {
     char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
     pico_get_unique_board_id_string(serial, sizeof(serial));
     if (!answer || strcasecmp(answer, serial)) {
-        shell_printf(sh, "that isn't this board's serial: nothing was written\n");
+        shell_eprintf(sh, "that isn't this board's serial: nothing was written\n");
         shell_job_failed(sh);
         return;
     }
@@ -1879,7 +1890,12 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
                          "secret; it would lock %u page%s\nthat the bootloader can still "
                          "write.\n", rep.page, to_lock, to_lock == 1 ? "" : "s");
     } else {
-        shell_printf(sh, "%s.\n", rootburn_result_text(rep.result));
+        if (plan) {
+            shell_printf(sh, "%s.\n", rootburn_result_text(rep.result));
+        } else {
+            shell_eprintf(sh, "%s.\n", rootburn_result_text(rep.result));
+            shell_job_failed(sh);
+        }
         return;
     }
     if (plan) {
@@ -1892,14 +1908,16 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
     if (!shell_require_console(sh) || shell_refused_on_trial(sh, "rootsecret burn"))
         return;
     if (burn_stopped) {
-        shell_printf(sh, "An earlier run on this board ended in an error. Nothing more is "
-                         "written until that is understood\nand the board has been "
-                         "restarted (`dmesg` has what happened).\n");
+        shell_eprintf(sh, "An earlier run on this board ended in an error. Nothing more is "
+                          "written until that is understood\nand the board has been "
+                          "restarted (`dmesg` has what happened).\n");
+        shell_job_failed(sh);
         return;
     }
     burn_rehearse = !strcmp(what, "rehearse");
     if (burn_rehearse && rep.result == ROOTBURN_RELOCKED) {
-        shell_printf(sh, "This board already has its secret: there is nothing to rehearse.\n");
+        shell_eprintf(sh, "This board already has its secret: there is nothing to rehearse.\n");
+        shell_job_failed(sh);
         return;
     }
     shell_printf(sh, "\nTHIS WRITES ONE-TIME-PROGRAMMABLE MEMORY. IT CANNOT BE UNDONE.\n");
@@ -1939,9 +1957,11 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
             shell_printf(sh, "its OTP page is %s\n", rootsource_otp_soft_locked()
                              ? "locked until the next reset"
                              : "still readable by the firmware (boot hasn't finished)");
-        if (args && *args)
+        if (args && *args) {
             shell_eprintf(sh, "(`rootsecret forget` is for a flash record; this board doesn't "
                               "use one)\n");
+            shell_job_failed(sh);
+        }
         return;
     }
     if (!args || !*args) {
@@ -1980,8 +2000,9 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
     if (shell_refused_on_trial(sh, "rootsecret forget"))
         return;
     if (state != ROOTSECRET_INVALID || !rootflash_usable()) {
-        shell_printf(sh, state == ROOTSECRET_OK ? "the root secret is usable; it isn't cleared\n"
-                                                : "there's no record to clear\n");
+        shell_eprintf(sh, state == ROOTSECRET_OK ? "the root secret is usable; it isn't cleared\n"
+                                                 : "there's no record to clear\n");
+        shell_job_failed(sh);
         return;
     }
     shell_printf(sh, "This erases the root secret's whole flash sector. Whatever was stored under "
@@ -2139,7 +2160,7 @@ static void console_first_use(shell_t *sh) {
     }
     const char *no = settings_may_save();
     if (no) {
-        shell_printf(sh, "This board has no console password, and none can be set now: %s\n", no);
+        shell_eprintf(sh, "This board has no console password, and none can be set now: %s\n", no);
         return;
     }
     shell_printf(sh, "This board has no console password yet. It's asked for before the console "
@@ -2205,7 +2226,8 @@ static void setup_cancelled(shell_t *sh) {
     volatile unsigned char *v = (volatile unsigned char *)&setup_state;
     for (size_t i = 0; i < sizeof(setup_state); i++)
         v[i] = 0;
-    shell_printf(sh, "setup cancelled; nothing changed\n");
+    shell_eprintf(sh, "setup cancelled; nothing changed\n");
+    shell_job_failed(sh);
 }
 
 static const char *setup_change(sos_config_t *cfg, void *arg) {
@@ -2267,7 +2289,7 @@ static void on_setup_password(shell_t *sh, char *answer, void *arg) {
     const char *err = config_check_password(answer);
     if (err) {
         memset(answer, 0, strlen(answer));      // refused, but typed as a secret all the same
-        shell_printf(sh, "%s\n", err);
+        shell_eprintf(sh, "%s\n", err);
         shell_ask(sh, "Wi-Fi password (empty for an open network): ", true, on_setup_password, NULL);
         return;
     }
@@ -2290,7 +2312,7 @@ static void on_setup_ssid(shell_t *sh, char *answer, void *arg) {
     }
     const char *err = config_check_ssid(answer);
     if (err) {
-        shell_printf(sh, "%s\n", err);
+        shell_eprintf(sh, "%s\n", err);
         wifi_ask_ssid(sh, "Wi-Fi network (SSID): ", on_setup_ssid, NULL);
         return;
     }
@@ -2324,7 +2346,7 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
     void (*then)(shell_t *sh) = after_password;
     if (!answer) {
         wipe_text(new_password, sizeof(new_password));
-        shell_printf(sh, "cancelled; the console password is unchanged\n");
+        shell_eprintf(sh, "cancelled; the console password is unchanged\n");
         shell_job_failed(sh);
         return;
     }
@@ -2332,7 +2354,7 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
     wipe_text(answer, strlen(answer));
     if (!same) {
         wipe_text(new_password, sizeof(new_password));
-        shell_printf(sh, "they differ; try again\n");
+        shell_eprintf(sh, "they differ; try again\n");
         ask_new_password(sh, then);
         return;
     }
@@ -2360,14 +2382,14 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
 static void on_new_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
-        shell_printf(sh, "cancelled; the console password is unchanged\n");
+        shell_eprintf(sh, "cancelled; the console password is unchanged\n");
         shell_job_failed(sh);
         return;
     }
     const char *err = config_check_console_password(answer);
     if (err) {
         wipe_text(answer, strlen(answer));
-        shell_printf(sh, "%s\n", err);
+        shell_eprintf(sh, "%s\n", err);
         ask_new_password(sh, after_password);
         return;
     }

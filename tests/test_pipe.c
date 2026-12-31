@@ -65,15 +65,6 @@ static void sram_done(void) {
 static shell_t sh;
 static char said[512];          // what the stages printed (usage, errors)
 
-void shell_printf(shell_t *s, const char *fmt, ...) {
-    (void)s;
-    size_t n = strlen(said);
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(said + n, sizeof(said) - n, fmt, ap);
-    va_end(ap);
-}
-
 static char out[16384];         // what reached the sink
 static size_t out_len;
 
@@ -98,6 +89,8 @@ void shell_eprintf(shell_t *s, const char *fmt, ...) {
     va_end(ap);
     if (n > 0)
         sink(s, buf, (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1);
+    size_t at = strlen(said);
+    snprintf(said + at, sizeof(said) - at, "%s", buf);
 }
 
 // The command tables pipe_find_commands() looks in: `rd` reads a pipe, `ls` doesn't.
@@ -157,7 +150,7 @@ static int card_dummy;
 bool pipe_file_check(shell_t *s, const char *name, char *path, size_t size, uint32_t *gen) {
     *gen = 1;
     if (card_refuse) {
-        shell_printf(s, "tee: %s: not allowed to change this path (needs root)\n", name);
+        shell_eprintf(s, "tee: %s: not allowed to change this path (needs root)\n", name);
         return false;
     }
     snprintf(path, size, "%s", name);
@@ -497,7 +490,7 @@ TEST(tee_write_error_says_so_once_and_shuts) {
     CHECK(!p.done && card_len == 4);
     pipe_write(&p, "defg\n", 5);                   // would pass 6: refused
     CHECK(p.done && !card_open);
-    CHECK_STR(said, "");                            // the message goes down the line, not aside
+    CHECK_STR(said, "tee: /f: card full\n");        // once
     CHECK_STR(out, "abc\ndefg\ntee: /f: card full\n");    // after what this write owed
     pipe_write(&p, "more\n", 5);                   // dropped: the line is shut
     pipe_end(&p);

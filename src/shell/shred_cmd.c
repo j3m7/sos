@@ -131,7 +131,7 @@ static const char *ssh_check(char *answer) {
 static void on_password(shell_t *sh, char *answer, void *arg) {
     unsigned flags = (unsigned)(uintptr_t)arg;
     if (!answer) {
-        shell_printf(sh, "nothing was destroyed\n");
+        shell_eprintf(sh, "nothing was destroyed\n");
         shell_job_failed(sh);
         return;
     }

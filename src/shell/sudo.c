@@ -85,6 +85,7 @@ static void on_key(shell_t *sh, int key, void *line) {
     sudocheck_abort();          // it stays counted
     stopped = true;
     shell_printf(sh, "^C\n");
+    shell_job_failed(sh);
     vlog(sh, "a password check stopped, counted as wrong");
 }
 

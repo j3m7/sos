@@ -502,8 +502,14 @@ static bool session_line_waits(void *ctx) {
     return waits;
 }
 
+static uint8_t exec_logout_status(const ssh_session_t *ss);
 static void session_logout(void *ctx) {
-    ssh_session_disconnect((ssh_session_t *)ctx);
+    ssh_session_t *ss = ctx;
+    if (ss->exec)
+        ss->exit_status = exec_logout_status(ss);
+    if (!ss->pty)                       // lines piped in, with `exit` as the last
+        ss->wait_reader = true;
+    ssh_session_disconnect(ss);
 }
 
 // Line editing's width (shell_io_t.columns): the client's terminal from its pty-req and
@@ -569,19 +575,17 @@ static void exec_write(void *ctx, const char *buf, int len) {
         ss->output_lost = true;
 }
 
-static void exec_logout(void *ctx) {        // `ssh board 'false ; exit'`: the status before it, as on Linux
-    ssh_session_t *ss = ctx;
+// `ssh board 'false ; exit'`: the status before it, as on Linux.
+static uint8_t exec_logout_status(const ssh_session_t *ss) {
     const ssh_shell_t *s = slot_shell[ss->index];
-    ss->exit_status = s && !ss->output_lost ? s->sh.job.before : SHELL_FAILED;
-    ss->wait_reader = true;
-    session_logout(ctx);
+    return s && !ss->output_lost ? s->sh.job.before : SHELL_FAILED;
 }
 
 static const shell_io_t exec_io = {
     .name = "ssh",
     .read = exec_read,
     .write = exec_write,
-    .logout = exec_logout,
+    .logout = session_logout,
     .write_space = session_write_space,
     .out_backlog = session_out_backlog,
     .line_waits = session_line_waits,
@@ -837,9 +841,7 @@ static bool session_login_ok(unsigned i, ssh_session_t *ss) {
 // The command of `ssh board <command>`: its line starts, or it was said why not.
 static void exec_start(shell_t *sh, ssh_session_t *ss) {
     const char *line = ssh_session_command(ss);
-    if (ss->pty)
-        shell_exec_refuse(sh, "ssh -t with a command: not yet; log in with ssh and type it there");
-    else if (!line)
+    if (!line)
         shell_exec_refuse(sh, "a control character in the command");
     else
         shell_exec(sh, line);
@@ -871,14 +873,17 @@ static void session_start(unsigned i, ssh_session_t *ss) {
     // The login was valid a moment ago (session_login_ok()): its user is in the configuration.
     const char *user = config_user_name(settings(), ss->auth_user);
     s->exec = ss->exec;
-    shell_bind(&s->sh, s->exec ? &exec_io : &session_io, ss);
+    shell_bind(&s->sh, s->exec && !ss->pty ? &exec_io : &session_io, ss);
     shell_set_user(&s->sh, ss->auth_user, user ? user : "");
 #if SOS_HAVE_FILES
     // The user's home, or "/" (no card, a card that isn't adopted: files_home_dir()).
     files_home_dir(shell_login_uid(&s->sh), shell_login_user(&s->sh), s->sh.cwd, sizeof(s->sh.cwd));
 #endif
     set_who(s, i);
-    if (s->exec) {                          // no greeting, and no messages from others
+    if (s->exec) {                          // no greeting; messages from others at a terminal only
+        s->sh.one_line = ss->pty;           // `ssh -t`
+        if (ss->pty)
+            session_register(s, i);         // first: the line may be `chat`
         exec_start(&s->sh, ss);
         return;
     }
@@ -906,9 +911,9 @@ static void session_start(unsigned i, ssh_session_t *ss) {
 // freed. A full-screen program's terminal goes back to its own screen first.
 static void session_dismiss(ssh_session_t *ss, const shell_t *sh, const char *why) {
     ss->busy = false;                       // its closing waits for no shell of ours
-    if (ss->exec) {                         // its output is the command's alone; 255: as a lost connection
-        ss->exit_status = 255;
-    } else if (sh) {
+    if (ss->exec)
+        ss->exit_status = 255;              // as a lost connection
+    if (sh && (!ss->exec || ss->pty)) {     // without a terminal the output is the command's alone
         char msg[128];
         int n = snprintf(msg, sizeof(msg), "%s\r\n[%s]\r\n",
                          sh->job.key ? "\x1b[?1049l\x1b[?25h\x1b[?7h" : "", why);
@@ -1165,6 +1170,8 @@ void sshd_poll(void) {
                 loop_due_now();
                 continue;
             }
+        }
+        if (s->exec && !ss->pty) {
             char drop[64];
             exec_read(ss, drop, sizeof(drop));
             ssh_session_send_output(ss);

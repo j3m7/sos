@@ -17,6 +17,9 @@
 // The ones named "many" have the bits for more names set, "dir-node" has an index of its own shape.
 // "holes", "unwritten" and "plain" are what debugfs makes of the images: a file with holes, with
 // blocks not written yet (also past its end), and a directory without an index.
+// "extent-on", "tree-on", "write-on" and "attributes-on" have a pointer of a file that is removed, or
+// written into, on the block bitmap, the inode table or the journal; "group-elsewhere" has the group's
+// bitmap in its inode table; "dir-size-short" and "size-near-end" have a size that can't be right.
 // The result of each call is ignored: what counts is that nothing reads or writes out of
 // bounds, no assert fires, nothing leaks and every call returns.
 

@@ -424,6 +424,7 @@ struct shell {
     // else NULL: they die with the line.
     const words_t *words;
     shell_shown_t shown;        // what the screen shows of the line
+    bool one_line;              // it runs one line and ends (`ssh -t board <command>`): no prompt, no other line
     bool raw_full;              // shell_raw_pass_full(): no more keys for the job in this pass
     shell_ahead_t ahead;        // input typed while a job ran
     shell_history_t hist;       // the session's commands, for Up/Down and Ctrl-R
@@ -532,7 +533,7 @@ void shell_init(shell_t *sh, const shell_io_t *io, void *ctx);
 void shell_bind(shell_t *sh, const shell_io_t *io, void *ctx);
 void shell_greet(shell_t *sh);
 
-// A plain channel's one line, as if it had been typed. shell_exec_over(): it has ended, and *status is SHELL_OK or
+// A channel's only line, as if it had been typed; at a terminal, set one_line first. shell_exec_over(): it has ended, and *status is SHELL_OK or
 // its like.
 void shell_exec(shell_t *sh, const char *line);
 void shell_exec_refuse(shell_t *sh, const char *why);
@@ -1210,6 +1211,7 @@ typedef struct shell_sub {
     void *glob;                 // its expanded words while it runs (globbing.md §4.4), or NULL
     struct shell_list *list;    // what of `a && b; c` is left (its parts run one after another), or NULL
     char part[24];              // the command of the part that runs, or ran last, for messages
+    bool log_names;             // the caller's: what a pattern of `sudo`'s part named goes to the log
     bool goes_on;               // the caller's: a part that failed before a ';' doesn't end the line
     bool wrote;                 // some of the line's output went where the outer job's goes
     bool cut;                   // ... and the line ended before that output's end

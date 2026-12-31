@@ -348,6 +348,28 @@ TEST(the_clients_channel_close_ends_the_wait) {
     sh_end();
 }
 
+// `printf 'cat log\n' | ssh -T board | less`: the client's EOF ends the session, and its reader takes its time.
+TEST(lines_piped_in_wait_for_their_reader_too) {
+    ssh_session_t *ss = logged_in();
+    nmsgs = 0;
+    channel_msg(96);
+    send_more();
+    for (int t = 0; t < 10 && !ss->exit_sent; t++) {
+        fake_all_ack();
+        passes(3);
+    }
+    CHECK(ss->exit_sent);
+    for (int t = 0; t < 30; t++) {
+        fake_time(60 * S);
+        passes(2);
+    }
+    CHECK(ss->cstate == CS_CLOSING);
+    CHECK(!ssh_session_given_up(ss));
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
 TEST(the_wait_for_a_reader_can_be_given_up) {
     ssh_session_t *ss = waiting();
     ssh_session_give_up(ss);
@@ -436,6 +458,7 @@ TEST_MAIN(
     RUN(a_trickling_reader_is_closed_5_min_after_the_disconnect);
     RUN(a_commands_reader_may_take_its_time);
     RUN(the_clients_channel_close_ends_the_wait);
+    RUN(lines_piped_in_wait_for_their_reader_too);
     RUN(the_wait_for_a_reader_can_be_given_up);
     RUN(a_connection_that_never_logged_in_is_closed_at_once);
     RUN(a_channel_closed_without_eof_ends_the_session);

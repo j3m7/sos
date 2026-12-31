@@ -79,4 +79,10 @@ bool ext4_part_table(uint8_t mbr[512], uint64_t volume_sectors, uint32_t disk_id
 void ext4_part_find(const uint8_t mbr[512], uint64_t volume_sectors, uint64_t *start,
                     uint64_t *count);
 
+// The hash by which a directory's index finds a name (`len` of 1 to 255 bytes), for `sd check`
+// (files/fscheck.c): `version` is the index's own, 0 to 2, `seed` the superblock's s_hash_seed,
+// and `unsigned_chars` its flag of that name. False: no such version or length.
+bool ext4_format_name_hash(const uint8_t *name, uint32_t len, const uint8_t seed[16],
+                           uint8_t version, bool unsigned_chars, uint32_t *hash);
+
 #endif

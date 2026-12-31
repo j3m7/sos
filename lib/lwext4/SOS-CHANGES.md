@@ -121,13 +121,21 @@ two sizes, holes included. With the changes:
   removal with `EIO`, rather than stepping down from that block a megabyte at a time.
 - `ext4_fs_truncate_inode()` counts blocks in 64 bits (found by fuzzing,
   `tests/fuzz/corpus/ext4/slow-trunc-wrap`). In 32, a damaged size wrapped the old count below
-  the new one, and the block map's release loop ran for about 4 billion blocks.
+  the new one, and the block map's release loop ran for about 4 billion blocks. Nor does it add to
+  the size: within a block of 2^64 the sum wrapped to no blocks, and none were freed.
 A sparse file SOS made (none so far) is removed in fewer transactions the same way.
 
 A file's blocks may also reach past its size: another system preallocated them (`fallocate -n`). A
 truncation, an emptying open and a removal cut from where they end (`ext4_fs_cut_from()`), in the same
 steps; the size stays the smaller of the old and the new one. For a directory it is the size, as
 before. `tests/test_ext4_alloc.c`.
+
+### `src/ext4_fs.c`: a directory shorter than its blocks gets no new one
+
+A directory's new block goes after its size. With a size below its blocks (a damaged card: SOS writes
+both in one transaction) that was a block it had, and the new, empty one was written over the names in
+it. `ext4_fs_append_inode_dblk()` now asks where a directory's blocks end (`ext4_fs_mapped_end()`) and
+returns `EIO` if that is past the size. Offer upstream. `tests/test_ext4_alloc.c`.
 
 ### `src/ext4_dir.c`: a linear walk of a directory stops at 64 blocks
 
@@ -870,9 +878,11 @@ A leaf of a directory's index was divided where its names, in hash order, pass h
 can be too full for a name with less than that in it: after deletions its free bytes lie between the
 names, and none of the gaps is long enough. No place was found then, all names were copied to the new
 block, and they stayed in the old one as well: each was in the directory twice, though a listing
-showed it once, and the directory couldn't be removed once it was emptied. (The search also read
-the hash before the first one.) `sd check` finds such a directory ("a link count of 1, and 2 names
-found"), and `e2fsck` repairs it.
+showed it once, and the directory couldn't be removed once it was emptied. With more leaves, names
+that nobody touched could also stop being found, while a listing still showed them. (The search also
+read the hash before the first one.) `sd check` finds such a directory ("names in block N aren't
+found", with an index of one level; and in the full check "a link count of 1, and 2 names found"), and
+`e2fsck` repairs it.
 
 The new name is now one of those that are divided, and the leaf is divided where the two parts are
 nearest to the same size. Both blocks then have at least one name and room for all of theirs, with

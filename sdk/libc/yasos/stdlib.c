@@ -36,10 +36,6 @@ int abs(int n) {
   return n >= 0 ? n : -n;
 }
 
-double atof(const char *str) {
-  return strtod(str, NULL);
-}
-
 long int labs(long int n) {
   return n >= 0 ? n : -n;
 }
@@ -318,11 +314,8 @@ void __libc_finalize_and_exit(int status) {
 
 /* strtoull lives in atoi.c, beside strtoul. */
 
-/* SOS: strtod() and strtof() are in ../strtod.c. */
-
-long double strtold(const char *nptr, char **endptr) {
-  return (long double)strtod(nptr, endptr);
-}
+/* SOS: strtod(), strtof(), strtold() and atof() are in ../strtod.c: from here
+ * they came into every program. */
 
 /* strtoll lives in atoi.c, beside strtol. */
 

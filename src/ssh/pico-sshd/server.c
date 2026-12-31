@@ -161,9 +161,9 @@
    TCP send buffer (PICO_SSHD_TCP_SND_BUF, 4.4 KB in SOS), is about 18 KB: this only cuts off
    a client slower than about 60 bytes/s. */
 #define SSH_DRAIN_MAX_US (5 * 60 * 1000 * 1000ull)
-/* All of it for a command that has ended (`ssh board cat log | less`): its client is slow when what reads the output
-   is, and has the status already, so closing early would cut the output with nobody told. The client closes its
-   channel once it has passed all on, and that ends the wait. Until then the session holds its slot, as a login that
+/* All of it for a command that has ended (`ssh board cat log | less`), and for lines piped into `ssh -T`: the client
+   is slow when what reads the output is, and has the status already, so closing early would cut the output with
+   nobody told. The client closes its channel once it has passed all on, and that ends the wait. Until then the session holds its slot, as a login that
    does nothing does; a client that is gone is found by TCP's keepalive. */
 #define SSH_EXEC_CLOSING_US (60 * 60 * 1000 * 1000ull)
 /* lwIP send space required before sending exit status, EOF and channel close: wolfSSH must not
@@ -2270,6 +2270,7 @@ static void ssh_session_service(ssh_session_t *ss)
 	   rb_in after every service pass) and finished what it's doing (`busy`: a command still
 	   running, or input it has read but not run yet), sending any output it produced first. */
 	if (!ss->busy && ssh_session_input_ended(ss)) {
+		ss->wait_reader = !ss->sftp;	/* lines piped in, with a pty (-tt) or without: `... | less` may read */
 		ssh_session_disconnect(ss);
 		return;
 	}
