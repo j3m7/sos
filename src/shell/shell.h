@@ -1216,6 +1216,7 @@ typedef struct shell_sub {
     void *glob;                 // its expanded words while it runs (globbing.md §4.4), or NULL
     struct shell_list *list;    // what of `a && b; c` is left (its parts run one after another), or NULL
     char part[24];              // the command of the part that runs, or ran last, for messages
+    bool typed;                 // the caller's: someone typed the line, so a ~ in it is their home, `sudo` or not
     bool log_names;             // the caller's: what a pattern of `sudo`'s part named goes to the log
     bool goes_on;               // the caller's: a part that failed before a ';' doesn't end the line
     bool wrote;                 // some of the line's output went where the outer job's goes

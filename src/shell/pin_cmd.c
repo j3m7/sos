@@ -225,7 +225,7 @@ void pin_command(shell_t *sh, char *args) {
     }
     char *w[5] = {0};
     int n = 0;
-    for (char *t = strtok(args, " \t"); t; t = strtok(NULL, " \t")) {
+    for (char *t = args ? strtok(args, " \t") : NULL; t; t = strtok(NULL, " \t")) {
         if (n == 4) {
             shell_eprintf(sh, USAGE);
             shell_job_failed(sh);

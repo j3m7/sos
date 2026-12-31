@@ -1112,7 +1112,19 @@ static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, 
 
 static int fake_held = -1;             // heldq: shell_output_held() when it ran
 static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
+// Behind the real gate, shell_dispatch().
+static void gated_run(shell_t *sh, int argc, char **argv) {
+    (void)argc;
+    shell_printf(sh, "<%s>\n", argv[0]);
+}
+static const shell_word_t gated_words[] = {{"sync", NULL, SHELL_ROOT}, {0}};
+static const shell_cmd_t t_gated[] = {{"gated", NULL, gated_run, NULL, SHELL_ROOT}, {"gatedc", NULL, gated_run, NULL, SHELL_CONSOLE},
+                                      {"gatedw", NULL, gated_run, gated_words, 0}, {0}};
+static const shell_cmd_t *const gated_tables[] = {t_gated, NULL};
+
 bool shell_execute(shell_t *sh, int argc, char **argv) {
+    if (!strncmp(argv[0], "gated", 5))
+        return shell_dispatch(sh, gated_tables, argc, argv);
     char cmd[SHELL_LINE_MAX + 2];
     fake_now_us += line_takes_us;
     if (!strncmp(argv[0], "bn-", 3) || !strncmp(argv[0], "pn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
@@ -1596,6 +1608,8 @@ static const struct {
     {"/home/alice", {"notes.txt", "docs/"}},
     {"/tilde", {"~odd"}},
     {"/signs", {"a&b;c<d"}},
+    {"/marks", {"photo (1).jpg", "st*r", "wh?t"}},
+    {"/hash", {"#notes"}},
     {"/look", {"safe\xe2\x80\xaetxt.exe", "a\xe2\x80\x8b" "b", "a\xc2\xa0" "b",
                "a\xe3\x80\x80" "b", "\xef\xbb\xbf" "c", "ab"}},
 };
@@ -7253,6 +7267,28 @@ TEST(tab_escapes_what_the_shell_would_split) {
     CHECK(!strcmp(listed, "docs/"));
 }
 
+// What the line would read as a pattern, a bracket or a comment is escaped too, and the line then runs with that name.
+TEST(tab_escapes_patterns_brackets_and_comments) {
+    static const struct { const char *dir, *keys, *line, *runs; } t[] = {
+        {"/marks", "cat ph\t", "cat photo\\ \\(1\\).jpg ", "cat photo (1).jpg"},
+        {"/marks", "cat photo\\ \\(\t", "cat photo\\ \\(1\\).jpg ", "cat photo (1).jpg"},
+        {"/marks", "cat s\t", "cat st\\*r ", "cat st*r"},
+        {"/marks", "cat w\t", "cat wh\\?t ", "cat wh?t"},
+        {"/marks", "cat 'ph\t'", "cat 'photo (1).jpg'", "cat photo (1).jpg"},
+        {"/hash", "cat \t", "cat \\#notes ", "cat #notes"},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start(&io_plain);
+        strcpy(sh.cwd, t[i].dir);
+        feed(t[i].keys);
+        CHECK(line_is(t[i].line));
+        n_executed = 0;
+        type("\r");
+        idle(3);
+        CHECK(n_executed == 1 && !strcmp(executed[0], t[i].runs));
+    }
+}
+
 TEST(tab_lists_names_with_spaces) {
     start(&io_plain);
     strcpy(sh.cwd, "/sp");
@@ -8015,6 +8051,53 @@ TEST(ctrl_r_wide_query_on_a_wrapped_line) {
     CHECK(screen_shows(40, "(reverse-i-search)'\xe6\x97\xa5': "));
     type("\xcc\x81");                               // a mark after a base: part of the query
     CHECK(sh.hist.search.failed);
+}
+
+// A wide character of the prompt that doesn't fit in a row's last column leaves it empty: the line starts one column
+// further on, in a question and in a search.
+TEST(a_wide_character_wraps_inside_a_prompt) {
+#define HAN "\xe6\xbc\xa2"
+    static const char *const prompts[] = {
+        HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN "? ", "a" HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN "? ",
+        "Name of " HAN "a" HAN HAN HAN "b" HAN HAN HAN HAN HAN ": ",
+    };
+    for (size_t i = 0; i < sizeof(prompts) / sizeof(prompts[0]); i++)
+        for (int width = 8; width < 42; width++) {
+            start(&io_crlf);
+            fake_cols = width;
+            type("");
+            shell_hide_input(&sh);
+            shell_ask(&sh, prompts[i], false, fake_answer, NULL);
+            shell_show_input(&sh);
+            for (int k = 0; k < width + 3; k++)
+                type("x");
+            CHECK(screen_shows((unsigned)width, prompts[i]));
+            type("\x01" "A");
+            CHECK(screen_shows((unsigned)width, prompts[i]));
+            type("\x01\x1b[3~");
+            CHECK(screen_shows((unsigned)width, prompts[i]));
+            shell_hide_input(&sh);
+            shell_show_input(&sh);
+            CHECK(screen_shows((unsigned)width, prompts[i]));
+            shell_end(&sh);
+        }
+    for (int width = 30; width < 64; width++) {
+        start(&io_crlf);
+        fake_cols = width;
+        type("echo " HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN HAN " aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r");
+        clear_out();
+        type("\x12");
+        char prompt[128] = "(reverse-i-search)'";
+        for (int k = 0; k < 11; k++) {
+            type(HAN);
+            char want[136];
+            strcat(prompt, HAN);
+            snprintf(want, sizeof(want), "%s': ", prompt);
+            CHECK(screen_shows((unsigned)width, want));
+        }
+        shell_end(&sh);
+    }
+#undef HAN
 }
 
 // An empty line after a prompt wider than the terminal (Reviewer's review of #443): the cursor's
@@ -9707,8 +9790,50 @@ TEST(home_stays_in_a_line_kept_for_later) {
     CHECK(!sh.glob_capture);
 }
 
+// A command the user may not run doesn't touch the line's file, wherever it stands; one that fails by itself does.
+TEST(a_refused_command_leaves_the_file) {
+    static const struct { const char *line; bool opens; } t[] = {
+        {"gated > /f\r", false},           {"gated >> /f\r", false},     {"gatedc > /f\r", false},
+        {"who; gated > /f\r", false},      {"who && gatedc > /f\r", false}, {"time gated > /f\r", false},
+        {"gated | grep x > /f\r", false},  {"gated > /f &\r", false},    {"who && gated > /f &\r", false},
+        {"say a | gated > /f\r", false},   {"gatedw sync > /f\r", false}, {"gated | tee /good > /f\r", false},
+        {"fails > /f\r", true},               {"who > /f\r", true},             {"gatedw > /f\r", true},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start_sudo(&io_sudo);
+        tee_path[0] = '\0';
+        feed(t[i].line);
+        idle(10);
+        if ((tee_path[0] != '\0') != t[i].opens)
+            fprintf(stderr, "%s: %s\n%s\n", t[i].line, tee_path, fake.out);
+        CHECK((tee_path[0] != '\0') == t[i].opens);
+        CHECK(!tee_open_now);
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_EDIT), 0u);
+    }
+}
+
 // `sudo`: the home of whoever typed the line (sudo.md §3); a script's lines, of whom it runs as.
 TEST(home_with_sudo_and_in_a_script) {
+    // Typed, but run as one job: the typist's home, in root's part and in the others.
+    start_sudo(&io_sudo);
+    n_executed = 0;
+    type("sudo cp ~/a /b && cp ~/c /d &\r");
+    type("right\r");
+    idle(20);
+    CHECK(n_executed == 2 && !strcmp(executed[0], "cp /home/alice/a /b") && !strcmp(executed[1], "cp /home/alice/c /d"));
+    start_sudo(&io_sudo);                           // sudo watch 'cp ~/a /b; cp ~/c /d'
+    type("raw\r");
+    CHECK(shell_raw_mode(&sh));
+    sh.job.elevated = 1;
+    char *text;
+    size_t len;
+    bool gone;
+    const char *why_not;
+    n_executed = 0;
+    CHECK_EQ(capture("cp ~/a /b; cp ~/c /d", 4096, &text, &len, &gone, &why_not), SHELL_CAPTURE_DONE);
+    heap_release(HEAP_EDIT, text);
+    CHECK(n_executed == 2 && !strcmp(executed[0], "cp /home/alice/a /b") && !strcmp(executed[1], "cp /home/alice/c /d"));
     start_sudo(&io_sudo);
     n_executed = 0;
     type("sudo cp ~/a /b\r");
@@ -12356,8 +12481,132 @@ TEST(watch_captures_a_list) {
         heap_release(HEAP_EDIT, text);
         CHECK(!sh.job.fn);
     }
+    // More than a screen: the rest isn't run, and nothing has failed by that.
+    static const char *const full[] = {"job; say x", "say 0123456789; job; say x", "job && fails", "job"};
+    for (size_t i = 0; i < sizeof(full) / sizeof(full[0]); i++) {
+        char *text;
+        size_t len;
+        bool failed;
+        const char *why;
+        job_steps = 100;
+        CHECK_EQ(capture(full[i], 16, &text, &len, &failed, &why), SHELL_CAPTURE_DONE);
+        CHECK(!failed);
+        heap_release(HEAP_EDIT, text);
+    }
+    job_steps = 3;
     shell_end(&sh);
     CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+}
+
+// Ctrl-C in the pager stops the command that still runs: its file is told to be cut, and the rest of the line doesn't
+// run, whatever key leaves the pager.
+TEST(ctrl_c_in_the_pager_ends_the_line) {
+    static const char *const lines[] = {"job | tee /f | more && say NEXT\r", "job | tee /f | more; say NEXT\r"};
+    for (size_t i = 0; i < 2; i++) {
+        start(&io_plain);
+        job_steps = 100;
+        feed(lines[i]);
+        type("");
+        type("");
+        CHECK(gp.on);
+        type("\x03");
+        CHECK(gp.stopped && !tee_open_now);
+        CHECK(strstr(gp.shown, "/f: incomplete, "));
+        type("q");
+        idle(5);
+        CHECK(!gp.on);
+        CHECK_LACKS("<say NEXT>");
+        CHECK_LACKS("incomplete");                  // not over the pager's screen
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_EDIT), 0u);
+    }
+    for (tee_fail_t how = TEE_FULL; how <= TEE_NO_CLOSE; how++) {   // the file fails: said in the pager too
+        start(&io_plain);
+        job_steps = 100;
+        tee_fails(how);
+        feed("job | tee /f | more\r");
+        for (int k = 0; k < 120; k++)
+            idle(1);
+        CHECK(gp.on);
+        if (!strstr(gp.shown, tee_says[how]))
+            fprintf(stderr, "  %d: ...%s\n", how, gp.shown + (strlen(gp.shown) > 80 ? strlen(gp.shown) - 80 : 0));
+        CHECK(strstr(gp.shown, tee_says[how]));
+        CHECK_LACKS("tee: ");
+        type("q");
+        shell_end(&sh);
+    }
+    tee_fails(TEE_OK);
+    start(&io_plain);                               // left without it: the rest runs
+    job_steps = 2;
+    type("job | more && say NEXT\r");
+    idle(4);
+    type("q");
+    idle(5);
+    CHECK_HAS("<say NEXT>");
+    job_steps = 3;
+    shell_end(&sh);
+}
+
+// A stopped job's question goes with nobody's answer: its filters and its file are closed.
+TEST(a_background_question_gone_closes_its_file) {
+    static const char *const lines[] = {"askend > /f &\r", "askend | grep x &\r", "askend | tail | tee /f > /good &\r"};
+    for (size_t i = 0; i < 6; i++) {
+        start(&io_plain);
+        feed(lines[i % 3]);
+        idle(5);
+        const shell_bg_t *e = sh.jobs.tab[0];
+        CHECK(e && e->ask.fn);
+        if (!e || !e->ask.fn)
+            break;
+        void *arg = e->ask.arg;
+        if (i < 3) {
+            CHECK(shell_question_cancel(&sh, e->ask.fn, "taken over"));
+        } else {
+            shell_question_drop_by(&sh, e->ask.fn, arg);
+            free(arg);
+        }
+        CHECK(!tee_open_now);
+        CHECK_EQ(heap_tag_used(HEAP_EDIT), 0u);
+        type("\r");
+        idle(3);
+        CHECK(!sh.jobs.tab[0]);
+        CHECK_HAS("failed");
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    }
+}
+
+// A program killed while it waits for a line: its owner takes the question back and says so. The part has failed.
+TEST(a_question_dropped_by_its_owner_fails_its_part) {
+    static const struct { const char *line, *acted; bool gone; } t[] = {
+        {"ask && who\r", "", false}, {"ask || who\r", "u", false}, {"ask; who\r", "u", false}, {"askend && who\r", "", false},
+        {"true && ask && who\r", "", false}, {"ask && who\r", "", true}, {"ask || who\r", "", true}, {"ask; who\r", "", true},
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        start_sudo(&io_sudo);
+        feed(t[i].line);
+        idle(3);
+        CHECK(sh.ask.fn != NULL);
+        feed("ha");                                 // half an answer
+        void *arg = sh.ask.arg;
+        clear_out();
+        shell_hide_input(&sh);
+        if (t[i].gone)                              // chat's, whose session has gone
+            shell_question_drop(&sh, sh.ask.fn);
+        else
+            shell_question_drop_by(&sh, sh.ask.fn, arg);
+        if (arg)
+            free(arg);
+        shell_eprintf(&sh, "lua: the script was stopped ('kill')\n");
+        shell_show_input(&sh);
+        CHECK_EQ(sh.job.status, SHELL_FAILED);
+        idle(10);
+        CHECK_ACTED(t[i].acted);
+        CHECK(!sh.list && !sh.ask.fn);
+        CHECK_EQ(count_in_out("sos> "), 1);
+        shell_end(&sh);
+        CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
+    }
 }
 
 // A question works in any part. What was typed before a later part asks is no answer to it.
@@ -12450,7 +12699,7 @@ TEST(sudo_in_a_list_is_its_parts) {
     static const char *const typed[] = {"sudo who; who\r", "sudo who && who\r", "sudo who || who\r"};
     for (size_t i = 0; i < sizeof(stops) / sizeof(stops[0]) * 3; i++) {
         start_sudo(&io_sudo);
-        type(typed[i % 3]);
+        feed(typed[i % 3]);
         feed("right\r");
         feed(stops[i / 3]);
         idle(10);
@@ -15173,6 +15422,7 @@ TEST_MAIN(
     RUN(a_search_that_never_matched_leaves_the_typed_line_and_no_copy);
     RUN(up_and_down_after_a_search_go_on_from_the_match);
     RUN(ctrl_r_wide_query_on_a_wrapped_line);
+    RUN(a_wide_character_wraps_inside_a_prompt);
     RUN(ctrl_r_long_failing_query_on_an_empty_line);
     RUN(ctrl_r_query_never_starts_with_a_mark);
     RUN(ctrl_r_on_an_entry_that_starts_with_a_mark);
@@ -15503,6 +15753,7 @@ TEST_MAIN(
     RUN(tab_words_and_file_names_together);
     RUN(tab_completes_inside_an_open_quote_and_leaves_it_open);
     RUN(tab_escapes_what_the_shell_would_split);
+    RUN(tab_escapes_patterns_brackets_and_comments);
     RUN(tab_lists_names_with_spaces);
     RUN(tab_redirect_and_pipe_only_when_unquoted);
     RUN(tab_matches_earlier_words_de_quoted);
@@ -15576,6 +15827,10 @@ TEST_MAIN(
     RUN(a_list_in_the_background_is_one_job);
     RUN(sudo_in_a_background_list_is_its_first_parts);
     RUN(watch_captures_a_list);
+    RUN(ctrl_c_in_the_pager_ends_the_line);
+    RUN(a_background_question_gone_closes_its_file);
+    RUN(a_question_dropped_by_its_owner_fails_its_part);
+    RUN(a_refused_command_leaves_the_file);
     RUN(a_part_of_a_list_may_ask);
     RUN(a_comment_behind_the_ampersand);
     RUN(time_in_a_list_times_its_part);

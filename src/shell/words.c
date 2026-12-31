@@ -329,7 +329,7 @@ bool words_unsplit(char *line, size_t size, size_t *len, const char *word, unsig
     const bool tilde = word[0] == '~' && (!word[1] || word[1] == '/');
     const bool home = tilde && (kind & WORD_HOME);
     const char *rest = word + (home ? word[1] ? 2 : 1 : 0);     // its ~ or ~/ was bare, and stays so
-    const bool quote = !*word || strpbrk(rest, " '\"\\|>&;<\t") || (!bare && strpbrk(rest, "*?")) ||
+    const bool quote = !*word || *word == '#' || (!n && sh_word(word)) || strpbrk(rest, " '\"\\|>&;<()\t") || (!bare && strpbrk(rest, "*?")) ||
                        (tilde && !home);
     // The most it takes: a space, two quotes, the NUL, three bytes more for each ', and two for each
     // wildcard that stays outside the quotes.

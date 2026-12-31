@@ -380,8 +380,10 @@ static void on_key_line(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (answer && *answer)
         key_add_line(sh, answer, ask_users);
-    else if (answer)
+    else if (answer) {
         shell_eprintf(sh, "nothing added\n");
+        shell_job_failed(sh);
+    }
 }
 
 #define KEY_ADD_USAGE "usage: key add <users> [<line>], the users first: key add root,alice " \
