@@ -1173,6 +1173,13 @@ if (SOS_PSRAM_TEST)
     endif()
 endif()
 
+# Test builds only: -DSOS_SAMPLER=ON adds `sample`, which notes by a timer where both cores are, for
+# finding the hot code (docs/design/code-placement.md §3).
+option(SOS_SAMPLER "TEST ONLY: add the sample command, a profile of both cores" OFF)
+if (SOS_SAMPLER AND NOT SOS_TEST_COMMANDS)
+    message(FATAL_ERROR "SOS_SAMPLER needs SOS_TEST_COMMANDS=ON (test builds only)")
+endif()
+
 # `update install`, `keep` and `back`, and an installed image's trial (docs/design/ota.md): on a board
 # with update slots and an SD card, where an image to install comes from.
 if (SOS_SLOTS AND SOS_HAVE_FILES)
@@ -1249,6 +1256,12 @@ if (SOS_TEST_COMMANDS)
             COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
         target_compile_definitions(sos PRIVATE SOS_PSRAM_TEST=1)
         message(STATUS "SOS: this image has `psram`, the PSRAM measurements (SOS_PSRAM_TEST)")
+    endif()
+    if (SOS_SAMPLER)
+        target_sources(sos PRIVATE src/core/pcsample.c)
+        set_source_files_properties(src/core/pcsample.c PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
+        target_compile_definitions(sos PRIVATE SOS_SAMPLER=1)
+        message(STATUS "SOS: this image has `sample`, the profile of both cores (SOS_SAMPLER)")
     endif()
     target_compile_definitions(sos PRIVATE SOS_TEST_COMMANDS=1)
     message(STATUS "SOS: this image has the test commands (SOS_TEST_COMMANDS)")
@@ -1362,6 +1375,7 @@ if (SOS_STACK_PROTECTOR)
         src/core/polltime.c src/shell/core1_cmd.c               # SOS_TEST_COMMANDS
         src/files/sdfault.c src/core/k1time.c                   # SOS_TEST_COMMANDS
         src/core/psramtest.c src/core/psramtest_board.c         # SOS_PSRAM_TEST
+        src/core/pcsample.c                                     # SOS_SAMPLER
         src/native/box_check.c                                  # with SOS_FEATURE_NATIVE, and in test builds
         ${SOS_PERMANENT_SOURCES}                                # SOS_PERMANENT_COMMANDS
         src/core/rootburn_board.c                               # SOS_BURN_IMAGE

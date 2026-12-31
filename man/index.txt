@@ -1,7 +1,7 @@
 # The sections of docs/commands.md, in order, each with its pages (topics) in the order they
 # are listed. tools/man-docs.py renders the pages into docs/commands.md from this; every page
 # in man/ must appear here exactly once, and every topic here must have a page.
-System: intro help which clear uptime load time date sleep ps jobs kill fg bg cron temp power clocks console native make pin version uname mem free health led net ssh ssh-keygen attach sudo dmesg logger log logout sync poweroff reboot crash psram
+System: intro help which clear uptime load time date sleep ps jobs kill fg bg cron temp power clocks console native make pin version uname mem free health led net ssh ssh-keygen attach sudo dmesg logger log logout sync poweroff reboot crash psram sample
 Messages: who wall chat
 Configuration: config glitch bootkey secure shred update sign signkey verify rootsecret passwd setup hostname user group id whoami groups key secret
 Wi-Fi: wifi ping route fw wg
