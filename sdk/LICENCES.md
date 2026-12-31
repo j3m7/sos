@@ -28,7 +28,7 @@ don't say where they are from: `localtime.c` and `strftime.c`.
 (2026-12-21): MIT, with parts by Sun Microsystems, David Schultz, Stephen L. Moshier and Arm under licences like it, as each file and `libc/musl/COPYRIGHT` say. The files are
 unchanged; what they ask of musl's own headers is in `libc/musl/private/`.
 
-Not in this repository, but fetched by `tools/build-tcc.sh` from https://github.com/j3m7/tinycc: the TinyCC fork
+Not in this repository, but fetched by `tools/build-tcc.sh` from https://github.com/j3m7/tinycc-matgla: the TinyCC fork
 https://github.com/matgla/tinycc, commit c79fd485c2daab3c70707d5b20f49447d809d3e0, GNU Lesser General
 Public License 2.1. A program that uses doubles, or divides 64-bit numbers, has parts of its runtime library in it.
 `tools/build-tcc.sh` puts in the changes in `patches/`, under the same licence. `tools/build-self.sh` changes a copy
