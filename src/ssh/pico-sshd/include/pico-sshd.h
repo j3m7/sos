@@ -173,6 +173,8 @@ typedef struct ssh_session_t {
 	bool eof_received;                 /* client sent channel EOF: end once input is consumed */
 	bool sftp;                         /* the client asked for the sftp subsystem (no shell) */
 	bool exec;                         /* the client gave a command (ssh_session_command()) */
+	bool wait_reader;                  /* ... it has ended by itself: its closing waits until the client has all the
+	                                      output (set before the disconnect) */
 	bool output_lost;                  /* ... some of its output was dropped: the client didn't read */
 	uint8_t exit_status;               /* what the client is told as the session ends */
 	bool busy;                         /* (app) still working on input: EOF waits for it */
@@ -350,13 +352,13 @@ bool ssh_session_input_ended(const ssh_session_t *ss);
 void ssh_session_send_output(ssh_session_t *ss);
 
 /* End a session gracefully (exit status 0, channel close, then wait for the client). */
-/* Over, and only waiting for its client to hang up: a new connection may have its slot. A command's session keeps
-   it until then: its client may still hold output that whatever reads it hasn't taken, and would lose that and
-   report the status it has. */
+/* Over, and only waiting for its client to hang up: a new connection may have its slot. */
 static inline bool ssh_session_given_up(const ssh_session_t *ss)
 {
-	return ss->cstate == CS_CLOSING && ss->exit_sent && !ss->exec;
+	return ss->cstate == CS_CLOSING && ss->exit_sent && !ss->wait_reader;
 }
+/* End the wait for a command's reader (wait_reader). */
+void ssh_session_give_up(ssh_session_t *ss);
 /* The command of an exec session, NUL-terminated, or NULL: no exec session, its channel has gone, or a NUL in it. */
 const char *ssh_session_command(ssh_session_t *ss);
 err_t ssh_session_disconnect(ssh_session_t *ss);

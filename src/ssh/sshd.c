@@ -573,6 +573,7 @@ static void exec_logout(void *ctx) {        // `ssh board 'false ; exit'`: the s
     ssh_session_t *ss = ctx;
     const ssh_shell_t *s = slot_shell[ss->index];
     ss->exit_status = s && !ss->output_lost ? s->sh.job.before : SHELL_FAILED;
+    ss->wait_reader = true;
     session_logout(ctx);
 }
 
@@ -907,7 +908,6 @@ static void session_dismiss(ssh_session_t *ss, const shell_t *sh, const char *wh
     ss->busy = false;                       // its closing waits for no shell of ours
     if (ss->exec) {                         // its output is the command's alone; 255: as a lost connection
         ss->exit_status = 255;
-        ss->exec = false;                   // nor does its closing wait for whoever reads it
     } else if (sh) {
         char msg[128];
         int n = snprintf(msg, sizeof(msg), "%s\r\n[%s]\r\n",
@@ -1036,6 +1036,8 @@ static void end_asked(void) {
         const ssh_shell_t *s = slot_shell[i];
         if (ss->session_id == id && ss->cstate == CS_CONNECT)
             session_dismiss(ss, s ? &s->sh : NULL, "root ended this session");
+        else if (ss->session_id == id)
+            ssh_session_give_up(ss);
         if (session_ids[i] == id)
             session_end(i);
     }
@@ -1049,6 +1051,8 @@ bool sshd_end_all(const char *why) {
         const ssh_shell_t *s = slot_shell[i];
         if (ss->cstate == CS_CONNECT)
             session_dismiss(ss, s ? &s->sh : NULL, why);
+        else
+            ssh_session_give_up(ss);
     }
     ssh_server_service(server);
     for (unsigned i = 0; i < server->max_sessions; i++) {
@@ -1068,8 +1072,12 @@ void sshd_poll(void) {
     free_over_shells();
     for (unsigned i = 0; i < server->max_sessions; i++) {
         ssh_session_t *ss = ssh_server_session(server, i);
-        if (ss->cstate != CS_CONNECT)
+        if (ss->cstate != CS_CONNECT) {
+            if (ss->cstate == CS_CLOSING && ss->wait_reader &&      // its key is no longer listed, as below
+                !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len))
+                ssh_session_give_up(ss);
             continue;
+        }
         if (ss->auth_key_len && !login_listed(ss->auth_user, ss->auth_key, ss->auth_key_len)) {
             // Its key is no longer listed for its user (`key del`, `key del <n> <user>`, `user
             // del`, `config reset`): the session ends now, shell or SFTP, and the shell is freed,
@@ -1151,6 +1159,7 @@ void sshd_poll(void) {
                 if (status == SHELL_OK && ss->output_lost)
                     status = SHELL_FAILED;      // a cut file isn't a whole one
                 ss->exit_status = (uint8_t)status;
+                ss->wait_reader = true;
                 ss->busy = false;
                 ssh_session_disconnect(ss);     // once what it wrote has gone out
                 loop_due_now();
@@ -1276,7 +1285,7 @@ void sshd_logout(shell_t *sh, const char *arg) {
         shell_job_failed(sh);
         return;
     }
-    if (ss && ss->cstate != CS_CONNECT) {
+    if (ss && ss->cstate != CS_CONNECT && !(ss->cstate == CS_CLOSING && ss->wait_reader)) {
         shell_eprintf(sh, "logout: session %lu %s\n", n, ss->cstate == CS_CLOSING
                       ? "is ending already" : "hasn't logged in yet; it has 30 s at most");
         shell_job_failed(sh);

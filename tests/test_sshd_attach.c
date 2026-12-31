@@ -163,6 +163,7 @@ TEST(a_command_ends_its_session_with_its_status) {
     sshd_poll();
     CHECK_EQ(stub_disconnects, 1);
     CHECK_EQ(sessions[0].exit_status, 127);
+    CHECK(sessions[0].wait_reader);             // ended by itself: its reader gets all of it
     CHECK(!sessions[0].busy);
     ssh_shell_t *s = login_exec(1, "exit");
     s->sh.io->logout(s->sh.ctx);
@@ -202,12 +203,45 @@ TEST(a_command_whose_output_was_cut_fails) {
     CHECK_EQ(sessions[0].exit_status, SHELL_FAILED);
 }
 
+// A command has ended, and its client still passes the output on: who else ends that wait.
+static void waiting(unsigned slot) {
+    login_exec(slot, "cat big");
+    stub_exec_over = true;
+    sshd_poll();
+    sessions[slot].cstate = CS_CLOSING;
+    sshd_poll();
+    CHECK(sessions[slot].wait_reader);
+    stub_given_up = 0;
+}
+
+TEST(the_wait_for_a_reader_is_ended_by_others) {
+    reset();
+    ssh_shell_t *root = login(0, key_a, sizeof(key_a), SHELL_UID_ROOT);
+    waiting(1);
+    forget_output();
+    sshd_logout(&root->sh, "2");
+    CHECK(strstr(stub_printed, "ending alice's session 2"));
+    sshd_poll();
+    CHECK_EQ(stub_given_up, 1);
+
+    waiting(2);
+    sshd_end_all("the board is restarting");
+    CHECK_EQ(stub_given_up, 1);
+
+    reset();
+    waiting(1);
+    CHECK(config_key_remove(&cfg, 0));           // `key del 1`: her key
+    sshd_poll();
+    CHECK_EQ(stub_given_up, 1);
+}
+
 // 255: ssh's own status for a connection that breaks. No note in the output.
 TEST(a_restart_ends_a_command_without_a_note) {
     reset();
     login_exec(0, "reboot");
     sshd_end_all("the board is restarting");
     CHECK_EQ(sessions[0].exit_status, 255);
+    CHECK(!sessions[0].wait_reader);
     CHECK(!sessions[0].busy);
     CHECK_EQ(stub_disconnects, 1);
 }
@@ -513,6 +547,7 @@ int main(void) {
     RUN(a_command_ends_its_session_with_its_status);
     RUN(exit_keeps_the_status_before_it);
     RUN(a_command_whose_output_was_cut_fails);
+    RUN(the_wait_for_a_reader_is_ended_by_others);
     RUN(a_restart_ends_a_command_without_a_note);
     RUN(a_command_that_cannot_run_is_refused);
     RUN(a_command_is_not_kept_and_a_login_still_is);
