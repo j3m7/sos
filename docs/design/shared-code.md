@@ -142,6 +142,8 @@ copy B:       | table, variables | heap ... | stack | arguments |
    - it is made on the open file, not on its path: a regular file, owner 0 exactly, no write bit for group or others;
    - the path is absolute, without `..` and without a link in any part, and each directory up to the top is owner 0 and has no such write bit, sticky or not;
    - it is asked with core 0's own rights, as the starter may be unable to look into a directory.
+
+   For a library the answer "no" ends the start (shared-library-trial.md §12).
    `files_untrusted_why()`, which makes a warning today, is too lenient for this in each of these points.
 3. Core 0 reads the file from start to end and hashes it, code and data. The data goes into the new arena.
    - **No part of the same length is there:** the code goes into a new part at once. One reading.
@@ -163,7 +165,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
 | | What | Tests | We stop when |
 |---|---|---|---|
 | **1. r9 in the compiler** | §4 behind an option; the linker orders the data, writes the pairs and OS/ABI 65. Today's form stays the default. No change to SOS | the random programs and the type tests in both forms; a test for each kind of address and pointer; the emulator's loader puts code and data at unrelated places, a different distance each run | code gets larger than today's by more than 1 % in `mail`, `irc` or `cc`; any of the eight programs over 5 % slower on the board |
-| **2. Two bases in the loader** | files of OS/ABI 65 load, each copy with its own code. The routine from flash | damaged files and the fuzzer as for ELF, with GCC's FDPIC files and ours; the hostile programs; each check taken out once | the privileged part has to read relocations, or believe a number from the box |
+| **2. Two bases in the loader** | files of OS/ABI 65 load, each copy with its own code. The routine from flash | damaged files and the fuzzer as for ELF, with our compiler's files; the hostile programs; each check taken out once | the privileged part has to read relocations, or believe a number from the box |
 | **3. The list, not wired in** | a pure module, with what `lslib` shows of each part: every order of start, end, kill, failure, reset | PC, all orders of up to four users, a fuzzer | the count needs a release that isn't tied to the program's own memory |
 | **4. Sharing** | §5 whole with `-m` as in §9 and `lslib` (§10), behind a build switch | emulator: one is killed in its start while another waits for the part; the last user goes while core 0 writes out one of its constants; core 1's reset with two users; `read()` into shared code; a user's copy of root's file; the file replaced between two readings, by one of the same length; a part that goes while another start hashes; a fault inside the routine; `lslib` after each of these. Freed parts are filled with an instruction that faults | any of these fails for a reason of the design |
 | **5. dev-4** | `mail`, `irc`, `cc` twice, with the hostile programs beside them | memory back after the last end, and `lslib` shows nothing; the default and `-m` near the limit; start times first and second; the eight programs against today's form, with the part at several places of the cache | a second start takes over 50 ms longer than today's; memory is missing at the end |

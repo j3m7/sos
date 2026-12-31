@@ -359,6 +359,11 @@ Nothing in the files, the loader or `lslib` may take libc for the only one, even
 - **Marks:** each library's headers mark its functions as "outside", with one macro for all, not one for libc.
 - **Start and end code** of a library (`.init_array`) stays refused. C libraries don't need it, C++ ones would.
 
+**Whose they are:** a program that root starts has root's rights, as on Linux (the user, 2026-12-31), and a library runs with them. So:
+- **A library in `/lib` that anybody but root can change is refused,** for every starter, by the test of shared-code.md §5, step 2. "Its own copy" is for programs only; for a library "no" means that the program doesn't start, and the message names the library. The same holds for the libraries that a library needs.
+- **They are found by their bare name in `/lib`,** nowhere else: a name with a `/` is refused, there is no search path, no variable for one, and nothing beside the program is looked at.
+- **One open file from the test to the last byte,** opened with the starter's rights. While it is open nobody can open it for writing, and what is being written can't be opened to be run (ext4.md §4.3). Root can still take the file from a user who starts a program: the read then says so, and the start fails.
+
 **Where they lie:** `/lib/<name>.so.<number>`, root's, as libc. The number changes when old programs no longer work with it, and both files can be there. Each library is a package of its own, and a program's package names those it needs.
 An update replaces the file by a rename, and `lslib` shows who still runs with the old one.
 
