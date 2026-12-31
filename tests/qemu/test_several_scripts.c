@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Several scripts at once, with a program beside them: all use variables at the same addresses, and the double
-// coprocessor. Each must find its own values after every turn of another's, and zeros when it starts, whoever was
+// coprocessor, and each has an arena. Each must find its own values after every turn of another's, and zeros when it starts, whoever was
 // there before and however that one ended. The runner, the turns, the switch and the fault handler are the board's.
 
 #include <string.h>
@@ -27,7 +27,7 @@
 
 static A32 uint32_t runner[CORE1_PLACES_STACK / 4];
 static A32 uint32_t stack[SCRIPTS][128], other_stack[64], other_data[8];
-static A32 uint8_t arena[SCRIPTS][32];
+static A32 volatile uint32_t arena[SCRIPTS][16];
 static A32 volatile uint32_t vars[VARS];
 static A32 volatile uint32_t dcp[8];    // the coprocessor's six words: this machine has none
 static struct A32 {
@@ -77,12 +77,14 @@ void __wrap_box_doubles_in(const uint32_t *from) { for (int i = 0; i < 6; i++) d
 
 // --- scripts ------------------------------------------------------------------------------------------
 
-static bool __attribute__((noinline)) mine(uint32_t seed) {
+static bool __attribute__((noinline)) mine(uint32_t me, uint32_t seed) {
     bool ok = true;
     for (uint32_t i = 0; i < VARS; i++)
         ok &= vars[i] == seed + i;
     for (uint32_t i = 0; i < 6; i++)
         ok &= dcp[i] == ~seed - i;
+    for (uint32_t i = 0; i < 16; i++)
+        ok &= arena[me][i] == (seed ^ i);
     return ok;
 }
 static void __attribute__((noinline)) begin(uint32_t me) {
@@ -91,6 +93,8 @@ static void __attribute__((noinline)) begin(uint32_t me) {
         any |= vars[i];
     for (uint32_t i = 0; i < 6; i++)
         any |= dcp[i];
+    for (uint32_t i = 0; i < 16; i++)
+        any |= arena[me][i];
     data[me].not_zero += any != 0;
 }
 static void __attribute__((noinline)) round_of(uint32_t me, uint32_t n) {
@@ -99,8 +103,10 @@ static void __attribute__((noinline)) round_of(uint32_t me, uint32_t n) {
         vars[i] = seed + i;
     for (uint32_t i = 0; i < 6; i++)
         dcp[i] = ~seed - i;
+    for (uint32_t i = 0; i < 16; i++)
+        arena[me][i] = seed ^ i;
     for (int look = 0; look < 6; look++) {
-        data[me].bad += !mine(seed);
+        data[me].bad += !mine(me, seed);
         if (look == 2)
             core1_user_now();
         if (look == 4 && n % 8 == me)
@@ -139,13 +145,14 @@ static void put(unsigned i, void (*fn)(void *)) {
     extern char __flash_binary_start[], __flash_binary_end[];
     core1_place_t *p = &core1_place[i];
     memset(kept[i], 0, sizeof kept[i]);
-    mem[i] = (core1_mem_t){.stack = (uint8_t *)stack[i], .stack_len = sizeof stack[i], .arena = arena[i], .arena_len = sizeof arena[i]};
+    mem[i] = (core1_mem_t){.stack = (uint8_t *)stack[i], .stack_len = sizeof stack[i], .arena = (uint8_t *)NUM(arena[i]), .arena_len = sizeof arena[i]};
     user[i] = (core1_user_t){.entry = fn, .arg = (void *)(uintptr_t)i, .mem = &mem[i], .end = 99};
     p->table = (core1_regions_t){0};
     core1_regions_add(&p->table, (core1_span_t){NUM(__flash_binary_start), NUM(__flash_binary_end)}, CORE1_MAY_USER | CORE1_MAY_RUN);
     core1_regions_add(&p->table, (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(&p->table, (core1_span_t){NUM(vars), NUM(vars) + sizeof vars}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(&p->table, (core1_span_t){NUM(dcp), NUM(dcp) + sizeof dcp}, CORE1_MAY_USER | CORE1_MAY_WRITE);
+    core1_regions_add(&p->table, (core1_span_t){NUM(arena[i]), NUM(arena[i]) + sizeof arena[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     core1_regions_add(&p->table, (core1_span_t){NUM(&data[i]), NUM(&data[i]) + sizeof data[i]}, CORE1_MAY_USER | CORE1_MAY_WRITE);
     p->frames = (core1_span_t){NUM(stack[i]), NUM(stack[i]) + sizeof stack[i]};
     p->vars = (core1_span_t){NUM(vars), NUM(vars) + sizeof vars};
@@ -234,6 +241,7 @@ int tests(void) {
         memset((void *)data, 0, sizeof data);
         memset((void *)vars, 0xa5, sizeof vars);        // whoever had core 1 before
         memset((void *)dcp, 0xa5, sizeof dcp);
+        memset((void *)arena, 0xa5, sizeof arena);
         other_data[0] = 0;
         ticks = 0;
         leaving = false;

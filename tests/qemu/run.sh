@@ -174,6 +174,8 @@ repairs)
     w one-tick-at-a-time core1_user.c $'if (!u->busy)\n        tick_enter(u);' 'tick_enter(u);'
     w the-arena-cleared core1_user.c 'core1_clear(mem->arena + at, n < CLEAR_STEP ? n : CLEAR_STEP);' '(void)n;'
     test=several_scripts
+    w each-ones-arena-cleared core1_user.c 'core1_clear(mem->arena + at, n < CLEAR_STEP ? n : CLEAR_STEP);' '(void)n;'
+    w only-its-own-arena-cleared core1_user.c 'core1_clear(mem->arena + at, n < CLEAR_STEP ? n : CLEAR_STEP);' 'core1_clear(mem->arena + at - 32, n + 32);'
     w the-variables-kept core1_turns.c 'copy(was->kept, (const uint32_t *)(uintptr_t)was->vars.start, len);' ''
     w the-variables-of-each core1_turns.c 'copy((uint32_t *)(uintptr_t)p->vars.start, p->kept, len);' ''
     w the-coprocessor-kept core1_turns.c 'box_doubles_out(was->kept + len / 4);' ''
