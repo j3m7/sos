@@ -33,7 +33,7 @@ l=out/card/licences
 mkdir "$l"
 cp LICENCES.md ../LICENSE "$l/"
 cp libc/musl/COPYRIGHT "$l/COPYRIGHT.musl"
-sed '/^\/\//!Q' libc/heap/malloc.c > "$l/LICENCE.yasos_libc"
+sed '/^\/\//!Q' libc/heap/aeabi_mem.c > "$l/LICENCE.yasos_libc"
 cp "$tcc/source/COPYING" "$l/LICENCE.tinycc"
 cp "$l"/* "$c/"
 (cd "$tcc/source" && find . -maxdepth 1 -type f ! -name '.*' -print0 && find include lib -type f ! -name '*.[oa]' -print0) |

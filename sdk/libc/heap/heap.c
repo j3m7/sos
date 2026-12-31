@@ -27,13 +27,11 @@ struct block {
 #define MEMORY(b) ((void *)((char *)(b) + 8))
 #define BLOCK(p) ((struct block *)((char *)(p) - 8))
 #define SMALLEST 16u
-#define LARGEST (1u << 23)      // more than all the memory there is
+#define LARGEST (1u << 24)      // as much memory as the chip can address: no block and no heap is larger
 
 // The lists: one for each multiple of 8 up to 16 << STEPS, then 1 << STEPS for each power of two.
-#ifndef STEPS
 #define STEPS 2
-#endif
-#define LISTS ((23 - STEPS - 2) << STEPS)
+#define LISTS ((24 - STEPS - 2) << STEPS)
 static struct block *lists[LISTS];
 static uint32_t some[(LISTS + 31) / 32];
 static struct block *end;       // behind the last block, where the heap goes on: in use, of size 0
