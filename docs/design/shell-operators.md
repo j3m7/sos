@@ -126,7 +126,8 @@ every part, also with `&` and under `watch`.
 
 **The file of a `>`** is opened just before the command starts, once the whole line is known to be right. An unknown
 command or a wrong pipe still leaves the file as it was. A command that then refuses to run
-leaves it empty, as on Linux; one refused for want of rights leaves it as it was.
+leaves it empty, as on Linux; one that the shell refuses before it starts (no rights, settings that can't be saved,
+`sudo cd`) leaves it as it was.
 
 **The locked console** goes on seeing the raw line and refuses it whole.
 

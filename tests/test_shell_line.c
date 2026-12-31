@@ -12388,7 +12388,6 @@ TEST(watch_captures_a_list) {
     CHECK_EQ(heap_tag_used(HEAP_SHELL), 0u);
 }
 
-// A question works in any part. What was typed before a later part asks is no answer to it.
 // A program killed while it waits for a line: its owner takes the question back and says so. The part has failed.
 TEST(a_question_dropped_by_its_owner_fails_its_part) {
     static const struct { const char *line, *acted; bool gone; } t[] = {
@@ -12422,6 +12421,7 @@ TEST(a_question_dropped_by_its_owner_fails_its_part) {
     }
 }
 
+// A question works in any part. What was typed before a later part asks is no answer to it.
 TEST(a_part_of_a_list_may_ask) {
     start(&io_plain);
     type("ask && say b\r");
