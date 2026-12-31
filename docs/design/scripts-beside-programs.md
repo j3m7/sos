@@ -213,7 +213,7 @@ How much slower, on dev-4 (2026-12-30, PR 5): one image with test commands and P
 **Strings can cost much more than the 5 % there.** PR 6 measured another loop, `("%d"):format(i):rep(2)` 5,000 times into a table and one `table.concat()`: 541 ms with the stack in SRAM, 886 in PSRAM, so 1.64 times as long. That is over the 1.5 of §10. The user
 decided on 2026-12-30 to keep PSRAM stacks all the same, as the other way is a refusal, and to add an option with which a script refuses to start without a fast stack (`-f`, also in a script's first line).
 
-**Another place for the stack doesn't help for sure** (dev-4, 2026-12-31). The first stack frame began right below the arena, as today, or 2 to 8 KB further down. Release settings with test commands, times against a stack in SRAM. A, B and C are three link orders, medians of five rounds.
+**Another place for the stack was tried and not taken** (dev-4, 2026-12-31). The first stack frame began right below the arena, as today, or 2 to 8 KB further down. Release settings with test commands, times against a stack in SRAM. A, B and C are three link orders, medians of five rounds.
 D has C's code at the same places and only another test script, medians of three. 8 KB is one way of the cache, so it is the same place as 0 and shows the spread.
 
 | | Past the cache | 0 (today) | 2 KB | 4 KB | 6 KB | 8 KB |
@@ -228,7 +228,7 @@ D has C's code at the same places and only another test script, medians of three
 | Strings beside a second script: A, B, C | | 1.20, 1.40, 1.57 | 1.18, 1.23, 1.35 | 1.27, 1.35, 1.37 | 1.27, 1.18, 1.28 | 1.25, 1.44, 1.58 |
 | D | 3.15 | 1.46 | 1.27 | 1.36 | 1.17 | 1.46 |
 
-- **The place stays.** The rule, fixed before B and C were timed: no slower than today beyond the spread in any case, and clearly faster in the strings 4 deep every time. 6 KB met it in A, B and C and not in D. In plain strings it was faster than today all four times, by 6 to 23 %.
+- **The place stays:** the user decided on 2026-12-31 to leave it. The rule, fixed before B and C were timed: no slower than today beyond the spread in any case, and clearly faster in the strings 4 deep every time. 6 KB met it in A, B and C and not in D. In plain strings it was faster than today all four times, by 6 to 23 %.
 - **Between C and D only the script differs,** and the sines go from 2.17 to 1.03 times. So where a script's own objects lie probably counts as much as where the code does. That isn't proven.
 - **The cache's counters explain the times.** In D strings had 416,000 more misses with the stack at 0 than with it in SRAM, and 123,000 more at 6 KB: 0.40 and 0.47 µs for each.
 - **Past the cache** (PSRAM's address at 0x15000000) an access takes about 0.29 µs, each time. A stack there is no way out.
