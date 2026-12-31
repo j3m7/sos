@@ -101,7 +101,7 @@ typedef struct {
                    char (*names)[BYNAME_NAME_MAX + 1], size_t max, bool *more);
     // May the file run as `kind` says (any but BYNAME_NOT and BYNAME_REFUSED): read and execute, for
     // the credential the run tests it with, as `sh`, `lua` and `native` do before they run it. That is
-    // the caller's for a shell script and, for Lua and a native program, the credential it runs as
+    // the caller's for a shell script and a native program and, for Lua, the credential it runs as
     // (root's is "nobody": script_uid()), not the starter's.
     bool (*may_exec)(void *ctx, const char *path, byname_kind_t kind);
     // NULL when the caller may start what runs a `kind` (its gate, docs/design/groups.md §5, tested with

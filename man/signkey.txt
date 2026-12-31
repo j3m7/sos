@@ -36,7 +36,9 @@ KEEPING IT
       can't be made again.
     - Use an encrypted card ('sd format'). On a plain one, whoever has the card
       has the key. 'signkey new' warns.
-    - Make it as root. An app that you start can read your files.
+    - Make it as root. An app that you start can read your files, and a
+      program that root starts can read every file: start none you don't trust
+      as root or with sudo.
     - A board that trusts a key had better not keep it: who gets into the
       board can then make firmware for it. 'signkey' warns. Sign on another
       board, and copy the image and the public half.

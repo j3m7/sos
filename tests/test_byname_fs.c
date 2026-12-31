@@ -637,6 +637,21 @@ TEST(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody) {
     CHECK(!strcmp(said, "apps:\n  open  shell\n"));
 }
 
+// With root's rights nothing from a user's own bin may run: `sudo tar` is /var/bin's, whatever ~/bin/tar is.
+TEST(sudo_looks_where_root_does) {
+    bins();
+    put("/var/bin/x", 0755, 0, "YAFF\x06");
+    put("/home/alice/bin/x", 0755, 1000, "YAFF\x06");
+    put("/home/alice/bin/y", 0755, 1000, "YAFF\x06");
+    CHECK_EQ(look("x", 1), BYNAME_NATIVE);
+    CHECK(!strcmp(path, "/home/alice/bin/x"));
+    sh.job.elevated = SHELL_ELEVATED;
+    CHECK_EQ(look("x", 1), BYNAME_NATIVE);
+    CHECK(!strcmp(path, "/var/bin/x"));
+    CHECK_EQ(look("y", 1), BYNAME_NOT);
+    sh.job.elevated = 0;
+}
+
 TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     bins();
     put("/var/bin/cc", 0755, 0, "YAFF\x06");
@@ -650,7 +665,11 @@ TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     CHECK(!strcmp(said, "cc: /var/bin/cc (native)\n"));
     CHECK_EQ(names(""), 2);
     CHECK(has("cc") && has("plot"));
-    as(SHELL_UID_ROOT, "root");                         // root's runs as "nobody", as root's Lua does
+    as(SHELL_UID_ROOT, "root");                         // root's runs as root
+    which_("closed", NULL);
+    CHECK(!strcmp(said, "closed: /var/bin/closed (native)\n"));
+    CHECK_EQ(names(""), 3);
+    put("/var/bin/closed", 0640, 0, "YAFF\x06");         // but not without a mark, as on Linux
     which_("closed", NULL);
     CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\n"));
     CHECK_EQ(names(""), 2);
@@ -730,7 +749,7 @@ TEST_MAIN(
     RUN(a_big_directory_gives_64_names_and_says_more);
     RUN(only_the_entries_with_the_prefix_cost_a_read);
     RUN(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody);
-    RUN(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate);
+    RUN(sudo_looks_where_root_does); RUN(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate);
     RUN(which_gives_the_gate_before_the_mark_as_a_run_does);
     RUN(which_shows_a_long_path_whole);
     RUN(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing);
