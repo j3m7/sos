@@ -143,7 +143,15 @@ void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
     (void)on;
     shell_job_wait_until(sh, at_us);
 }
-void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
+static char said[512];              // the messages, since the last edit()
+void shell_eprintf(shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    size_t n = strlen(said);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(said + n, sizeof(said) - n, fmt, ap);
+    va_end(ap);
+}
 static int job_fails;
 void shell_job_failed(shell_t *sh) { (void)sh; job_fails++; }
 static bool output_piped;
@@ -201,6 +209,7 @@ static bool edit(const char *path) {
     char *argv[] = {a0, a1};
     out_len = 0;
     out[0] = '\0';
+    said[0] = '\0';
     job = NULL;
     edit_command(&sh, 2, argv);
     return job != NULL;
@@ -365,8 +374,10 @@ TEST(a_new_file_is_made_by_the_first_save) {
 // What can't be opened is said, the editor doesn't start, and nothing stays allocated.
 static void refused(const char *path, const char *words) {
     size_t used = heap_tag_used(HEAP_EDIT);
+    int fails = job_fails;
     CHECK(!edit(path));
-    CHECK(strstr(out, words) != NULL);
+    CHECK(strstr(said, words) != NULL);
+    CHECK_EQ(job_fails, fails + 1);             // `edit x && y` runs no y
     CHECK_EQ(heap_tag_used(HEAP_EDIT), used);
 }
 
@@ -451,7 +462,7 @@ TEST(a_size_past_four_gigabytes_is_too_big) {
     put("/big", "12345", DAY + 2 * HOUR);
     CHECK_EQ(fs_mem_set_size("/big", (uint64_t)4 * 1024 * 1024 * 1024 + 5), FS_OK);
     CHECK(!edit("/big"));
-    CHECK(strstr(out, "too big to edit") != NULL);
+    CHECK(strstr(said, "too big to edit") != NULL);
     CHECK(strstr(out, "changed while opening") == NULL);
 }
 
@@ -1108,7 +1119,7 @@ TEST(the_card_is_reached_as_the_shells_cred) {
 TEST(the_root_is_an_invalid_name) {
     reset();
     CHECK(!edit("/"));
-    CHECK(strstr(out, "edit: /: invalid name") != NULL);
+    CHECK(strstr(said, "edit: /: invalid name") != NULL);
 }
 
 // The open editor's text block.
@@ -1269,7 +1280,7 @@ TEST(the_mem_limit_raises_the_largest_file) {
     CHECK_EQ(fs_mem_put("/big.txt", text, sizeof(text)), FS_OK);
     fs_mem_set_time(CLOCK);
     CHECK(!edit("/big.txt"));                               // over 128 KB by default
-    CHECK(strstr(out, "too big to edit (200 KB, 128 KB at most)") != NULL);
+    CHECK(strstr(said, "too big to edit (200 KB, 128 KB at most)") != NULL);
     const char *why = NULL;
     CHECK(memlimit_set("edit", 512 * 1024, NULL, &why));
     CHECK(edit("/big.txt"));
@@ -1280,7 +1291,7 @@ TEST(the_mem_limit_raises_the_largest_file) {
     quit();
     CHECK_EQ(fs_mem_set_size("/big.txt", 512 * 1024 + 1), FS_OK);
     CHECK(!edit("/big.txt"));
-    CHECK(strstr(out, "too big to edit (512 KB, 512 KB at most)") != NULL);
+    CHECK(strstr(said, "too big to edit (512 KB, 512 KB at most)") != NULL);
     memlimit_reset();
     psheap_reset_for_test();
 }

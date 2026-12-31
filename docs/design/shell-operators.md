@@ -140,8 +140,9 @@ What it takes: what a command says about itself, its errors, its usage, a progre
 "path too long". What it doesn't take, as on Linux: what the shell says about the whole line (a syntax error,
 a file for `2>` that can't be opened), `^C`, notices of jobs, questions, and messages from other users.
 
-Not everything is on the right side. The usage lines of `grep`, `head`, `tail`, `wc` and `tee`, "unknown command"
-and a number of `sd` messages are printed as output. They move over with this work.
+The messages that were printed as output have moved: the usage lines of `grep`, `head`, `tail`, `wc` and `tee`,
+those of `sd` and `edit`, "unknown command" under `watch`, and what a cancelled question says. `tools/lint-messages.py`
+keeps it so. A check's result ("not served", "differ") is output, bad news or not.
 A Lua script's `io.stderr` is the same as its output today, and it gets its own way here.
 
 `/dev/null` isn't a file on the card. The name is understood after `>`, `>>`, `2>` and `2>>`, and nowhere
