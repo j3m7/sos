@@ -811,6 +811,13 @@ static int read_extent_tree_block(struct ext4_inode_ref *inode_ref,
 {
 	int err;
 
+	/* Added by SOS (lib/lwext4/SOS-CHANGES.md): an index entry must point
+	 * where a file's blocks can be, as an extent. */
+	if (!ext4_fs_can_be_blocks(inode_ref, pblk, 1)) {
+		bh->lb_id = 0;
+		return EIO;
+	}
+
 	err = ext4_trans_block_get(inode_ref->fs->bdev, bh, pblk);
 	if (err != EOK)
 		goto errout;
@@ -2249,10 +2256,8 @@ int ext4_extent_get_blocks(struct ext4_inode_ref *inode_ref, ext4_lblk_t iblock,
 		if (IN_RANGE(iblock, ee_block, ee_len)) {
 			/* Changed by SOS (lib/lwext4/SOS-CHANGES.md): an
 			 * extent must point where a file's data can be, not
-			 * at a superblock, a descriptor or outside the
-			 * volume. */
-			struct ext4_sblock *sb = &inode_ref->fs->sb;
-			if (!ext4_balloc_can_be_files(sb, ee_start, ee_len)) {
+			 * at a structure of the volume or outside it. */
+			if (!ext4_fs_can_be_blocks(inode_ref, ee_start, ee_len)) {
 				err = EIO;
 				goto out2;
 			}
