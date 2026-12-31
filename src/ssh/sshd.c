@@ -575,6 +575,13 @@ static void exec_write(void *ctx, const char *buf, int len) {
         ss->output_lost = true;
 }
 
+static void exec_write_err(void *ctx, const char *buf, int len) {
+    ssh_session_t *ss = ctx;
+    session_poll_output[ss->index] += (uint32_t)len;
+    if (ssh_session_write_err(ss, buf, len) < len)
+        ss->output_lost = true;
+}
+
 // `ssh board 'false ; exit'`: the status before it, as on Linux.
 static uint8_t exec_logout_status(const ssh_session_t *ss) {
     const ssh_shell_t *s = slot_shell[ss->index];
@@ -585,6 +592,7 @@ static const shell_io_t exec_io = {
     .name = "ssh",
     .read = exec_read,
     .write = exec_write,
+    .write_err = exec_write_err,
     .logout = session_logout,
     .write_space = session_write_space,
     .out_backlog = session_out_backlog,
@@ -830,7 +838,7 @@ static bool session_login_ok(unsigned i, ssh_session_t *ss) {
     if (!ss->sftp) {                        // SFTP's channel carries packets, not text
         char msg[128];
         int n = snprintf(msg, sizeof(msg), "%s\r\n", ssh_admit_tell(r));
-        ssh_session_write(ss, msg, n);
+        ssh_session_write_err(ss, msg, n);
         ssh_session_send_output(ss);
     }
     ssh_session_disconnect(ss);
@@ -858,7 +866,7 @@ static void session_start(unsigned i, ssh_session_t *ss) {
         static const char msg[] = "out of memory: no shell for this session\r\n";
         log_msg(SOS_LOG_DAEMON | SOS_LOG_ERR, "sshd: out of memory for session %u's shell",
                 i + 1);
-        ssh_session_write(ss, msg, (int)sizeof(msg) - 1);
+        ssh_session_write_err(ss, msg, (int)sizeof(msg) - 1);
         ssh_session_send_output(ss);
         ssh_session_disconnect(ss);
         return;

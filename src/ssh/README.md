@@ -120,6 +120,10 @@ lists every change. It runs wolfSSH over lwIP's raw TCP API.
   `user del` says the files stay (docs/design/permissions.md §5).
 - **Output** is batched into few packets (`ssh_session_send_output()`). `write_space()` lets
   long jobs such as `cat` slow down for a slow client instead of losing output.
+- **A command's messages go apart** (`ssh board <command>` without a terminal): `shell_io_t.write_err` and
+  `ssh_session_write_err()` send them as SSH's stderr data. Both kinds wait in `rb_out` in the order they were written, and
+  `out_err` has a bit for each byte that is a message's (1 KB, for such a session only). The channel has one window for both, so
+  a second buffer wouldn't let one pass the other.
 - **A client that stops reading loses output** (by design, #471). Messages and the prompt
   aren't paced by `write_space()`. If one of them finds `rb_out` full, `ssh_session_write()`
   waits up to `SSH_WRITE_WAIT_US` (0.5 s) for the client to make room, and all of a session's

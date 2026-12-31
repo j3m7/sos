@@ -33,6 +33,7 @@ typedef struct {
     const char *name;                                   // channel name, e.g. "console", "ssh"
     int (*read)(void *ctx, char *buf, int len);         // non-blocking; bytes read, 0 if none
     void (*write)(void *ctx, const char *buf, int len);
+    void (*write_err)(void *ctx, const char *buf, int len);     // the same for messages, where they go apart; NULL: with the rest
     void (*logout)(void *ctx);                          // end the session; NULL if not possible
     bool crlf;                                          // translate "\n" to "\r\n" on output
     bool console;                                       // the serial console (a fact about the channel)

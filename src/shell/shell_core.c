@@ -706,6 +706,8 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
         pipe_append(sh, buf, len);          // under `| more`: part of what the pager shows
     else if (p->sink == PIPE_SINK_CAPTURE && p->buf && p->capturing)
         p->out(sh, buf, len);               // watch's line: part of its frame (capture_append())
+    else if (sh->io->write_err && !bg_holds(sh))
+        sh->io->write_err(sh->ctx, buf, (int)len);
     else
         term_out(sh, buf, len);
 }
