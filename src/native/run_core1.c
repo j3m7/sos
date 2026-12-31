@@ -178,8 +178,7 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     const load_t *l = &t->at;
     if (!box_sau_ok(NULL) || !box_faults_ok())
         return NATIVE_BAD_CHIP;
-    // What the last user left. The code region is core 0's to clear: it is read-only here already, for
-    // this code too.
+    // What the last user left. The code region is core 0's to clear.
     if (!clear(p, l->mem.data.start, l->mem.data.end))
         return NATIVE_STOPPED;
     __dmb();
@@ -188,6 +187,11 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     if (!wait_for(p, t, NATIVE_LOADED))
         return NATIVE_STOPPED;
 
+    // Now it is known where the code lies. This code can't write there from here on.
+    if (!box_regions(&p->table, &l->mem, native_fix_at()))
+        return NATIVE_BAD_CHIP;         // never: the loader laid it out for this
+    core1_place_table(p);
+
     __dsb();
     __isb();                            // the code was written as data
 
@@ -195,7 +199,8 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     // and the first call is its end: the program's own code hasn't run. The program never sees the routine's region.
     uint32_t top = (l->stack_top - sizeof(load_fix_t)) & ~7u;
     load_fix_t *f = (load_fix_t *)(uintptr_t)top;
-    *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
+    *f = l->apart ? load_fixes_apart(l, (uint8_t *)(uintptr_t)l->mem.code.start, (uint8_t *)(uintptr_t)l->mem.data.start)
+                  : load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
     begin(t, (uint32_t)(uintptr_t)load_fix, top, (uint32_t)(uintptr_t)native_fix_back | 1, (uint32_t[4]){ top }, 0);
     if (!go(p, t, &end))
         return end;
@@ -204,7 +209,7 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
         return bad == 2 ? NATIVE_NOT_OUR_TWO : NATIVE_DAMAGED;
     uint32_t r9 = f->r9;                // the box may have written anything here: a register of its own, which nothing else reads
     if (!box_regions(&p->table, &l->mem, (core1_span_t){0}))
-        return NATIVE_BAD_CHIP;         // never: it was made with one more
+        return NATIVE_BAD_CHIP;         // never: the last one had one more
     core1_place_table(p);
     if (!clear(p, l->stack_low, l->stack_top))
         return NATIVE_STOPPED;

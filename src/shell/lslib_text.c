@@ -43,10 +43,10 @@ static void users(const lslib_ask_t *ask, const part_t *p) {
     char line[LSLIB_LINE], path[PATH_SHOWN + 1];
     lslib_who_t w;
     int width = 0;
-    for (const part_ref_t *r = p->users; r; r = r->next)
+    for (const part_ref_t *r = NULL; (r = parts_user(p, r));)
         if (ask_who(ask, r->id, &w) && (int)strlen(w.user) > width)
             width = (int)strlen(w.user);
-    for (const part_ref_t *r = p->users; r; r = r->next) {
+    for (const part_ref_t *r = NULL; (r = parts_user(p, r));) {
         ask_who(ask, r->id, &w);
         // Its own code: the file's line has said what it is. The program's path may be cut.
         bool own = w.path[0] && !strncmp(w.path, p->file->path, strlen(w.path));
@@ -73,11 +73,12 @@ void lslib_text(const lslib_ask_t *ask) {
     for (; (p = parts_at(n)); n++) {
         lslib_who_t w;
         bool mine = false;
-        for (const part_ref_t *r = p->users; r; r = r->next)
+        unsigned used = parts_users(p); // first: the list is right, and has an end
+        for (const part_ref_t *r = NULL; (r = parts_user(p, r));)
             mine |= ask_who(ask, r->id, &w) && w.mine;
         size_text(p->bytes, size, sizeof size);
         snprintf(hash, sizeof hash, "%02x%02x%02x%02x", p->hash[0], p->hash[1], p->hash[2], p->hash[3]);
-        snprintf(line, sizeof line, "%6s  %-8s  %4u  %s%s", size, p->ready ? hash : "-", parts_users(p),
+        snprintf(line, sizeof line, "%6s  %-8s  %4u  %s%s", size, p->ready ? hash : "-", used,
                  shown(p->file->path, mine, path), p->ready ? now[ask->file(ask->arg, p->file)] : " (being loaded)");
         ask->line(ask->arg, line);
         users(ask, p);

@@ -611,6 +611,68 @@ TEST(two_parts) {
     }
 }
 
+// The code in memory of its own: the same program, and nothing but the code's addresses depends on where that is.
+TEST(code_apart) {
+    uint32_t align = 0;
+    read_file("tables.elf");
+    CHECK(!load_code(file, more, file_len, &align));
+    CHECK(load_layout_apart(&l, file, more, file_len, 0x12000000, (core1_span_t){ 0x11000000, 0x11100000 }, ARGS) != NULL);
+    read_file("gcc-two.elf");
+    CHECK(!load_code(file, more, file_len, &align));
+    two();
+    uint32_t t = seg(LOAD, 0), d = seg(LOAD, 1), text = get(t + S_FILE), data = get(d + S_AT);
+    CHECK_EQ(load_code(file, more, file_len, &align), (text + 31) & ~31u);
+    CHECK_EQ(load_code(file, more, file_len - 1, &align), file_len - 1 < get(d + S_FROM) + get(d + S_FILE) ? 0 : (text + 31) & ~31u);
+    CHECK(load_layout_apart(&l, file, more, file_len, 0, (core1_span_t){ 0x11000000, 0x11100000 }, ARGS) != NULL);
+    CHECK(load_layout_apart(&l, file, more, file_len, 0x12000004, (core1_span_t){ 0x11000000, 0x11100000 }, ARGS) != NULL);
+    CHECK(load_layout_apart(&l, file, more, file_len, 0x12000000, (core1_span_t){ 0x11000004, 0x11100000 }, ARGS) != NULL);
+    CHECK(load_layout_apart(&l, file, more, file_len, 0xffffffe0, (core1_span_t){ 0x11000000, 0x11100000 }, ARGS) != NULL);
+    CHECK(load_layout_apart(&l, file, more, file_len, 0x12000000, (core1_span_t){ 0x11000000, 0x11000400 }, ARGS) != NULL);
+    static const uint32_t far[] = { 0, 1, 31, 4096, 0x01000000, 0xe0000000 };
+    for (unsigned i = 0; i < sizeof far / sizeof *far; i++)
+        for (uint32_t step = 1; step <= 4096; step *= 2) {
+            two();
+            put(d + S_AT, ((data + 63) & ~63u) + far[i]);
+            put(d + S_ALIGN, step);
+            put(get(seg(NOTE, 0) + S_FROM) + 20, 10000);
+            memcpy(more, file + get(seg(NOTE, 0) + S_FROM), sizeof more);
+            uint32_t code = load_code(file, more, file_len, &align), wish = load_wish(file, more, file_len, ARGS, 8u << 20);
+            CHECK(code == ((text + 31) & ~31u) && align >= 32 && align >= step && wish > code);
+            for (uint32_t at = 0x11000000; at < 0x11001000; at += 992) {
+                load_t m;
+                core1_span_t mem = { at, at + wish - code };
+                CHECK(!load_layout_apart(&l, file, more, file_len, 0x12000000, mem, ARGS));
+                CHECK(!load_layout_apart(&m, file, more, file_len, 0x13000000, mem, ARGS));
+                CHECK(l.apart && l.mem.code.start == 0x12000000 && l.mem.code.end == 0x12000000 + code);
+                CHECK(l.mem.data.start == mem.start && l.mem.data.end == mem.end && l.stack_low - l.heap >= 10000);
+                CHECK(l.elf.base == 0x12000000 && l.elf.data_base % align == 0 && l.entry - l.elf.base == (get(24)));
+                CHECK(l.piece[1].to >= mem.start && l.piece[1].to + l.piece[1].len <= l.heap && l.heap <= l.stack_low);
+                CHECK(m.entry - l.entry == 0x01000000 && m.elf.base - l.elf.base == 0x01000000);
+                CHECK(m.elf.data_base == l.elf.data_base && m.heap == l.heap && m.stack_low == l.stack_low && m.stack_top == l.stack_top);
+            }
+        }
+    // And its words: the code's are as in the file, the data's say where each part is.
+    two();
+    static _Alignas(4096) uint8_t code_is[16384], data_is[65536];
+    memset(data_is, 0, sizeof data_is);
+    CHECK(!load_layout_apart(&l, file, more, file_len, 0x12000000, (core1_span_t){ 0x11000000, 0x11010000 }, ARGS));
+    memcpy(code_is, file, text);
+    memcpy(data_is + (l.piece[1].to - 0x11000000), file + l.piece[1].from, l.piece[1].len);
+    load_fix_t f = load_fixes_apart(&l, code_is, data_is);
+    CHECK_EQ(load_fix(&f), 0);
+    CHECK(!memcmp(code_is, file, text) && f.r9 > l.mem.data.start && f.r9 < l.heap);
+    uint32_t rel = get(get(seg(DYNAMIC, 0) + S_FROM) + 4), n = get(get(seg(DYNAMIC, 0) + S_FROM) + 12) / 8, seen = 0;
+    for (uint32_t i = 0; i < n; i++, rel += 8) {
+        uint32_t at = get(rel), kind = get(rel + 4), is;
+        if (kind != 114 && kind != 115)
+            continue;
+        memcpy(&is, data_is + (l.elf.data_base + at - 0x11000000), 4);
+        CHECK_EQ(is, get(at - data + get(d + S_FROM)) + (kind == 114 ? 0x12000000 : l.elf.data_base));
+        seen++;
+    }
+    CHECK(seen > 4);
+}
+
 // An address says with which part it moves, wherever it lies: the end of the first can be the start of the second.
 TEST(edges_of_two_parts) {
     two();
@@ -632,6 +694,7 @@ TEST(edges_of_two_parts) {
 TEST_MAIN(
     RUN(files);
     RUN(two_parts);
+    RUN(code_apart);
     RUN(edges_of_two_parts);
     RUN(headers);
     RUN(notes);

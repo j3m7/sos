@@ -44,7 +44,8 @@ static part_t *same(uint64_t file_len, uint32_t bytes, const uint8_t hash[PARTS_
     return NULL;
 }
 
-// The next of p's references. A list can't be longer than there are records, so one that goes in a circle ends here too.
+// The next of p's references. A list can't be longer than there are records, so one that goes in a circle ends here too:
+// PARTS_MAX has to be as large (parts.h).
 static part_ref_t **next_of(const part_t *p, part_ref_t **at, unsigned *n) {
     if ((*at)->part != p || ++*n > PARTS_MAX)
         parts_broken();
@@ -114,6 +115,13 @@ void *parts_drop(part_ref_t *r) {
     }
     *r = (part_ref_t){ 0 };
     return mem;
+}
+
+const part_ref_t *parts_user(const part_t *p, const part_ref_t *r) {
+    r = r ? r->next : p->users;
+    if (r && r->part != p)
+        parts_broken();
+    return r;
 }
 
 const part_t *parts_at(unsigned i) {

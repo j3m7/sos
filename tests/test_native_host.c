@@ -24,6 +24,11 @@
 #include "files/stage.h"
 #include "fs/fs_mem.h"
 #include "hardware/sync.h"
+#include "core/parts.h"
+#include "core/psheap.h"
+#include "files/filehash.h"
+#include "files/sha256hw.h"
+#include "native/codeload.h"
 #include "native/native.h"
 #include "native/run.h"
 #include "pico/time.h"
@@ -41,6 +46,8 @@
 
 #define BASE 0x11200000u
 #define MOST (4u * 1024 * 1024)
+#define POOL 0x13000000u                // the PSRAM that is no arena: code that lies apart
+#define POOL_BYTES (1024u * 1024)
 
 static uint8_t *const arena = (uint8_t *)(uintptr_t)BASE;
 static shell_t sh, other;
@@ -99,6 +106,12 @@ core1_place_t *core1_place_take(const core1_mem_want_t *want) {
     memset(at, 0xa5, want->arena);      // what the last user left
     return &place;
 }
+static struct { void (*give)(void *of); void *of; } besides[CORE1_PLACES];
+void core1_place_beside(core1_place_t *p, void (*give)(void *of), void *of) {
+    CHECK(memories[no(p)].block);
+    besides[no(p)].give = give;
+    besides[no(p)].of = of;
+}
 const core1_mem_t *core1_place_memory(const core1_place_t *p) { return &memories[no(p)]; }
 core1_span_t native_fix_at(void) { return (core1_span_t){ 0x10012340, 0x10012580 }; }
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
@@ -109,16 +122,12 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     const core1_regions_t *r = &p->table;
     const uint32_t base = BASE + cur * MOST;
     CHECK(k->patience_s == 1 && k->entry == native_entry && k->program && k->stops_by_cut);
-    CHECK_EQ(r->n, 3);
-    CHECK_EQ(r->at[2].start, native_fix_at().start);
-    CHECK_EQ(r->at[2].end, native_fix_at().end);
-    CHECK_EQ(r->may[2], CORE1_MAY_USER | CORE1_MAY_RUN);
-    CHECK_EQ(r->at[0].start, base);
-    CHECK_EQ(r->at[0].end, r->at[1].start);
-    CHECK_EQ(r->at[1].end, base + memory.arena_len);
-    CHECK_EQ(r->may[0], CORE1_MAY_USER | CORE1_MAY_RUN);
-    CHECK_EQ(r->may[1], CORE1_MAY_USER | CORE1_MAY_WRITE);
-    CHECK(p->frames.start == r->at[1].start && p->frames.end == r->at[1].end);
+    CHECK_EQ(r->n, 1);                  // its data alone: core 1 makes the rest once the program is loaded
+    const box_mem_t *m = &((const native_task_t *)p->arg)->at.mem;
+    CHECK(((const native_task_t *)p->arg)->at.apart ? r->at[0].start == base : m->code.start == base && r->at[0].start == m->code.end);
+    CHECK_EQ(r->at[0].end, base + memory.arena_len);
+    CHECK_EQ(r->may[0], CORE1_MAY_USER | CORE1_MAY_WRITE);
+    CHECK(p->frames.start == r->at[0].start && p->frames.end == r->at[0].end);
     kind = k;
     t = p->arg;
     job_of_place = *j;
@@ -134,6 +143,9 @@ void core1_place_give(core1_place_t *p) {
     p->state = CORE1_IDLE;
     free(memories[n].block);
     memories[n] = (core1_mem_t){ 0 };
+    if (besides[n].give)
+        besides[n].give(besides[n].of);
+    besides[n].give = NULL;
     for (unsigned i = 0; i < CORE1_PLACES; i++)
         if (memories[i].block)
             return;
@@ -513,6 +525,33 @@ static bool got(const char *want) {
 static uint8_t file[16384];
 static size_t file_len;
 
+// The chip's SHA-256 block, which one at a time has.
+static bool chip_hash, chip_busy;
+static wc_Sha256 chip_sha;
+bool sha256hw_begin(void) {
+    if (chip_hash || chip_busy)
+        return false;
+    chip_hash = true;
+    CHECK_EQ(wc_InitSha256(&chip_sha), 0);
+    return true;
+}
+void sha256hw_update(const uint8_t *data, size_t len) {
+    CHECK(chip_hash && !wc_Sha256Update(&chip_sha, data, (word32)len));
+}
+void sha256hw_finish(uint8_t o[SHA256HW_DIGEST]) {
+    CHECK(chip_hash && !wc_Sha256Final(&chip_sha, o));
+    chip_hash = false;
+}
+void sha256hw_abort(void) { chip_hash = false; }
+static bool no_hash;
+bool __real_filehash_begin(filehash_t *h);
+bool __wrap_filehash_begin(filehash_t *h);
+bool __wrap_filehash_begin(filehash_t *h) { return !no_hash && __real_filehash_begin(h); }
+_Noreturn void parts_broken(void) {
+    puts("parts_broken()");
+    abort();
+}
+
 static void fresh(void) {
     fs_mem_reset();
     fs_init(&fs_mem_backend);
@@ -555,6 +594,8 @@ static void nothing_held(void) {
     CHECK_EQ(fs_mem_open_files(), 0);
     CHECK_EQ(holds_out, 0);
     CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM), 0);
+    CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_PSRAM), 0);
+    CHECK(!parts_at(0) && !chip_hash && psheap_check());
     CHECK(!native_stop_user(1000));
 }
 
@@ -774,9 +815,9 @@ static void elf(const char *name) {     // in place of the program fresh() put t
 
 // An ELF file (docs/design/program-file.md): what isn't of the file is zero, also between its parts.
 TEST(an_elf_file) {
-    for (int far = 0; far < 3; far++) {
+    for (int far = 0; far < 2; far++) {
         fresh();
-        elf(far == 2 ? "tables-two.elf" : "tables.elf");
+        elf("tables.elf");
         uint32_t data = 0;
         for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
             if (file[at] == 1)
@@ -788,7 +829,7 @@ TEST(an_elf_file) {
         v += gap;
         memcpy(file + data + 8, &v, 4);
         for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
-            if (file[at] == 2 && far < 2)       // no relocations: it isn't run
+            if (file[at] == 2)       // no relocations: it isn't run
                 memset(file + at, 0, 32);
         CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
         native("native -m 256K /prog one two");
@@ -1424,6 +1465,12 @@ static void map_arena(void) {
     if (mmap(arena, CORE1_PLACES * MOST, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) !=
         arena) {
         perror("the arena's address");
+        exit(1);
+    }
+    uint8_t *pool = (uint8_t *)(uintptr_t)POOL;     // where addresses have 32 bits, as on a board
+    if (mmap(pool, POOL_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != pool ||
+        !psheap_init(pool, POOL_BYTES)) {
+        perror("the pool's address");
         exit(1);
     }
 }
@@ -2900,6 +2947,448 @@ TEST(one_is_still_ending) {
     nothing_held();
 }
 
+// --- code that several programs share (src/native/codeload.c) ----------------------------------------------------------
+
+// tables-two.elf, whose code and whose data both say which version of the file it is.
+static uint32_t in_code, in_data;       // where in the file
+static uint8_t versions[3][16384];
+static void put_version(const char *path, unsigned v, unsigned mode) {
+    elf("tables-two.elf");
+    fs_remove(&FS_SYSTEM, "/prog");
+    uint32_t load[2] = { 0 }, n = 0, at, len;
+    for (uint32_t i = 52; i < 52 + 32u * file[44]; i += 32)
+        if (file[i] == 1 && n < 2)
+            load[n++] = i;
+    memcpy(&at, file + load[0] + 4, 4);
+    memcpy(&len, file + load[0] + 16, 4);
+    in_code = at + len - 1;
+    memcpy(&at, file + load[1] + 4, 4);
+    memcpy(&len, file + load[1] + 16, 4);
+    in_data = at + len - 1;
+    file[in_code] = file[in_data] = (uint8_t)(0x50 + v);
+    memcpy(versions[v], file, file_len);
+    CHECK_EQ(fs_mem_put(path, file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, path, mode), FS_OK);
+}
+
+static void shared_fresh(void) {
+    fresh();
+    fs_remove(&FS_SYSTEM, "/prog");
+    chip_busy = false;
+    no_hash = false;
+    now = 1000000;
+    void *all = psheap_alloc(POOL_BYTES - 65536);       // what others left there
+    CHECK(all != NULL);
+    memset(all, 0xa5, POOL_BYTES - 65536);
+    psheap_free(all);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    fs_mkdir(&FS_SYSTEM, "/var");
+    fs_mkdir(&FS_SYSTEM, "/var/bin");
+    put_version("/var/bin/x", 0, 0755);
+}
+
+static const uint8_t *bytes(uint32_t address) { return (const uint8_t *)(uintptr_t)address; }
+
+// The program in place i is loaded: all it has is of one version of the file, and nothing else is there. Which one; -1: it isn't right.
+static int version_of(unsigned i) {
+    const load_t *l = &tasks[i]->at;
+    int found = -1;
+    for (unsigned v = 0; v < 3; v++) {
+        bool same = l->apart;
+        for (int k = 0; k < LOAD_PIECES; k++)
+            same = same && (!l->piece[k].len || !memcmp(bytes(l->piece[k].to), versions[v] + l->piece[k].from, l->piece[k].len));
+        if (same)
+            found = (int)v;
+    }
+    const load_piece_t *text = &l->piece[0];
+    for (int k = 1; k < LOAD_PIECES; k++)
+        if (l->piece[k].len && l->piece[k].to < l->mem.code.end && l->piece[k].to >= l->mem.code.start)
+            text = &l->piece[k];
+    for (uint32_t at = text->to + text->len; at < l->mem.code.end; at++)
+        if (*bytes(at))
+            return -1;                  // what the last one left
+    return found;
+}
+
+static void clears(unsigned i) {
+    cur = i;
+    if (t->stage == NATIVE_CLEARING)
+        core1_clears();
+}
+
+static bool is_loaded(unsigned i) { return tasks[i] && tasks[i]->stage == NATIVE_LOADED; }
+
+static void load_all(void) {
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        if (tasks[i])
+            clears(i);
+    for (unsigned n = 0; n < 200; n++)
+        native_poll();
+}
+
+static void ends_at(unsigned i) {
+    cur = i;
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false));
+}
+
+TEST(two_share_their_code) {
+    for (int soft = 0; soft < 2; soft++) {
+        shared_fresh();
+        chip_busy = soft;
+        native("native /var/bin/x");
+        CHECK(!failed && tasks[0]);
+        uint32_t arena_bytes = (uint32_t)asked;
+        CHECK_EQ(arena_bytes + (tasks[0]->at.mem.code.end - tasks[0]->at.mem.code.start), 2 * 1024 * 1024);
+        CHECK_EQ(parts_users(parts_at(0)), 1);
+        CHECK(!parts_at(0)->ready);
+        load_all();
+        CHECK(is_loaded(0) && parts_at(0)->ready);
+        CHECK_EQ(version_of(0), 0);
+        native("native /var/bin/x");
+        CHECK(!failed && tasks[1]);
+        load_all();
+        CHECK(is_loaded(1) && !parts_at(1));
+        CHECK_EQ(version_of(1), 0);
+        CHECK_EQ(parts_users(parts_at(0)), 2);
+        const load_t *a = &tasks[0]->at, *b = &tasks[1]->at;
+        CHECK(a->mem.code.start == b->mem.code.start && a->mem.code.end == b->mem.code.end && a->entry == b->entry);
+        CHECK(a->mem.data.start != b->mem.data.start && a->elf.data_base != b->elf.data_base);
+        CHECK(!strcmp(parts_at(0)->file->path, "/var/bin/x"));
+        wc_Sha256 h;
+        uint8_t is[32];
+        CHECK(!wc_InitSha256(&h) && !wc_Sha256Update(&h, versions[0], (word32)file_len) && !wc_Sha256Final(&h, is));
+        CHECK_MEM(parts_at(0)->hash, is, 32);       // what sha256sum says
+        // `ps`: what each has for itself, and the same numbers as in the list.
+        core1_row_t r;
+        CHECK(row(0, &r) && r.mem_bytes == arena_bytes && parts_at(0)->users->next->id == r.id);
+        CHECK(row(1, &r) && r.mem_bytes == arena_bytes && parts_at(0)->users->id == r.id);
+        // The code is no program's memory, and lies as arenas do.
+        CHECK(a->mem.code.start % CORE1_ARENA_WAY == CORE1_ARENA_AT && a->mem.code.start > (uint32_t)(uintptr_t)parts_at(0)->mem);
+        // The first one ends, and the second goes on with it.
+        ends_at(0);
+        CHECK_EQ(parts_users(parts_at(0)), 1);
+        CHECK_EQ(version_of(1), 0);
+        ends_at(1);
+        nothing_held();
+    }
+}
+
+// The second is started while the first is loaded: it reads nothing until that is done.
+TEST(a_start_waits_for_another) {
+    shared_fresh();
+    native("native /var/bin/x");
+    native("native /var/bin/x");
+    CHECK_EQ(parts_users(parts_at(0)), 1);
+    tick = 0;
+    clears(1);
+    polls(3);
+    CHECK(!is_loaded(0) && !is_loaded(1) && !parts_at(1));
+    CHECK_EQ(due_at, now + CODELOAD_WAIT_US);
+    load_all();
+    CHECK(is_loaded(0) && is_loaded(1) && version_of(0) == 0 && version_of(1) == 0);
+    CHECK_EQ(parts_users(parts_at(0)), 2);
+    all_over();
+}
+
+// The one it waits for never ends its loading: after a while it loads its own. When the first is done after all, they share again.
+TEST(waiting_has_an_end) {
+    shared_fresh();
+    tick = 0;
+    native("native /var/bin/x");
+    native("native /var/bin/x");
+    clears(1);
+    polls(3);
+    now += CODELOAD_WAIT_US - 1;
+    polls(3);
+    CHECK(!is_loaded(1) && !parts_at(1));
+    now += 1;
+    polls(5);
+    CHECK(is_loaded(1) && !is_loaded(0) && version_of(1) == 0 && parts_at(1));
+    load_all();
+    CHECK(is_loaded(0) && version_of(0) == 0 && !parts_at(1));
+    CHECK_EQ(parts_users(parts_at(0)), 2);
+    all_over();
+}
+
+// The one that loads is killed: who waited loads it itself.
+TEST(the_loader_is_killed) {
+    shared_fresh();
+    native("native /var/bin/x");
+    native("native /var/bin/x");
+    clears(0);
+    clears(1);
+    native_poll();
+    CHECK(!is_loaded(0));
+    kill_first();
+    ends_at(0);
+    CHECK(!parts_at(0));
+    load_all();
+    CHECK(is_loaded(1) && version_of(1) == 0);
+    all_over();
+}
+
+// Another file under the same name, as long as the old one: the old copy goes on with what it has, the new one has the new.
+TEST(the_file_is_replaced) {
+    shared_fresh();
+    native("native /var/bin/x");
+    load_all();
+    put_version("/var/bin/x", 1, 0755);
+    native("native /var/bin/x");
+    load_all();
+    CHECK(is_loaded(1) && version_of(0) == 0 && version_of(1) == 1 && parts_at(1) && !parts_at(2));
+    native("native /var/bin/x");
+    load_all();
+    CHECK(is_loaded(2) && version_of(2) == 1 && !parts_at(2));
+    all_over();
+}
+
+// Files that others than root can change, or put another in the place of: each program has its own code, and none is in the list.
+TEST(what_is_not_shared) {
+    static const struct { const char *path; unsigned mode, dir_mode; uint16_t uid, dir_uid; } S[] = {
+        { "/var/bin/x", 0755, 0755, 1000, 0 }, { "/var/bin/x", 0775, 0755, 0, 0 }, { "/var/bin/x", 0757, 0755, 0, 0 },
+        { "/var/bin/x", 0755, 0775, 0, 0 }, { "/var/bin/x", 0755, 01777, 0, 0 }, { "/var/bin/x", 0755, 0755, 0, 1000 },
+    };
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        shared_fresh();
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, S[i].path, S[i].mode), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, S[i].path, S[i].uid, S[i].uid), FS_OK);
+        const char *dir = i % 2 ? "/var" : "/var/bin";      // the directory itself, and the one above
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, dir, S[i].dir_mode), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, dir, S[i].dir_uid, S[i].dir_uid), FS_OK);
+        native("native /var/bin/x");
+        uint32_t arena_bytes = (uint32_t)asked;
+        native("native /var/bin/x");
+        load_all();
+        CHECK(is_loaded(0) && is_loaded(1) && version_of(0) == 0 && version_of(1) == 0 && !parts_at(0));
+        CHECK(tasks[0]->at.mem.code.start != tasks[1]->at.mem.code.start);
+        core1_row_t r;
+        CHECK(row(1, &r) && r.mem_bytes > arena_bytes);     // its code counts
+        all_over();
+    }
+}
+
+// A copy of what root's programs run, in a user's directory: the same bytes, and still nobody gets it from there.
+TEST(a_users_copy) {
+    shared_fresh();
+    fs_mkdir(&FS_SYSTEM, "/home");
+    fs_mkdir(&FS_SYSTEM, "/home/ann");
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/ann", 1000, 1000), FS_OK);
+    put_version("/home/ann/x", 0, 0755);
+    native("native /home/ann/x");
+    native("native /var/bin/x");
+    native("native /home/ann/x");
+    native("native /var/bin/x");
+    load_all();
+    CHECK(version_of(0) == 0 && version_of(1) == 0 && version_of(2) == 0 && version_of(3) == 0);
+    CHECK(!parts_at(1) && parts_users(parts_at(0)) == 2);
+    CHECK_EQ(tasks[1]->at.mem.code.start, tasks[3]->at.mem.code.start);
+    CHECK(tasks[0]->at.mem.code.start != tasks[1]->at.mem.code.start && tasks[0]->at.mem.code.start != tasks[2]->at.mem.code.start);
+    all_over();
+}
+
+// The file is written over while it is read: what the layout was made from has to be what is loaded. And one that gets shorter.
+TEST(a_file_that_changes) {
+    for (int what = 0; what < 3; what++) {
+        shared_fresh();
+        uint32_t note = (uint32_t)file_len, from;       // behind all else, not in the first bytes, which are looked at anyway
+        for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
+            if (file[at] == 4) {
+                memcpy(&from, file + at + 4, 4);
+                memcpy(file + note, file + from, 28);
+                memcpy(file + at + 4, &note, 4);
+            }
+        file_len += 28;
+        memcpy(versions[0], file, file_len);
+        CHECK_EQ(fs_mem_put("/var/bin/x", file, file_len), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/x", 0755), FS_OK);
+        native("native /var/bin/x");
+        CHECK(!failed);
+        file[what ? note + 20 : 24] ^= 2;       // the heap it asks for; the entry
+        CHECK_EQ(fs_mem_put("/var/bin/x", what == 2 ? versions[0] : file, what == 2 ? file_len - 1 : file_len), FS_OK);
+        load_all();
+        CHECK(!is_loaded(0) && place.stop);
+        core1_ends(NATIVE_STOPPED, 0);
+        CHECK(!step(false) && failed && strstr(said, what == 2 ? "was cut short" : "changed while it was read"));
+        nothing_held();
+    }
+}
+
+// Its code is read while core 1 still clears its memory. One without data, which needs none of that, isn't started before it either.
+TEST(before_its_memory_is_clear) {
+    for (int no_data = 0; no_data < 2; no_data++) {
+        shared_fresh();
+        for (uint32_t i = 52, n = 0; i < 52 + 32u * file[44]; i += 32)
+            if (file[i] == 1 && n++) {
+                uint32_t from, to = 8192, len;
+                memcpy(&from, file + i + 4, 4);
+                memcpy(&len, file + i + 16, 4);
+                to += from % 4096;      // the data far behind the code: in no block that has some of both
+                memcpy(file + to, file + from, len);
+                memcpy(file + i + 4, &to, 4);
+                file_len = to + len;
+                if (no_data)
+                    file[i] = 0;
+            }
+        CHECK_EQ(fs_mem_put("/var/bin/x", file, file_len), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/x", 0755), FS_OK);
+        native("native /var/bin/x");
+        CHECK(!failed);
+        polls(20);
+        CHECK(!is_loaded(0) && !t->stage);
+        CHECK_MEM(bytes(t->at.mem.code.start), file, 52);
+        load_all();
+        CHECK(is_loaded(0));
+        all_over();
+    }
+}
+
+// No hash can be had: each start has its own code.
+TEST(without_a_hash) {
+    for (int when = 0; when < 2; when++) {
+        shared_fresh();
+        no_hash = !when;
+        native("native /var/bin/x");
+        load_all();
+        no_hash = true;
+        native("native /var/bin/x");
+        load_all();
+        CHECK(version_of(0) == 0 && version_of(1) == 0 && !parts_at((unsigned)when));
+        CHECK(tasks[0]->at.mem.code.start != tasks[1]->at.mem.code.start);
+        all_over();
+    }
+}
+
+TEST(no_place_for_it) {
+    shared_fresh();
+    no_memory = true;
+    native("native -m 1M /var/bin/x");
+    CHECK(failed && strstr(said, "it needs 1.0 MB beside its code (native -m"));
+    nothing_held();
+    // The record still has code of a program that couldn't be given back: not used again, and not lost.
+    codeload_has_t has = { .own = &has };
+    codeload_t *c;
+    fs_file_t f;
+    CHECK(strstr(codeload_begin(&c, &has, &f, "/x", file, file, 32, 32), "isn't free") && !c && has.own == &has);
+}
+
+TEST(no_memory_for_the_code) {
+    for (int later = 0; later < 2; later++) {
+        shared_fresh();
+        if (later) {                    // it seems to be there, and is another
+            native("native /var/bin/x");
+            load_all();
+            put_version("/var/bin/x", 1, 0755);
+        }
+        void *rest[8] = { 0 };
+        unsigned n = 0;
+        for (size_t b = POOL_BYTES; b > 4096; b /= 2)
+            while (n < 8 && (rest[n] = psheap_alloc(b)))
+                n++;
+        native("native /var/bin/x");
+        CHECK(failed == !later);
+        if (later) {
+            load_all();
+            CHECK(!is_loaded(1));
+            core1_ends(NATIVE_STOPPED, 0);
+            CHECK(!step(false) && failed);
+        }
+        CHECK(strstr(said, "not enough memory for its code: ") && strstr(said, " KB ('ps' shows what runs)"));
+        while (n)
+            psheap_free(rest[--n]);
+        all_over();
+    }
+}
+
+// Each read and each look at a file fails once, at the first program or at one that compares.
+TEST(a_shared_start_that_fails) {
+    static const fs_mem_op_t op[] = { FS_MEM_READ, FS_MEM_SEEK, FS_MEM_STAT, FS_MEM_FSTAT };
+    unsigned bad = 0;
+    for (unsigned o = 0; o < sizeof op / sizeof *op; o++)
+        for (unsigned second = 0; second < 2; second++)
+            for (unsigned nth = 1; nth < 12; nth++) {
+                shared_fresh();
+                if (second) {
+                    native("native /var/bin/x");
+                    load_all();
+                }
+                fs_mem_fail(op[o], nth, FS_IO);
+                native("native /var/bin/x");
+                bool begun = tasks[second] != NULL;
+                load_all();
+                fs_mem_fail(op[o], 0, FS_OK);
+                if (begun && !is_loaded(second)) {
+                    cur = second;
+                    CHECK(place.stop);
+                    core1_ends(NATIVE_STOPPED, 0);
+                    CHECK(!step(false) && failed && strstr(said, "can't be read"));
+                    bad++;
+                } else if (begun) {
+                    CHECK_EQ(version_of(second), 0);        // if not shared, then with code of its own
+                } else {
+                    bad++;
+                }
+                if (second)
+                    CHECK_EQ(version_of(0), 0);
+                all_over();
+            }
+    CHECK(bad > 10);
+}
+
+// Anything at any time: starts, ends, kills, files replaced, a chip whose hash is taken, long waits. Whoever is loaded has one version
+// of the file, whole, and keeps it.
+TEST(in_any_order) {
+    uint32_t seed = 1;
+    unsigned shared = 0, loads = 0;
+    shared_fresh();
+    int had[CORE1_PLACES];
+    unsigned version = 0;
+    for (unsigned i = 0; i < 20000; i++) {
+        seed = seed * 1103515245u + 12345u;
+        unsigned x = seed >> 16, u = x % CORE1_PLACES, what = x / CORE1_PLACES % 16;
+        tick = 0;
+        now += 100000;
+        if (what < 3) {
+            if (free_place() < CORE1_PLACES) {
+                native(what ? "native /var/bin/x" : "native /var/bin/y");
+                CHECK(!failed || strstr(said, "for its code") || strstr(said, "such"));
+                had[cur] = failed ? had[cur] : -1;
+            }
+        } else if (what == 3) {
+            version = (version + 1) % 3;
+            put_version(x & 4096 ? "/var/bin/x" : "/var/bin/y", version, 0755);
+        } else if (what == 4) {
+            chip_busy = x & 4096;
+        } else if (what < 7 && tasks[u]) {
+            cur = u;
+            if (what == 5)
+                kill_it(job_of_place.id);
+            if (what == 5 || is_loaded(u) || place.stop) {
+                core1_ends(what == 5 ? NATIVE_STOPPED : NATIVE_EXITED, 0);
+                step(false);
+                CHECK(!tasks[u]);
+            }
+        } else if (what < 10 && tasks[u]) {
+            clears(u);
+        } else {
+            tick = 20000;
+            native_poll();
+        }
+        for (unsigned k = 0; k < CORE1_PLACES; k++)
+            if (is_loaded(k)) {
+                int v = version_of(k);
+                loads += had[k] < 0;
+                CHECK(v >= 0 && (had[k] < 0 || v == had[k]));
+                had[k] = v;
+            }
+        for (unsigned k = 0; parts_at(k); k++)
+            shared += parts_users(parts_at(k)) > 1;
+    }
+    printf("shared starts: %u loaded, %u steps with a part in use twice\n", loads, shared);
+    CHECK(loads > 500 && shared > 500);
+    all_over();
+}
+
 TEST_MAIN(
     map_arena();
 #ifdef SOS_TEST_COMMANDS
@@ -2955,4 +3444,18 @@ TEST_MAIN(
     RUN(room_for_another);
     RUN(no_pipe_between_two);
     RUN(one_is_still_ending);
+    RUN(two_share_their_code);
+    RUN(a_start_waits_for_another);
+    RUN(waiting_has_an_end);
+    RUN(the_loader_is_killed);
+    RUN(the_file_is_replaced);
+    RUN(what_is_not_shared);
+    RUN(a_users_copy);
+    RUN(a_file_that_changes);
+    RUN(before_its_memory_is_clear);
+    RUN(without_a_hash);
+    RUN(no_place_for_it);
+    RUN(no_memory_for_the_code);
+    RUN(a_shared_start_that_fails);
+    RUN(in_any_order);
 )

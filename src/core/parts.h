@@ -23,7 +23,9 @@
 
 #define PARTS_HASH 32u
 #ifndef PARTS_MAX
-#define PARTS_MAX  4u                   // at least as many as records that can have a reference at once: then it is never full
+// At least as many as records that can have a reference at once, or parts_broken() takes a list that is in order for a
+// broken one, and SOS stops. Where the records are (native/run_host.c) the build checks it.
+#define PARTS_MAX  4u
 #endif
 
 // What only `lslib` needs. It lies with the part, in memory that no program can write.
@@ -86,7 +88,9 @@ void *parts_drop(part_ref_t *r);
 
 // One after the other from i = 0, in no order; NULL past the last. What it says holds until the next call that changes the list.
 const part_t *parts_at(unsigned i);
-unsigned parts_users(const part_t *p);
+unsigned parts_users(const part_t *p);      // it checks the list too
+// The one behind `r`, or the first with NULL; NULL: that was the last.
+const part_ref_t *parts_user(const part_t *p, const part_ref_t *r);
 
 // The caller's, and it doesn't return: a part's list has a reference that isn't its own. A program's record was moved or used
 // again, and whatever is done now could free memory that a program runs in.

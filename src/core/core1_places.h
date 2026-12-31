@@ -180,6 +180,8 @@ typedef struct core1_held {
     core1_stop_t stopping;              // what it has shown since it was asked to stop
     core1_ring_t ring;                  // core 1 was rung for, to leave its program
     core1_stop_verdict_t rung_for;      // ... and why
+    void (*beside)(void *of);           // core1_place_beside()
+    void *beside_of;
     // One that was brought along.
     core1_place_t *next;                // the list of those
     bool brought, ending;               // `ending`: nobody has it any more, and its memory goes once it is over
@@ -198,6 +200,9 @@ bool core1_places_ending(void);
 // to do, and a place in it that waits for its start would be left with the old address.
 core1_place_t *core1_place_take(const core1_mem_want_t *want);
 const core1_mem_t *core1_place_memory(const core1_place_t *p);
+// What runs in it needs more than its memory, such as code that it shares: give(of) is called once, when its memory has been given
+// back, by whichever way that goes, and so only when nothing of it runs any more. Not from inside that memory: `of` outlives it.
+void core1_place_beside(core1_place_t *p, void (*give)(void *of), void *of);
 const char *core1_place_start(core1_place_t *p, const core1_place_job_t *job);
 void core1_place_give(core1_place_t *p);
 
