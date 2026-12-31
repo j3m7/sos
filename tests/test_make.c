@@ -190,7 +190,15 @@ static uint32_t the_card = 1;
 static uint32_t t_card(void) {
     return the_card;
 }
-static const make_fs_t fs = {t_card, t_mount, t_who, t_resolve, t_look, t_load, t_remove, t_now, t_stopping, t_us, t_note};
+static const char *others_file;         // one that others can change
+static bool t_warn(shell_t *s, const char *path) {
+    const char *slash = strrchr(path, '/');
+    if (!others_file || strcmp(slash ? slash + 1 : path, others_file))
+        return false;
+    shell_eprintf(s, "make: warning: %s\n", others_file);
+    return true;
+}
+static const make_fs_t fs = {t_card, t_mount, t_who, t_resolve, t_look, t_load, t_warn, t_remove, t_now, t_stopping, t_us, t_note};
 
 // --- helpers --------------------------------------------------------------------------------------
 
@@ -739,6 +747,173 @@ TEST(refused) {
     CHECK(!strcmp(log, "a=1 b;c d&e f;g h2\nx\n"));
 }
 
+// The longest pass of the run that start() began, in milliseconds of processor time, and how many there were.
+static double longest_pass(int *steps) {
+    double most = 0;
+    for (*steps = 0; job; ++*steps) {
+        struct timespec a, b;
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &a);
+        step(false);
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &b);
+        double ms = (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6;
+        most = ms > most ? ms : most;
+    }
+    return most;
+}
+
+static char big[MK_TEXT_MAX + 1];
+static size_t big_n;
+
+static void add_times(unsigned times, const char *what) {
+    for (size_t n = strlen(what); times && big_n + n < sizeof(big); times--, big_n += n)
+        memcpy(big + big_n, what, n + 1);
+}
+
+// Long texts read again and again, long lists walked again and again: each line costs what it reads, not only what
+// comes out, and the included files are held against the patterns some at a time.
+TEST(work_is_what_is_read) {
+    static const struct { const char *what, *says; } t[] = {
+        {"a long ending taken off nothing", "too many variables"},
+        {"a value read for nothing", "too many variables"},
+        {"$^ over one name", "too many variables"},
+        {"a ( without its )", "without its )"},
+        {"a { without its }", "without its }"},
+        {"names in one bucket", NULL},
+        {"targets times files", ""},
+        {"patterns and included files", NULL},
+        {"one included file again and again", NULL},
+    };
+    fresh("ours");
+    put_old("a.c", 50);
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        big_n = 0;
+        big[0] = '\0';
+        switch (i) {
+        case 0:
+            add_times(1, "E =\nB = $(E:");
+            add_times(50000, "x");
+            add_times(1, "=y)\nall: ");
+            add_times(2000, "$(B)");
+            break;
+        case 1:
+            add_times(1, "E =\nB = ");
+            add_times(9000, "$(E)");
+            add_times(1, "\nall: ");
+            add_times(2000, "$(B)");
+            break;
+        case 2:
+            add_times(1, "all: ");
+            add_times(6000, "a ");
+            add_times(1, "\n\t");
+            add_times(10000, "$^");
+            add_times(1, "\na:\n\ttrue\n.PHONY: a");
+            break;
+        case 3:
+        case 4:
+            add_times(1, "all: ");
+            add_times(30000, i == 3 ? "$(" : "${");
+            break;
+        case 5:                                 // thousands of variables in one bucket
+            for (unsigned k = 0, found = 0; found < 2500; k++) {
+                char line[40];
+                int n = snprintf(line, sizeof(line), "v%u", k);
+                uint32_t h = 2166136261u;
+                for (int c = 0; c < n; c++)
+                    h = (h ^ (unsigned char)line[c]) * 16777619u;
+                if (h % 128)
+                    continue;
+                snprintf(line + n, sizeof(line) - (size_t)n, " = 1\n");
+                add_times(1, line);
+                found++;
+            }
+            add_times(1, "X := ");
+            add_times(3000, "$(CC)");           // the first of them, so the last found
+            add_times(1, "\nall:\n");
+            break;
+        case 6:
+            for (unsigned k = 0; k < 3000; k++) {
+                char name[16];
+                snprintf(name, sizeof(name), "t%u ", k);
+                add_times(1, name);
+            }
+            add_times(1, ": ");
+            add_times(12000, "a ");
+            break;
+        case 7:
+            for (unsigned k = 0; k < 1500; k++) {
+                char line[24];
+                snprintf(line, sizeof(line), "%%x%u:\n\t\n", k);
+                add_times(1, line);
+            }
+            add_times(1, "all:\n\ttrue\n-include");
+            for (unsigned k = 0; k < 1500; k++) {
+                char name[16];
+                snprintf(name, sizeof(name), " i%u", k);
+                add_times(1, name);
+            }
+            break;
+        default:
+            add_times(1, "%x:\n\ttrue\nall:\n\ttrue\n-include");
+            add_times(15000, " i");
+        }
+        add_times(1, "\n");
+        put("Makefile", big);
+        start("");
+        int steps;
+        const double most = longest_pass(&steps);
+        printf("%s: %d passes, the longest %.2f ms\n", t[i].what, steps, most);
+        CHECK(most < 250);                      // under ASan, on a PC that is busy
+        CHECK_EQ(failed, t[i].says != NULL);
+        CHECK(!t[i].says || has(t[i].says));
+        if (i == 8)
+            CHECK(steps < 40);                  // looked for once
+    }
+}
+
+// What one line is charged ends it, and a pass ends with the line that filled it.
+TEST(a_pass_does_so_much) {
+    for (int kind = 0; kind < 2; kind++) {
+        mk_t *mk = mk_new();
+        big_n = 0;
+        add_times(1, kind ? "E =\nB = $(E:" : "B = ");
+        add_times(20000, "x");
+        add_times(1, kind ? "=y)\n" : "\n");
+        for (int i = 0; i < 40; i++)
+            add_times(1, "C := $(B)$(B:x=)$(B:x=)\n");
+        CHECK(mk && mk_text(mk, big, big_n));
+        bool done = false, ok = true;
+        unsigned passes = 0;
+        while (mk && ok && !done) {
+            unsigned was = mk_work(mk);
+            ok = mk_read(mk, &done);
+            CHECK(mk_work(mk) - was <= MK_WORK_STEP + MK_WORK_LINE + MK_TEXT_MAX);
+            passes++;
+        }
+        CHECK(!ok || passes > 5);
+        mk_free(mk);
+    }
+}
+
+// Root hears once that others can change what its make runs.
+TEST(others_files_are_told) {
+    fresh("ours");
+    put("Makefile", "all:\n\ttrue\n-include a.d b.d\n");
+    put("a.d", "all: x\nx:\n");
+    put("b.d", "all: x\n");
+    static const char *const files[] = {"Makefile", "a.d", "b.d"};
+    for (int i = 0; i < 3; i++) {
+        others_file = files[i];
+        put("x", "");
+        CHECK(make(""));
+        char line[64];
+        snprintf(line, sizeof(line), "make: warning: %s\n", files[i]);
+        CHECK(has(line));
+    }
+    others_file = NULL;
+    CHECK(make(""));
+    CHECK(!strstr(said, "warning"));
+}
+
 TEST(limits) {
     fresh("ours");
     // Exponential: refused by the count of lookups, not after an age.
@@ -759,7 +934,6 @@ TEST(limits) {
     CHECK(has("the line has 257 bytes, the shell takes 256"));
     CHECK_EQ(lines, 0);
     // The most a Makefile can ask for is done a little a pass: none takes the main loop's time.
-    static char big[MK_TEXT_MAX + 1];
     for (int kind = 0; kind < 4; kind++) {
         size_t n = (size_t)snprintf(big, sizeof(big), "A = $(B)$(B)$(B)$(B)$(B)$(B)$(B)$(B)\nB = $(C)$(C)$(C)$(C)$(C)$(C)"
                                     "$(C)$(C)\nC = $(D)$(D)$(D)$(D)$(D)$(D)$(D)$(D)\nD =\nall: a.c\n");
@@ -769,17 +943,8 @@ TEST(limits) {
         put("Makefile", big);
         put_old("a.c", 50);
         start("");
-        double most = 0;
-        int steps = 0;
-        while (job) {
-            struct timespec a, b;
-            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &a);
-            step(false);
-            clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &b);
-            double ms = (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6;
-            most = ms > most ? ms : most;
-            steps++;
-        }
+        int steps;
+        const double most = longest_pass(&steps);
         CHECK(!failed);
         CHECK(steps > 50);
         printf("kind %d: %d passes, the longest %.2f ms\n", kind, steps, most);
@@ -1042,6 +1207,9 @@ int main(int argc, char **argv) {
     RUN(headers);
     RUN(refused);
     RUN(limits);
+    RUN(work_is_what_is_read);
+    RUN(a_pass_does_so_much);
+    RUN(others_files_are_told);
     RUN(words);
     RUN(within_a_second);
     RUN(dated_again);

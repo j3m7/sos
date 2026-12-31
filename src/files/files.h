@@ -48,8 +48,8 @@ void files_note_change(shell_t *sh, const char *path);
 // stream when the file isn't root's, or has the write bit for group or others: what it holds is
 // then not only root's to say (permissions.md §7 keeps no path rule, and doesn't refuse). One
 // line, `cmd: warning: ...`; nothing for another shell, a file that isn't there (the command
-// says that) or a stat that fails.
-void files_warn_untrusted(shell_t *sh, const char *cmd, const char *path);
+// says that) or a stat that fails. True: it was said.
+bool files_warn_untrusted(shell_t *sh, const char *cmd, const char *path);
 
 // The same test without a shell, for a scheduled entry (docs/design/permissions.md §8.1): NULL, or
 // why the file at `path` (resolved), or its directory, can be changed by someone who isn't `owner`

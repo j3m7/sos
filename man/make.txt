@@ -103,6 +103,15 @@ WHEN IT STOPS
     started meanwhile waits for that, and the log has a line on it. When the
     card is changed, make stops and removes nothing.
 
+ROOT
+    The lines run with your rights. A root shell says so once when the
+    Makefile, or a file it includes, isn't root's alone to change:
+
+        make: warning: /home/ann/Makefile isn't root's, or group or others
+        can write it: read it before you trust it
+
+    and goes on (see 'man sh').
+
 TIMES
     make goes by the files' times. A file copied with its date (SFTP, tar) has
     whole seconds, so one saved in the second its target was made in may count
