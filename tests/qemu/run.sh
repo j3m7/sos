@@ -42,7 +42,7 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
     local src=$root/src elf=$out/$2.elf more=() file=$3
     if [ "$3" = script_end ] || [ "$3" = script_beside ]; then
         file=script_end
-        more=("$1/core1_user.c" "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" "-Wl,--wrap=box_doubles_new" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u)
+        more=("$1/core1_user.c" ../stub_core1_clear.c "$src/core/core1_user_plan.c" "$src/core/core1_box_frame.c" "$1/core1_turns.c" "-Wl,--wrap=box_doubles_new" -DCORE1_USER_TICK_US=60u -DCORE1_USER_STOP_US=40u)
         [ "$3" = script_end ] || more+=(-DBESIDE=1 -DCORE1_TURN_US=300u)
     elif [ "$3" = two_programs ]; then
         more=("$1/core1_turns.c" "-Wl,--wrap=box_doubles,--wrap=fault_contain")
@@ -60,7 +60,7 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         file=nmi
     elif [ "$3" = programs ]; then
         make_programs
-        more=("$out/programs.S" "$src"/native/{run_core1,run_call,box_check,load,load_elf,load_fix}.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1)
+        more=("$out/programs.S" "$src"/native/{run_core1,run_call,box_check,load,load_elf,load_fix}.c ../stub_core1_clear.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1)
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
         -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST \
@@ -169,7 +169,7 @@ repairs)
     w a-stop-makes-a-tick core1_user.c 'if (now < p->look_at && stop == p->stop_seen)' 'if (now < p->look_at)'
     w the-ticks-frame core1_user.c 'memcpy((void *)(uintptr_t)u->psp, u->was, sizeof u->was);' ''
     w one-tick-at-a-time core1_user.c $'if (!u->busy)\n        tick_enter(u);' 'tick_enter(u);'
-    w the-arena-cleared core1_user.c 'memset(mem->arena + at, 0, n < CLEAR_STEP ? n : CLEAR_STEP);' '(void)n;'
+    w the-arena-cleared core1_user.c 'core1_clear(mem->arena + at, n < CLEAR_STEP ? n : CLEAR_STEP);' '(void)n;'
     test=two_programs
     w the-other-half core1_box.c $'"stmia r0, {r4-r11}\\n"\n        "mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim' $'"mrs r1, psp\\n"\n        "str r1, [r0, #32]\\n"\n        "str lr, [r0, #36]\\n"\n        "add r1, r0, #48\\n"\n        "vstmia r1, {s16-s31}\\n"\n        "msr psplim'
     w the-table-of-each core1_turns.c 'if (ready != p) {' 'if (!ready) {'
