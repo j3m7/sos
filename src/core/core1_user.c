@@ -107,7 +107,8 @@ bool core1_user_table(core1_regions_t *t, const core1_mem_t *mem, int vars) {
                             ~(CORE1_REGION_STEP - 1)},
         .code = {(uint32_t)(uintptr_t)__core1_reads_start, (uint32_t)(uintptr_t)__core1_reads_data},
         .reads = {(uint32_t)(uintptr_t)__core1_reads_data, (uint32_t)(uintptr_t)__core1_reads_end},
-        .statics = {(uint32_t)(uintptr_t)from, (uint32_t)(uintptr_t)to},
+        .no_statics = vars == CORE1_VARS_NONE,
+        .statics = vars == CORE1_VARS_NONE ? (core1_span_t){0} : (core1_span_t){(uint32_t)(uintptr_t)from, (uint32_t)(uintptr_t)to},
         .stack = span(mem->stack, mem->stack_len),
         .told = span(mem->told, mem->told_len),
         .block = span(mem->block, mem->block_len),
@@ -240,12 +241,16 @@ static core1_user_end_t CORE1_FAST(serve)(core1_place_t *p, core1_user_t *u, uin
     } else if (what == CALL_LINE && u->line) {
         wait_for_line(p, u);
     } else if (what == CALL_WAKE) {
+        u->stats.wakes++;               // first: at the wake core 0 goes by it
+        __dmb();
         core1_wake();
     } else if (what == CALL_ASK && u->answered) {
         uint32_t n = frame[0];
         core1_wake();
         wait_for(p, u->answered(u->mem), n, false);
     } else if (what == CALL_ROOM && u->taken) {
+        u->room_after = frame[0];
+        __dmb();
         wait_for(p, u->taken(u->mem), frame[0], true);
     } else {
         return CORE1_USER_BAD_CALL;     // a tick's return with no tick among them (rule 5)

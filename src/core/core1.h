@@ -80,7 +80,7 @@ typedef struct {
     // reads nothing in RAM but what core/core1_statics.h lets it.
     // Which of core 1's statics such a task may write (core/core1_statics.h): what every task has, and one
     // language's.
-    enum { CORE1_VARS_ALL, CORE1_VARS_LUA, CORE1_VARS_PYTHON } vars;
+    enum { CORE1_VARS_ALL, CORE1_VARS_LUA, CORE1_VARS_PYTHON, CORE1_VARS_NONE } vars;
     // For such a task at a prompt, the runner's own look (privileged, on core 1) at whether core 0
     // has a new line for it: the number of the last line sent, and *leave when the prompt is to be
     // left. `mem` is the task's memory, the runner's record of it: of that it may read only `told`. NULL: the
@@ -164,6 +164,7 @@ extern core1_pulse_t core1_pulse;
 // other's is parked first.
 bool core1_stack_take(void);
 bool core1_places_stack_take(void);
+bool core1_places_has_stack(void);       // it is there already, and takes no more memory
 const core1_mem_t *core1_memory_take(const core1_mem_want_t *want);
 void core1_memory_give(void);
 // Core 0, before it reads `len` bytes at an address the running task gave it: all of them are in

@@ -18,6 +18,7 @@
 
 #include "files/gz.h"
 
+#define UNZ_STOPPED "damaged (the decoder was stopped)"
 #define UNZ_PIECE 4096u
 #define UNZ_STATE (9u * 1024u)          // zlib's own memory but the window: 7 KB, two pieces
 
@@ -74,15 +75,17 @@ typedef struct {
     unz_answer_t now;                   // the one being read: a copy, checked
     size_t at;                          // of its output
     bool reading, reset_owed, held, telling;
-    uint8_t reason;
+    bool lost;                          // the error is the decoder's, not the data's: it is of no use any more
+    uint8_t reason, old;                // `old`: answers dropped since the last reset
     size_t in_len, in_used;
 } unz_ask_t;
 
 typedef enum { UNZ_ASK_OK, UNZ_ASK_WAIT, UNZ_ASK_FAILED } unz_ask_result_t;
 
 void unz_ask_begin(unz_ask_t *a, unz_told_t *told, const unz_says_t *says);
-// As unz_feed(). `answers`: how many the decoder has given, by the runner's count. *ring: core 0 has given a word.
-unz_ask_result_t unz_ask_feed(unz_ask_t *a, uint32_t answers, const uint8_t **in, size_t *in_len, uint8_t *out, size_t out_cap,
+// As unz_feed(). `answers`: how many the decoder has given, by the runner's count, and `waits`: before that count was read it
+// waited for the word after the last one given. *ring: core 0 has given a word.
+unz_ask_result_t unz_ask_feed(unz_ask_t *a, uint32_t answers, bool waits, const uint8_t **in, size_t *in_len, uint8_t *out, size_t out_cap,
                               size_t *out_len, bool *ring);
 bool unz_ask_pending(const unz_ask_t *a);
 bool unz_ask_finish(unz_ask_t *a);

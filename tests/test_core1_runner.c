@@ -6,6 +6,7 @@
 
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/bgcheck.h"
@@ -73,7 +74,8 @@ bool psheap_lock_held(void) { return false; }
 
 void box_ring_init(void) { inits++; }
 void box_ring_listen(void) {}
-void box_ring(void) { rings++; }
+static void leaves_at_once(void);
+void box_ring(void) { rings++; leaves_at_once(); }
 core1_place_t core1_place[CORE1_PLACES];
 core1_place_t *volatile core1_slot[CORE1_SLOTS];
 volatile uint32_t core1_slots_to;
@@ -83,6 +85,12 @@ static void core1_done_with(core1_place_t *p) {
     for (unsigned i = 0; i < CORE1_SLOTS; i++)
         if (core1_slot[i] == p)
             core1_slot[i] = NULL;
+}
+static bool obeys;                      // core 1 lets go of what is marked as soon as it is rung for
+static void leaves_at_once(void) {
+    for (unsigned i = 0; obeys && i < CORE1_SLOTS; i++)
+        if (core1_slot[i] && core1_slot[i]->mark)
+            core1_done_with(core1_slot[i]);
 }
 void core1_places_run(void *low) { (void)low; }
 uint64_t core1_place_used(const core1_place_t *p) { return 7000 + (uint64_t)(p - core1_place); }
@@ -120,12 +128,21 @@ void heap_release(heap_tag_t tag, void *p) {
         resets_at_give = resets_ever;
     }
 }
+static bool no_memory;
 bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *m) {
-    (void)want;
+    if (no_memory)
+        return false;
     *m = (core1_mem_t){ .block = block, .block_len = sizeof block, .arena = arena, .arena_len = sizeof arena };
+    if (want->priv) {                   // a piece of its own: the sanitizer sees who touches it afterwards
+        m->priv_len = (want->priv + 31) & ~(size_t)31;
+        m->priv = m->raw[0] = aligned_alloc(32, m->priv_len);
+        memset(m->priv, 0xa5, m->priv_len);
+    }
     return true;
 }
+size_t core1_mem_sram(const core1_mem_want_t *w) { return w->priv + w->told + w->stack + w->block; }
 void core1_mem_give(core1_mem_t *m) {
+    free(m->raw[0]);
     gives += m->block != NULL;
     *m = (core1_mem_t){0};
 }
@@ -177,6 +194,8 @@ static void *noted;
 static void place_kill(void *of) { noted = of; }
 static const core1_place_kind_t placed = { .name = "native", .entry = place_entry, .patience_s = 1, .program = true,
                                            .stops_by_cut = true, .cut = was_cut_of, .row = place_row, .kill = place_kill };
+static const core1_place_kind_t served = { .name = "unpacking", .entry = place_entry, .patience_s = 1, .leaves = true,
+                                           .cut = was_cut_of, .row = place_row };
 static uint32_t next_id = 500;
 static const core1_kind_t staying = { KIND };
 static const core1_kind_t script = { .name = "lua", .entry = entry, .patience_s = 10,
@@ -477,6 +496,135 @@ TEST(one_of_all) {
     }
     CHECK_EQ(core1_task.state, CORE1_IDLE);
     CHECK_EQ(resets, 0);
+}
+
+// --- a place that is brought along ----------------------------------------------------------------------
+
+static core1_place_t *begin_brought(char *cut) {
+    core1_mem_want_t want = {.priv = 100, .block = 10};
+    bool first = !core1_kind();
+    CHECK(!core1_place_bring_refusal());
+    core1_place_t *p = core1_place_bring(&want);
+    CHECK(p && core1_place_memory(p)->block);
+    const uint8_t *priv = core1_place_memory(p)->priv, *mine = core1_place_priv(p);
+    CHECK((const uint8_t *)p >= priv && (const uint8_t *)(p + 1) <= mine);
+    CHECK(mine + 100 <= priv + core1_place_memory(p)->priv_len);
+    for (unsigned i = 0; i < 100; i++)
+        CHECK_EQ(mine[i], 0);
+    // The runner's stack: in there too, behind the record, and before what is the service's own.
+    uint32_t low = (uint32_t)(uintptr_t)priv;
+    CHECK(p->stack - low >= sizeof *p && p->stack + CORE1_PLACE_STACK <= (uint32_t)(uintptr_t)mine && p->stack % 8 == 0);
+    if (first)
+        resets = rings = gives = 0;
+    cut[0] = '\0';
+    CHECK(!core1_place_start(p, &(core1_place_job_t){ .kind = &served, .name = "unpacking", .id = next_id++, .of = cut }));
+    CHECK(!core1_place_out(p) && !p->mark && !p->stop);
+    if (first)
+        core1_task.state = CORE1_RUNNING;
+    p->state = CORE1_RUNNING;
+    return p;
+}
+
+// Four of them beside four programs, and a fifth is refused. They take none of the programs' places.
+TEST(services_bring_their_places) {
+    core1_place_t *p[CORE1_PLACES], *s[CORE1_BROUGHT];
+    core1_row_t r;
+    obeys = true;
+    for (unsigned i = 0; i < CORE1_BROUGHT; i++) {
+        s[i] = begin_brought(cut_text2);
+        CHECK(!core1_places_refusal(false));
+    }
+    CHECK(core1_place_bring_refusal() && !core1_place_bring(&(core1_mem_want_t){.priv = 1}));
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        p[i] = begin_place("/prog", cut_text);
+    CHECK(core1_places_refusal(false));
+    CHECK(core1_row(CORE1_PLACES + CORE1_BROUGHT - 1, &r) && !core1_row(CORE1_PLACES + CORE1_BROUGHT, &r));
+    core1_place_end(s[1]);              // in the middle of the list
+    CHECK_EQ(gives, 1);
+    core1_place_end(s[3]);
+    core1_place_end(s[0]);
+    CHECK_EQ(gives, 3);
+    CHECK(!core1_place_bring_refusal() && core1_places_refusal(false));
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        CHECK(core1_place_running(p[i]) && !p[i]->mark && !p[i]->stop);
+        core1_done_with(p[i]);
+        core1_place_give(p[i]);
+    }
+    CHECK_EQ(core1_task.state, CORE1_RUNNING);
+    core1_place_end(s[2]);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
+    CHECK_EQ(gives, CORE1_PLACES + CORE1_BROUGHT);
+    CHECK_EQ(resets, 0);
+    obeys = false;
+}
+
+// Core 1 needs longer than a moment: nobody waits, nothing is freed before it is out, and then the loop on core 0 does it.
+TEST(a_service_slow_to_leave) {
+    core1_place_t *p = begin_brought(cut_text2), *q = begin_brought(cut_text2);
+    uint64_t t0 = now;
+    core1_place_end(p);
+    core1_place_end(q);
+    CHECK(now - t0 < 5000 && p->mark && q->mark);
+    p->state = CORE1_DONE;              // it says so, but its slot isn't empty yet
+    core1_poll();
+    CHECK_EQ(gives, 0);
+    core1_done_with(p);
+    core1_poll();
+    CHECK_EQ(gives, 1);
+    CHECK_EQ(core1_task.state, CORE1_RUNNING);
+    core1_done_with(q);
+    core1_poll();
+    CHECK_EQ(gives, 2);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
+    CHECK_EQ(resets, 0);
+    // It never does: core 1 is reset, as for a program, and what is beside it is told.
+    p = begin_brought(cut_text2);
+    q = begin_place("/prog", cut_text);
+    core1_place_end(p);
+    CHECK(!q->mark && !cut_text[0]);
+    polls(3000);
+    CHECK_EQ(resets, 1);
+    CHECK(strstr(logged, "core 1 was reset") && cut_text[0]);
+    CHECK_EQ(gives, 1);                 // the service's
+    CHECK(!core1_place_running(q));
+    core1_place_give(q);
+    CHECK_EQ(core1_task.state, CORE1_IDLE);
+}
+
+// `kill`, or a stop for the whole task: it doesn't look for itself, so it is taken off at once. Whose it is still has it.
+TEST(a_service_is_stopped) {
+    for (int all = 0; all < 2; all++) {
+        core1_place_t *p = begin_brought(cut_text2);
+        core1_row_t r;
+        CHECK(core1_row(0, &r));
+        if (all)
+            core1_stop();
+        else
+            CHECK(!core1_kill(r.id));
+        CHECK(p->mark && rings);
+        core1_done_with(p);
+        polls(50);
+        CHECK_EQ(gives, 0);
+        core1_place_end(p);
+        CHECK_EQ(gives, 1);
+        core1_poll();
+        CHECK_EQ(core1_task.state, CORE1_IDLE);
+    }
+}
+
+TEST(no_memory_for_a_service) {
+    core1_mem_want_t want = {.priv = 100, .told = 50, .block = 10};
+    size_t parked = core1_place_bring_sram(&want);
+    no_memory = true;
+    CHECK(!core1_place_bring(&want) && !core1_kind());
+    no_memory = false;
+    core1_place_t *p = core1_place_bring(&want);    // one that never starts
+    CHECK(p && !core1_place_running(p));
+    CHECK(parked >= core1_place_bring_sram(&want));
+    gives = 0;
+    core1_place_give(p);
+    CHECK_EQ(gives, 1);
+    CHECK(!core1_kind() && !core1_place_bring_refusal());
 }
 
 // `kill` for all of it, as the commands that wipe the board use it: they call core1_poll() and nothing else.
@@ -845,6 +993,10 @@ TEST_MAIN(
     RUN(a_long_pause_after_a_ring_is_no_reason);
     RUN(one_of_two);
     RUN(one_of_all);
+    RUN(services_bring_their_places);
+    RUN(a_service_slow_to_leave);
+    RUN(a_service_is_stopped);
+    RUN(no_memory_for_a_service);
     RUN(a_stop_for_the_whole_task);
     RUN(a_loop_slow_to_leave);
     RUN(a_reset_inside_a_lock_stops_the_board);

@@ -602,6 +602,8 @@ set(SOS_SOURCES_FILES
     src/pkg/pkgsign.c
     src/files/gz.c
     src/files/unz.c
+    src/files/unz_apart.c
+    src/files/unz_pair.c
     src/files/gzip.c
     src/files/gzw.c
     src/files/extract.c

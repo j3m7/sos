@@ -45,6 +45,10 @@ static size_t sram_piece(const core1_mem_want_t *w) {
     return core1_mem_piece(parts(w) + (sram_arena(w) ? w->arena : 0));
 }
 
+size_t core1_mem_sram(const core1_mem_want_t *w) {
+    return sram_piece(w) + (w->arena && !sram_arena(w) ? heap_bulk_sram(core1_mem_arena_piece(w->arena)) : 0);
+}
+
 // The largest arena in a free piece of n bytes that `taken` bytes go off for the rest and the start's place.
 static size_t arena_in(size_t n, size_t taken) {
     return n > taken ? (n - taken) & ~(size_t)(CORE1_MEM_ALIGN - 1) : 0;

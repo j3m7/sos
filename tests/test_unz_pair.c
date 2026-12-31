@@ -127,7 +127,7 @@ static result_t paired(pair_t *p, const blob_t *in, size_t piece, size_t cap, bo
         const uint8_t *at = piece_of;
         size_t left = n;
         bool ring;
-        got = unz_ask_feed(&p->ask, p->answers, &at, &left, buf, room, &made, &ring);
+        got = unz_ask_feed(&p->ask, p->answers, p->waits && p->told->word == p->word, &at, &left, buf, room, &made, &ring);
         CHECK(made <= room);
         add(&r.out, buf, made);
         pos += n - left;
@@ -283,22 +283,25 @@ TEST(each_lie_is_noticed) {
         unz_answer_t a;
         uint32_t answers;
         bool fine, reset;
+        int off;                        // of its count of resets
     } rows[] = {
-        {"true", {.used = 100, .made = 4096}, 1, true, false},
-        {"took some", {.used = 1}, 1, true, false},
-        {"made some", {.made = 1, .held = 1}, 1, true, false},
-        {"says it is damaged", {.state = UNZ_BROKEN, .reason = 1}, 1, false, false},
-        {"more output than fits", {.used = 100, .made = 4097}, 1, false, false},
-        {"more input than there is", {.used = 101, .made = 1}, 1, false, false},
-        {"nothing at all", {0}, 1, false, false},
-        {"nothing, and more to come", {.held = 1}, 1, false, false},
-        {"a state there isn't", {.used = 100, .state = 3}, 1, false, false},
-        {"over, and more to come", {.used = 100, .state = UNZ_AT_END, .held = 1}, 1, false, false},
-        {"three answers in two buffers", {.used = 1}, 3, false, false},
-        {"a reset's answer", {0}, 1, true, true},
-        {"output with a reset's answer", {.made = 1}, 1, false, true},
-        {"input with a reset's answer", {.used = 1}, 1, false, true},
-        {"an end with a reset's answer", {.state = UNZ_AT_END}, 1, false, true},
+        {"for the input before, without a reset", {.used = 100, .made = 5}, 1, false, false, -1},
+        {"for the input before a reset", {.used = 100, .made = 5}, 1, true, true, -1},
+        {"true", {.used = 100, .made = 4096}, 1, true, false, 0},
+        {"took some", {.used = 1}, 1, true, false, 0},
+        {"made some", {.made = 1, .held = 1}, 1, true, false, 0},
+        {"says it is damaged", {.state = UNZ_BROKEN, .reason = 1}, 1, false, false, 0},
+        {"more output than fits", {.used = 100, .made = 4097}, 1, false, false, 0},
+        {"more input than there is", {.used = 101, .made = 1}, 1, false, false, 0},
+        {"nothing at all", {0}, 1, false, false, 0},
+        {"nothing, and more to come", {.held = 1}, 1, false, false, 0},
+        {"a state there isn't", {.used = 100, .state = 3}, 1, false, false, 0},
+        {"over, and more to come", {.used = 100, .state = UNZ_AT_END, .held = 1}, 1, false, false, 0},
+        {"three answers in two buffers", {.used = 1}, 3, false, false, 0},
+        {"a reset's answer", {0}, 1, true, true, 0},
+        {"output with a reset's answer", {.made = 1}, 1, false, true, 0},
+        {"input with a reset's answer", {.used = 1}, 1, false, true, 0},
+        {"an end with a reset's answer", {.state = UNZ_AT_END}, 1, false, true, 0},
     };
     for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) {
         pair_t p;
@@ -307,17 +310,51 @@ TEST(each_lie_is_noticed) {
         const uint8_t *at = in;
         size_t left = sizeof in, made;
         bool ring;
-        CHECK(unz_ask_feed(&p.ask, 0, &at, &left, out, sizeof out, &made, &ring) == UNZ_ASK_OK && !left && ring);
-        CHECK(unz_ask_feed(&p.ask, 0, &at, &left, out, sizeof out, &made, &ring) == UNZ_ASK_WAIT && !ring);
+        CHECK(unz_ask_feed(&p.ask, 0, false, &at, &left, out, sizeof out, &made, &ring) == UNZ_ASK_OK && !left && ring);
+        CHECK(unz_ask_feed(&p.ask, 0, false, &at, &left, out, sizeof out, &made, &ring) == UNZ_ASK_WAIT && !ring);
         if (rows[i].reset)
             unz_ask_reset(&p.ask);
         p.says->answer[0] = rows[i].a;
-        p.says->answer[0].resets = p.told->resets;
+        p.says->answer[0].resets = p.told->resets + (uint32_t)rows[i].off;
         p.says->answer[1] = p.says->answer[0];
-        unz_ask_result_t got = unz_ask_feed(&p.ask, rows[i].answers, &at, &left, out, sizeof out, &made, &ring);
-        if ((got == UNZ_ASK_OK) != rows[i].fine)
+        unz_ask_result_t got = unz_ask_feed(&p.ask, rows[i].answers, false, &at, &left, out, sizeof out, &made, &ring);
+        if ((got != UNZ_ASK_FAILED) != rows[i].fine)
             fprintf(stderr, "%s: %d, %s\n", rows[i].what, got, p.ask.error ? p.ask.error : "");
-        CHECK((got == UNZ_ASK_OK) == rows[i].fine);
+        CHECK((got != UNZ_ASK_FAILED) == rows[i].fine);
+        close_pair(&p);
+    }
+
+    // For ever answers to the input before a reset: two there may be.
+    {
+        pair_t p;
+        open_pair(&p, false);
+        uint8_t in[100] = {0}, out[UNZ_PIECE];
+        const uint8_t *at = in;
+        size_t left = sizeof in, made;
+        bool ring;
+        unz_ask_feed(&p.ask, 0, false, &at, &left, out, sizeof out, &made, &ring);
+        unz_ask_reset(&p.ask);
+        for (uint32_t n = 1; n <= 3; n++) {
+            unz_ask_result_t got = unz_ask_feed(&p.ask, n, false, &at, &left, out, sizeof out, &made, &ring);
+            CHECK(got == (n < 3 ? UNZ_ASK_WAIT : UNZ_ASK_FAILED));
+        }
+        close_pair(&p);
+    }
+
+    // It has all words and waits though it owes an answer. With one of its answers unread it only seems so.
+    for (unsigned unread = 0; unread < 2; unread++) {
+        pair_t p;
+        open_pair(&p, false);
+        uint8_t in[100] = {0}, out[UNZ_PIECE];
+        const uint8_t *at = in;
+        size_t left = sizeof in, made;
+        bool ring;
+        CHECK(unz_ask_feed(&p.ask, 0, true, &at, &left, out, sizeof out, &made, &ring) == UNZ_ASK_OK);   // it had nothing to do
+        p.says->answer[0] = (unz_answer_t){.used = 100, .made = 5};
+        unz_ask_result_t got = unz_ask_feed(&p.ask, unread, true, &at, &left, out, sizeof out, &made, &ring);
+        CHECK(got == (unread ? UNZ_ASK_OK : UNZ_ASK_FAILED));
+        CHECK(unread || !strcmp(p.ask.error, UNZ_STOPPED));
+        CHECK(unz_ask_feed(&p.ask, unread, true, &at, &left, out, sizeof out, &made, &ring) == got);    // and idle for as long as it likes
         close_pair(&p);
     }
 
@@ -328,12 +365,12 @@ TEST(each_lie_is_noticed) {
     const uint8_t *at = in;
     size_t left = sizeof in, made;
     bool ring;
-    unz_ask_feed(&p.ask, 0, &at, &left, out, sizeof out, &made, &ring);
+    unz_ask_feed(&p.ask, 0, false, &at, &left, out, sizeof out, &made, &ring);
     unz_ask_result_t got = UNZ_ASK_OK;
     unsigned n = 0;
     while (got == UNZ_ASK_OK && n < 1000) {
         p.says->answer[n % 2] = (unz_answer_t){.made = UNZ_PIECE, .held = 1, .used = !n};
-        got = unz_ask_feed(&p.ask, ++n, &at, &left, out, sizeof out, &made, &ring);
+        got = unz_ask_feed(&p.ask, ++n, false, &at, &left, out, sizeof out, &made, &ring);
     }
     CHECK(got == UNZ_ASK_FAILED && n < 60);
     close_pair(&p);
@@ -357,7 +394,7 @@ TEST(a_decoder_that_writes_anything) {
             const uint8_t *at = in;
             size_t left = rnd(sizeof in), was = left, made;
             bool ring;
-            unz_ask_result_t got = unz_ask_feed(&p.ask, p.answers, &at, &left, out, 1 + rnd(sizeof out), &made, &ring);
+            unz_ask_result_t got = unz_ask_feed(&p.ask, p.answers, false, &at, &left, out, 1 + rnd(sizeof out), &made, &ring);
             CHECK(made <= sizeof out && left <= was && at == in + (was - left));
             CHECK(p.ask.used <= p.ask.in_total);
             if (got == UNZ_ASK_FAILED) {

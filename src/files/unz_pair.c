@@ -106,6 +106,7 @@ static void word(unz_ask_t *a, bool *ring) {
 
 void unz_ask_lost(unz_ask_t *a, const char *why) {
     a->error = why;
+    a->lost = true;
 }
 
 // The next answer, copied and looked at. False: it can't be true.
@@ -114,7 +115,8 @@ static bool look(unz_ask_t *a) {
     memcpy(&a->now, &a->says->answer[a->read % 2], sizeof a->now);
     const unz_answer_t *n = &a->now;
     if (n->resets != a->told->resets)
-        return true;                    // of the input before: dropped, whatever it says
+        // Of the input before: dropped, whatever it says. There are no more of those than buffers, and only after a reset.
+        return a->reset_owed && a->old++ < 2;
     if (a->reset_owed)
         return !n->used && !n->made && n->state == UNZ_GOES_ON && !n->held;
     // It got on: it took something, made something or says that it is over. Or it had been full, and nothing was left.
@@ -124,7 +126,7 @@ static bool look(unz_ask_t *a) {
            a->out_total + n->made <= (a->used + n->used + 64) * 1032u;      // as much as the format can give
 }
 
-unz_ask_result_t unz_ask_feed(unz_ask_t *a, uint32_t answers, const uint8_t **in, size_t *in_len, uint8_t *out, size_t out_cap,
+unz_ask_result_t unz_ask_feed(unz_ask_t *a, uint32_t answers, bool waits, const uint8_t **in, size_t *in_len, uint8_t *out, size_t out_cap,
                               size_t *out_len, bool *ring) {
     *out_len = 0;
     *ring = false;
@@ -134,13 +136,13 @@ unz_ask_result_t unz_ask_feed(unz_ask_t *a, uint32_t answers, const uint8_t **in
         return UNZ_ASK_OK;
     bool on = false;
     if (answers - a->read > 2) {
-        unz_ask_lost(a, "the decoder was stopped");
+        unz_ask_lost(a, UNZ_STOPPED);
         return UNZ_ASK_FAILED;
     }
     while (!a->telling && *out_len < out_cap && (a->reading || answers != a->read)) {
         if (!a->reading) {
             if (!look(a)) {
-                unz_ask_lost(a, "the decoder was stopped");
+                unz_ask_lost(a, UNZ_STOPPED);
                 return UNZ_ASK_FAILED;
             }
             a->reading = true;
@@ -173,7 +175,7 @@ unz_ask_result_t unz_ask_feed(unz_ask_t *a, uint32_t answers, const uint8_t **in
     if (a->telling) {
         a->telling = false;
         if (a->now.state == UNZ_BROKEN) {
-            unz_ask_lost(a, text_of(a->reason));
+            a->error = text_of(a->reason);
             return UNZ_ASK_FAILED;
         }
         a->ended = true;
@@ -193,7 +195,14 @@ unz_ask_result_t unz_ask_feed(unz_ask_t *a, uint32_t answers, const uint8_t **in
         word(a, ring);
         on = true;
     }
-    return on || *out_len || (!*in_len && !unz_ask_pending(a)) ? UNZ_ASK_OK : UNZ_ASK_WAIT;
+    if (on || *out_len || (!*in_len && !unz_ask_pending(a)))
+        return UNZ_ASK_OK;
+    // It owes an answer. It has all words, nothing of it is unread, and it waits: so would both, for ever.
+    if (waits && !*ring && answers == a->read) {
+        unz_ask_lost(a, UNZ_STOPPED);
+        return UNZ_ASK_FAILED;
+    }
+    return UNZ_ASK_WAIT;
 }
 
 bool unz_ask_pending(const unz_ask_t *a) {
@@ -216,8 +225,11 @@ bool unz_ask_finish(unz_ask_t *a) {
 
 void unz_ask_reset(unz_ask_t *a) {
     bool ring;
+    if (a->lost)
+        return;
     clear(a);                           // an answer read in part is looked at again, and dropped as all from before
     a->reset_owed = true;
+    a->old = 0;
     a->told->resets = a->told->resets + 1;
     word(a, &ring);
 }
