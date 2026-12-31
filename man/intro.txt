@@ -246,9 +246,10 @@ SEVERAL COMMANDS IN A LINE
     ignored.
 
     The lines of scripts, cron tasks and Makefiles may have parts too. A
-    script stops at a part that fails before a ';' ('man sh'). 'watch' and a
-    line that ends in '&' take one command; only 'a; b &' is fine, and puts
-    b in the background.
+    script stops at a part that fails before a ';' ('man sh'). With a '&' at
+    its end the line's last part goes to the background, with what '&&' and
+    '||' tie to it: 'a; b && c &' runs a, then 'b && c' behind the prompt
+    ('man jobs').
 
 QUOTING
     A line is split into words at spaces, as a Unix shell does it, and the

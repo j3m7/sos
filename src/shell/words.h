@@ -81,6 +81,9 @@ typedef enum {
 // where the one after it starts. For a line that words_list_check() took.
 words_op_t words_part(const char *line, size_t from, size_t *end, size_t *next);
 
+// Has `line` more than one part, or a last `;`?
+bool words_many(const char *line);
+
 // Where the comment of `line` starts: a # that starts a word, outside quotes. Its length: it has none.
 size_t words_comment(const char *line);
 

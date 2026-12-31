@@ -8,6 +8,7 @@
 
 #include "shell/sudo.h"
 #include "shell/shell.h"
+#include "shell/script.h"
 #include "core/settings.h"
 #include "core/version.h"
 #include "shell/charwidth.h"
@@ -826,6 +827,22 @@ static bool fg_running(const shell_t *sh) {
     return fg_job(sh) != NULL || list_waiting(sh);
 }
 
+// As words_part(), for a line typed at the prompt: with an `&` at its end, what follows the last `;` is one
+// part. It goes to the background as a whole.
+static words_op_t typed_part(const char *line, size_t from, size_t *end, size_t *next) {
+    const words_op_t op = words_part(line, from, end, next);
+    if ((op != WORDS_AND && op != WORDS_OR) || !shell_line_amp(line))
+        return op;
+    size_t e = *end, at = *next;
+    words_op_t o = op;
+    while (o == WORDS_AND || o == WORDS_OR)
+        o = words_part(line, at, &e, &at);
+    if (o == WORDS_SEMI)
+        return op;
+    *end = *next = strlen(line);
+    return WORDS_LAST;
+}
+
 // The part that runs next after one that `failed`: past those whose operator says no. False: none.
 static bool list_find(const struct shell_list *l, bool failed, words_op_t *op, size_t *at) {
     *op = l->op;
@@ -834,7 +851,7 @@ static bool list_find(const struct shell_list *l, bool failed, words_op_t *op, s
         if (*op == WORDS_SEMI || (*op == WORDS_OR) == failed)
             return true;
         size_t end;
-        *op = words_part(l->text, *at, &end, at);
+        *op = typed_part(l->text, *at, &end, at);
     }
     return false;
 }
@@ -1718,10 +1735,18 @@ static void capture_enter(shell_t *sh, void *arg) {
     c->fn(sh, c->arg);
 }
 
+static void list_job_watched(shell_t *sh, void *line);
+static bool is_list_job(shell_job_fn fn);
+
 const char *shell_capture_start(shell_t *sh, char *line, size_t cap) {
     pipeline_t *p = &sh->job.pipe;
     if (p->first || p->sink != PIPE_SINK_TERMINAL || p->buf || sh->job.chain)
         return "the shell's line is busy";
+    if (words_many(line)) {                 // `a; b`: one job, which looks at each part as it starts
+        const char *no = shell_capture_call(sh, list_job_watched, line, cap);
+        p->call = false;
+        return no;
+    }
     bool amp = shell_line_amp(line);        // from the text: a quoted '&' is a word
     words_t w;
     const char *why = words_split(line, &w);
@@ -2324,7 +2349,7 @@ static bool run_chain(shell_t *sh, words_t *w, int argc, const int *at, int n) {
 // A line with stages (`<command> | grep x | more`) or a redirect (`<command> > file`) runs the
 // command with its output going through them: to the terminal, into the file, or captured and
 // then paged with `more` last.
-static void run_background(shell_t *sh, words_t *w, int argc, const char *line, bool timed);
+static void run_background(shell_t *sh, words_t *w, int argc, char *list, const char *line, bool timed);
 static bool run_words(shell_t *sh, words_t *w, int argc);
 
 // --- time <line> (#1001) ----------------------------------------------------------------------
@@ -2462,6 +2487,7 @@ static bool takes_the_line(const char *part, size_t len) {
 
 // The line as typed, before anything of it runs: its comment is cut off, and with a ;, && or || all but its
 // first part is kept for later. False: nothing runs, and it was said why.
+static const char *list_job_refused(shell_t *sh, const char *line, bool sudo, char *why, size_t size);
 static bool list_begin(shell_t *sh, char *cmd) {
     size_t len = words_comment(cmd);
     if (cmd[len]) {                         // `a & # why`: the & is the last word
@@ -2477,12 +2503,12 @@ static bool list_begin(shell_t *sh, char *cmd) {
         return false;
     }
     size_t end, next, at = 0;
-    words_op_t op, first = words_part(cmd, 0, &end, &next);
+    words_op_t op, first = typed_part(cmd, 0, &end, &next);
     if (first == WORDS_LAST)
         return true;
     do {
         size_t to, from = at;
-        op = words_part(cmd, from, &to, &at);
+        op = typed_part(cmd, from, &to, &at);
         if (op != WORDS_LAST && takes_the_line(cmd + from, to - from) && cmd[at + strspn(cmd + at, " ")]) {
             shell_eprintf(sh, "fg: only at the end of the line\n");
             line_wrong(sh);
@@ -2503,6 +2529,13 @@ static bool list_begin(shell_t *sh, char *cmd) {
     }
     cmd[end] = '\0';
     return true;
+}
+
+// `&` on a connection that carries one command (`ssh board a &`): said, true.
+static bool plain_refuses(shell_t *sh) {
+    if (sh->io->plain)
+        shell_eprintf(sh, "&: a background job would end with this connection: run it without &\n");
+    return sh->io->plain;
 }
 
 static void run_part(shell_t *sh, char *cmd, bool elevated);
@@ -2531,7 +2564,16 @@ static void run_line(shell_t *sh, char *cmd, bool elevated) {
 // One part of the line, or all of it.
 static void run_part(shell_t *sh, char *cmd, bool elevated) {
     const char *rest = elevated ? NULL : sudo_rest(cmd);
-    const char *no = rest ? words_unsupported(rest) : NULL;     // said before the password is asked
+    const bool list = shell_line_amp(cmd) && words_many(cmd);   // `a && b &`: one job
+    char said[128];
+    if (elevated)
+        sh->job.elevated = SHELL_ELEVATED;
+    if (list && plain_refuses(sh)) {            // before the password is asked
+        line_wrong(sh);
+        return;
+    }
+    const char *no = list ? list_job_refused(sh, rest ? rest : cmd, rest, said, sizeof(said))
+                          : rest ? words_unsupported(rest) : NULL;  // said before the password is asked
     if (no) {
         shell_printf(sh, "%s\n", no);
         line_wrong(sh);
@@ -2557,6 +2599,11 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
         while (n && cmd[n - 1] == ' ')
             n--;
         snprintf(line, sizeof(line), "%s%.*s", named, (int)n, cmd);
+    }
+    if (list) {
+        *strrchr(cmd, '&') = '\0';
+        run_background(sh, NULL, 0, cmd, line, false);
+        return;
     }
     bool time_typed = !strncmp(cmd, "time", 4) && (cmd[4] == ' ' || !cmd[4]);
     words_t w;
@@ -2601,11 +2648,10 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
         line_wrong(sh);
         return;
     }
-    if (background && sh->io->plain) {
-        shell_eprintf(sh, "&: a background job would end with this connection: run it without &\n");
+    if (background && plain_refuses(sh)) {
         line_wrong(sh);
     } else if (background) {
-        run_background(sh, &w, argc, line, timed);
+        run_background(sh, &w, argc, NULL, line, timed);
     } else {
         sh->job.owner = 0;                      // a new line: a new owner (shell_job_owner())
         sh->job.timed = timed;
@@ -2681,7 +2727,7 @@ static bool list_run(shell_t *sh) {
         return true;                        // its room wakes the loop
     struct shell_list *l = sh->list;
     size_t end, next;
-    const words_op_t op = words_part(l->text, l->at, &end, &next);
+    const words_op_t op = typed_part(l->text, l->at, &end, &next);
     snprintf(sh->line, sizeof(sh->line), "%.*s", (int)(end - l->at), l->text + l->at);
     l->op = op;
     l->at = next;
@@ -4061,7 +4107,7 @@ static bool fg_stop(shell_t *sh) {
     size_t n = strcspn(first, " ");
     snprintf(name, sizeof(name), "%.*s", (int)(n < sizeof(name) - 1 ? n : sizeof(name) - 1),
              first);
-    if (cmd_flags(sh, name) & SHELL_SCREEN) {
+    if (cmd_flags(sh, name) & SHELL_SCREEN && !is_list_job(sh->job.fn)) {
         shell_eprintf(sh, "%s^Z: %s can't be stopped\n", sh->term.at_line_start ? "" : "\n", name);
         return false;
     }
@@ -4708,6 +4754,8 @@ static shell_sub_result_t sub_part_start(shell_t *sh, shell_sub_t *s) {
         why = line_expand(sh, &w, &argc, &s->glob, &named);
         if (!why)
             fileform_rewrite(&w, &argc);
+        if (!why && named && s->log_names && sh->job.elevated && !shell_user_is_root(shell_login_uid(sh)))
+            log_names(sh, &w);
         // The check before the start saw the pattern only, and no path behind a `cd`.
         if (!why && (named || (s->list && s->list->later)))
             why = names_checked(sh, &w);
@@ -4800,13 +4848,146 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
         glob_release(&s->glob);
     return r;
 }
+
+// A line of several parts as one job: `a && b &`, and `a; b` under watch. It has a working directory of its
+// own, as a script has: a `cd` in it leaves the shell where it is.
+typedef struct list_job {
+    struct list_job *next;      // the jobs running now (list_cwd_nth())
+    const shell_t *owner;
+    shell_sub_t sub;
+    bool begun;
+    bool typed;                 // `sudo a && b &`: only a is root's. Not watch's line, which is `sudo`'s as a whole
+    char cwd[SHELL_PATH_MAX];
+    char line[SHELL_LINE_MAX + 1];
+} list_job_t;
+
+static list_job_t *list_jobs;
+
+const char *list_cwd_nth(unsigned i, const shell_t **sh) {
+    for (list_job_t *j = list_jobs; j; j = j->next)
+        if (!i--) {
+            *sh = j->owner;
+            return j->cwd;      // while a part steps, the shell's own (swapped): in use too
+        }
+    return NULL;
+}
+
+static void list_job_cwd(shell_t *sh, list_job_t *j) {
+    char tmp[SHELL_PATH_MAX];
+    memcpy(tmp, sh->cwd, sizeof(tmp));
+    memcpy(sh->cwd, j->cwd, sizeof(tmp));
+    memcpy(j->cwd, tmp, sizeof(tmp));
+}
+
+static bool list_job_step(shell_t *sh, void *arg, bool cancel) {
+    list_job_t *j = arg;
+    shell_sub_result_t r = SHELL_SUB_FAILED;
+    list_job_cwd(sh, j);
+    if (!j->begun) {
+        j->begun = true;
+        if (!cancel)
+            r = shell_sub_start(sh, &j->sub, j->line);
+    } else {
+        if (j->typed && j->sub.list && !j->sub.inner.fn)
+            sh->job.elevated = 0;
+        r = shell_sub_step(sh, &j->sub, cancel);
+    }
+    list_job_cwd(sh, j);
+    if (r == SHELL_SUB_RUNS)
+        return true;
+    if (r == SHELL_SUB_ASKED || r == SHELL_SUB_SCREEN)
+        shell_eprintf(sh, "%s %s; stopped\n", j->sub.part,
+                      r == SHELL_SUB_ASKED ? "asks a question" : "needs the screen");
+    if (r != SHELL_SUB_DONE) {
+        if (j->sub.cut || cancel)
+            shell_job_failed(sh);
+        else
+            shell_job_failed_whole(sh);
+    }
+    for (list_job_t **p = &list_jobs; *p; p = &(*p)->next)
+        if (*p == j) {
+            *p = j->next;
+            break;
+        }
+    wipe(j, sizeof(*j));
+    heap_release(HEAP_SHELL, j);
+    return false;
+}
+
+static bool is_list_job(shell_job_fn fn) {
+    return fn == list_job_step;
+}
+
+static void list_job_begin(shell_t *sh, const char *line, bool typed) {
+    list_job_t *j = heap_zalloc(HEAP_SHELL, sizeof(*j));
+    if (!j) {
+        shell_eprintf(sh, "out of memory; not run\n");
+        shell_job_failed(sh);
+        return;
+    }
+    snprintf(j->line, sizeof(j->line), "%s", line);
+    j->typed = j->sub.log_names = typed;
+    j->owner = sh;
+    j->next = list_jobs;
+    list_jobs = j;
+    memcpy(j->cwd, sh->cwd, sizeof(j->cwd));
+    j->sub.depth = shell_sub_depth(sh) + 1;
+    j->sub.goes_on = true;                      // as sh has it: only the last part's failure is the line's
+    shell_run_job(sh, list_job_step, j);
+}
+
+static void list_job_watched(shell_t *sh, void *line) {
+    list_job_begin(sh, line, false);
+}
+
+// Why `a && b &` can't run (`line`, with its `&`), or NULL. `sudo`: it stands before the line, and the password
+// comes yet: its first part is looked at after that, with root's eyes, and the others with the user's own.
+static __attribute__((noinline)) const char *list_job_refused(shell_t *sh, const char *line, bool sudo, char *why, size_t size) {
+    char text[SHELL_LINE_MAX + 1];
+    snprintf(text, sizeof(text), "%.*s", (int)(strrchr(line, '&') - line), line);
+    const char *bad = words_list_check(text);
+    bool unsure = false;                        // a `cd` came before
+    int n = 0;
+    char part[SHELL_LINE_MAX + 1];
+    for (size_t at = 0; !bad && words_next_part(text, &at, part, sizeof(part)); n++) {
+        const bool cd = part_cd(part);
+        if (!strncmp(part, "time ", 5))
+            bad = "time isn't for a line of several parts that ends in &";
+        else if (n || !sudo)
+            bad = sub_check_part(sh, shell_rights(sh), unsure, part, why, size);
+        unsure |= cd;
+    }
+    return bad;
+}
+#else
+static bool is_list_job(shell_job_fn fn) {
+    (void)fn;
+    return false;
+}
+static void list_job_begin(shell_t *sh, const char *line, bool typed) {
+    (void)line, (void)typed;
+    shell_job_failed(sh);
+}
+static void list_job_watched(shell_t *sh, void *line) {
+    list_job_begin(sh, line, false);
+}
+static const char *list_job_refused(shell_t *sh, const char *line, bool sudo, char *why, size_t size) {
+    (void)sh, (void)line, (void)sudo, (void)why, (void)size;
+    return "&& and || can't run in the background without a card";
+}
+// Lines run inside a job (scripts, make, watch's of several parts) come with the card's code.
+const char *shell_sub_check(shell_t *sh, const char *line, bool cwd_unsure, char *why, size_t size) {
+    (void)sh, (void)line, (void)cwd_unsure, (void)why, (void)size;
+    return "a line of several parts can't be watched without a card";
+}
 #endif // SOS_HAVE_FILES
 
 // `<line> &` (§3.1, §3.4): refused for a full-screen program anywhere in the line (a command
 // flagged SHELL_SCREEN, or the sink `more`); else started in a new entry, its output held from
 // the first byte.
-static void run_background(shell_t *sh, words_t *w, int argc, const char *line, bool timed) {
-    for (int i = 0; i < w->n; i++) {
+// `w` NULL: `list` is a line of several parts, looked at already.
+static void run_background(shell_t *sh, words_t *w, int argc, char *list, const char *line, bool timed) {
+    for (int i = 0; w && i < w->n; i++) {
         if (i && w->kind[i - 1] != WORD_PIPE)
             continue;
         const char *name = w->v[i];
@@ -4836,7 +5017,9 @@ static void run_background(shell_t *sh, words_t *w, int argc, const char *line, 
     sh->job.time_from_us = shell_now_us();
     sh->job.meter = timed ? meter_take() : 0;
     meter_id_t was = meter_enter(sh->job.meter, sh->job.time_from_us);
-    if (!run_words(sh, w, argc)) {
+    if (!w) {
+        list_job_begin(sh, list, true);
+    } else if (!run_words(sh, w, argc)) {
         e->failed = true;               // it didn't run: an unknown command, a bad stage
         time_off(&sh->job);                 // nothing timed
     }
