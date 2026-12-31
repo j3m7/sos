@@ -815,6 +815,12 @@ bool pipe_redirect_open(pipeline_t *p) {
     return true;
 }
 
+void pipe_redirect_never(pipeline_t *p) {
+    for (pipe_stage_t *s = p->first; s; s = s->next)
+        if (quiet_tee(s) && !((tee_t *)s)->file)
+            ((tee_t *)s)->done = true;
+}
+
 static void tee_cut(pipe_stage_t *st) {
     ((tee_t *)st)->cut = true;
 }
@@ -861,6 +867,9 @@ static bool quiet_tee(const pipe_stage_t *st) {
 bool pipe_redirect_open(pipeline_t *p) {
     (void)p;
     return true;
+}
+void pipe_redirect_never(pipeline_t *p) {
+    (void)p;
 }
 #endif // SOS_HAVE_FILES
 

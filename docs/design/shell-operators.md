@@ -75,7 +75,8 @@ because the reader behind it has enough (`tar cf - d | head -c 100`) hasn't, wha
 
 **A question answered "no" is a failure**: `sd format && cp ...` stops there. That goes for every question a
 command asks before it acts, and for an empty password at `sudo`. Ctrl-C at any question ends the whole line, which
-the shell sees to and not each command.
+the shell sees to and not each command. A program or script that is
+killed while it waits for a line has failed, as one killed while it runs: `python check.py && rm -r data` stops there.
 
 **A refusal for want of rights is a failure** and not wrong usage: after `||` the next part runs.
 
@@ -120,11 +121,13 @@ list in the background (a command alone there stops until `fg`, as before; a lis
 happens when that part starts, so `a && sudo b` works. A wrong or empty password is a failure of that
 part: `|| b` and `; b` run, as on Linux; Ctrl-C at the question ends the whole line. For a list that is all root's: `sudo sh <file>`.
 One difference stays as it is today: the `|`, `>` and `2>` of a `sudo` part are root's too, so `sudo a > f` can
-overwrite a file that Linux would refuse to.
+overwrite a file that Linux would refuse to. A `~` is the home of whoever typed the line in
+every part, also with `&` and under `watch`.
 
 **The file of a `>`** is opened just before the command starts, once the whole line is known to be right. An unknown
 command or a wrong pipe still leaves the file as it was. A command that then refuses to run
-leaves it empty, as on Linux; one refused for want of rights leaves it as it was.
+leaves it empty, as on Linux; one that the shell refuses before it starts (no rights, settings that can't be saved,
+`sudo cd`) leaves it as it was.
 
 **The locked console** goes on seeing the raw line and refuses it whole.
 
