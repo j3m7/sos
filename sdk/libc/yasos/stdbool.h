@@ -18,18 +18,8 @@
 #pragma once
 
 #ifndef __cplusplus
-#if defined(__TINYC__) && !defined(YASLIBC_REAL_BOOL)
-/* What every tcc-built program has been compiled with so far. Not _Bool, so a
-   value converts by truncation rather than to 0/1 -- kept only because moving
-   the whole rootfs over is a change of its own.  The kernel opts out
-   (build/kernel_tcc.zig passes -DYASLIBC_REAL_BOOL): its C is written for
-   _Bool, and pico-sdk's `bool dma_channel_is_busy() { return ctrl & BUSY; }`
-   with BUSY = 1 << 26 truncated to 0 -- tcc then rightly deleted the SDIO
-   driver's wait for the command response and the RP2350 never saw its card. */
-#define bool unsigned char
-#define true 1
-#define false 0
-#elif defined(__TINYC__) || !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
+/* changed for SOS: _Bool with tcc too, as in yasos_libc since 17b0aea (tests/bool.c in the SDK) */
+#if defined(__TINYC__) || !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
 /* C23 makes bool, true and false keywords; before that they are these.  tcc's
    -std=c23 has the bool keyword but not true and false, so it always gets
    all three. */

@@ -11,6 +11,17 @@ has to open `/sys/bin/native` for the user (`man native`). Root has no mail.
 **Before 1.1.0 it was called `pmail`.** After the upgrade, change what starts it by that name: cron entries (`cron` lists yours) and
 scripts. Accounts, mail and secrets stay as they are.
 
+**Before the version after 1.1.0 is installed**, each user of mail removes the old answers to "delete it for good?", once for each
+account (here `work`; `id` shows the number of the user):
+
+```
+rm /var/mail/1000/_state/work/requests/*.purge
+```
+
+Up to 1.1.0 a delete in Trash that was answered with yes wasn't done on the server, and the yes stayed. The next version does it, and
+without this step it would also do the old ones, at its first sync of Trash. Messages that wait to be moved aren't affected. "No
+such file" means that there is nothing to remove. To delete one of these messages after all: `u`, then `d` and yes.
+
 ```
 mail add work                                                   # asks for the servers and the address
 secret add work imap.example.org:993 smtp.example.org:465        # as `mail add` says it; asks for the password

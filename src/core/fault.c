@@ -65,6 +65,7 @@ static fault_info_t contained;
 static volatile bool contained_set;
 static uintptr_t task_lo, task_hi;      // where the frames of the task that may be contained are
 static bool task_program;               // it runs an unprivileged program
+static bool task_says;                  // ... and what it left in `trap` is its own
 static bool task_leaves;                // ... and a fault of that one's goes back to its runner
 static fault_info_t taken;              // that fault
 
@@ -88,7 +89,7 @@ static void __not_in_flash_func(note)(fault_info_t *f, uint32_t cfsr, uint32_t e
         f->lr = frame[5];
         f->pc = frame[6];
     }
-    if (cfsr & CFSR_UNDEFINSTR) {
+    if ((cfsr & CFSR_UNDEFINSTR) && task_says) {
         f->trap = trap.kind;
         f->trap_at = trap.at;
         f->trap_arg = trap.arg;
@@ -183,13 +184,17 @@ static void __attribute__((naked, no_instrument_function)) __not_in_flash_func(h
 static uint32_t *fault_stack_end[2] __attribute__((used)) = {
     fault_stack[0] + FAULT_STACK_WORDS, fault_stack[1] + FAULT_STACK_WORDS};
 
-void fault_contain(const void *stack, size_t len, bool program, bool leaves) {
+void fault_says_nothing(void) {
+    trap.kind = FAULT_TRAP_NONE;
+    trap.at = trap.arg = 0;
+}
+
+void fault_contain(const void *stack, size_t len, bool program, bool leaves, bool says) {
     task_lo = (uintptr_t)stack;
     task_hi = task_lo + len;
     task_program = program;
     task_leaves = leaves;
-    trap.kind = FAULT_TRAP_NONE;        // and nothing of an earlier task's for this one to read
-    trap.at = trap.arg = 0;
+    task_says = says;
 }
 
 fault_info_t fault_taken(void) {

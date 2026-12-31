@@ -3,7 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 typedef unsigned int uint;
+#ifndef _u
 #define _u(x) x##u
+#endif
 #define static_assert _Static_assert
 #define __force_inline inline __attribute__((always_inline))
 #define __packed_aligned __attribute__((packed, aligned(4)))

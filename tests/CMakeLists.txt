@@ -2441,20 +2441,23 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_compile_options(lua_core1_coro PRIVATE -w "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
     file(GLOB LUA_CORE1_SRC CONFIGURE_DEPENDS ${SOS_ROOT}/src/lua/lua_*.c)
     list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_pool)\\.c$")   # core 0's; newlib's
-    add_executable(test_lua_core1 test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
-        $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
-        ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/core/core1_wait.c
-        ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
-        
-        ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
-        ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/datefmt.c
-        ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
-    target_include_directories(test_lua_core1 PRIVATE ${LUA_CORE1_INCLUDE}
-        ${CMAKE_CURRENT_SOURCE_DIR} ${LUA_ROOT} ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
-    target_compile_definitions(test_lua_core1 PRIVATE LUA_ARENA=1 SOS_HAVE_FILES=1 SOS_HAVE_LUA=1
-        SOS_HAVE_HTTPD=1 SOS_HAVE_WIREGUARD=1 SOS_FEATURE_LIST="made up"
-        RECORD_FILE="${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/record.txt")
-    target_link_libraries(test_lua_core1 PRIVATE m)
+    foreach (t test_lua_core1 test_lua_core1_statics)   # the same again as on the Pico 2 W: the mailbox in statics
+        add_executable(${t} test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
+            $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
+            ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/core/core1_wait.c
+            ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
+            ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
+            ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/datefmt.c
+            ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
+        target_include_directories(${t} PRIVATE ${LUA_CORE1_INCLUDE}
+            ${CMAKE_CURRENT_SOURCE_DIR} ${LUA_ROOT} ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+        target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_FILES=1 SOS_HAVE_LUA=1
+            SOS_HAVE_HTTPD=1 SOS_HAVE_WIREGUARD=1 SOS_FEATURE_LIST="made up"
+            RECORD_FILE="${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/record.txt")
+        target_link_libraries(${t} PRIVATE m)
+    endforeach()
+    target_compile_definitions(test_lua_core1_statics PRIVATE SCRIPT_IN_PIECE=0)
+    add_test(NAME lua_core1_statics COMMAND test_lua_core1_statics)
     add_test(NAME lua_core1 COMMAND test_lua_core1)
 
     # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
@@ -3214,7 +3217,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     sos_fuzz_use(lua_la LINK lua_host)
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
-        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_held.c
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_run.c ${SOS_ROOT}/src/script/script_held.c
             ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
@@ -3244,7 +3247,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         add_test(NAME script_requests_statics COMMAND test_script_requests_statics)
         foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests test_script_requests_statics)
             if (TARGET ${t})
-                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1)
+                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1 SOS_UPDATE_INSTALL=1)
             endif()
         endforeach()
     endif()

@@ -526,6 +526,60 @@ TEST(for_good_only_with_a_yes) {
     end();
 }
 
+// For good goes by each message's number, and only what was marked and said yes to here: not what another client marked,
+// what came or went meanwhile, or what the yes for another folder says.
+TEST(for_good_only_what_was_confirmed) {
+    for (int caps = 0; caps < 3; caps++) {
+        five();
+        opts.in_trash = true;
+        srv.caps = caps == 2 ? 0 : caps ? FAKE_CAP_UIDPLUS : FAKE_CAP_MOVE;
+        CHECK(mark(20, T, 0) && mark(30, T, 0) && mark(40, T, 0));
+        CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, NULL));
+        CHECK(store_ask(requests, "Work", srv.uidvalidity, 30, NULL));
+        CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 40, NULL));
+        CHECK(fake_imap_set_flags(&srv, 10, T));        // another client's
+        fake_imap_drop(&srv, 40);                       // gone, so the places of the later ones are others
+        fake_imap_add(&srv, 60, 0, "new");
+        forget_log();
+        CHECK(clean());
+        CHECK_EQ(st.purged, 1u);
+        CHECK_EQ(st.unconfirmed, 1u);
+        if (caps)
+            CHECK(!msg(20));
+        else
+            CHECK_EQ(there(20), (unsigned)T);           // without UIDPLUS: marked, for the server to remove
+        CHECK_EQ(there(10), (unsigned)T);
+        CHECK(there(30) != ~0u && !(there(30) & T));
+        CHECK(there(50) != ~0u && !(there(50) & T));
+        CHECK_EQ(there(60), 0u);
+        CHECK(!file_of(20) && file_of(30) && file_of(50) && file_of(60));
+        CHECK(sent(" UID STORE 20 +FLAGS") && !sent(",") && !sent("MOVE") && !sent("COPY"));
+        CHECK(caps ? sent(" UID EXPUNGE 20\n") : !sent("EXPUNGE"));
+        forget_log();
+        CHECK(clean());                                 // and it isn't done again
+        CHECK_EQ(st.purged, 0u);
+        CHECK(!sent("STORE") && !sent("EXPUNGE"));
+        end();
+    }
+}
+
+// The server numbered the folder anew: a yes from before says nothing about the message that has the number now.
+TEST(a_yes_is_for_one_numbering) {
+    five();
+    opts.in_trash = true;
+    CHECK(mark(20, T, 0));
+    CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, NULL));
+    srv.uidvalidity++;
+    forget_log();
+    CHECK(clean());
+    CHECK(clean());
+    CHECK_EQ(st.purged, 0u);
+    CHECK_EQ(srv.n, 5u);
+    CHECK(there(20) != ~0u && !(there(20) & T));
+    CHECK(!sent("STORE") && !sent("EXPUNGE"));
+    end();
+}
+
 TEST(moves) {
     five();
     CHECK(store_ask(requests, "INBOX", srv.uidvalidity, 20, "Work"));
@@ -1639,6 +1693,8 @@ TEST_MAIN(RUN(first_sync);
           RUN(a_file_one_listing_missed);
           RUN(without_move_or_uidplus);
           RUN(for_good_only_with_a_yes);
+          RUN(for_good_only_what_was_confirmed);
+          RUN(a_yes_is_for_one_numbering);
           RUN(moves);
           RUN(a_refused_change_is_kept);
           RUN(only_the_newest_are_kept);

@@ -21,6 +21,7 @@
 #include "core/core1_statics.h"
 #include "core/core1_user.h"
 #include "lua/lua_fp_pool.h"
+#include "script/script_bridge.h"
 
 // What the library holds at once is bounded: it keeps each size of block it has used for the next
 // conversion, and no numeral (LUA_NUMERAL_MAX) or precision (99) asks for more of them. The most
@@ -72,7 +73,7 @@ void lua_fp_forget(void) {
 
 size_t lua_fp_peak(void) {
     const lua_fp_t *f = fp;             // core 1's word: looked at before it is followed
-    return f && core1_owns(f, sizeof(*f)) ? f->pool.peak : last_peak;
+    return f && script_host_owns(f, sizeof(*f)) ? f->pool.peak : last_peak;
 }
 
 int sos_lua_snprintf(char *restrict out, size_t cap, const char *restrict fmt, ...) {
@@ -105,12 +106,22 @@ static inline bool on_core1(void) {
     return core1_is_user() || get_core_num() == 1;
 }
 
+// The running script's state, for its own code; NULL for anybody else's on core 1. In a place a script runs beside the
+// privileged code of others, and `fp` is a word the script can change: such code never follows it.
+static lua_fp_t *own_fp(void) {
+#ifdef CORE1_USER
+    if (!core1_is_user())
+        return NULL;
+#endif
+    return fp;
+}
+
 // The script's pool when `r` is its state. Core 0's calls carry the global one; they don't look at
 // `fp` at all, which core 1 writes.
 static lua_fp_pool_t *pool_of(const struct _reent *r) {
     if (!on_core1())
         return NULL;
-    lua_fp_t *f = fp;
+    lua_fp_t *f = own_fp();
     return f && r == &f->reent ? &f->pool : NULL;
 }
 
@@ -157,9 +168,13 @@ void __wrap__free_r(struct _reent *r, void *b) {
 int *__wrap___errno(void) {
     if (!on_core1())
         return __real___errno();
-    lua_fp_t *f = fp;
+    lua_fp_t *f = own_fp();
     if (f)
         return &f->reent._errno;
+#ifdef CORE1_USER
+    return core1_is_user() ? &core1_errno : __real___errno();   // others share the library's, as strtol() writes it
+#else
     const core1_kind_t *k = core1_kind();       // others share the library's, as strtol() writes it
     return k && k->boxed ? &core1_errno : __real___errno();
+#endif
 }

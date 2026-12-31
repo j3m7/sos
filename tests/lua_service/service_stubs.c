@@ -482,6 +482,9 @@ bool timesync_clock_set(void) { return clock_set = !clock_set; }     // both ans
 const char *fault_last(void) { return NULL; }
 bool wdog_caused_reset(void) { return false; }
 void (*stub_reboot)(void);
+const char *stub_no_restart;
+const char *updrun_no_restart(void);
+const char *updrun_no_restart(void) { return stub_no_restart; }
 void wdog_reboot(void) {
     stub_reboot();
     abort();
