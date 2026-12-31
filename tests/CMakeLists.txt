@@ -4235,7 +4235,7 @@ endif()
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
     "^fs_ext4_cuts_(appends|rewrites|soak)" "^stage_ext4_replace_cuts$"
-    "^fs_ext4$" "^fs_ext4_(small_)?(grouped_)?failures$" "^stage_ext4$")
+    "^fs_ext4(_part_[0-9]+)?$" "^fs_ext4_(small_)?(grouped_)?failures$" "^stage_ext4$")
 
 # Nothing is compiled before the libraries' pins are checked against the ones CMake resolved
 # their trees from (cmake/deps.cmake).
