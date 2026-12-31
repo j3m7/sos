@@ -322,7 +322,12 @@ static int memory_put(int c, FILE *fp) {
   if (fp->append)
     fp->icur = fp->ilen;
   if (fp->icur >= fp->osize) {
-    errno = fp->osize ? ENOSPC : EBADF;
+    if (!fp->osize) { /* only to be read: nothing is lost that fclose() should tell */
+      errno = EBADF;
+      fp->istat |= _FILE_ERR;
+      return EOF;
+    }
+    errno = ENOSPC;
     return stdio_lost(fp);
   }
   fp->obuf[fp->icur++] = c;
@@ -921,8 +926,10 @@ int fseek(FILE *fp, long offset, int whence) {
 long ftell(FILE *fp) {
   if (stdio_in_memory(fp))
     return fp->icur - (fp->back != EOF);
-  if (fp->fd < 0)
+  if (fp->fd < 0) {
+    errno = EBADF;
     return -1;
+  }
   fflush(fp);
   return lseek(fp->fd, 0, SEEK_CUR) - fp->ilen + fp->icur - (fp->back != EOF);
 }
@@ -1011,8 +1018,8 @@ FILE *fmemopen(void *buf, size_t size, const char *mode) {
   if (flags & O_WRONLY || flags & O_RDWR) {
     fp->osize = fp->isize;
   }
-  /* SOS: "r" reads all of it, "w" starts empty */
-  fp->ilen = flags == O_RDONLY ? size : *mode == 'w' ? 0 : strnlen(buf, size);
+  /* SOS: "r" and "r+" have all of it, "w" starts empty, "a" goes on behind the text */
+  fp->ilen = *mode == 'a' ? strnlen(buf, size) : *mode == 'w' ? 0 : size;
   fp->append = *mode == 'a';
   fp->icur = fp->append ? fp->ilen : 0;
   fp->back = EOF;

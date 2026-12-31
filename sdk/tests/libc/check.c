@@ -413,6 +413,20 @@ static void moved_in_memory(void) {
     fseek(f, 0, SEEK_SET);
     fputs("!", f);
     printf(" %d %s", fclose(f), m);
+    // "r+" has all of the buffer, not only the text in it; what isn't written stays.
+    char all[8] = {'a', 'b', 0, 'c', 'd', 'e', 'f', 'g'};
+    f = fmemopen(all, sizeof all, "r+");
+    fseek(f, 0, SEEK_END);
+    printf(" %ld", ftell(f));
+    rewind(f);
+    printf(" %d", (int)fread(got, 1, sizeof all, f));
+    rewind(f);
+    fputs("XYZ", f);
+    printf(" %d %.8s", fclose(f), all);
+    f = fmemopen(all, sizeof all, "r");
+    printf(" %d", fputc('x', f));
+    printf(" %d", !!ferror(f));
+    printf(" %d", fclose(f));
     printf("\n");
 }
 
