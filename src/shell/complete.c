@@ -215,15 +215,13 @@ static __attribute__((noinline)) size_t complete_apps(const complete_src_t *src,
     return a.count;
 }
 
-size_t complete_words(const complete_src_t *src, const char *line, size_t len, complete_at_t *at,
-                      complete_fn fn, void *arg, bool *partial) {
-    *partial = false;
+// complete_words() for one part of the line.
+static size_t part_words(const complete_src_t *src, const char *line, size_t len, complete_at_t *at,
+                         complete_fn fn, void *arg, bool *partial) {
     at->start = len;
     at->typed = 0;
     at->quote = '\0';
     at->escape = false;
-    if (len > SHELL_LINE_MAX)
-        return 0;
     // The word at the cursor, de-quoted, and how it is quoted (words.h).
     char text[SHELL_LINE_MAX + 1];
     word_at_t cur;
@@ -342,6 +340,29 @@ size_t complete_words(const complete_src_t *src, const char *line, size_t len, c
     // With a '/' in the path, at->typed shrinks to what follows it, but then no word matched
     // (words have none).
     return count + complete_path(src, text, plen, cur.home, dirs_only, at, fn, arg, partial);
+}
+
+// Where the part of a line of several (`a && b`) starts that the cursor is in. Its own frame, for the copy.
+static __attribute__((noinline)) size_t last_part(const char *line, size_t len) {
+    char text[SHELL_LINE_MAX + 1];
+    memcpy(text, line, len);
+    text[len] = '\0';
+    size_t from = 0, end, next;
+    while (words_part(text, from, &end, &next) != WORDS_LAST)
+        from = next;
+    return from;
+}
+
+size_t complete_words(const complete_src_t *src, const char *line, size_t len, complete_at_t *at,
+                      complete_fn fn, void *arg, bool *partial) {
+    *partial = false;
+    *at = (complete_at_t){.start = len};
+    if (len > SHELL_LINE_MAX)
+        return 0;
+    const size_t from = last_part(line, len);
+    const size_t n = part_words(src, line + from, len - from, at, fn, arg, partial);
+    at->start += from;
+    return n;
 }
 
 typedef struct {

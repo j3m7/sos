@@ -314,7 +314,7 @@ static void run_secure(shell_t *sh, char *args) {
     }
     if (args && *args) {
         shell_eprintf(sh, "usage: secure [plan]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     into_key_mode(sh, (keymode_req_t){ KEYMODE_SECURE, 0 });
@@ -331,7 +331,7 @@ static void cmd_bootkey(shell_t *sh, const char *args) {
             into_key_mode(sh, (keymode_req_t){ KEYMODE_REVOKE, (unsigned)(slot[0] - '0') });
         } else {
             shell_eprintf(sh, "usage: bootkey [add | revoke <slot 0 to 3>]\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
         }
         return;
     }
@@ -516,7 +516,7 @@ static void cmd_help(shell_t *sh) {
 #endif
     shell_printf(sh, "<command> | more  read any command's output the same way (help | more)\n");
     shell_printf(sh, "watch [-n <s>] <line>  run a line every 2 s (or <s>), full screen (q quits)\n");
-    shell_printf(sh, "<command> | grep [-v] [-i] [-n] <text>  only the lines with the text\n");
+    shell_printf(sh, "<command> | grep [-vinq] <text>  only the lines with the text\n");
     shell_printf(sh, "<command> | head|tail [-n <n>]  the first / last n lines (10); | wc counts\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "grep|head|tail|wc ... <file>...  the same over files (tail reads only ends)\n");
@@ -851,7 +851,7 @@ static void cmd_temp(shell_t *sh, char *args) {
             cmd_temp_cal(sh, args + 3);
         else {
             shell_eprintf(sh, "usage: temp [cal [off | <degrees>]]\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
         }
         return;
     }
@@ -1063,7 +1063,7 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
             shell_eprintf(sh, "usage: mem limit [<name> <value>[K|M] | <name> default | reset]; "
                               "the names: lua lua-psram tar gzip-window gzip-mem ext4-cache "
                               "ext4-budget edit\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     shell_printf(sh, "%s: %u %s (default %u), from the next start\n", name,
@@ -1220,7 +1220,7 @@ static void cmd_mem_test(shell_t *sh, char *args) {
 #ifdef SOS_STACK_TRACE
     shell_eprintf(sh, "       mem stack trace\n");
 #endif
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 #endif
 
@@ -1374,7 +1374,7 @@ static void cmd_logger(shell_t *sh, char *args) {
     }
     if (level < 0 || !msg || !*msg) {
         shell_eprintf(sh, "usage: logger [-p err|warning|notice|info|debug] <message>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // "console", or "ssh <name>" (the session's user and slot, as messages show it).
@@ -1460,7 +1460,7 @@ static void cmd_log_rotate(shell_t *sh, char *what, char *value) {
         shell_log_change(sh, "config: log rotation at %02lu:%02lu UTC", h, m);
     } else {
         shell_eprintf(sh, "usage: log rotate [every <days>d | at <HH:MM>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     logfile_apply_settings();
@@ -1555,6 +1555,7 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
         shell_eprintf(sh, "not reset\n");
+        shell_job_failed(sh);
         return;
     }
     int old_temp_offset = settings()->temp_offset;
@@ -1717,7 +1718,7 @@ static void cmd_glitch(shell_t *sh, char *args) {
         glitchdet_simulate();
     } else {
         shell_eprintf(sh, "usage: glitch [watch <0-3> | on <0-3> | off | default | trig]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 
@@ -1727,10 +1728,15 @@ static void on_rootsecret_forget(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, "yes")) {
         shell_printf(sh, "the record is kept\n");
+        shell_job_failed(sh);
         return;
     }
-    shell_printf(sh, rootflash_forget() ? "the record is cleared; `reboot` makes a new root secret\n"
-                                        : "clearing the record failed (see dmesg)\n");
+    if (rootflash_forget()) {
+        shell_printf(sh, "the record is cleared; `reboot` makes a new root secret\n");
+    } else {
+        shell_eprintf(sh, "clearing the record failed (see dmesg)\n");
+        shell_job_failed(sh);
+    }
 }
 
 #ifdef SOS_BURN_IMAGE
@@ -1821,6 +1827,7 @@ static void on_burn_word(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer || strcmp(answer, burn_rehearse ? "REHEARSE" : "BURN")) {
         shell_eprintf(sh, "not confirmed: nothing was written\n");
+        shell_job_failed(sh);
         return;
     }
     burn_deadline_ms = time_us_64() / 1000 + BURN_WAIT_MS;
@@ -1839,6 +1846,7 @@ static void on_burn_serial(shell_t *sh, char *answer, void *arg) {
     pico_get_unique_board_id_string(serial, sizeof(serial));
     if (!answer || strcasecmp(answer, serial)) {
         shell_printf(sh, "that isn't this board's serial: nothing was written\n");
+        shell_job_failed(sh);
         return;
     }
     shell_ask(sh, burn_rehearse ? "Type REHEARSE to spend one OTP page on purpose: "
@@ -1852,7 +1860,7 @@ static void cmd_rootsecret_burn(shell_t *sh, const char *what) {
     bool plan = !strcmp(what, "plan");
     if (*what && !plan && strcmp(what, "rehearse")) {
         shell_eprintf(sh, "usage: rootsecret burn [plan | rehearse]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     rootburn_report_t rep;
@@ -1955,7 +1963,7 @@ static void cmd_rootsecret(shell_t *sh, const char *args) {
     }
     if (strcmp(args, "forget")) {
         shell_eprintf(sh, "usage: rootsecret [forget]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!shell_is_console(sh)) {
@@ -1997,7 +2005,7 @@ static void cmd_config(shell_t *sh, char *args) {
     }
     if (args && *args) {
         shell_eprintf(sh, "usage: config [reset]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const sos_config_t *c = settings();
@@ -2316,6 +2324,7 @@ static void on_new_password_again(shell_t *sh, char *answer, void *arg) {
     if (!answer) {
         wipe_text(new_password, sizeof(new_password));
         shell_printf(sh, "cancelled; the console password is unchanged\n");
+        shell_job_failed(sh);
         return;
     }
     bool same = !strcmp(answer, new_password);
@@ -2351,6 +2360,7 @@ static void on_new_password(shell_t *sh, char *answer, void *arg) {
     (void)arg;
     if (!answer) {
         shell_printf(sh, "cancelled; the console password is unchanged\n");
+        shell_job_failed(sh);
         return;
     }
     const char *err = config_check_console_password(answer);
@@ -2449,7 +2459,7 @@ static void run_filter(shell_t *sh, int argc, char **argv, const char *form) {
 #endif
     shell_job_misused(sh);
 }
-// head's and wc's options first: an unknown one is said, as the filter would.
+// The filter's options first: an unknown one is said, as the filter would.
 static void run_counter(shell_t *sh, int argc, char **argv, const char *known, const char *form) {
     options_t o;
     options_begin(&o, argc, argv, known);
@@ -2461,7 +2471,7 @@ static void run_counter(shell_t *sh, int argc, char **argv, const char *known, c
     run_filter(sh, argc, argv, form);
 }
 static void run_grep(shell_t *sh, int argc, char **argv) {
-    run_filter(sh, argc, argv, "grep [-v] [-i] [-n] <text>");
+    run_counter(sh, argc, argv, GREP_OPTIONS, "grep [-vinq] <text>");
 }
 static void run_head(shell_t *sh, int argc, char **argv) {
     run_counter(sh, argc, argv, HEAD_OPTIONS, "head [-n <lines>]");
@@ -2537,7 +2547,7 @@ static void cmd_uptime_history(shell_t *sh) {
 static void run_time(shell_t *sh, char *args) {
     (void)args;
     shell_eprintf(sh, "usage: time <command line>\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 static void run_uptime(shell_t *sh, char *args) {
@@ -2545,7 +2555,7 @@ static void run_uptime(shell_t *sh, char *args) {
         cmd_uptime_history(sh);
     else if (args) {
         shell_eprintf(sh, "usage: uptime [history]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     } else
         cmd_uptime(sh);
 }
@@ -2576,13 +2586,13 @@ static void run_load(shell_t *sh, char *args) {
     }
     if (w1) {
         shell_eprintf(sh, "usage: load [polls [reset]]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
 #endif
     if (args && *args) {
         shell_eprintf(sh, "usage: load\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     cmd_load(sh);
@@ -2597,7 +2607,7 @@ static void run_mem(shell_t *sh, char *args) {
     cmd_mem_test(sh, args);
 #else
     shell_eprintf(sh, "usage: mem\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 #endif
 }
 static void run_bootkey(shell_t *sh, char *args) { cmd_bootkey(sh, args); }
@@ -2611,6 +2621,16 @@ static void run_logout(shell_t *sh, char *args) {
         sshd_logout(sh, args);
     else
         shell_logout(sh);
+}
+
+// For lines such as `rm x || true`. They take any words, as elsewhere.
+static void cmd_true(shell_t *sh, int argc, char **argv) {
+    (void)sh, (void)argc, (void)argv;
+}
+
+static void cmd_false(shell_t *sh, int argc, char **argv) {
+    (void)argc, (void)argv;
+    shell_job_failed_whole(sh);
 }
 
 static void run_hostname(shell_t *sh, char *args) {
@@ -2794,7 +2814,7 @@ static void run_crash(shell_t *sh, char *args) {
         fault_test(args);
     }
     shell_eprintf(sh, "usage: crash fault|stack|panic|hang  (testing: stops the firmware)\n");
-    shell_job_failed(sh);
+    shell_job_misused(sh);
 }
 
 // `reboot` and `poweroff` are root's (permissions.md §10). Until each scheduled entry has its own
@@ -2863,7 +2883,7 @@ static void run_reboot(shell_t *sh, char *args) {
 static void run_sync(shell_t *sh, char *args) {
     if (args) {
         shell_eprintf(sh, "usage: sync\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *why = sdcard_commit();
@@ -2921,7 +2941,7 @@ static void run_poweroff(shell_t *sh, char *args) {
     bool halt = args && !strcmp(args, "--halt");
     if (args && !halt) {
         shell_eprintf(sh, "usage: poweroff [--halt]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (halt && !shell_is_console(sh)) {
@@ -2971,7 +2991,7 @@ static void health_inject_cmd(shell_t *sh, const char *what, const char *how) {
         ok = false;
     if (!ok) {
         shell_eprintf(sh, "usage: health inject <name> fail|clear | health inject gate keys|crypto\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     const char *name = strcmp(what, "gate") ? what : !strcmp(how, "keys") ? "inj-keys" : "inj-crypto";
@@ -3072,7 +3092,7 @@ static void cmd_health(shell_t *sh, char *args) {
 #else
         shell_eprintf(sh, "usage: health [run [<name>] | full]\n");
 #endif
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     // They take the CPU for a while (and later phases' full checks, the card): root's.
@@ -3095,7 +3115,7 @@ static void cmd_health(shell_t *sh, char *args) {
         else {
             shell_eprintf(sh, "usage: health fault ram once|twice | health fault image | "
                               "health fault wifi timeout|bus <n>\n");
-            shell_job_failed(sh);
+            shell_job_misused(sh);
         }
         return;
     }
@@ -3131,7 +3151,7 @@ static void cmd_health(shell_t *sh, char *args) {
         if ((w2 && (!*w2 || *end || n > UINT32_MAX)) || !trng_dump_start(&trng_dump, (uint32_t)n)) {
             shell_eprintf(sh, "usage: health trng-dump [<samples>]  (1 to %u, default %u)\n",
                           TRNG_DUMP_MAX, TRNG_DUMP_DEFAULT);
-            shell_job_failed(sh);
+            shell_job_misused(sh);
             return;
         }
         shell_run_job(sh, trng_dump_job, NULL);
@@ -3465,6 +3485,8 @@ static const shell_cmd_t commands[] = {
     {"tee", run_tee, NULL, NULL, SHELL_HIDDEN},
 #endif
     {"wc", NULL, run_wc, NULL, SHELL_PATH | SHELL_GLOB},
+    {"true", NULL, cmd_true, NULL, 0},
+    {"false", NULL, cmd_false, NULL, 0},
 #if SOS_HAVE_FILES
     {"sync", run_sync, NULL, NULL, 0},
 #endif

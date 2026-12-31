@@ -1,0 +1,12 @@
+NAME
+    true - do nothing, successfully
+
+SYNOPSIS
+    true [<word> ...]
+
+DESCRIPTION
+    Does nothing and succeeds. Behind '||' it allows a failure:
+    'rm old.log || true'. Any words are taken and ignored.
+
+SEE ALSO
+    false, intro

@@ -2,8 +2,8 @@ NAME
     grep - only the lines of a command's output that hold a text
 
 SYNOPSIS
-    grep [-v] [-i] [-n] <text> <file>...
-    <command> | grep [-v] [-i] [-n] <text>
+    grep [-vinq] <text> <file>...
+    <command> | grep [-vinq] <text>
 
 DESCRIPTION
     Passes on the lines of the command's output that hold the text, and drops
@@ -12,16 +12,24 @@ DESCRIPTION
     wildcards. The shell expands a '*' or '?' in it to the names of files,
     as in any word (man intro): quote it to look for the character itself,
     after a pipe too ('grep "2*3" notes.txt', 'dmesg | grep "ok?"').
-    It is one word after the options, at most 64 bytes: quote a
+    It is one word, at most 64 bytes: quote a
     text with spaces ('grep "no route"' looks for "no route"; 'grep no route'
     prints the usage).
 
     -v    the lines without the text instead
     -i    upper and lower case alike (ASCII letters only)
     -n    each line starts with its number in the output and a ':'
+    -q    show nothing; only whether a line was found counts (below), also
+          when another file couldn't be read
 
-    Options can be joined ('-vn'). A word starting with '-' that isn't made of
-    these letters begins the text ('grep -x' looks for "-x").
+    Options can be joined ('-vn') and may follow the text. Another one is
+    refused. A text that starts with '-' goes behind '--': 'grep -- -x'.
+
+    When no line is passed on, grep has failed, as on Linux: 'grep -q sos
+    /etc/hosts && echo yes'. At the end of a pipe this is the line's result,
+    so a script stops at 'dmesg | grep x' when there is no x: a '-' in front
+    of the line allows it ('man sh'). With a filter behind it ('| grep x |
+    wc') that one's result counts.
 
     Lines are passed on whole, as soon as each one ends; a last line without
     a newline gets one. A line longer than 512 bytes is matched in pieces of

@@ -181,7 +181,7 @@ static card_job_t *prepare(shell_t *sh, const void *how) {
 void sd_probe_command(shell_t *sh, const char *arg, bool extra) {
     if (extra || (arg && strcmp(arg, "full"))) {
         shell_eprintf(sh, "usage: sd probe [full]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     bool full = arg != NULL;

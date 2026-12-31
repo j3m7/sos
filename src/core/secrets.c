@@ -411,7 +411,7 @@ static void secret_command(shell_t *sh, int argc, char **argv) {
     else {
         shell_eprintf(sh, "usage: secret add <name> <host>:<port> [<host>:<port>...]\n"
                           "       secret list | remove <name>\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
     }
 }
 

@@ -166,7 +166,7 @@ static void refused(shell_t *sh, const char *name, const char *why) {
 static void cmd_verify(shell_t *sh, int argc, char **argv) {
     if (argc < 2 || argc > 3 || argv[1][0] == '-') {
         shell_eprintf(sh, "usage: verify <image> [<key.pem>]\n");
-        shell_job_failed(sh);
+        shell_job_misused(sh);
         return;
     }
     if (!sdcard_mount(sh))

@@ -259,7 +259,7 @@ for the debug build on 2026-12-27). On the Pico Plus 2 W an image goes in one of
 slots, at `0x010000` and `0x410000` (`src/core/slots_16mb.h`, [design/ota.md](design/ota.md) §3), and a
 slot is the limit. The three sectors above them, from `0x810000`, are `update`'s
 (`src/core/updrun.h`). The Pico 2 W has slots only in the `pico2w-ota` build, of 2,016 KB each
-(`src/core/slots_4mb.h`). An image that
+(`src/core/slots_4mb.h`), which isn't built or tested for now ([building](building.md)). An image that
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
