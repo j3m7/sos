@@ -14846,6 +14846,14 @@ TEST(tty_answers_questions) {
     CHECK(!strstr(fake.out, "<hello>"));
 }
 
+TEST(tty_ctrl_c_between_parts_ends_the_line) {
+    CHECK_EQ(tty_line("hello 1 ; hello 2 ; hello 3", "\x03"), SHELL_FAILED);
+    CHECK(!strstr(fake.out, "hello 3"));
+    CHECK_EQ(tty_line("fails ; hello 2", "\x03hello 4\r"), SHELL_FAILED);
+    CHECK(!strstr(fake.out, "hello 2"));
+    CHECK(!strstr(fake.out, "hello 4"));
+}
+
 // What is typed after the line, or ahead of its end, is no second line.
 TEST(tty_runs_nothing_that_is_typed) {
     tty_line("ask", "blue\rhello\rhello\r");
@@ -15438,6 +15446,7 @@ TEST_MAIN(
     RUN(exec_takes_one_line_of_a_lines_length);
     RUN(tty_shows_no_prompt);
     RUN(tty_answers_questions);
+    RUN(tty_ctrl_c_between_parts_ends_the_line);
     RUN(tty_runs_nothing_that_is_typed);
     RUN(tty_leaves_no_job_behind);
     RUN(tty_gives_programs_the_screen);

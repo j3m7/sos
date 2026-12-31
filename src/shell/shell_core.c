@@ -5719,7 +5719,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
     }
     for (size_t i = 0; i < n; i++) {
         char c = buf[i];
-        if (takes_no_line(sh))
+        if (takes_no_line(sh) && !(c == 0x03 && list_waiting(sh)))     // (Ctrl-C between two parts ends the rest)
             return;
         if ((i && pass_over(sh)) || line_waits(sh, c)) {
             stash(sh, buf + i, n - i);
@@ -5844,10 +5844,13 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                 shell_printf(sh, "\n");
                 pend_drop(sh);
                 if (sh->ask.fn && (sh->ask.eof || sh->one_line)) {  // ...or end of input for the question
-                    if (!sh->ask.eof)
-                        list_end(sh);               // as Ctrl-C
-                    answer_question(sh, sh->ask.eof ? SHELL_EOF : NULL);
-                    line_stopped(sh);
+                    if (sh->ask.eof) {
+                        answer_question(sh, SHELL_EOF);
+                    } else {                        // as Ctrl-C
+                        list_end(sh);
+                        answer_question(sh, NULL);
+                        line_stopped(sh);
+                    }
                     if (sh->job.fn) {
                         stash(sh, buf + i + 1, n - (i + 1));
                         return;
