@@ -78,7 +78,7 @@ its output in the log (#673). The design, with the decisions behind it, is
   makes). A word no command knows, as the first word or after a `|`, that is a name
   (`byname_name_ok()`) or has a `/` is refused with "give the path to the script (lua <file> or sh
   <file>)" (`names_script()`, over `shell_line_unknown_word()`), with no lookup: a script run by its
-  name (run-by-name.md §5) would change what an entry means when a file is added to a `bin`. It warns when the script, or its directory, is one others can change
+  name (run-by-name.md §5) would change what an entry means when a file is added to a `bin`. It warns when the script, or a directory on the way to it, is one others can change
   (`cron_port_untrusted()`, `files_untrusted_why()`); a root Lua task says so in the log at each
   run. A Lua task is
   exactly `lua [-p | -s] [-m <size>] [-f] <file>` (the options parsed by `script_opts_take()`, as the `lua`

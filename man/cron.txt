@@ -103,11 +103,11 @@ WHAT RUNS
     rights: a line that needs more refuses the whole script then.
 
     Whoever can change a script an entry runs gets the entry's user's
-    rights at every run: a script in root's schedule that someone else can
-    write is a way to root. 'cron add' warns when the script, or its
-    directory, isn't theirs or root's to change, and a root entry running
-    such a file says so in the log at each run. Keep a scheduled script
-    private to its owner ('chmod go-w').
+    rights at every run: a script in root's schedule that someone else
+    can write is a way to root. 'cron add' warns when the script, or a
+    directory on the way to it, isn't theirs or root's to change, and a
+    root entry running such a file says so in the log at each run. Keep
+    a scheduled script private to its owner ('chmod go-w').
 
     A command that asks a question stops the task ("it asks a question").
 

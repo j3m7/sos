@@ -50,8 +50,11 @@ static bool at_or_below(const char *cp, const char *dp) {
 
 static fs_err_t g_open(fs_file_store_t *f, const fs_cred_t *who, const char *path, unsigned flags,
                        fs_key_t *key) {
+    fs_stat_t st;
+    const bool makes = mem->stat(NULL, path, &st) != FS_OK;     // not there, as far as can be told
     fs_err_t err = mem->open(f, who, path, flags, key);
-    if (flags & ~(FS_O_READ | FS_O_EXEC))   // any other flag may create, empty or write it
+    // FS_O_CREATE and what goes with it do nothing to a file that is there; any other flag may empty or write it.
+    if (makes || (flags & ~(FS_O_READ | FS_O_EXEC | FS_O_CREATE | FS_O_PRIVATE)))
         guard("open", who, path, err);
     return err;
 }
