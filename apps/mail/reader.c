@@ -397,7 +397,7 @@ static bool sync_waits(void *arg, bool key_there) {
         strcpy(words + n, ", q stops it");
     uint64_t now = view_now_us();
     if (!key_there && (now - job.shown < PROGRESS_US || !strcmp(words, job.words)))
-        return job.quit;                        // nothing to show or to ask core 0 for
+        return job.quit || trouble;             // nothing to show or to ask core 0 for
     job.shown = now;
     strcpy(job.words, words);
     list_set_status(&list, words);

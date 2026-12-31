@@ -306,7 +306,7 @@ the emulator and tried on dev-3. There, 60 pages through a text of 176 KB cost c
 included, against 1.17 s twice for `more`, which reads its file from the card again as it goes. The first part of the new page came
 after about 48 ms, against 28 ms.
 
-Ctrl-C always ends a program and never comes as a key (native.md §13), also in the editor, where it copies a selection in the firmware.
+Ctrl-C ends `mail` everywhere (native.md §13.5), also in the editor, where it copies a selection in the firmware.
 The reader's editor saves the draft as it is typed instead.
 
 **The reader, its first part (step 7, `apps/mail/{box,reader}.c`):** `mail`, or `mail read <account>`, shows INBOX, a message in the
@@ -355,7 +355,7 @@ it, with the firmware's code for the draft, the message, SMTP and STARTTLS (emai
 - **STARTTLS:** the program reads 4 KB ahead, so it looks itself whether anything came behind the server's agreement. Core 0 only knows
   of what it hasn't been asked for yet.
 - **The settings** got `smtp`, `smtp-security`, `from` and `sent` (`settings.h`). Without `smtp` an account only reads.
-- **Ctrl-C** ends the program at once. The draft's mark ("may have been sent") is on the card before the message goes, so it stays then.
+- **Ctrl-C** ends the program at once, and Ctrl-\ even if it hangs. The draft's mark ("may have been sent") is on the card before the message goes, so it stays then.
   Once the server has the message, the files are settled before anything else is waited for.
 - **If the card can't keep the copy** for Sent, the draft stays until the server has it.
 - **The draft is read once more after the yes** and has to be what was shown. With `send.lock` (§6) two programs can't send it twice. The
@@ -368,7 +368,8 @@ begins one), and `r g f` reply, reply to everyone and pass on, from the list and
 it. When the editor closes the message is made, and the bottom row asks `y e l d`: send, edit, later, discard. `mail drafts <account>` lists them
 for a script.
 
-- **Saved as it is typed:** a second after the last key, and every ten while keys come. Ctrl-C loses that much at most.
+- **Saved as it is typed:** a second after the last key, and every ten while keys come. Ctrl-C saves once more; Ctrl-\ and a lost
+  board lose that much at most.
   Ctrl-Q saves too. If the card takes nothing more the editor says so, leaving without the last changes takes a second Ctrl-Q, and then
   nothing is asked: the older text isn't what the person wrote.
 - **Another program that writes the draft meanwhile** is noticed by the file's size and time. The editor then saves only on Ctrl-S, and

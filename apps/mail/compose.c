@@ -107,6 +107,7 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
     if (*why)
         return editor_free(&editor), COMPOSE_REFUSED;
     editor_message(&editor, note);
+    view_ctrl_c_in_turn(true);
     for (;;) {
         int key = view_key(&editor.scr, since && !tried ? IDLE_MS : -1);
         if (key == VIEW_FAILED) {
@@ -157,6 +158,7 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
         }
     }
     int e = errno;
+    view_ctrl_c_in_turn(false);
     editor_free(&editor);
     errno = e;
     return end != COMPOSE_LEFT || touched ? end : COMPOSE_UNTOUCHED;

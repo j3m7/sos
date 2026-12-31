@@ -226,6 +226,13 @@ bool lsv_has_keys(const lsv_t *v) {
     return v->ktail != v->khead;
 }
 
+bool lsv_has_key(const lsv_t *v, uint32_t k) {
+    for (uint32_t i = v->ktail; i != v->khead; i++)
+        if (v->keys[i % LSV_KEYS] == k)
+            return true;
+    return false;
+}
+
 void lsv_free(lsv_t *v) {
     for (int r = 0; r < SCREEN_ROWS_MAX; r++) {
         heap_release(HEAP_EDIT, v->row[r].text);

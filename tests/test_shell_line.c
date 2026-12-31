@@ -1118,11 +1118,7 @@ static void mk_note(const char *path, const char *why) {
 static uint32_t mk_card(void) {
     return 1;
 }
-static bool mk_warn(shell_t *sh, const char *path) {
-    (void)sh, (void)path;
-    return false;
-}
-static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_warn, mk_remove, mk_now,
+static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_remove, mk_now,
                                 mk_stopping, shell_now_us, mk_note};
 
 static int fake_held = -1;             // heldq: shell_output_held() when it ran
@@ -12081,6 +12077,22 @@ static bool list_ran(const char *line, const char *ran, int status) {
     return ok && !heap_tag_used(HEAP_SHELL);
 }
 
+// A part whose end the person asked for by another key than Ctrl-C, or some keys after it: the rest doesn't run.
+TEST(the_rest_is_dropped_on_demand) {
+    for (int drop = 0; drop < 2; drop++) {
+        start(&io_plain);
+        type("raw; say b\r");
+        type("\x1cz");
+        if (drop)
+            shell_drop_rest(&sh);
+        n_executed = 0;
+        type("\x11");
+        shell_poll(&sh);
+        CHECK_EQ(n_executed, !drop);
+        shell_drop_rest(&sh);                   // no line is under way
+    }
+}
+
 // ;, && and || at the prompt, as sh has them (docs/design/shell-operators.md).
 TEST(a_list_runs_the_parts_sh_would) {
     static const struct { const char *line, *ran; int status; } t[] = {
@@ -16646,6 +16658,7 @@ TEST_MAIN(
     RUN(home_stays_in_a_line_kept_for_later);
     RUN(home_with_sudo_and_in_a_script);
     RUN(the_last_status);
+    RUN(the_rest_is_dropped_on_demand);
     RUN(a_list_runs_the_parts_sh_would);
     RUN(a_list_in_a_script);
     RUN(a_list_in_a_script_ends_with_it);

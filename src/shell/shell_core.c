@@ -6527,6 +6527,11 @@ void shell_raw_ctrl_c_first(shell_t *sh, bool on) {
     sh->job.ctrl_c_first = on;
 }
 
+void shell_drop_rest(shell_t *sh) {
+    if (sh->list)
+        sh->list->ctrl_c = true;
+}
+
 // What waits in the channel goes into the type-ahead, as far as that has room, though the channel holds
 // input back for its output; then how much of the type-ahead the last Ctrl-C in it ends (0: it has none).
 static size_t ahead_ctrl_c(shell_t *sh) {

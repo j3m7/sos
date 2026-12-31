@@ -93,6 +93,7 @@ typedef struct {
     bool tail_ok;                       // it is all there, and nothing in it but text
     uint32_t last_len;                  // of task->last
     bool last_cut;                      // more was printed before it
+    bool had_screen;                    // it opened one: its Ctrl-C was a key
     bool words_due;                     // its last words are to be shown: settled when its screen's view stops
 #ifdef SOS_TEST_COMMANDS
     uint64_t look_us;                   // a look at its request began; 0: none is timed
@@ -375,7 +376,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     if (!why) {
         p->piece = p->piece_done = p->cleared = 0;
         p->load_error[0] = p->cut_why[0] = p->close_error[0] = '\0';
-        p->serving = p->asking = p->over_told = p->end_noted = false;
+        p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = false;
         p->line_len = p->line_at = p->tail_len = p->last_len = 0;
         p->tail_ok = true;
         p->piped = shell_input_piped(sh);
@@ -890,6 +891,8 @@ static void report(prog_t *p, shell_t *sh) {
     } else if (p->task->end == NATIVE_EXITED) {
         if (p->task->status)                    // it ran to its own end
             shell_job_failed_whole(sh);
+        if (p->task->status == 130 && p->had_screen)    // as a program ends that answers a Ctrl-C by it
+            shell_drop_rest(sh);
         return;
     } else {
         shell_eprintf(sh, "native: %s: %s\n", p->desc,
@@ -993,6 +996,7 @@ static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     if (cancel || key) {
         if (key)
             shell_printf(sh, "^%c\n", key + '@');
+        shell_drop_rest(sh);
         return job_step(sh, arg, true);
     }
     if (p->words_due && p->last_len)
@@ -1044,7 +1048,7 @@ static bool screen_step(prog_t *p, shell_t *sh) {
     p->last_len = 0;
     p->last_cut = p->words_due = false;
     if (taskscreen_start(sh, &screen_ops, job_of(p), "native"))
-        return true;
+        return p->had_screen = true;
     answered(p, -SOS_ENOMEM, 0);
     return false;
 }
