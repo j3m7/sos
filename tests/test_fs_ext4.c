@@ -3606,6 +3606,88 @@ TEST(small_calls_share_commits) {
     CHECK_EQ(fsck(), 0);
 }
 
+static void heap_leaves(size_t left);
+
+// 40 directories renamed: the card reads it took. Between the calls lwext4 stays in its budget.
+static uint64_t renames_read(size_t heap) {
+    setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+    ext4_mem_set_budget(64u * 1024u);
+    char from[] = "/exg/w/d00", to[] = "/exg/w/e00";
+    CHECK_EQ(fs_mkdir(&FS_USER, "/exg"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/exg/w"), FS_OK);
+    uint64_t reads = 0;
+    for (int moved = 0; moved < 2; moved++) {
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        heap_leaves(heap);
+        reads = rd.reads;
+        for (int i = 0; i < 40; i++) {
+            from[8] = to[8] = (char)('0' + i / 10), from[9] = to[9] = (char)('0' + i % 10);
+            CHECK_EQ(moved ? fs_rename(&FS_USER, from, to, 0) : fs_mkdir(&FS_USER, from), FS_OK);
+            CHECK(held() <= 64u * 1024u);
+        }
+    }
+    reads = rd.reads - reads;
+    heap_has_all();
+    ext4_mem_set_budget(0);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    return reads;
+}
+
+// The open group's blocks don't take the lookups' places in the cache, unless the heap is short.
+TEST(a_group_leaves_the_cache_to_the_lookups) {
+    const uint64_t roomy = renames_read(0), low = renames_read(100u * 1024u);
+    printf("  40 renames: %u card reads, %u with the heap short\n", (unsigned)roomy, (unsigned)low);
+    CHECK(roomy * 3 < low * 2);
+}
+
+// The heap gets short while a group is open: what the cache took beyond its threshold goes back at
+// the next background step, the group stays, and nothing fails. After a commit it goes back too.
+TEST(a_short_heap_takes_the_cache_back_from_a_group) {
+    fill_big();
+    for (int low = 0; low < 2; low++) {
+        setup_grouped(FS_EXT4_GROUP_SYNC, 256, 8);
+        ext4_mem_set_budget(64u * 1024u);
+        char dir[] = "/a", file[] = "/a/f";
+        for (int i = 0; i < 16; i++) {
+            dir[1] = file[1] = (char)('a' + i);
+            CHECK_EQ(fs_mkdir(&FS_USER, dir), FS_OK);
+            CHECK_EQ(write_file(file, big, 1000), FS_OK);
+        }
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(write_file("/new", big, 1000), FS_OK);     // the open group
+        const int group = ext4_trans_group_blocks("/");
+        CHECK(group > 0);
+        for (int i = 0; i < 16; i++) {
+            file[1] = (char)('a' + i);
+            CHECK(exists(file));
+        }
+        CHECK(rd.bd.bc->ref_blocks > 8);
+        CHECK(held() <= 64u * 1024u);
+        bool more;
+        CHECK_EQ(fs_background(&more), FS_OK);
+        CHECK(rd.bd.bc->ref_blocks > 8);        // the heap has room: it stays
+        if (low)
+            heap_leaves(40u * 1024u);
+        else
+            CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(fs_background(&more), FS_OK);
+        CHECK(rd.bd.bc->ref_blocks <= 8);
+        CHECK_EQ(ext4_trans_group_blocks("/"), low ? group : -1);
+        for (int i = 0; i < 16; i++) {          // and it doesn't grow again
+            file[1] = (char)('a' + i);
+            CHECK(exists(file));
+        }
+        CHECK(rd.bd.bc->ref_blocks <= 8);
+        heap_has_all();
+        CHECK_EQ(write_file("/after", big, 1000), FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        ext4_mem_set_budget(0);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
+}
+
 // Grouping works within the Pico 2 W's budget (64 KB, 8 blocks): the room a call asks for is
 // what it needs, so a file's writes share commits. With one reserve of 48 KB for every call each
 // 4 KB write was committed by itself: 258 commits and 2,576 card writes for this file.
@@ -6910,6 +6992,8 @@ TEST_MAIN(
     RUN(group_settings_from_the_configuration);
     RUN(a_group_short_of_the_reserve_is_committed);
     RUN(small_calls_share_commits);
+    RUN(a_group_leaves_the_cache_to_the_lookups);
+    RUN(a_short_heap_takes_the_cache_back_from_a_group);
     RUN(writes_share_commits_under_the_boards_budget);
     RUN(a_call_needs_no_more_than_it_holds);
     RUN(an_index_is_made_in_what_is_held);

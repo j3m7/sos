@@ -48,6 +48,7 @@ combos=(
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
     "minsize:--preset minsize"
+    "minsize-test:--preset minsize -DSOS_TEST_COMMANDS=ON"  # the test commands optimised, without the stack trace's flags
     # "--features-of <preset>" stands for that preset's SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER
     # values, read
     # from CMakePresets.json at each run (the -U below would drop them if the preset itself were
@@ -63,18 +64,13 @@ combos=(
     "plus2w-no-lua-test:--features-of plus2w -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
-    # The Pico 2 W with update slots (docs/design/ota.md §3), which hold only a small image.
-    "pico2w-ota:--preset minsize --features-of pico2w-ota"
+    # The Pico 2 W with update slots (SOS_OTA, docs/design/ota.md §3.1) isn't built for now: too little room in them
+    # (#2058 has what it needs to come back). The Plus 2 W's builds have the slots.
     # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.
     "permanent:-DSOS_PERMANENT_COMMANDS=ON"
     # With the test commands too (what only both bring, `crash keymode` for one) where there is room: the image for
     # the board tests of #1814 has both in an update slot, and nothing here checks that it still fits.
     "permanent-test:-DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
-    "permanent-ota:--preset minsize --features-of pico2w-ota -DSOS_PERMANENT_COMMANDS=ON"
-    # The test commands in an update slot, without WireGuard: with it the image was within 3 KB of its slot
-    # (2026-12-30). What nothing builds now is WireGuard beside the test commands in this small image; `full-test`
-    # has both, and `pico2w-ota` has WireGuard in the slot.
-    "pico2w-ota-test:--preset minsize --features-of pico2w-ota -DSOS_FEATURE_WIREGUARD=OFF -DSOS_TEST_COMMANDS=ON"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too

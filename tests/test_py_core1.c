@@ -19,7 +19,8 @@
 #include "script/script_host.h"
 #include "test.h"
 
-static script_told_t told;
+static script_own_t own;
+static script_told_t told = {.own = &own};
 script_told_t *script_me = &told;
 core1_task_t core1_task;
 core1_pulse_t core1_pulse;
@@ -41,6 +42,7 @@ bool script_host_row(unsigned i, core1_row_t *r) { (void)i, (void)r; return true
 const char *script_host_kill(uint32_t id) { (void)id; return NULL; }
 bool script_host_at_prompt(void) { return false; }
 const char *script_error(void) { return file_error; }
+const char *script_host_name(void) { return ""; }
 const script_job_t *script_host_job(void) { return &told.job; }
 void script_job_begin(void) { error[0] = '\0'; }
 char *script_job_error(size_t *cap) { *cap = sizeof(error); return error; }
@@ -59,7 +61,7 @@ void script_print(const char *s, size_t len) {
     }
     out[out_len] = '\0';
     if (memchr(s, '\n', len) && ++prints == stop_after_print)
-        core1_task.stop = true;
+        told.stop = true;
 }
 
 script_result_t script_read_to_run(const char *path, uint32_t offset, script_file_mark_t *mark,
@@ -163,7 +165,7 @@ static void a_good_script(void) {
     CHECK(end_ok);
     CHECK_STR(out, "hi ['-e']\n");
     CHECK_STR(error, "");
-    CHECK(core1_pulse.beats > 0);
+    CHECK(own.beats > 0);
 }
 
 static void a_file_with_words(void) {

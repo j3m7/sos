@@ -34,10 +34,30 @@
 
 // --- what core 0 and the runner have ------------------------------------------------------------
 
-static script_own_t own;
-static script_told_t told = {.own = &own};
 core1_task_t core1_task;
 core1_pulse_t core1_pulse;
+static uint32_t asked;                  // requests
+
+// The Plus 2 W's form: the script finds a stop and counts its beats in its own memory, and what it waits for is the
+// runner's to know. The Pico 2 W's: all of it is in core 1's shared words.
+#if SCRIPT_IN_PIECE
+static script_own_t the_own;
+static script_told_t the_told = {.own = &the_own};
+static bool stop_asked(void) { return the_told.stop; }
+static void ask_stop(bool on) { the_told.stop = core1_task.stop = on; }     // (core1_room() is as on the Pico 2 W here)
+static uint32_t beats(void) { return the_own.beats; }
+static uint32_t waits(void) { return asked; }
+static bool waits_for(uint8_t what) { return what != CORE1_WAIT_OUTPUT || script_out_head - script_out_tail == SCRIPT_OUT_SIZE; }
+#else
+script_told_t script_told_static;
+#define the_own  script_own_static
+#define the_told script_told_static
+static bool stop_asked(void) { return core1_task.stop; }
+static void ask_stop(bool on) { core1_task.stop = on; }
+static uint32_t beats(void) { return core1_pulse.beats; }
+static uint32_t waits(void) { return core1_pulse.waits; }
+static bool waits_for(uint8_t what) { return core1_pulse.waiting == what; }
+#endif
 
 static uint64_t clock_us, tick_at;
 static wrong_t wrong;
@@ -54,13 +74,17 @@ static struct {
 
 uint64_t time_us_64(void) { return clock_us; }
 
-bool core1_owns(const void *p, size_t len) { (void)p, (void)len; return true; }
-void core1_stop(void) { core1_task.stop = true; }
+bool script_host_owns(const void *p, size_t len) { (void)p, (void)len; return true; }
+const char *script_host_name(void) {    // as script_host.c's
+    const char *slash = strrchr(script_job.path, '/');
+    return script_job.repl ? "lua prompt" : script_job.code ? "lua -e" : slash ? slash + 1 : script_job.path;
+}
+void core1_stop(void) { ask_stop(true); }
 void script_host_cut(const char *why) { (void)why; }
 bool script_host_row(unsigned i, struct core1_row *r) { (void)i, (void)r; return true; }
 const char *script_host_kill(uint32_t id) { (void)id; return NULL; }
 bool script_host_at_prompt(void) { return false; }
-const script_job_t *script_host_job(void) { return &told.job; }
+const script_job_t *script_host_job(void) { return &the_told.job; }
 void fault_test(const char *how);
 void fault_test(const char *how) { (void)how; abort(); }
 void fault_test_canary(void);
@@ -172,7 +196,7 @@ static bool event(void) {
     bool now = events == wrong_at;
     if (now && (wrong == WRONG_STOP || wrong == WRONG_STOP_FAILS)) {
         line("stop asked\n");
-        core1_task.stop = true;
+        ask_stop(true);
     }
     return now;
 }
@@ -186,12 +210,12 @@ static void pass(uint64_t us) {
 }
 
 void core1_sleep(uint64_t until_us) {
-    if (core1_pulse.waiting != CORE1_WAIT_SLEEP)
+    if (!waits_for(CORE1_WAIT_SLEEP))
         broke("a sleep that isn't told as one");
     event();
     uint64_t left = until_us > clock_us ? until_us - clock_us : 0;
     line("sleep");
-    say(" %" PRIu64 " us, beats %" PRIu32 "\n", left, core1_pulse.beats);
+    say(" %" PRIu64 " us, beats %" PRIu32 "\n", left, beats());
     pass(left < CORE1_TICK_US ? left : CORE1_TICK_US);
 }
 
@@ -590,7 +614,7 @@ static void show(void) {
         say("request %d, which this test doesn't know", (int)script_req.type);
         broke("a request this test doesn't know");
     }
-    say(" | beats %" PRIu32 " waits %" PRIu32 " wakes %u\n", core1_pulse.beats, core1_pulse.waits, wakes);
+    say(" | beats %" PRIu32 " waits %" PRIu32 " wakes %u\n", beats(), waits(), wakes);
 }
 
 // What core 0 answers "interrupted" for as long as the stop is asked (script_host.c): what waits.
@@ -598,7 +622,7 @@ static bool refused_by_a_stop(void) {
     switch (script_req.type) {
     case LR_SCAN: case LR_RESOLVE: case LR_PING: case LR_HTTP_REQUEST: case LR_HTTP_READ: case LR_HTTP_CLOSE:
     case LR_STDIN: case LR_INPUT: case LR_SCREEN:
-        return core1_task.stop;
+        return stop_asked();
     default: return false;
     }
 }
@@ -612,7 +636,7 @@ static void prompt_answer(void) {
     say(" more %u names ", script_left.repl_incomplete);
     if (script_job.repl_complete && script_left.repl_names_len <= SCRIPT_REQ_DATA)
         bytes(script_job.data, script_left.repl_names_len);
-    say(" | beats %" PRIu32 " wakes %u\n", core1_pulse.beats, wakes);
+    say(" | beats %" PRIu32 " wakes %u\n", beats(), wakes);
 }
 
 void loop_wake(uint32_t classes) {
@@ -629,8 +653,9 @@ void loop_wake(uint32_t classes) {
     }
     if (script_req.seq != script_ans.seq + 1)
         broke("a request before the last one's answer");
-    if (core1_pulse.waiting != CORE1_WAIT_CORE0)
+    if (!waits_for(CORE1_WAIT_CORE0))
         broke("a request that isn't told as a wait");
+    asked++;
     drain();
     bool now = event();
     show();
@@ -672,14 +697,14 @@ void loop_wake(uint32_t classes) {
 
 // Core 1 waits, and not for an answer: for room in the output, or for a line.
 void fake_core0_waited_for(void) {
-    if (core1_pulse.waiting == CORE1_WAIT_OUTPUT) {
+    if (waits_for(CORE1_WAIT_OUTPUT)) {
         event();
         line("");
-        say("output is full | beats %" PRIu32 " wakes %u\n", core1_pulse.beats, wakes);
-        if (!core1_task.stop)
+        say("output is full | beats %" PRIu32 " wakes %u\n", beats(), wakes);
+        if (!stop_asked())
             drain();
         pass(REQUEST_US);
-    } else if (core1_pulse.waiting == CORE1_WAIT_LINE) {
+    } else if (waits_for(CORE1_WAIT_LINE)) {
         drain();
         if (line_sent == script_left.repl_done && line_sent)
             prompt_answer();
@@ -689,7 +714,7 @@ void fake_core0_waited_for(void) {
             return;
         }
         lines++;
-        core1_task.stop = false;            // as core 0 does before each line
+        ask_stop(false);                    // as core 0 does before each line
         script_job.repl_reset = s[0] == '\x03';
         script_job.repl_complete = s[0] == '\t';
         if (script_job.repl_reset || script_job.repl_complete)
@@ -710,9 +735,10 @@ void fake_core0_waited_for(void) {
 
 unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
     core1_statics_clear_scripts();              // as script_host.c's start_job()
-    memset(&own, 0, sizeof(own));
-    told = (script_told_t){.own = &own};
-    script_me = &told;
+    memset(&the_own, 0, sizeof(the_own));
+    the_told = (script_told_t){.own = &the_own};
+    script_core1_told(&the_told);
+    asked = 0;
     memset(&core1_pulse, 0, sizeof(core1_pulse));
     memset(&core1_task, 0, sizeof(core1_task));
     clock_us = 10000000;
@@ -727,7 +753,7 @@ unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
 
     uint32_t limit = job->limit ? job->limit : 128 * 1024;
     core1_mem_want_t want = lua_mem_want(limit, false);
-    core1_mem_t mem = {.tag = want.tag, .told = (uint8_t *)&told};
+    core1_mem_t mem = {.tag = want.tag, .told = (uint8_t *)&the_told};
     mem.block_len = (want.block + CORE1_MEM_ALIGN - 1) / CORE1_MEM_ALIGN * CORE1_MEM_ALIGN;
     mem.arena_len = (want.arena + CORE1_MEM_ALIGN - 1) / CORE1_MEM_ALIGN * CORE1_MEM_ALIGN;
     mem.block = aligned_alloc(CORE1_MEM_ALIGN, mem.block_len);
@@ -773,7 +799,7 @@ unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
     bool sane = script_left.mem_peak > limit / 16 && script_left.mem_peak <= limit;
     say(" ok %u, peak %s, %" PRIu32 " ms, waiting %u, beats %" PRIu32 " waits %" PRIu32
         " wakes %u%s, error ", script_left.ok, sane ? "sane" : "wrong", script_left.run_ms, core1_pulse.waiting,
-        core1_pulse.beats, core1_pulse.waits, wakes, http_open ? ", a web request left open" : "");
+        beats(), waits(), wakes, http_open ? ", a web request left open" : "");
     bytes_to(script_left.error, error_len, error_len);
     say("\n");
     free(mem.block);

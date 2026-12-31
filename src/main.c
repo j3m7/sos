@@ -86,6 +86,7 @@
 #if SOS_HAVE_LUA
 #include "lua/lua_core1.h"
 #include "script/script_host.h"
+#include "lua/lua_lang.h"
 #endif
 #include "net/netrand.h"
 #include "net/wifi.h"
@@ -720,7 +721,7 @@ int main(void) {
                 .clock_ok = timesync_clock_checked(),
             };
 #if SOS_HAVE_LUA
-            st.lua_running = core1_running() && core1_kind() == &lua_kind;
+            st.lua_running = script_host_runs(&lua_lang) && core1_running();
 #endif
             ledpat_t was = led_player.pat;
             uint32_t ms = ledpat_step(&led_player, &st, &on);

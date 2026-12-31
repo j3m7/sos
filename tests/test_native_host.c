@@ -76,7 +76,8 @@ static unsigned ends;                   // how often core 1 was given back
 static size_t asked;
 
 static const char *refusal;
-const char *core1_places_refusal(void) {
+const char *core1_places_refusal(bool script) {
+    (void)script;
     return refusal ? refusal : free_place() == CORE1_PLACES ? "core 1 has no place for another program" : NULL;
 }
 static bool ending;
