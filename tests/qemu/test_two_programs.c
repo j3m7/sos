@@ -486,10 +486,10 @@ static void run(void) {
     for (unsigned i = 0; i < HAVE; i++)
         job[i].used = 0;
     ticks = 0;
+    REG(0xe000e014) = look_every - 1;
+    REG(0xe000e018) = 0;                // before the first look at the time: a count left from longer looks would make it stand still
     begun = time_us_64();
     used_before = 0;
-    REG(0xe000e014) = look_every - 1;
-    REG(0xe000e018) = 0;
     REG(0xe000e010) = 7;
     __asm volatile("mrs %0, msp" : "=r"(msp));
     __asm volatile("mrs %0, msplim" : "=r"(lim));
