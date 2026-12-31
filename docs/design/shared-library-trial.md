@@ -1,7 +1,12 @@
 # A trial of shared libraries (FDPIC)
 
-**Draft, nothing built.** It continues [program-file.md](program-file.md) §8 and §9: the format is decided (FDPIC as its ABI says), and
-this is the smallest thing that shows whether it works on our boards. It comes after the switch to our own compiler. Shared libraries
+**Decided (the user, 2026-12-30), nothing built.** The order: the switch to our own compiler; musl's stdio; the first optimisations; sharing a
+program's own code (§2, last table); then the shared C library, as below. In the user's words: "Let's go with your proposed order. Do stdio before
+then so we can be weaned off the old code. Keep the old loader format so we can do a/b testing while we optimize." So the older file
+format, YAFF, and its loader stay until the optimisations are done, and musl is taken whatever this trial shows.
+
+It continues [program-file.md](program-file.md) §8 and §9: the format is decided (FDPIC as its ABI says), and
+this is the smallest thing that shows whether it works on our boards. Shared libraries
 are for the Pico Plus 2 W, as programs are.
 
 ## 1. In short
@@ -241,7 +246,7 @@ generator with GNU ld, then our linker: each half is tested against a proven oth
   are data that programs name, so they go through the table.
 - **`setjmp`** is the one assembly file. Its two names are hidden today and must be offered. It saves r9 already; the caller loads its own again after the return, as after any call.
 - **Pointers the library calls** (`qsort`, `bsearch`, `atexit`, stdio's functions) work by themselves once they are compiled this way.
-- **stdio** isn't replaced by musl's before the trial has passed.
+- **stdio** is musl's by then.
 
 ## 8. Code in flash, later
 
@@ -288,17 +293,16 @@ the same number of instructions, and sharing moves code around.
 - safety, any of these: the privileged part must read symbols or relocations after all, or believe an address or a size that the routine
   gives; a writing call can reach the shared part past the one check; the count of users needs a release of its own or can't be tested
   in full; the routine can't be bounded in time, or not without calls and data of its own;
-- effort: our compiler's part turns out to be more than the optimisations that the user wants first.
+- effort: our compiler's part turns out to be much more than its estimate.
 
 These limits are proposals. What remains in any case is the loader with two bases, which code in flash needs too.
 
 **Not in the trial:** a second library, versions of names, `dlopen()`, loading by a program's own path, threads, C++, sharing a program's own
 code, and the Pico 2 W.
 
-## 10. For the user to decide
+## 10. Decided, and open
 
-1. Whether repairs in one place and smaller files are reason enough: memory is saved only from the third program at once on (§2).
-2. Whether the trial comes before the compiler's optimisations or after them. The session that writes the compiler would optimise first: the
-   sums in §2 depend on the size of the code and the number of calls, and both change.
-3. Whether a program's own code should be shared first, before any library: it saves more, sooner, and needs less (§2, last table).
-4. The limits in §9.
+**Decided:** the order at the top. It answers whether a program's own code comes before a library (yes), and whether the compiler's optimisations come
+before the trial (the first ones do). The sums in §2 are made again after them.
+
+**Open:** the limits in §9, and whose memory limit a shared part counts against (§2).
