@@ -1290,6 +1290,8 @@ if (BASH_EXE)
     add_test(NAME board_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/bench-test.sh)
     # tools/link-orders.py: the orders' lines, equal places from a map, the verdicts, what stops a run.
     add_test(NAME link_orders COMMAND python3 ${SOS_ROOT}/tools/test/link-orders-test.py)
+    # tools/hot-code.py: the groups' sizes against the recorded ones, what a profile says about them.
+    add_test(NAME hot_code_report COMMAND python3 ${SOS_ROOT}/tools/test/hot-code-test.py)
     # tools/board/perm-soak.py: the model, the seed, the refusal classifier and the readers against
     # fake board output, and the guards before a run.
     add_test(NAME board_perm_soak COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/perm-soak-test.sh)
