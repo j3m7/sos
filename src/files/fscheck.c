@@ -574,8 +574,8 @@ static void dx_leaf(fscheck_t *c, const uint8_t *b, uint64_t lblk) {
             shown(s, e + DE_NAME, e[DE_NAME_LEN]);
     }
     if (wrong)
-        problem(c, "directory %u: %u names in block %llu aren't found, '%s' first: its index looks "
-                   "elsewhere", (unsigned)c->in.ino, (unsigned)wrong, (unsigned long long)lblk, s);
+        problem(c, "directory %u: names in block %llu aren't found (%u, '%s' first): its index looks "
+                   "elsewhere", (unsigned)c->in.ino, (unsigned long long)lblk, (unsigned)wrong, s);
 }
 
 static void entry(fscheck_t *c, uint64_t lblk, uint32_t at, const uint8_t *e) {

@@ -810,6 +810,36 @@ TEST(from_a_computer) {
     unlink(cmds);
 }
 
+// Names beyond ASCII on a card whose superblock says their bytes count as unsigned: the index was made
+// with that hash, and the check asks for the same. With the flag turned round, names are lost.
+TEST(names_beyond_ascii) {
+    ramdisk_t keep = rd;
+    if (!ramdisk_open(&rd, BYTES))
+        die("no memory");
+    mount();
+    fs_why_t why = { 0 };
+    CHECK_EQ(fs_format(NULL, 0, &why), FS_OK);
+    uint8_t *flags = rd.image + 1024 + 0x160;
+    CHECK_EQ(flags[0] & 3, 1);
+    flags[0] ^= 3;
+    mounted();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/names"), FS_OK);
+    char p[128];
+    for (unsigned i = 0; i < 300; i++) {
+        snprintf(p, sizeof p, "/names/\xc3\xa9t\xc3\xa9-\xe5\xa4\x8f-\xd0\xbb\xd0\xb5\xd1\x82\xd0\xbe-%u", i);
+        put(p, 0);
+    }
+    fs_unmount();
+    CHECK_EQ(ramdisk_check(&rd, false, said, sizeof said), 0);
+    CHECK_EQ(ramdisk_e2fsck(&rd, judged, sizeof judged), 0);
+    flags[0] ^= 3;
+    CHECK(ramdisk_check(&rd, false, said, sizeof said) > 0);
+    CHECK(strstr(said, "aren't found") != NULL);
+    CHECK(ramdisk_e2fsck(&rd, judged, sizeof judged) != 0);
+    ramdisk_close(&rd);
+    rd = keep;
+}
+
 // --- random damage ------------------------------------------------------------------------------
 
 static uint32_t rnd_state;
@@ -894,6 +924,7 @@ int main(int argc, char **argv) {
     RUN(room_and_doubt);
     RUN(many_problems);
     RUN(from_a_computer);
+    RUN(names_beyond_ascii);
     RUN(random_places);
     RUN(random_places_more);
     bad = test_unknown_names();
