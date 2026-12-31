@@ -2,10 +2,10 @@ NAME
     lua - run Lua scripts on the second core
 
 SYNOPSIS
-    lua [-p | -s] [-m <size>] <file> [<arg>...]
-    lua [-p | -s] [-m <size>] -e <code>
-    lua [-p | -s] [-m <size>]
-    lua [-p | -s] [-m <size>] -b <file> [<arg>...]
+    lua [-p | -s] [-m <size>] [-f] <file> [<arg>...]
+    lua [-p | -s] [-m <size>] [-f] -e <code>
+    lua [-p | -s] [-m <size>] [-f]
+    lua [-p | -s] [-m <size>] [-f] -b <file> [<arg>...]
     <command> | lua <file>
     <command> | lua -e <code>
 
@@ -20,7 +20,8 @@ DESCRIPTION
     there, with only its own memory to write. When the heap is short that
     stack is in PSRAM, so the script starts all the same but runs slower:
     mostly by 1 to 8 %, one that makes strings all the time by up to 65 %;
-    'ps' says "slow stack" then. With -s it is always in the heap.
+    'ps' says "slow stack" then. With -s it is always in the heap, and with
+    -f a script that can't have it there doesn't start.
     'lua <file>' runs a script from the card (a relative path starts at the
     working directory; the file must be readable and marked to run for the
     one who runs it: 'chmod +x <file>', 'ls -l' shows it; so must a file
@@ -215,6 +216,14 @@ DESCRIPTION
     give it; it is not saved. 'ps' shows the limit, and
     sos.mem().script.limit gives it to the script. The autorun script runs
     with the default; a cron task takes the options on its line (man cron).
+
+    -f asks for a fast stack: the script starts with its stack in the heap
+    (SRAM), where it stays until the end, or not at all: "lua: no fast stack
+    (-f): 55 KB of SRAM needed in one piece, 21 KB free beside the reserve".
+    It never takes the last 64 KB above the reserve, with -s neither, and
+    doesn't wait for memory. A script that must not run slower asks for it
+    itself, in its first line: '#!/sys/bin/lua -f'. On a Pico 2 W it is
+    always so.
 
     ON A PICO PLUS 2 W a script gets its whole limit when it starts, as one
     piece that is its own until it ends ('mem' shows it under 'lua'), so a

@@ -9,6 +9,9 @@
 #include <string.h>
 
 #include "core/core1.h"
+#include "core/heap.h"
+#include "core/heaptag.h"
+#include "core/psheap.h"
 #include "edit/taskscreen_abi.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
@@ -17,6 +20,8 @@
 #include "lua_service/service_stubs.h"
 #include "script/script_bridge.h"
 #include "script/script_host.h"
+#include "script/script_mem.h"
+#include "script/script_opts.h"
 #include "script/script_run.h"
 #include "script/script_http_ask.h"
 #include "test.h"
@@ -515,6 +520,11 @@ static const char *start_task(uint16_t uid, const char *name, uint32_t *handle) 
     return script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, uid, name, handle);
 }
 
+static size_t sram = 400 * 1024;        // the fake heap's figure (weak in heaptag.c)
+extern bool fake_core1_stack;
+size_t heap_free(void) { return sram - (fake_core1_stack ? 12 * 1024 : 0); }
+size_t heap_largest_free(void) { return heap_free(); }
+
 static void end_all(void) {
     for (unsigned i = 0; i < SCRIPT_RUNS; i++) {
         fake_core1_who(i);
@@ -552,6 +562,46 @@ TEST(as_many_as_there_are_places) {
         CHECK_EQ(script_host_bg_state(handle[1]), SCRIPT_BG_RUNNING);
     }
     end_all();
+}
+
+// `-f`: a stack in SRAM or no start, for a second script as for the first, and what was taken for it is given back.
+TEST(a_fast_stack_or_no_start) {
+    begin();
+    static uint64_t region[3 * 1024 * 1024 / sizeof(uint64_t)];
+    psheap_reset_for_test();
+    CHECK(psheap_init(region, sizeof(region)));
+    CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
+    const script_opts_t slow_too = {.limit = 256 * 1024}, fast = {.limit = 256 * 1024, .fast = true};
+    const script_opts_t fast_in_sram = {.sram = true, .limit = 16 * 1024, .fast = true};
+    uint32_t h = 0;
+    CHECK((script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h) == NULL) == SEVERAL);     // there is room
+    size_t before = heap_tag_used(HEAP_LUA), pool = psheap_free_bytes();
+    unsigned at = fake_core1_current();
+    sram = heap_reserve() + SCRIPT_STACK_SPARE + (21 + 12) * 1024;
+    const char *why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h);
+    if (SEVERAL) {
+        CHECK(why && !strncmp(why, "no fast stack (-f): ", 20) && strstr(why, " KB of SRAM needed in one piece, 21 KB free beside the reserve"));
+        CHECK(heap_tag_used(HEAP_LUA) == before && psheap_free_bytes() == pool);
+        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &slow_too, 1000, "ann", &h));
+        CHECK(fake_core1_current() != at);              // the place wasn't lost
+        CHECK(script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast_in_sram, 1000, "ann", &h));     // -s: nor from there
+        end_all();
+        fake_core1_stack = false;                       // core 1 is parked: its stack is taken for the start and given back,
+        why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h);
+        CHECK(why && strstr(why, " 21 KB free") && !fake_core1_stack);      // and isn't said to be free
+        sram = 400 * 1024;
+        for (unsigned i = 0; i < SCRIPT_RUNS; i++)      // every place can still be had
+            CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", i % 2 ? &fast : &fast_in_sram, 1000, "ann", &h));
+    } else {
+        CHECK(why && !strstr(why, "-f"));               // one at a time; and then no stack is slow
+        end_all();
+        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h));
+    }
+    end_all();
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    sram = 400 * 1024;
+    psheap_reset_for_test();
 }
 
 // Each has its own requests: that one waits is nothing to the others, and an answer goes to the one that asked.
@@ -789,7 +839,7 @@ TEST(an_errors_lines_have_a_limit) {
 TEST_MAIN(RUN(refused_reboots_have_the_scripts_limit); RUN(an_errors_lines_have_a_limit);
           RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
-          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(each_has_its_own_requests);
+          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
           RUN(a_shells_job_serves_its_own); RUN(one_that_is_over_keeps_no_connection); RUN(messages_to_all_have_one_limit);
           RUN(each_has_its_own_user); RUN(a_session_has_several); RUN(a_script_does_not_read_another); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);

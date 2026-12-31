@@ -19,7 +19,7 @@ script runs, and every request are the same code for all.
 | `script_rights.c` | who may start, stop and see a script, and the uid it runs as |
 | `script_files.c` | the files a script opens itself and keeps open (`LR_FILES`), over `files/openfiles.c`; closed one a pass after its end |
 | `script_held.c` | the file or directory core 0 keeps open between a script's requests |
-| `script_opts.c` | the options before a script (`-p`, `-s`, `-m <size>`; cron's too), and its arguments packed |
+| `script_opts.c` | the options before a script (`-p`, `-s`, `-m <size>`, `-f`; cron's too), and its arguments packed |
 | `script_hash.c` | hashes and HMAC on core 0, in steps |
 | `script_codec.c` | base64 and hex, on core 1 |
 | `script_http_ask.c` | an HTTP request packed into the mailbox, and unpacked with every length checked |
