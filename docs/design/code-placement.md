@@ -163,22 +163,34 @@ interrupt isn't in SOS.
 
 ## 4. Comparing two versions
 
-Link each version in several orders and compare the ranges. An order: lines such as
-`*lwext4/src/*(.text .text.*)` and `. = . + 5264;` before the last line of the list, which move whole
-libraries against each other. Only the link is repeated.
+`tools/link-orders.py` does it, for a commit alone or for two:
 
-**Is it the change or its place?** Orders give a range; the swap gives an answer, with four images:
+    just new-worktree older <commit>             # a checkout of the other version
+    tools/link-orders.py build /tmp/a --tree ../older
+    tools/link-orders.py build /tmp/b --places /tmp/a
+    tools/link-orders.py time /tmp/a /tmp/b --who NAME --board dev-4
 
-1. From both maps (`sos.elf.map`), list the hot functions the script runs and each one's position: its address modulo
-   8 KB (0x2000). All equal: the difference is the change's own. The bodies can be compared with `objdump -d`.
-2. Build main with its hot functions at the change's positions, and the change with its own at main's. A filler does it:
-   a function of `.space N` before the first one that is off, and one after the last that brings the rest back. The
-   linker drops a filler nobody calls, so name it with `-Wl,-u,name`. Check the positions in the new map.
-3. Time all four on one board, by the board's clock (`bench.py`'s `*_inner` figures, or `sos.uptime()` in the script): what the
-   PC times over Wi-Fi comes in steps of about 100 ms. Write down beforehand which result means what.
+**Orders.** `build` compiles once and links four times: as the build does, and in the orders `r1` to `r3`, which move
+whole libraries and SOS's directories against each other, with gaps between. Lines before the last line of the list do it,
+such as `*/lwext4/src/*(... .text*)` and `. = . + 5264;`; the linker finds the changed list first, so the tree stays as it is
+and an older commit can be linked too. The hot groups stay in their places. An order's name says what it is: `r1` is the same
+order every time, as long as the tool's list of directories is. Inside a library or directory the order stays, so what a change
+moves there can still look like the change's own speed.
 
-If the time follows the position, and the two builds are level at equal positions, the change costs nothing. An example is in
-[scripts-beside-programs.md](scripts-beside-programs.md) §10.
+**Is it the change or its place?** Orders give a range; equal places give an answer. `--places` takes the other version's
+map and gives every function and table of constants, those of the hot groups too, the place in the cache (its address modulo
+8 KB, 0x2000) that it has there, in each order. One that has grown into the next goes to the end of its part, at its old place
+in the cache. What only one version has can't be placed; strings, the linker's veneers,
+the SDK's program information and its tables of functions to call at the start aren't, nor `.native_fix`, which is
+copied to RAM. The tool and its table name what
+isn't at its place. Two versions of 2026-12-30 with 308 changed files between them had all 8,796 functions and constants they
+share at equal places; a count with `nm` found only the kinds named here elsewhere, and one of the compiler's numbered tables in another file. The two must be built with the same
+options; the tool compares the build's own switches.
+
+**Timing.** The images take turns on one board, two rounds of them, timed by `bench.py`. For small differences look at the
+figures the board times itself (`lua.request`, `lua.loop_inner`, `lua.string_inner`, `lua.float`, `lua.sin`, `lua.table`, `lua.call`): what the PC
+times over Wi-Fi comes in steps of about 100 ms. A difference counts when it is there in every order, of three at least,
+and is larger than between two series of one image; the table says "better" or "worse" then, and nothing otherwise.
 
 ## 5. Not done
 

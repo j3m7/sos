@@ -208,6 +208,8 @@ def main():
     r.add_argument("--quick", action="store_true", help="one sample, small files, no reboot, "
                    "idle wait")
     r.add_argument("--no-reboot", action="store_true", help="leave the boot group out")
+    r.add_argument("--no-cold", action="store_true", help="leave out lua.start_cold, which waits "
+                   "35 s before each sample")
     r.add_argument("--no-card", action="store_true", help="a board without a card: leave out "
                    "the groups that need it")
     r.add_argument("--http-base", help="a tools/test/http-test-server.py the board can reach, "
