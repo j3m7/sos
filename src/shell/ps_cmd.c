@@ -111,6 +111,19 @@ static void line(shell_t *sh, const cells_t *c, const unsigned width[COLUMNS], c
     shell_printf(sh, "%.*s\n", (int)len, what);
 }
 
+// Everybody may see what runs by its name; its path and arguments are for who started it, and root
+// (docs/design/ps-kill.md §4).
+static void name_only(core1_row_t *r) {
+    size_t len = strlen(r->what), at = r->name_at < len ? r->name_at : len;
+    size_t n = r->name_len < len - at ? r->name_len : len - at;
+    if (!n) {
+        strcpy(r->what, "-");
+        return;
+    }
+    memmove(r->what, r->what + at, n);
+    r->what[n] = '\0';
+}
+
 // A name may hold any byte: a newline in it would look like another row.
 static void one_line(core1_row_t *r) {
     termtext_line(r->what, sizeof r->what - 1, r->what);
@@ -152,10 +165,11 @@ void ps_command(shell_t *sh, int argc, char **argv) {
     }
     for (unsigned i = 0; core1_row(i, &r); i++) {
         cells(&r, &c);
+        if (!script_may_control(sh, r.uid))
+            name_only(&r);
         one_line(&r);
-        const char *what = script_may_control(sh, r.uid) ? r.what : "-";
-        size_t len = strlen(what);
-        line(sh, &c, width, what, len > most ? utf8_cut(what, len, most) : len);
+        size_t len = strlen(r.what);
+        line(sh, &c, width, r.what, len > most ? utf8_cut(r.what, len, most) : len);
     }
 }
 

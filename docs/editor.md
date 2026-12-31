@@ -18,6 +18,8 @@ Ctrl-L. UTF-8 is fine, wide characters take two columns, and CRLF line ends are 
   clipboard holds up to 32 KB (taken at the first copy, leaving the heap's reserve, and freed
   when the editor closes); a paste that doesn't fit is refused whole. A selection never splits
   a character: both ends move by character, as the cursor does.
+- **Delete a selection** (#2100): Backspace, Delete and Ctrl-D remove it, of any size, and leave the
+  clipboard as it is. Without a selection they delete one character.
 - **Find and replace** (#959): Ctrl-R asks for the text to find (the last search offered,
   Enter keeps it) and the text to put in its place (empty deletes the matches). Each match from
   the cursor on is highlighted with a question on the message line: Y replaces it, N skips it,
@@ -26,10 +28,12 @@ Ctrl-L. UTF-8 is fine, wide characters take two columns, and CRLF line ends are 
   what it put in is never searched again. Replace-all is checked against the file's room first
   and refused whole if it wouldn't fit; a single replacement that doesn't fit ends the replace.
   The status line says how many were replaced and skipped.
-- **Undo** (#749): Ctrl-Z undoes the last cut, paste or single replacement and a second Ctrl-Z
-  redoes it. One step only, kept until the next edit or copy (the cut's text is the clipboard's,
-  so a copy ends it). In the editor Ctrl-Z is its key: the shell's job control doesn't see it (a
-  full-screen program isn't stopped by Ctrl-Z).
+- **Undo** (#749): Ctrl-Z undoes the last cut, paste, single replacement or deleted selection
+  and a second Ctrl-Z redoes it. One step only, kept until the next edit or copy (the cut's text
+  is the clipboard's, so a copy ends it). A deleted selection's text stays in the editor's
+  buffer until the next edit: its undo takes no memory, always fits, and a copy doesn't end it.
+  In the editor Ctrl-Z is its key: the shell's job control doesn't see it (a full-screen program
+  isn't stopped by Ctrl-Z).
 - **Keys:** the terminal's Shift+movement codes (xterm `ESC [ 1 ; 2 C` and the like, rxvt
   `ESC [ c`) are decoded as `KEY_SHIFT_*` (shell/keys.h); the shell's line editor and the pager
   take them as the plain key (`keys_unshift()`), so Shift+Up still recalls history.

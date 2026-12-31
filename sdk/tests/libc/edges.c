@@ -43,10 +43,10 @@ int main(void) {
     printf(" %d\n", errno == EINVAL);
     fclose(f);
 
-    // SOS takes O_APPEND at the open for good: fcntl() says so. One that came later can go again.
+    // SOS takes O_APPEND at the open for good: when it goes, the file is opened again. One that came later goes too.
     int fd = open("s", O_WRONLY | O_CREAT | O_APPEND, 0644);
     printf("%d", fcntl(fd, F_SETFL, 0));
-    printf(" %d", errno == EINVAL);
+    printf(" %d", fcntl(fd, F_GETFL) == O_WRONLY);
     printf(" %d %d", fcntl(fd, F_SETFL, O_APPEND), !!(fcntl(fd, F_GETFL) & O_APPEND));
     close(fd);
     fd = open("s", O_WRONLY);

@@ -503,6 +503,7 @@ TEST(the_row_for_ps) {
     core1_row_t r = {0};
     CHECK(unz_init_apart(&u, &sh, "gunzip"));
     fakes[0].job.kind->row(fakes[0].job.of, &r);
+    CHECK(!r.name_at && r.name_len == strlen(r.what));          // everybody sees all of it: no file's name is in there
     CHECK(!strcmp(r.what, "unpacking (gunzip)") && r.shell == &sh && r.mem_bytes > 40000 && r.mem_bytes < 70000);
     unz_end(&u);
 }

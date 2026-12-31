@@ -69,19 +69,18 @@ static int on_path(int number, const char *path, int c, int d) {
 
 // --- files ---
 
-// SOS gives a program six open files; programs may want more (a compiler's nested headers). So a program's file
-// numbers are this table's, and when SOS has no place left, the file that is only read and was used the longest
-// time ago is put aside: closed, and opened again at its place when it's next used. If it has changed by then,
-// that use fails with ESTALE.
+// SOS gives a program six open files; programs may want more (a compiler's nested headers). So a program's files are this
+// table's, and when SOS has no place left, the file that is only read and was used the longest time ago is put aside: closed,
+// and opened again at its place when it's next used. If it has changed by then, that use fails with ESTALE.
 #define FILES 64
 #define ASIDE (-1)
 
 static struct {
-    char *path;             // set: only read, can be put aside; or `gone`
+    char *path;             // of one that is only read or was opened to append, to open it again; or `gone`
     int number;             // SOS's, or ASIDE
-    unsigned short open;    // how often it's to be closed; 0: a free place
+    unsigned open;          // how many file numbers it has; 0: a free place
     unsigned used;          // `clock_` at its last use
-    int flags;              // open()'s
+    int flags;              // open()'s; 0: only read, can be put aside
     char append;            // O_APPEND came later, by fcntl(): SOS doesn't know
     char gone;              // the path was removed while the file was open, which SOS refuses: close() does it
     off_t at;               // while aside, with what the file was then
@@ -89,24 +88,49 @@ static struct {
 } files[FILES];
 static unsigned clock_;
 
+// What a program's file number leads to: dup() makes a second one for the same file, with the same place in it.
+#define TERMINAL FILES      // + 0, 1 or 2: SOS's own, the terminal or a pipe
+static unsigned char leads_to[FILES];       // 0: as at the start; CLOSED; or a file, or TERMINAL + n, and 1
+#define CLOSED 255
+_Static_assert(TERMINAL + 3 < CLOSED, "each has a value");
+
+static int file_of(int fd) {
+    int to = fd < 0 || fd >= FILES ? CLOSED : leads_to[fd];
+    return to == CLOSED ? -1 : to ? to - 1 : fd < 3 ? TERMINAL + fd : -1;
+}
+
+// The lowest free number that isn't below `fd`, or an error below zero.
+static int free_number(int fd) {
+    while (fd < FILES && file_of(fd) >= 0)
+        fd++;
+    return fd < FILES ? fd : -EMFILE;
+}
+
+// Closed at SOS, with what is needed to open it again. 0, or an error below zero.
+static int close_for_now(int f) {
+    files[f].at = 0;
+    int r = call(SOS_CALL_LSEEK, files[f].number, (int)&files[f].at, SEEK_CUR, 0);
+    if (r >= 0)
+        r = call(SOS_CALL_FSTAT, files[f].number, (int)&files[f].was, sizeof files[f].was, 0);
+    if (r < 0)
+        return r;
+    call(SOS_CALL_CLOSE, files[f].number, 0, 0, 0);
+    files[f].number = ASIDE;
+    return 0;
+}
+
 static int put_aside(void) {
     for (uint64_t failed = 0;;) {               // files SOS says nothing of any more (another user took them over): not these
         int old = -1;
-        for (int i = 3; i < FILES; i++)
-            if (files[i].open && files[i].path && !files[i].gone && files[i].number != ASIDE && !(failed >> i & 1) &&
+        for (int i = 0; i < FILES; i++)
+            if (files[i].open && files[i].path && !files[i].flags && !files[i].gone && files[i].number != ASIDE && !(failed >> i & 1) &&
                 (old < 0 || clock_ - files[i].used > clock_ - files[old].used))
                 old = i;
         if (old < 0)
             return 0;
-        files[old].at = 0;
-        if (call(SOS_CALL_LSEEK, files[old].number, (int)&files[old].at, SEEK_CUR, 0) < 0 ||
-            call(SOS_CALL_FSTAT, files[old].number, (int)&files[old].was, sizeof files[old].was, 0) < 0) {
-            failed |= (uint64_t)1 << old;
-            continue;
-        }
-        call(SOS_CALL_CLOSE, files[old].number, 0, 0, 0);
-        files[old].number = ASIDE;
-        return 1;
+        if (!close_for_now(old))
+            return 1;
+        failed |= (uint64_t)1 << old;
     }
 }
 _Static_assert(FILES <= 64, "a bit for each");
@@ -119,25 +143,24 @@ static int open_number(const char *path, int flags, int mode) {
     return r;
 }
 
-// SOS's number for a program's, or an error below zero.
-static int number_of(int fd) {
-    if (fd >= 0 && fd < 3 && !files[fd].open)
-        return files[fd].number == ASIDE ? -EBADF : fd;     // close() or the terminal's
-    if (fd < 0 || fd >= FILES || !files[fd].open)
+// SOS's number for a file, or an error below zero.
+static int number_of(int f) {
+    if (f < 0)
         return -EBADF;
-    files[fd].used = ++clock_;
-    if (files[fd].number != ASIDE)
-        return files[fd].number;
-    if (!files[fd].path)
-        return -EBADF;          // __dup3() took its file
-    int r = open_number(files[fd].path, O_RDONLY, 0);
+    if (f >= TERMINAL)
+        return f - TERMINAL;
+    files[f].used = ++clock_;
+    if (files[f].number != ASIDE)
+        return files[f].number;
+    int r = open_number(files[f].path, files[f].flags, 0);
     if (r < 0)
         return r;
     sos_stat_t is = {0};
-    off_t at = files[fd].at;
+    off_t at = files[f].at;
     int bad = call(SOS_CALL_FSTAT, r, (int)&is, sizeof is, 0);
-    if (bad >= 0 && (is.ino != files[fd].was.ino || is.size != files[fd].was.size || is.mtime != files[fd].was.mtime ||
-                     is.mtime_nsec != files[fd].was.mtime_nsec))
+    if (bad >= 0 && (is.ino != files[f].was.ino || is.gen != files[f].was.gen ||
+                     (!files[f].flags && (is.size != files[f].was.size || is.mtime != files[f].was.mtime ||
+                                          is.mtime_nsec != files[f].was.mtime_nsec))))
         bad = -ESTALE;
     if (bad >= 0)
         bad = call(SOS_CALL_LSEEK, r, (int)&at, SEEK_SET, 0);
@@ -145,7 +168,7 @@ static int number_of(int fd) {
         call(SOS_CALL_CLOSE, r, 0, 0, 0);
         return bad;
     }
-    return files[fd].number = r;
+    return files[f].number = r;
 }
 
 int open(const char *path, int flags, ...) {
@@ -156,92 +179,90 @@ int open(const char *path, int flags, ...) {
         mode = va_arg(ap, int);
         va_end(ap);
     }
-    int fd = 3;
-    while (fd < FILES && files[fd].open)
-        fd++;
-    if (fd == FILES)
-        return result(-EMFILE);
+    int fd = free_number(0), f = 0;
+    if (fd < 0)
+        return result(fd);
+    while (files[f].open)                   // there are as many places as numbers
+        f++;
     // These say nothing here: no program starts another, and offsets have 64 bits.
     flags &= ~(O_CLOEXEC | O_LARGEFILE | O_NOCTTY);
     int r = open_number(path, flags, mode);
     if (r < 0)
         return result(r);
-    files[fd].number = r;
-    files[fd].open = 1;
-    files[fd].used = ++clock_;
-    files[fd].flags = flags & (O_WRONLY | O_RDWR | O_APPEND);
-    files[fd].append = files[fd].gone = 0;
+    files[f].number = r;
+    files[f].open = 1;
+    files[f].used = ++clock_;
+    files[f].flags = flags & (O_WRONLY | O_RDWR | O_APPEND);
+    files[f].append = files[f].gone = 0;
     // Without memory for the path it stays open. No program changes its directory, so a relative one will do.
-    files[fd].path = flags == O_RDONLY ? strdup(path) : NULL;
+    files[f].path = flags == O_RDONLY || (flags & O_APPEND) ? strdup(path) : NULL;
+    leads_to[fd] = (unsigned char)(f + 1);
     return fd;
-}
-
-// A copy of a file number is the same number, closed as often as it was given out. That is what a copy is
-// elsewhere too, but for its number: both share the place in the file.
-int dup(int fd) {
-    if (fd < 3 || fd >= FILES || !files[fd].open)
-        return result(-EBADF);
-    if (files[fd].open == 0xffff)
-        return result(-EMFILE);
-    files[fd].open++;
-    return fd;
-}
-
-// freopen()'s: `to` becomes the file that `fd` is, which freopen() closes next. So it is moved, not copied: `fd` stays open as
-// a number, with nothing behind it.
-__attribute__((visibility("hidden"))) int __dup3(int fd, int to, int flags) {
-    (void)flags;
-    if (fd < 3 || fd >= FILES || !files[fd].open || to < 0 || to >= FILES)
-        return result(-EBADF);
-    unsigned short copies = files[to].open;     // dup()'s have the same number: the new file is theirs too
-    if (copies)
-        files[to].open = 1;
-    if (to < 3 || copies)
-        close(to);
-    files[to] = files[fd];
-    files[to].open = copies ? copies : 1;
-    files[fd].path = NULL;
-    files[fd].gone = 0;
-    files[fd].number = ASIDE;
-    return to;
 }
 
 // A connection's handle (net/progconn_abi.h), which read(), write() and close() take as they take a file's number.
 static int is_connection(int fd) { return fd >= SOS_CONN_FIRST && fd < SOS_CONN_FIRST + SOS_CONN_MAX; }
 _Static_assert(FILES <= SOS_CONN_FIRST, "no file has a connection's number");
 
+static int close_file(int f) {
+    int r = files[f].number == ASIDE ? 0 : call(SOS_CALL_CLOSE, files[f].number, 0, 0, 0);
+    if (files[f].gone)
+        call(SOS_CALL_UNLINK, (int)files[f].path, (int)strlen(files[f].path), 0, 0);
+    files[f].gone = 0;
+    free(files[f].path);
+    files[f].path = NULL;
+    return r;
+}
+
 int close(int fd) {
     if (is_connection(fd))
         return result(call(SOS_CALL_CLOSE, fd, 0, 0, 0));
-    if (fd >= 0 && fd < 3 && !files[fd].open && files[fd].number != ASIDE) {
-        files[fd].number = ASIDE;       // SOS doesn't close these: from here on they are closed for this program
-        return 0;
-    }
-    if (fd < 0 || fd >= FILES || !files[fd].open)
+    int f = file_of(fd);
+    if (f < 0)
         return result(-EBADF);
-    if (--files[fd].open)
-        return 0;
-    int number = files[fd].number;
-    files[fd].number = ASIDE;
-    int r = number == ASIDE ? 0 : call(SOS_CALL_CLOSE, number, 0, 0, 0);
-    if (files[fd].gone)
-        call(SOS_CALL_UNLINK, (int)files[fd].path, (int)strlen(files[fd].path), 0, 0);
-    files[fd].gone = 0;
-    free(files[fd].path);
-    files[fd].path = NULL;
-    return result(r);
+    leads_to[fd] = CLOSED;                  // SOS doesn't close the terminal's: they are closed for this program
+    return f >= TERMINAL || --files[f].open ? 0 : result(close_file(f));
 }
+
+// `to`, which is free, leads where `fd` does.
+static int also(int fd, int to) {
+    int f = file_of(fd);
+    if (f < 0 || to < 0)
+        return result(f < 0 ? -EBADF : to);
+    if (f < TERMINAL)
+        files[f].open++;
+    leads_to[to] = (unsigned char)(f + 1);
+    return to;
+}
+
+int dup(int fd) { return also(fd, free_number(0)); }
+
+int dup2(int fd, int to) {
+    if (file_of(fd) < 0 || to < 0 || to >= FILES)
+        return result(-EBADF);
+    if (fd == to)
+        return to;
+    int e = errno;
+    close(to);                              // whether that fails isn't said
+    errno = e;
+    return also(fd, to);
+}
+
+int dup3(int fd, int to, int flags) {
+    return fd == to || (flags & ~O_CLOEXEC) ? result(-EINVAL) : dup2(fd, to);
+}
+__attribute__((visibility("hidden"))) int __dup3(int fd, int to, int flags) { return dup3(fd, to, flags); }
 
 // The file that was opened last is `path`, which SOS doesn't remove while it is open: it goes with it (tmpfile()).
 __attribute__((visibility("hidden"))) int __gone_at_close(const char *path) {
-    for (int i = 3; i < FILES; i++)
+    for (int i = 0; i < FILES; i++)
         if (files[i].open && files[i].used == clock_ && !files[i].path && (files[i].path = strdup(path)))
             return files[i].gone = 1;
     return 0;
 }
 
 static int on_file(int number, int fd, int b, int c, int d) {
-    int n = is_connection(fd) && (number == SOS_CALL_READ || number == SOS_CALL_WRITE) ? fd : number_of(fd);
+    int n = is_connection(fd) && (number == SOS_CALL_READ || number == SOS_CALL_WRITE) ? fd : number_of(file_of(fd));
     return n < 0 ? n : call(number, n, b, c, d);
 }
 
@@ -258,7 +279,7 @@ static int same_file(int i, const sos_stat_t *is, int aside) {
 // Before a file is removed or another takes its name: when it was put aside it is opened again, so that SOS knows that it is
 // open and decides. -1: it can't be, and is in use all the same. Files below a directory that gets another name aren't found.
 static int open_again(const char *path) {
-    int i = 3;
+    int i = 0;
     while (i < FILES && !(files[i].open && files[i].number == ASIDE))
         i++;
     sos_stat_t is = {0};
@@ -274,7 +295,7 @@ static int open_again(const char *path) {
 
 // After a rename: the name by which a file is opened again when it was put aside.
 static void has_name(const char *path) {
-    int i = 3, e = errno;
+    int i = 0, e = errno;
     while (i < FILES && !(files[i].open && files[i].path))
         i++;
     sos_stat_t is = {0};
@@ -307,7 +328,8 @@ ssize_t read(int fd, void *to, size_t n) {
 // All of it: a call moves 4096 bytes at most, and callers seldom expect a short write.
 ssize_t write(int fd, const void *from, size_t n) {
     size_t done = 0;
-    if (fd >= 0 && fd < FILES && files[fd].append) {
+    int f = file_of(fd);
+    if (f >= 0 && f < TERMINAL && files[f].append) {
         off_t at = 0;
         on_file(SOS_CALL_LSEEK, fd, (int)&at, SEEK_END, 0);
     }
@@ -352,7 +374,7 @@ int stat(const char *path, struct stat *to) {
 int lstat(const char *path, struct stat *to) { return stat(path, to); }
 
 int fstat(int fd, struct stat *to) {
-    if (fd >= 0 && fd < 3 && number_of(fd) == fd && !files[fd].open) {      // the terminal, or a pipe
+    if (file_of(fd) >= TERMINAL) {              // or a pipe
         memset(to, 0, sizeof *to);
         to->st_mode = isatty(fd) ? S_IFCHR | 0600 : S_IFIFO | 0600;
         return 0;
@@ -361,25 +383,45 @@ int fstat(int fd, struct stat *to) {
     return stat_done(on_file(SOS_CALL_FSTAT, fd, (int)&s, sizeof s, 0), &s, to);
 }
 
-// How a file was opened, and whether every write goes to its end. No program starts another: FD_CLOEXEC says nothing.
+// SOS knows since open() that every write goes to the end, and can't be told otherwise: the file is opened again without it.
+static int without_append(int f) {
+    int r = files[f].path ? close_for_now(f) : -ENOMEM;     // open() had none for its path
+    if (r < 0)
+        return r;
+    files[f].flags &= ~O_APPEND;
+    r = number_of(f);
+    if (r >= 0)
+        return 0;
+    files[f].flags |= O_APPEND;             // as it was
+    number_of(f);
+    return r;
+}
+
+// How a file was opened, whether every write goes to its end, and copies of its number. No program starts another: FD_CLOEXEC
+// says nothing.
 int fcntl(int fd, int what, ...) {
     va_list ap;
-    int n = number_of(fd);
+    int f = file_of(fd), n = number_of(f);
     if (n < 0)
         return result(n);
+    va_start(ap, what);
+    n = what == F_SETFL || what == F_DUPFD || what == F_DUPFD_CLOEXEC ? va_arg(ap, int) : 0;
+    va_end(ap);
     switch (what) {
     case F_GETFD:
     case F_SETFD:
         return 0;
+    case F_DUPFD:
+    case F_DUPFD_CLOEXEC:
+        return n < 0 || n >= FILES ? result(-EINVAL) : also(fd, free_number(n));
     case F_GETFL:
-        return files[fd].open ? files[fd].flags | (files[fd].append ? O_APPEND : 0) : O_RDWR;
+        return f >= TERMINAL ? O_RDWR : files[f].flags | (files[f].append ? O_APPEND : 0);
     case F_SETFL:
-        va_start(ap, what);
-        n = va_arg(ap, int) & O_APPEND;
-        va_end(ap);
-        if (files[fd].open && (files[fd].flags & O_APPEND))
-            return n ? 0 : result(-EINVAL);     // SOS knows of it since open(), and can't be told otherwise
-        files[fd].append = n != 0;
+        if (f >= TERMINAL)
+            return 0;
+        if (files[f].flags & O_APPEND)
+            return n & O_APPEND ? 0 : result(without_append(f));
+        files[f].append = (n & O_APPEND) != 0;
         return 0;
     }
     return result(-EINVAL);
@@ -609,10 +651,8 @@ void *sbrk(intptr_t more) {
 
 __attribute__((noreturn)) void _exit(int status) {
     for (int i = 0; i < FILES; i++)
-        if (files[i].gone) {
-            files[i].open = 1;
-            close(i);
-        }
+        if (files[i].gone)
+            close_file(i);
     for (;;)
         call(SOS_CALL_EXIT, status, 0, 0, 0);
 }

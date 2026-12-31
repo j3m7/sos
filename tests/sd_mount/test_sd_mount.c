@@ -1076,6 +1076,44 @@ TEST(what_fails_is_not_excused) {
     CHECK(sos_loophold.fault);
 }
 
+// The log's line on a held main loop says how much of it was the card: its reads, writes and syncs, one
+// that fails above 25 MHz with what the card is asked after it, and not core 1's.
+TEST(the_cards_time_is_in_the_held_line) {
+    char line[LOOPHOLD_LINE];
+    mounted_card();
+    loop_pass();
+    loophold_begin(&sos_loophold, (uint32_t)time_us_64());
+    cfg.slow_ms = 300;
+    CHECK(sdcard_volume_read(SB_SECTOR + 800, 8, io));
+    cfg.slow_ms = 0;
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, io));
+    cfg.stop_busy_ms = 1900;
+    CHECK(sdcard_volume_sync());
+    CHECK(sos_loophold.part_card.calls >= 3);
+    CHECK(sos_loophold.part_card.max_us >= 1900000 && sos_loophold.part_card.max_us < 2000000);
+    CHECK(sos_loophold.part_card.us >= sos_loophold.part_card.max_us + 300000);
+    CHECK(loophold_end(&sos_loophold, (uint32_t)time_us_64()));
+    CHECK(loophold_line(&sos_loophold, 0, line));
+    CHECK(strstr(line, "; card: ") && strstr(line, "longest 1.9 s"));
+
+    loop_pass();                        // a sync that fails
+    loophold_begin(&sos_loophold, (uint32_t)time_us_64());
+    cfg.stop_busy_ms = 0;
+    CHECK(sdcard_volume_write(SB_SECTOR + 1000, 2, io));
+    cfg.stop_busy_ms = 60000;
+    spi_set_baudrate(NULL, 37500000);
+    uint32_t before = sos_loophold.part_card.us;
+    t0_ns = now_ns;
+    CHECK(!sdcard_volume_sync());
+    CHECK(sos_loophold.part_card.us - before + 1 >= (now_ns - t0_ns) / 1000);     // all of it, to the microsecond
+
+    loophold_begin(&sos_loophold, (uint32_t)time_us_64());
+    host_core = 1;
+    sdcard_volume_read(SB_SECTOR + 800, 8, io);
+    host_core = 0;
+    CHECK_EQ(sos_loophold.part_card.calls, 0);
+}
+
 // A command that holds one pass and feeds the watchdog itself: a bad place, however often it is met,
 // doesn't cost the good ones their time.
 TEST(a_long_command_keeps_its_time) {
@@ -1751,7 +1789,8 @@ static void cancelled_format(const char *words, format_end_t end) {
     if (!job)
         return;
     core1_row_t r;                      // `ps`
-    CHECK(core1_row(0, &r) && r.id >= 100 && !r.uid && r.shell == &format_sh && r.line && !strncmp(r.what, "sd format, ", 11));
+    CHECK(core1_row(0, &r) && r.id >= 100 && !r.uid && r.shell == &format_sh && r.line && !strncmp(r.what, "sd format, ", 11) &&
+          !r.name_at && r.name_len == 9);
     const char *goes_on = card_job_kill(r.id);          // `kill`: not part way
     CHECK(goes_on && !strcmp(goes_on, "it can't be stopped part way") && !core1_task.stop);
     if (end == ENDED_ALREADY)
@@ -1961,6 +2000,7 @@ int main(int argc, char **argv) {
     RUN(a_pass_on_a_card_busy_for_good);
     RUN(the_first_bad_read_of_a_pass_has_all_its_tries);
     RUN(what_fails_is_not_excused);
+    RUN(the_cards_time_is_in_the_held_line);
     RUN(a_long_command_keeps_its_time);
     RUN(core_1_has_no_limit);
     RUN(a_long_command_on_a_card_that_stalls);
