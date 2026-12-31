@@ -7,12 +7,12 @@
 
 #include "tlsf.h"
 
-// TLSF's control block: 3,188 bytes on the board, 6,536 on a 64-bit host (pointers are twice
+// TLSF's control block: 2,396 bytes on the board, 4,456 on a 64-bit host (pointers are twice
 // the size). psheap_init() refuses the pool if tlsf_size() says this is too small.
 #if UINTPTR_MAX > 0xFFFFFFFFu
-#define PSHEAP_CTL_BYTES 6656
+#define PSHEAP_CTL_BYTES 4480
 #else
-#define PSHEAP_CTL_BYTES 3200
+#define PSHEAP_CTL_BYTES 2400
 #endif
 static uint64_t ctl_mem[PSHEAP_CTL_BYTES / sizeof(uint64_t)];
 

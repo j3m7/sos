@@ -183,6 +183,31 @@ TEST(huge_requests_are_refused) {
     CHECK(psheap_check());
 }
 
+// TLSF's lists end below 16 MB (FL_INDEX_MAX, lib/tlsf/README.sos.md): a request there or past it fails and touches nothing,
+// by each way in, also where rounding up to the next class goes past the last list.
+TEST(requests_past_the_last_list_fail) {
+    const size_t max = tlsf_block_size_max();
+    CHECK_EQ(max, 16u * 1024 * 1024);
+    static uint64_t ctl[8192 / sizeof(uint64_t)];
+    CHECK(tlsf_size() <= sizeof ctl);
+    tlsf_t t = tlsf_create(ctl);
+    CHECK(t && tlsf_add_pool(t, region, POOL));
+    const size_t sizes[] = {max / 2, max - max / 32, max - 4096, max - 64, max - 1, max, max + 1, 2 * max, (size_t)1 << 30};
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        CHECK(!tlsf_malloc(t, sizes[i]) && !tlsf_malloc_near(t, sizes[i]));
+        CHECK(!tlsf_memalign(t, 32, sizes[i]) && !tlsf_memalign_top(t, 32, sizes[i]) && !tlsf_top_fits(t, 32, sizes[i]));
+        void *p = tlsf_malloc(t, 100);
+        CHECK(p && !tlsf_resize_in_place(t, p, sizes[i]));
+        tlsf_free(t, p);
+        CHECK_EQ(tlsf_check(t), 0);
+    }
+    void *all = tlsf_malloc_near(t, POOL / 2);
+    CHECK(all != NULL);
+    tlsf_free(t, all);
+    psheap_reset_for_test();
+    CHECK(!psheap_init(region, max + 4096));        // a pool past it: refused before anything is written
+}
+
 TEST(resize_in_place) {
     fresh(POOL);
     char *a = psheap_alloc(1000);
@@ -344,6 +369,7 @@ TEST_MAIN(
     RUN(largest_free_is_a_bound_that_holds);
     RUN(largest_free_holds_at_the_bottom);
     RUN(huge_requests_are_refused);
+    RUN(requests_past_the_last_list_fail);
     RUN(resize_in_place);
     RUN(top_blocks_leave_the_pool_whole);
     RUN(top_blocks_find_their_own_hole);
