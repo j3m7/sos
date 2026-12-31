@@ -10,7 +10,7 @@ With KEYS set there is a full screen of 24 x 80, and time passes only while the 
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
-Ctrl-C comes. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
+Ctrl-C comes. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. TAKEN=3: SOS says nothing of the place in the first file, as when another user took it over. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
 their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the user's (one with a port is for no other),
 NAME is the program's argv[0], as typed on a board, if not its bare name.
@@ -458,6 +458,8 @@ class Program:
                     sys.stderr.flush()
                 return len(data)
             return os.write(self.fd(a[0]), data)
+        if n == 5 and a[0] == int(os.environ.get("TAKEN", 0)):
+            return -5
         if n == 5:
             at = struct.unpack("<q", self.uc.mem_read(a[1], 8))[0]
             put(a[1], struct.pack("<q", os.lseek(self.fd(a[0]), at, a[2])))
@@ -478,7 +480,10 @@ class Program:
             {9: os.unlink, 11: lambda p: os.mkdir(p, a[2]), 12: os.rmdir, 13: lambda p: os.chmod(p, a[2])}[n](path(a[0], a[1]))
             return 0
         if n == 10:
-            os.rename(path(a[0], a[1]), path(a[2], a[3]))
+            old, new = path(a[0], a[1]), path(a[2], a[3])
+            if any(self.same(fd, new) and not self.same(fd, old) for fd in self.files.values()):
+                return -16              # nor replaces one
+            os.rename(old, new)
             return 0
         if n == 20:
             m = next(i for i in range(2) if i not in self.dirs)

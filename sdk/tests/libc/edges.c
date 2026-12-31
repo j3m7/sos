@@ -5,6 +5,7 @@
 // glibc takes otherwise, the last bytes of the program's memory and a file of 3 GiB ("big", which tests/libc.sh
 // makes). What it prints is in edges.txt.
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -175,6 +176,68 @@ int main(void) {
     printf(" %d", snprintf(d, sizeof d, "%lc", (wint_t)0xe9));
     printf(" %d", sscanf("\xe9z", "%3ls", ws));
     printf(" %x %x\n", (unsigned)ws[0], (unsigned)ws[1]);
+
+    // A file that is only read and was put aside, as SOS has six open: it isn't removed, and is read on under its new name.
+    int nine[9];
+    for (int i = 0; i < 9; i++) {
+        char at[2] = { (char)('p' + i), 0 };
+        nine[i] = open(at, O_WRONLY | O_CREAT, 0644);
+        write(nine[i], at, 1);
+        write(nine[i], "123", 3);
+        close(nine[i]);
+        nine[i] = open(at, O_RDONLY);
+        read(nine[i], d, 1);
+    }
+    errno = 0;
+    int kept = unlink("p");
+    printf("%d %d", kept, errno == EBUSY);
+    for (int i = 2; i < 9; i++)
+        read(nine[i], d, 1);
+    printf(" %d", rename("p", "moved"));
+    for (int i = 2; i < 9; i++)                             // aside again: opened by the new name
+        read(nine[i], d, 1);
+    d[1] = 0;
+    printf(" %d %c", (int)read(nine[0], d, 1), d[0]);
+    errno = 0;                                              // "q" was put aside, and isn't replaced or removed either
+    kept = rename("r", "q");
+    printf(" %d %d", kept, errno == EBUSY);
+    for (int i = 2; i < 9; i++)
+        read(nine[i], d, 1);
+    errno = 0;
+    kept = remove("q");
+    printf(" %d %d", kept, errno == EBUSY);
+    printf(" %d", (int)read(nine[1], d, 1));
+    // Six files that are written: nothing can be put aside for "q", so it can't be opened again and stays all the same.
+    int six[6];
+    for (int i = 2; i < 9; i++)
+        close(nine[i]);
+    for (int i = 0; i < 6; i++) {
+        char at[2] = { (char)('A' + i), 0 };
+        six[i] = open(at, O_WRONLY | O_CREAT, 0644);
+    }
+    errno = 0;
+    kept = unlink("q");
+    printf(" %d %d", kept, errno == EBUSY);
+    for (int i = 0; i < 6; i++) {
+        char at[2] = { (char)('A' + i), 0 };
+        close(six[i]);
+        unlink(at);
+    }
+    printf(" %d", (int)read(nine[1], d, 1));
+    // Every entry of a directory has a number.
+    DIR *here = opendir(".");
+    int entries = 0, numberless = 0;
+    for (struct dirent *e; (e = readdir(here)); )
+        entries++, numberless += !e->d_ino;
+    closedir(here);
+    for (int i = 0; i < 9; i++) {
+        char at[2] = { (char)('p' + i), 0 };
+        if (i < 2)
+            close(nine[i]);
+        unlink(at);
+    }
+    printf(" %d", unlink("moved"));
+    printf(" %d %d\n", entries >= 9, numberless);
 
     // Four bytes with no NUL and nothing behind them: nothing more is read. This overwrites the arguments.
     char *end = END - 4;

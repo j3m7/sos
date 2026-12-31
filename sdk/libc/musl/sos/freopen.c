@@ -1,6 +1,9 @@
 #include "stdio_impl.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+
+/* musl's, but for one thing, marked SOS below. */
 
 /* The basic idea of this implementation is to open a new FILE,
  * hack the necessary parts of the new FILE into the old one, then
@@ -26,7 +29,20 @@ FILE *freopen(const char *restrict filename, const char *restrict mode, FILE *re
 		if (syscall(SYS_fcntl, f->fd, F_SETFL, fl) < 0)
 			goto fail;
 	} else {
+		int e = errno;
 		f2 = fopen(filename, mode);
+		if (!f2 && errno == EBUSY) {
+			/* SOS: the stream's own file, which can't be open twice while it is written */
+			close(f->fd);
+			errno = e;
+			f2 = fopen(filename, mode);
+			if (!f2) {
+				e = errno;
+				fclose(f);
+				errno = e;
+				return NULL;
+			}
+		}
 		if (!f2) goto fail;
 		if (f2->fd == f->fd) f2->fd = -1; /* avoid closing in fclose */
 		else if (__dup3(f2->fd, f->fd, fl&O_CLOEXEC)<0) goto fail2;
