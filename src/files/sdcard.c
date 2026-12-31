@@ -187,14 +187,15 @@ static uint32_t (*lib_get_num_sectors)(sd_card_t *);
 
 static readahead_t ra;                  // the layer's read-ahead (#1007), below
 
-// A call into the driver that began at `t0` ended: in test builds its time is counted for
-// `load polls` (core/polltime.h). Core 1's (a card job) is no main-loop time.
+// A call into the driver that began at `t0` ended: its time is counted for the log's line on a main loop that is held
+// (core/loophold.h), and in test builds for `load polls` (core/polltime.h). Core 1's (a card job) is no main-loop time.
 static void card_timed(uint64_t t0) {
+    if (get_core_num() != 0)
+        return;
+    uint32_t us = (uint32_t)(time_us_64() - t0);
+    loophold_card(&sos_loophold, us);
 #ifdef SOS_TEST_COMMANDS
-    if (get_core_num() == 0)
-        polltime_card(&sos_polltime, time_us_64() - t0);
-#else
-    (void)t0;
+    polltime_card(&sos_polltime, us);
 #endif
 }
 
@@ -323,8 +324,8 @@ static block_dev_err_t card_sync(sd_card_t *c) {
     uint32_t khz = spi_get_baudrate(spi.hw_inst) / 1000;    // clock_judge() may slow it
     uint32_t errors = bus_errors();
     block_dev_err_t r = c->sync(c);
-    card_timed(t0);
     clock_judge(c, errors, r);
+    card_timed(t0);                         // with what clock_judge() asked the card, as for a read and a write
     hold_told(c, r);
     if (r != SD_BLOCK_DEVICE_ERROR_NONE) {
         write_failures++;
