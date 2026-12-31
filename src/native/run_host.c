@@ -71,6 +71,7 @@ typedef struct {
     uint16_t starter_uid;
     char starter_name[CONFIG_USER_NAME_MAX + 1];
     char desc[96];                      // the program's path, cut to fit
+    uint8_t name_at;                    // where its last part begins there; at the end: that was cut off
     char *args;                         // argv and envp as they go into its memory
     uint32_t args_len;
     openfiles_t *calls;                 // the program's open files
@@ -160,6 +161,11 @@ static void native_cut(void *of, const char *why) {
     snprintf(p->cut_why, sizeof p->cut_why, "%s", why);
 }
 
+// Its name for core 1's messages and `health`, which everybody reads: without its directories, as in `ps`.
+static const char *short_name(const prog_t *p) {
+    return p->desc[p->name_at] ? p->desc + p->name_at : "a program";
+}
+
 static void native_row(void *of, core1_row_t *r) {
     const prog_t *p = of;
     r->uid = p->starter_uid;
@@ -170,6 +176,7 @@ static void native_row(void *of, core1_row_t *r) {
         r->state = CORE1_ROW_ASKS;
     r->mem_bytes = p->task->at.mem.data.end - p->task->at.mem.code.start;
     snprintf(r->what, sizeof r->what, "%s", p->desc);
+    core1_row_name(r, p->name_at, strlen(p->desc));
 }
 
 static void native_kill(void *of) {
@@ -364,6 +371,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->starter_uid = shell_uid(sh);
         snprintf(p->starter_name, sizeof p->starter_name, "%s", shell_user(sh));
         utf8_copy(p->desc, sizeof p->desc, path);
+        p->name_at = (uint8_t)path_name_at(path, strlen(p->desc));
         p->line = sh->job.chain;
         p->owner = sh;
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own
@@ -374,7 +382,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         place->table = (core1_regions_t){0};
         place->doubles_kept = p->task->doubles;     // zeros: the whole task is
         why = box_regions(&place->table, &p->task->at.mem, native_fix_at())
-                  ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = p->desc, .id = p->gen, .of = p })
+                  ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = short_name(p), .id = p->gen, .of = p })
                   : "its memory can't be protected (a bug)";
     }
     if (why) {

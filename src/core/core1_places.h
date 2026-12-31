@@ -124,7 +124,8 @@ void core1_place_wait(core1_place_t *p, uint64_t until);
 // other place its turn first when that is due. Nothing else may call box_go() for a place.
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs);
 
-// Its own code has changed its `table`: the MPU has the new one before anything of its program runs again.
+// Its own code has changed its `table`: the MPU has the new one before anything of its program runs again. Nothing comes between
+// the change and this call: turns change only in the calls that a place makes itself (core1_place_go(), its waits and pauses).
 void core1_place_table(core1_place_t *p);
 
 // It has long work of its own to do: another place has its turn first if that is due.
