@@ -63,7 +63,7 @@ combos=(
     "plus2w-no-native-test:--features-of plus2w -DSOS_FEATURE_NATIVE=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-no-lua-test:--features-of plus2w -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
-    "plus2w-libs-test:--features-of plus2w -DSOS_SHARED_LIBS=ON -DSOS_TEST_COMMANDS=ON"     # shared libraries (shared-code.md §11), off so far
+    "plus2w-no-libs-test:--features-of plus2w -DSOS_SHARED_LIBS=OFF -DSOS_TEST_COMMANDS=ON"     # without shared libraries (shared-code.md §11)
     "plus2w-code-in-flash-test:--features-of plus2w -DSOS_SHARED_LIBS=ON -DSOS_CODE_IN_FLASH=ON -DSOS_TEST_COMMANDS=ON"      # programs run from flash (#2153), off so far
     "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
     # The Pico 2 W with update slots (SOS_OTA, docs/design/ota.md §3.1) isn't built for now: too little room in them

@@ -66,6 +66,7 @@ gcc -O1 "-DTCC=\"$tcc/thumb-tcc\"" "-DSOS_CC=\"$sos/sdk/$files\"" ../apps/cc/cc.
 
 cp -R "$c" "$b"
 cp ../apps/cc/cc.c ../apps/cc/Makefile ../apps/cc/compile.opts "$b/"
+cp -R ../apps/cc/man "$b/"
 mkdir "$b/tinycc"
 cp "$tcc"/{config,tccdefs_}.h "$b/tinycc/"
 (cd "$b" && "$sos/sdk/out/card/pc-cc" @compile.opts "-I$tcc/source" -M "$tcc/source/tcc.c") | sed 's/\\$//' | tr -s ' ' '\n' |

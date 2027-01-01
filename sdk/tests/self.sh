@@ -26,6 +26,7 @@ cd "$work/root"
 # <heap wanted at most> <arguments>: the board's cc
 cc() { MEM=$1 "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . "${CC:-$sdk/out/cc}" "${@:2}"; }
 fail() { echo "self: $*" >&2; exit 1; }
+says_hello() { "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . "$1" > said || true; grep -qi hello said || fail "$2: $(cat said)"; }
 small=4194304
 
 cp "$card/board/examples/hello.c" w/
@@ -53,11 +54,18 @@ cc $small -v > said || fail "-v: exit status $?"
 grep -q version said || fail "-v: $(cat said)"
 # A cc in two parts has a library of that form: a program in one part is refused before anything is made; an object file isn't.
 if [ "$(od -An -tu1 -j7 -N1 "$sdk/out/cc" | tr -d ' ')" = 65 ]; then
-    for o in -mno-fdpic -static; do
+    for o in -mno-fdpic "-static -mno-fdpic"; do
         status=0
+        # shellcheck disable=SC2086
         cc $small $o w/hello.c -o w/one 2> said || status=$?
         if [ "$status" != 1 ] || ! grep -q 'the C library here is only for' said || [ -e w/one ]; then fail "$o: $status, $(cat said)"; fi
     done
+    cc $small -static w/hello.c -o w/with_library
+    mv var/lib w/lib
+    says_hello w/with_library "-static, and no /var/lib"
+    mv w/lib var/lib
+    cc $small -static -c w/hello.c -o w/one.o
+    cmp w/one.o w/hello.o
     cc $small -mno-fdpic -c w/hello.c -o w/one.o
     [ "$(od -An -tu1 -j7 -N1 w/one.o | tr -d ' ')" = 0 ] || fail "-mno-fdpic -c makes the other form"
     cc $small -mno-fdpic -mfdpic w/hello.c -o w/last
@@ -70,7 +78,6 @@ grep -qi hello said || fail "a program with -private-code: $(cat said)"
 echo "cc: compiles, links and says errors"
 
 # Whether a program is made is for the whole command to say: options in a file, a source from the input, one of another name.
-says_hello() { "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . "$1" > said || true; grep -qi hello said || fail "$2: $(cat said)"; }
 mkdir w/new
 echo '-c' > w/c.opts
 cc $small @w/c.opts w/hello.c -o w/new/hello.o
@@ -153,6 +160,8 @@ if [ -e var/cc/lib/libc.so ]; then
     static w/hello.c -o w/static
     static -c w/hello.c -o w/static.o
     cmp w/static.o w/hello.o
+    cmp w/static w/with_library
+    ! cmp -s w/static w/hello || fail "cc.static's programs share the library"
     cc $small w/static.o -o w/hello5
     cmp w/hello w/hello5
     for bad in missing damaged; do
@@ -209,8 +218,9 @@ fi
 echo "cc: makes itself with the board's make, the same $(stat -c %s cc) bytes"
 
 # Not in the source package itself, which has no pack.py.
-if [ -e "$card/var/lib" ] && ! grep -q '^needs: .*libc' "$sos/apps/cc/PKG.in"; then
-    echo "cc: not packed: made to share the library, and its PKG.in doesn't need libc"
+shared=$([ ! -e "$card/var/lib" ] || echo yes) needs=$(! grep -q '^needs: .*libc' "$sos/apps/cc/PKG.in" || echo yes)
+if [ "$shared" != "$needs" ]; then
+    echo "cc: not packed: one of it and its PKG.in is for the shared library, the other isn't"
     pkg=""
 elif [ -e "$sos/.git" ]; then
     export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'   # root may run this in somebody's checkout
