@@ -58,14 +58,17 @@ combos=(
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
     # Native programs are on there by default: off as Release, off with the test commands (whose
-    # `core1 box` then brings the box's files itself), off with Python on, and on without Lua.
+    # `core1 box` then brings the box's files itself), off with Lua and Python on.
     "plus2w-no-native-release:--preset release --features-of plus2w -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-no-native-test:--features-of plus2w -DSOS_FEATURE_NATIVE=OFF -DSOS_TEST_COMMANDS=ON"
-    "plus2w-no-lua-test:--features-of plus2w -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
-    "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
+    "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-no-libs-test:--features-of plus2w -DSOS_SHARED_LIBS=OFF -DSOS_TEST_COMMANDS=ON"     # without shared libraries (shared-code.md §11)
     "plus2w-no-code-in-flash-test:--features-of plus2w -DSOS_CODE_IN_FLASH=OFF -DSOS_TEST_COMMANDS=ON"     # programs run from PSRAM alone (program-file.md §8)
-    "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
+    # Lua and Python are off there by default, until each is a program of its own. These keep what the firmware has of
+    # them building: Lua alone, and both, as the image that somebody makes with them and with the test commands.
+    "plus2w-lua-release:--preset release --features-of plus2w -DSOS_FEATURE_LUA=ON"
+    "plus2w-python-release:--preset release --features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON"
+    "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
     # The Pico 2 W with update slots (SOS_OTA, docs/design/ota.md §3.1) isn't built for now: too little room in them
     # (#2058 has what it needs to come back). The Plus 2 W's builds have the slots.
     # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.
@@ -88,8 +91,8 @@ combos=(
     "pico2w-none-test:--features-of pico2w-none -DSOS_TEST_COMMANDS=ON"
     # `psram` (docs/design/psram.md §8, SOS_PSRAM_TEST) is in Plus 2 W test builds only: with the
     # card and Lua, and with neither (its M2 and core 1 guard compiled both ways).
-    "plus2w-psram-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
-    "plus2w-none-no-lua-psram-test:--features-of plus2w-none -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
+    "plus2w-psram-test:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
+    "plus2w-none-psram-test:--features-of plus2w-none -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
     # `sample` (docs/design/code-placement.md §3, SOS_SAMPLER) is in test builds only, of both boards.
     "release-sampler:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"
     "plus2w-release-sampler:--preset plus2w-release -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"

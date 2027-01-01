@@ -30,7 +30,14 @@ if (SOS_HAVE_FILES)
 else()
     set(sos_files_default OFF)
 endif()
-sos_feature(LUA      "Lua scripts on core 1: lua" ON)
+# Lua is off by default on the Plus 2 W: it is to become a program there, as Python is (below). A build directory
+# configured while the default was ON keeps that.
+if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
+    set(sos_lua_default OFF)
+else()
+    set(sos_lua_default ON)
+endif()
+sos_feature(LUA      "Lua scripts on core 1: lua" ${sos_lua_default})
 sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
 sos_feature(WIREGUARD "The WireGuard tunnel: wg" ON)
 # Programs compiled from C (docs/design/native.md): on by default where they can run, on the board whose

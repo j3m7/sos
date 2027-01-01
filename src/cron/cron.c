@@ -1120,6 +1120,7 @@ static void table_reload(uint32_t card) {
         else
             st.asked = (uint8_t)asked;
     }
+    cron_port_boot_note();
 }
 
 // Before anything starts: the table is that of the card in the socket. With no card mounted (it failed, or was
@@ -1692,6 +1693,8 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                 snprintf(why, size, "%s", bad);
                 return why;
             }
+            if (probe && !cron_port_has_lua())  // one in the table stays there, and each run is refused
+                return NO_LUA;
             const char *no = probe ? cron_port_may_run(who, path) : NULL;
             if (no) {
                 snprintf(why, size, "%.64s: %s", file, no);

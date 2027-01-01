@@ -1605,7 +1605,10 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     }
     v[n] = NULL;
     if (!shell_execute(sh, n, v)) {             // a build without Lua or native programs
-        shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
+        if (kind == BYNAME_LUA)
+            shell_eprintf(sh, "%.32s: a Lua script, and " NO_LUA "\n", argv[0]);
+        else
+            shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
         shell_job_failed(sh);
     }
     heap_release(HEAP_SHELL, (void *)v);
@@ -1866,6 +1869,8 @@ static const char *capture_launch(shell_t *sh, void (*entry)(shell_t *, void *),
     return NULL;
 }
 
+static const char *unknown_hint(const char *name);
+
 typedef struct {
     const words_t *w;
     int argc;
@@ -1876,7 +1881,7 @@ static void capture_execute(shell_t *sh, void *arg) {
     const words_t *outer = sh->words;
     sh->words = l->w;
     if (!execute(sh, l->argc, l->w->v))
-        own_word(sh, "%s: unknown command (try 'help')\n", l->w->v[0]);
+        own_word(sh, "%s: unknown command (%s)\n", l->w->v[0], unknown_hint(l->w->v[0]));
     sh->words = outer;
 }
 
@@ -2482,8 +2487,13 @@ bool shell_line_goes_on(shell_t *sh, bool cancel) {
 // scripts, cron and `&` as for a single command that doesn't run (#879).
 static void bg_unask(shell_t *sh, shell_bg_t *e);
 
+static const char *unknown_hint(const char *name) {
+    const char *left_out = byname_left_out(name);
+    return left_out ? left_out : "try 'help'";
+}
+
 static void no_command(shell_t *sh, const char *name) {
-    shell_eprintf(sh, "%s: unknown command (try 'help')\n", name);
+    shell_eprintf(sh, "%s: unknown command (%s)\n", name, unknown_hint(name));
     sh->job.failed = sh->job.misused = true;
     sh->job.status = SHELL_NO_COMMAND;
 }
@@ -4892,7 +4902,8 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
     }
     if (!first)                         // a filter (grep, head, ...): pipe_open() parses it
         return NULL;
-    snprintf(why, size, "%.32s%s", name, UNKNOWN);
+    const char *left_out = byname_left_out(name);
+    snprintf(why, size, "%.32s%s%s%s%s", name, UNKNOWN, left_out ? " (" : "", left_out ? left_out : "", left_out ? ")" : "");
     return why;
 }
 
@@ -5110,8 +5121,7 @@ static __attribute__((noinline)) const char *names_checked(shell_t *sh, const wo
         const char *bad = sub_check_cmd(sh, shell_rights(sh), w, i, i == 0, false, why, sizeof(why));
         if (bad) {
             shell_eprintf(sh, "%s\n", bad);
-            const size_t n = strlen(bad);
-            if (n >= sizeof(UNKNOWN) && !strcmp(bad + n - (sizeof(UNKNOWN) - 1), UNKNOWN)) {
+            if (strstr(bad, UNKNOWN)) {
                 sh->job.misused = true;         // as no_command(): it ends the whole line
                 sh->job.status = SHELL_NO_COMMAND;
             }
