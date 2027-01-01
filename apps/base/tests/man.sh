@@ -60,7 +60,7 @@ for t in "$(printf 'y%.0s' {1..33})" ../man/wifi "" -x; do says 2 "$t"; has "usa
 says 1 empty; has "/sys/man/empty.txt: not a page"
 says 1 nosuch; has "man: no page for 'nosuch'"
 says 1 dir; has "/sys/man/dir.txt: not a page"
-page sys/man more "the pager"; says 0 less; has "the pager"; rm "$r/sys/man/more.txt"
+page sys/man more "the pager"; for t in less LESS; do says 0 "$t"; has "the pager"; done; rm "$r/sys/man/more.txt"
 says 2 a b; has "usage: man"
 says 1 install; has "the firmware's own"
 # A long line, cut between characters; many pages.
