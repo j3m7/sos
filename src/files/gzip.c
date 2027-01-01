@@ -97,13 +97,21 @@ typedef struct {
 
 // The input's mode and owner as they are now, from the open file. A frame of its own for the
 // fs_stat_t (what_at()).
-static __attribute__((noinline)) fs_err_t input_perm(gzjob_t *j, files_perm_t *perm) {
+static __attribute__((noinline)) fs_err_t input_perm(const gzjob_t *j, files_perm_t *perm) {
     fs_stat_t st;
     fs_err_t err = fs_fstat(&j->in, &st);
-    if (err == FS_OK) {
+    if (err == FS_OK)
         *perm = (files_perm_t){ st.mode, st.uid, st.gid, &j->in };
+    return err;
+}
+
+// The input as it is before its first byte is read, from the open file: what is written later, as to a log, may be missing in the output.
+// For a program it is also the look that the file is on the card it began with.
+static __attribute__((noinline)) fs_err_t input_seen(gzjob_t *j) {
+    fs_stat_t st;
+    fs_err_t err = fs_fstat(&j->in, &st);
+    if (err == FS_OK)
         j->in_seen = (files_seen_t){ st.id, st.size, st.mtime };
-    }
     return err;
 }
 
@@ -317,6 +325,8 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     }
     const fs_cred_t *who = files_cred(sh);
     fs_err_t err = fs_open(&j->in, who, j->in_path, FS_O_READ);
+    if (err == FS_OK && (err = input_seen(j)) != FS_OK)
+        fs_close(&j->in);
     if (err != FS_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, fs_strerror(err));
         return false;

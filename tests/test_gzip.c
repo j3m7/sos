@@ -1607,6 +1607,27 @@ TEST(program_changes_nothing_on_another_card) {
         }
 }
 
+// Nor does it show what is there.
+TEST(program_reads_nothing_of_another_card) {
+    static const char *const LINE[] = { "zcat /d/x.gz", "gunzip -c /d/x.gz", "gunzip -c /d/y.gz /d/x.gz" };
+    work = 2;                               // whose input it is
+    bare = false;
+    for (size_t i = 0; i < sizeof LINE / sizeof *LINE; i++)
+        for (int k = 0, all = 1, from = 0; k < all; k++) {
+            if (k && k < from)
+                continue;
+            work_setup(work);
+            card_put("/d/y.gz", "text.txt.gz");
+            at_call = k;
+            at_call_do = k ? new_card : NULL;
+            run(LINE[i]);
+            if (!k)
+                all = steps, from = first_look + 1;
+            CHECK(!strstr(out, "not in gzip format") && !strstr(out, "theirs"));
+            check_released();
+        }
+}
+
 // Somebody who may change names there puts a file of their own at one of the three, the one that was there away.
 static const char *seized;
 static bool placed;
@@ -1787,6 +1808,7 @@ TEST_MAIN(
 #ifdef SOS_TAR_PROGRAM
     RUN(program_stopped_at_each_call_leaves_the_input_or_the_output);
     RUN(program_changes_nothing_on_another_card);
+    RUN(program_reads_nothing_of_another_card);
     RUN(program_gives_nothing_to_a_file_put_there_meanwhile);
     RUN(program_keeps_an_input_that_was_written_to);
     RUN(program_by_another_name_or_with_an_older_sos_does_nothing);
