@@ -1494,15 +1494,50 @@ static void by_root(void) {
     records = 0;
 }
 
+static const char *env_at(uint32_t i) {     // NULL behind the last
+    uint32_t at;
+    memcpy(&at, arena + (t->envp - BASE) + 4 * i, 4);
+    return at ? (char *)arena + (at - BASE) : NULL;
+}
+
 static bool has_env(const char *want) {
-    for (uint32_t i = 0;; i++) {
-        uint32_t at;
-        memcpy(&at, arena + (t->envp - BASE) + 4 * i, 4);
-        if (!at)
-            return false;
-        if (!strcmp((char *)arena + (at - BASE), want))
+    for (uint32_t i = 0; env_at(i); i++)
+        if (!strcmp(env_at(i), want))
             return true;
+    return false;
+}
+
+// $USER and $HOME (NULL: none) of a program that a shell with this uid and this name starts.
+static void env_is(uint16_t uid, const char *name, const char *user, const char *home) {
+    fresh();
+    sh.login_uid = uid;
+    snprintf(sh.login_user, sizeof sh.login_user, "%s", name);
+    native("native /prog");
+    CHECK(!failed && job);
+    loaded();
+    unsigned users = 0, homes = 0;
+    for (uint32_t i = 0; env_at(i); i++) {
+        users += !strncmp(env_at(i), "USER=", 5);
+        homes += !strncmp(env_at(i), "HOME=", 5);
     }
+    CHECK(users == 1 && has_env(user));
+    CHECK_EQ(homes, home ? 1 : 0);
+    CHECK(!home || has_env(home));
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(20);
+    nothing_held();
+}
+
+// By the rights it has: shell_set_user() is given no such pair of root's uid and another name, or none, so they are put in here.
+TEST(user_and_home_go_by_the_rights) {
+    env_is(SHELL_UID_ROOT, "root", "USER=root", "HOME=/root");
+    env_is(SHELL_UID_ROOT, "ann", "USER=root", "HOME=/root");
+    env_is(SHELL_UID_ROOT, "", "USER=root", "HOME=/root");
+    env_is(1000, "ann", "USER=ann", "HOME=/home/ann");
+    env_is(1000, "", "USER=nobody", NULL);
+    env_is(SHELL_UID_NOBODY, "", "USER=nobody", NULL);
+    env_is(SHELL_UID_NOBODY, "ann", "USER=nobody", NULL);
 }
 
 TEST(roots_program_has_roots_rights) {
@@ -7316,7 +7351,7 @@ TEST_MAIN(
     RUN(ctrl_c);
     RUN(stopped_from_elsewhere);
     RUN(user_del_and_a_second_start);
-    RUN(roots_program_has_roots_rights); RUN(a_program_whose_user_is_deleted);
+    RUN(user_and_home_go_by_the_rights); RUN(roots_program_has_roots_rights); RUN(a_program_whose_user_is_deleted);
     RUN(roots_changes_to_protected_paths_are_recorded); RUN(files);
     RUN(files_of_a_stopped_one);
     RUN(unfinished_files);
