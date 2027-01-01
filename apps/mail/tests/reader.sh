@@ -187,6 +187,16 @@ for level in "${levels[@]}"; do
     server=
     online '80x8 $ ?mail.example: show N q' s3cret
     file 22.77.sos:2,
+    # Many folders, all here: their mail is counted one folder after another, and not between the steps of a search.
+    state=$mail/_state/work
+    cp "$state/server-folders" "$at/folders"
+    { printf 'SOSFLD1\n'; for i in $(seq 100 289); do printf '0000 2f f%s\n' "$i"; done; } > "$state/server-folders"
+    for i in $(seq 100 289); do cp "$state/INBOX.state" "$state/.f$i.state"; done
+    online '80x8 c / n o n e enter ?not_found show ?0__f102 show q q' s3cret
+    has "         ...  INBOX"
+    has "           0  f102"
+    mv "$at/folders" "$state/server-folders"
+    rm "$state"/.f[12]??.state
     # Two accounts: which one has to be said. One that isn't there. No terminal.
     cp "$mail/_accounts/work" "$mail/_accounts/other"
     reads 1 "q"
