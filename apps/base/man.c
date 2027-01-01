@@ -18,6 +18,7 @@
 
 #include "libscreen.h"
 #include "man/man_topic.h"
+#include "shell/termtext.h"
 
 #define HEAD 256        // the start of a page: NAME and the line that describes it
 #define DESC 64u        // bytes of that line in the list
@@ -56,7 +57,12 @@ static int reads(const char *dir) {
         if (!man_topic_of(e->d_name, topic, sizeof topic))
             continue;
         struct stat st;
-        if (stat(path_of(dir, topic), &st) < 0 || !S_ISREG(st.st_mode))
+        if (stat(path_of(dir, topic), &st) < 0) {
+            if (errno == ENOENT)        // removed just now
+                continue;
+            break;
+        }
+        if (!S_ISREG(st.st_mode))
             continue;
         if (count == room) {
             page_t *more = realloc(pages, (room + 64) * sizeof *pages);
@@ -79,7 +85,7 @@ static int reads(const char *dir) {
     return r;
 }
 
-// What the page says of itself: the first line after NAME, without "<topic> - ". Without what a terminal would take for a command.
+// What the page says of itself: the first line after NAME, without "<topic> - ".
 static const char *describes(const char *path, const char *topic) {
     static char head[HEAD + 1];
     int fd = open(path, O_RDONLY);
@@ -94,16 +100,8 @@ static const char *describes(const char *path, const char *topic) {
     size_t k = strlen(topic);
     if (!strncmp(p, topic, k) && !strncmp(p + k, " - ", 3))
         p += k + 3;
-    k = strcspn(p, "\r\n");
-    if (k > DESC)
-        for (k = DESC; k && ((unsigned char)p[k] & 0xc0) == 0x80;)     // no part of a character
-            k--;
-    p[k] = '\0';
-    for (unsigned char *c = (unsigned char *)p; *c; c++)
-        if (*c < 32 || *c == 127 || (*c == 0xc2 && c[1] >= 0x80 && c[1] < 0xa0))
-            *c = '.';
-        else if (*c >= 0x80 && *c < 0xa0 && c > (unsigned char *)p && c[-1] == '.')
-            *c = '.';
+    p[strcspn(p, "\r\n")] = '\0';
+    termtext_line(p, DESC, p);          // whoever wrote the page: nothing that a terminal acts on
     return p;
 }
 
@@ -125,7 +123,8 @@ static int lists(void) {
         if (i)
             printf("local pages (%s):\n", dirs[i]);
         for (size_t k = 0; k < count; k++)
-            printf("  %-12s %s\n", pages[k].topic, describes(path_of(dirs[i], pages[k].topic), pages[k].topic));
+            if (printf("  %-12s %s\n", pages[k].topic, describes(path_of(dirs[i], pages[k].topic), pages[k].topic)) < 0)
+                return fails("output", strerror(errno));
     }
     if (!titled)
         return none();
@@ -154,13 +153,16 @@ static int passes_on(int fd, const char *path) {
     return k ? fails(path, strerror(errno)) : 0;
 }
 
+static int usage(void) { return fputs("usage: man [<topic>]\n", stderr), 2; }
+
 static int shows(const char *typed) {
     char topic[MAN_TOPIC_MAX + 2], title[MAN_TOPIC_MAX + 8];
-    snprintf(topic, sizeof topic, "%s", typed);                    // one too many: no topic
+    snprintf(topic, sizeof topic, "%s", strcmp(typed, "less") ? typed : "more");      // one page for both. One byte too many: no topic
     int fd = -1;
     const char *path = "";
-    bool named = man_topic_ok(topic);
-    for (size_t i = 0; named && fd < 0 && i < 2; i++) {
+    if (!man_topic_ok(topic))
+        return usage();
+    for (size_t i = 0; fd < 0 && i < 2; i++) {
         path = path_of(dirs[i], topic);
         fd = open(path, O_RDONLY);
         if (fd < 0 && errno != ENOENT && errno != ENOTDIR)
@@ -168,10 +170,10 @@ static int shows(const char *typed) {
     }
     if (fd < 0) {
         for (size_t i = 0; i < 2; i++)
-            if (reads(dirs[i]) < 0 || count) {
-                fprintf(stderr, "man: no page for '%s' ('man' lists the pages, 'help' the commands)\n", named ? topic : "that");
-                return 1;
-            }
+            if (reads(dirs[i]) < 0)
+                return fails(dirs[i], strerror(errno));
+            else if (count)
+                return fprintf(stderr, "man: no page for '%s' ('man' lists the pages, 'help' the commands)\n", topic), 1;
         return none();
     }
     struct stat st;
@@ -198,6 +200,6 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "install"))
         return fails("install", "the firmware's own 'man' does that, not this program");
     if (argc > 2)
-        return fputs("usage: man [<topic>]\n", stderr), 2;
+        return usage();
     return argc == 2 ? shows(argv[1]) : lists();
 }

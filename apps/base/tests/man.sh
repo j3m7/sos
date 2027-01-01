@@ -33,7 +33,8 @@ page() { printf 'NAME\n    %s - %s\n\nDESCRIPTION\n' "$2" "$3" > "$r/$1/$2.txt";
 page sys/man wifi "the network"
 page sys/man cat "print a file"
 page var/man wifi "mine"
-page var/man zoo $'a \e[31mred\x07 \xc2\x9bone'
+page var/man zoo $'a \e[31mred\x07 \xc2\x9bone\x9b\xff\x7f\u202e\u200b'
+printf 'NAME\r\n\r\n    lines - ends as on Windows\r\n' > "$r/var/man/lines.txt"
 # No pages: another name, a capital, a directory.
 echo x > "$r/sys/man/notes"; echo x > "$r/sys/man/Big.txt"; mkdir "$r/sys/man/dir.txt"; : > "$r/sys/man/empty.txt"
 says 0
@@ -43,19 +44,23 @@ manual pages ('man <topic>' shows one; in it, q quits, h lists the keys):
   empty        
   wifi         the network
 local pages (/var/man):
+  lines        ends as on Windows
   wifi         mine
-  zoo          a .[31mred. ..one
+  zoo          a .[31mred. .one.....
 L
 cmp "$work/out" "$work/want" || { cat "$work/out"; exit 1; }
+FAIL=4:1:28 says 1; has "man: output: No space left"
 # A page, in capitals too; the installed one first; on a screen and without.
 says 0 WiFi; cmp "$work/out" "$r/sys/man/wifi.txt"
 says 0 zoo; cmp "$work/out" "$r/var/man/zoo.txt"
 KEYS="show G show q" says 0 wifi
 has " man wifi "; has "the network"; has "line 100 of wifi"
-for t in nosuch "$(printf 'y%.0s' {1..33})" ../man/wifi notes dir empty; do says 1 "$t"; done
-has "/sys/man/empty.txt: not a page"
+for t in nosuch notes dir empty; do says 1 "$t"; done
+for t in "$(printf 'y%.0s' {1..33})" ../man/wifi "" -x; do says 2 "$t"; has "usage: man"; done
+says 1 empty; has "/sys/man/empty.txt: not a page"
 says 1 nosuch; has "man: no page for 'nosuch'"
-says 1 ../var/man/zoo; hasnt "line 1"
+says 1 dir; has "/sys/man/dir.txt: not a page"
+page sys/man more "the pager"; says 0 less; has "the pager"; rm "$r/sys/man/more.txt"
 says 2 a b; has "usage: man"
 says 1 install; has "the firmware's own"
 # A long line, cut between characters; many pages.
@@ -66,7 +71,14 @@ says 0
 [[ $(grep -A1 -x "  long         x$(printf 'ä%.0s' {1..31})" "$work/out") == *$'\n  long-er '* ]]
 [ "$(grep -c '^  p[0-9]* *page ' "$work/out")" = 200 ]
 y=$(printf 'y%.0s' {1..32}); page sys/man "$y" "the longest topic"
-says 0 "$y"; says 1 "${y}y"
+says 0 "$y"; says 2 "${y}y"
 # What can't be read is no list that looks whole.
 FAIL=21:1:5 says 1; has "/sys/man: I/O error"
+FAIL=7:1:5 says 1; has "/sys/man: I/O error"
+FAIL=21:1:5 says 1 nosuch; has "/sys/man: I/O error"
+FAIL=1:1:13 says 1 wifi; has "/sys/man/wifi.txt: Permission denied"; hasnt "mine"
+FAIL=3:1:5 says 1 wifi; has "/sys/man/wifi.txt: I/O error"
+# Nor is a list or a page whole that couldn't be written.
+FAIL=4:3:28 says 1; has "man: output: No space left"
+FAIL=4:1:28 says 1 wifi; has "man: output: No space left"
 echo "man lists and shows the pages"

@@ -44,6 +44,7 @@ It lists the manual pages and shows one, those in `/sys/man` before those in `/v
 writes the page's text. What differs:
 
 - **`man install` stays in the firmware.** Any user may ask for it, and it writes to `/sys/man`, which a program of theirs can't. Without pages this program says so, and doesn't offer the download.
+- **What can't be read or written** is an error for the list too: a list that says nothing is whole. Only a page whose first lines can't be read stands there without its description.
 - **The list has every page,** where the built-in stops at 256 in a directory.
 
 ## Building them
