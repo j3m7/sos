@@ -187,6 +187,7 @@ With SOS as the access point (dev-3):
   | at the refusal | 2 of 2, after a clean login |
   | as soon as it associates after the refusal | 1 of 1 |
   | 2 s after its login | 0 of 4, each watched past two clean-ups |
+  | 3 s after its login, as it is now | 0 of 3, likewise |
 
   It costs such a client one more login, some 6 s. Once a minute at most, so that none goes round in circles.
   3 s and not 2, as an SOS client's first login after the refusal has no keys and ends within 2 s.
