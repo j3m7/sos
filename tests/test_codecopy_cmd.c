@@ -163,13 +163,16 @@ TEST(emptying) {
     CHECK(step(false) && !strcmp(drawn, "erasing 0%"));
     steps(1000000);
     CHECK(!step(false) && !held && !failed && !drawn[0]);
-    CHECK_STR(out, "erased, but for what programs run from\n1 copy is in use and will be erased when the programs end ('lslib'). "
+    CHECK_STR(out, "erased 1 copy, 16 KB\n1 copy is in use and will be erased when the programs end ('lslib'). "
                    "If the board restarts before that, run 'lslib empty' again.\n");
     codearea_unuse(&area, b);
     begin(codecopy_cmd_empty);
     steps(1000000);
     CHECK(!step(false));
-    CHECK_STR(out, "erased\n");
+    CHECK_STR(out, "erased 1 copy, 24 KB\n");
+    begin(codecopy_cmd_empty);
+    steps(1000000);
+    CHECK(!step(false) && !strcmp(out, "erased 0 copies, 0 KB\n"));
     for (unsigned i = 0; i < sizeof flash; i++)
         if (flash[i] != 0xff) {
             CHECK(!"blank");
@@ -189,7 +192,7 @@ TEST(emptying) {
     stuck = UINT32_MAX;
     begin(codecopy_cmd_empty);
     steps(1000000);
-    CHECK(!step(false) && !failed && !strcmp(out, "erased\n"));
+    CHECK(!step(false) && !failed && !strncmp(out, "erased ", 7));
 }
 
 TEST_MAIN(RUN(the_list); RUN(the_longest_list); RUN(emptying);)

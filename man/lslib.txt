@@ -68,7 +68,8 @@ COPIES IN FLASH
 
     When there is no more room, the copies used longest ago make place.
 
-    'lslib empty' erases all copies, in up to 75 seconds. Those that programs
+    'lslib empty' erases all copies, in up to 75 seconds, without asking, and
+    says how many. Those that programs
     run from stay until the programs end; if the board restarts before that,
     run it again. Until they are erased, whoever has the board and a cable can
     read these programs' code and names. Nothing is switched off: a program
