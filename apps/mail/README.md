@@ -43,7 +43,7 @@ Use an app password if your provider has them. Mail and settings are in `/var/ma
 whose cron starts programs (`man cron`): `cron add every 15m -- native bin/mail sync work`, with the program's own path,
 `/var/bin/mail` if root installed it.
 
-**Memory:** it takes 1.3 MB. If that isn't enough, it says so and nothing is lost:
+**Memory:** it takes 1.2 MB. If that isn't enough, it says so and nothing is lost:
 
 - of a message with more than about 0.45 MB of text (0.55 MB of HTML) it shows the start, and says that;
 - a draft of more than about 150 KB in a script that isn't Latin isn't sent ("not enough memory"), and stays. Whatever the editor in

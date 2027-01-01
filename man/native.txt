@@ -54,8 +54,8 @@ DESCRIPTION
     started with '&'. While one waits for a key, a file, the network or a
     time, the others work; those that compute share the core evenly. Each
     Lua script that runs takes one of the four places. A fifth is refused,
-    and so is one the memory has no room for: two compilers at once don't
-    fit. A card job such as 'sd check' needs the core alone.
+    and so is one the memory has no room for. A card job such as 'sd check'
+    needs the core alone.
 
     A program may take the whole terminal and read single keys, as a script
     does with sos.screen: an editor or a game. It says what each row shows;

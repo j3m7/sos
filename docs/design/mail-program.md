@@ -199,7 +199,7 @@ from the same libraries:
   the largest piece of work.
 - **The code moved** from `src/mail` to `apps/mail/proto` when the firmware's mail was gone, and the host's tests
   and fuzzers build it from there.
-- **Memory:** 1.3 MB of PSRAM, which its file asks for (a heap of 640 KB; 768 until 2027-01-01, and before 2026-12-29 the default, then 2 MB in all). No heap of core 0's but for the connection.
+- **Memory:** 1.2 MB of PSRAM, which its file asks for (a heap of 640 KB; 768 until 2027-01-01, and before 2026-12-29 the default, then 2 MB in all). No heap of core 0's but for the connection.
 
 **Lua:** `sos.mail` goes with the firmware's mail, and `mailfilter`, its one user, is deprecated (the user,
 2026-12-27). Sorting mail by rules becomes a later feature of the mail program, not part of this work.
@@ -329,7 +329,7 @@ nothing. The cursor stays with its message when new mail comes in above it. Each
 `server-folders`, the firmware's format. From it `c` opens a folder and `s` moves the message to one: a request, which the next sync of
 the folder it is in carries out and `u` takes back. INBOX is always written so here, however the server writes it, as requests are
 found by the folder's name. The folders' counts are read one after another while the list of them shows. The reader's folder and the sync are in
-memory together, 1 MB with the program, so the 1.4 MB it asks for are enough. A text longer than what is left of it is shown without its
+memory together, 1 MB with the program, so the 1.2 MB it takes are enough. A text longer than what is left of it is shown without its
 end, and the pager says so. With 2,000 messages on dev-4 (2026-12-29, two
 runs) it is as fast as when all summaries always were in memory: the list in 1.5 s against 1.4 s, a limit by the subject 0.22 and 0.23 s against 0.24 and
 0.26 s; read from the card for each limit, that took 0.75 s.
