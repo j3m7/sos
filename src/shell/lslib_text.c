@@ -47,6 +47,11 @@ static void users(const lslib_ask_t *ask, const part_t *p) {
         if (ask_who(ask, r->id, &w) && (int)strlen(w.user) > width)
             width = (int)strlen(w.user);
     for (const part_ref_t *r = NULL; (r = parts_user(p, r));) {
+        if (r->id == LSLIB_WRITER) {
+            snprintf(line, sizeof line, "%24sbeing copied to flash", "");
+            ask->line(ask->arg, line);
+            continue;
+        }
         ask_who(ask, r->id, &w);
         // Its own code: the file's line has said what it is. The program's path may be cut.
         bool own = w.path[0] && !strncmp(w.path, p->file->path, strlen(w.path));
@@ -75,11 +80,15 @@ void lslib_text(const lslib_ask_t *ask) {
         bool mine = false;
         unsigned used = parts_users(p); // first: the list is right, and has an end
         for (const part_ref_t *r = NULL; (r = parts_user(p, r));)
-            mine |= ask_who(ask, r->id, &w) && w.mine;
+            if (r->id == LSLIB_WRITER)
+                used--;
+            else
+                mine |= ask_who(ask, r->id, &w) && w.mine;
         size_text(p->bytes, size, sizeof size);
         snprintf(hash, sizeof hash, "%02x%02x%02x%02x", p->hash[0], p->hash[1], p->hash[2], p->hash[3]);
-        snprintf(line, sizeof line, "%6s  %-8s  %4u  %s%s", size, p->ready ? hash : "-", used,
-                 shown(p->file->path, mine, path), p->ready ? now[ask->file(ask->arg, p->file)] : " (being loaded)");
+        snprintf(line, sizeof line, "%6s  %-8s  %4u  %s%s%s", size, p->ready ? hash : "-", used,
+                 shown(p->file->path, mine, path), ask->in_flash && ask->in_flash(p) ? " (in flash)" : "",
+                 p->ready ? now[ask->file(ask->arg, p->file)] : " (being loaded)");
         ask->line(ask->arg, line);
         users(ask, p);
         sum += p->bytes;
@@ -87,4 +96,21 @@ void lslib_text(const lslib_ask_t *ask) {
     size_text(sum, size, sizeof size);
     snprintf(line, sizeof line, "%u shared, %s", n, size);
     ask->line(ask->arg, line);
+}
+
+void lslib_copy(const codearea_copy_t *c, const char *name, char line[LSLIB_LINE]) {
+    static const char *const state[] = { [CODEAREA_FREE] = "", [CODEAREA_GOOD] = "", [CODEAREA_DAMAGED] = " (damaged: it will be erased)",
+                                         [CODEAREA_LEAVING] = " (erased when no program uses it)", [CODEAREA_STUCK] = " (can't be erased)" };
+    char size[16], path[PATH_SHOWN + 1];
+    size_text(c->units * CODEAREA_UNIT, size, sizeof size);
+    termtext_line(path, PATH_SHOWN, *name ? name : "?");
+    snprintf(line, LSLIB_LINE, "%6s  %02x%02x%02x%02x  %4s  %s%s", size, c->hash[0], c->hash[1], c->hash[2], c->hash[3], c->users ? "yes" : "no",
+             path, state[c->state]);
+}
+
+void lslib_copies_sum(unsigned n, uint32_t bytes, char line[LSLIB_LINE]) {
+    char size[16], of[16];
+    size_text(bytes, size, sizeof size);
+    size_text(CODEAREA_BYTES, of, sizeof of);
+    snprintf(line, LSLIB_LINE, "%u in flash, %s of %s", n, size, of);
 }

@@ -17,7 +17,8 @@ DESCRIPTION
     'shred plan' lists what would go and what can't, and destroys nothing.
 
     'shred' destroys the settings, passwords, keys, users, the SSH host key,
-    the history and the root secret, and erases the SD card in the slot. The
+    the history and the root secret, and erases the SD card in the slot, and the
+    copies of programs' code in flash, where there are any ('man lslib'). The
     firmware and the boot keys it trusts stay: run 'setup' to use the board
     again. A secured board gets a new root secret, which opens nothing from
     before. There is room in the chip for two of those.

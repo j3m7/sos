@@ -38,6 +38,9 @@
 #include "core/settings.h"
 #include "core/shredrun.h"
 #include "core/wdog.h"
+#ifdef SOS_CODE_IN_FLASH
+#include "core/codeflash.h"
+#endif
 #ifdef SOS_UPDATE_INSTALL
 #include "core/updrun.h"
 #endif
@@ -131,15 +134,30 @@ static void say(const char *s) {
         console->write(NULL, s, (int)strlen(s));
 }
 
-static bool erase_at(uint32_t offset) {
-    wdog_feed();
-    if (!flashslot_write(FLASHOP_SHRED, offset, NULL, 0))
-        return false;
+static bool is_blank(uint32_t offset) {
     const uint8_t *p = flashlayout_ptr(offset);
     for (unsigned i = 0; i < FLASH_SECTOR_SIZE; i++)
         if (p[i] != 0xff)
             return false;
     return true;
+}
+
+static bool erase_at(uint32_t offset) {
+    wdog_feed();
+    return flashslot_write(FLASHOP_SHRED, offset, NULL, 0) && is_blank(offset);
+}
+
+// The copies of programs' code: by what is in the flash, not by any list. Up to 75 s.
+static bool erase_code(void) {
+    bool all = true;
+#ifdef SOS_CODE_IN_FLASH
+    for (uint32_t at = CODEFLASH_OFFSET; at < CODEFLASH_END; at += FLASH_SECTOR_SIZE) {
+        wdog_feed();
+        if (!is_blank(at) && !erase_at(at))
+            all = false;
+    }
+#endif
+    return all;
 }
 
 static bool both(unsigned id) {
@@ -157,12 +175,12 @@ static bool erase(void *ctx, shred_area_t area) {
     case SHRED_FAILCOUNT: return erase_at(FLASHLAYOUT_FAIL_OFFSET);
     case SHRED_HISTORY:   return erase_at(FLASHLAYOUT_HISTORY_OFFSET);
     case SHRED_UPDATE: {
+        bool all = erase_code();
 #ifdef SOS_UPDATE_INSTALL
         bool a = erase_at(UPDRUN_FIRST_OFFSET), b = erase_at(UPDRUN_FLAG_OFFSET);
-        return erase_at(UPDRUN_RECORD_OFFSET) && a && b;
-#else
-        return true;
+        all = erase_at(UPDRUN_RECORD_OFFSET) && a && b && all;
 #endif
+        return all;
     }
     case SHRED_AREAS:     break;
     }

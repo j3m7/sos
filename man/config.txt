@@ -36,6 +36,8 @@ DESCRIPTION
     does not bring them back. The command says so before asking. A mounted
     encrypted card is unmounted. Set the board up again with 'setup', or
     provision it from the development machine (ninja provision).
+    Copies of programs' code in flash stay ('man lslib'): before you give the
+    board away, erase them with 'lslib empty', or use 'shred'.
     Every user's running Lua script is stopped first, and the board says
     so. The uids start over, so a user added before the board restarts is
     refused ('user add' says to restart first): a new user must never be

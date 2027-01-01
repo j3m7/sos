@@ -343,6 +343,7 @@ static const char *not_now(shell_t *sh) {
     return at != SLOT_A && at != SLOT_B ? "this firmware doesn't run from an update slot"
          : updrun_on_trial() ? "the running firmware is on trial: 'update keep' or 'update back' first"
          : installing ? "another update is being installed"
+         : codecopy_area() && codearea_emptying(codecopy_area()) ? "the copies of programs in flash are being erased: wait for that"
          : cron_reboot_refused(sh, &up_s) ? "a scheduled task can't restart the board this soon "
                                             "after its start" : NULL;
 }

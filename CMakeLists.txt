@@ -718,7 +718,7 @@ if (SOS_CODE_IN_FLASH)
     if (NOT SOS_BOARD_FAMILY STREQUAL "plus2" OR NOT SOS_FEATURE_NATIVE)
         message(FATAL_ERROR "SOS_CODE_IN_FLASH needs the Plus 2 W and SOS_FEATURE_NATIVE=ON")
     endif()
-    list(APPEND SOS_SOURCES_NATIVE src/core/codearea.c src/core/codeflash.c src/native/codecopy.c)
+    list(APPEND SOS_SOURCES_NATIVE src/core/codearea.c src/core/codeflash.c src/native/codecopy.c src/shell/codecopy_cmd.c)
 endif()
 # PYTHON: MicroPython (docs/design/micropython.md). The interpreter and py_run.c are a library, below.
 set(SOS_SOURCES_PYTHON

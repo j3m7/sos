@@ -3,10 +3,19 @@
 
 #include "shell/lslib_cmd.h"
 
+#include <string.h>
+
 #include "core/core1.h"
 #include "fs/fs.h"
+#include "native/codecopy.h"
 #include "script/script_rights.h"
 #include "shell/lslib_text.h"
+#if CODECOPY
+#include "shell/codecopy_cmd.h"
+#define USAGE "usage: lslib [empty]\n"
+#else
+#define USAGE "usage: lslib\n"
+#endif
 #include "shell/ps_cmd.h"
 
 typedef struct {
@@ -41,11 +50,20 @@ static void line(void *arg, const char *text) {
 }
 
 void lslib_command(shell_t *sh, int argc, char **argv) {
+#if CODECOPY
+    if (argc == 2 && !strcmp(argv[1], "empty")) {
+        codecopy_cmd_empty(sh);
+        return;
+    }
+#endif
     if (argc > 1) {
-        shell_eprintf(sh, "lslib: %.40s: unknown option\nusage: lslib\n", argv[1]);
+        shell_eprintf(sh, "lslib: %.40s: unknown option\n" USAGE, argv[1]);
         shell_job_misused(sh);
         return;
     }
     asks_t a = { .sh = sh };
-    lslib_text(&(lslib_ask_t){ .who = who, .file = file, .line = line, .arg = &a });
+    lslib_text(&(lslib_ask_t){ .who = who, .file = file, .line = line, .arg = &a, .in_flash = CODECOPY ? codecopy_runs : NULL });
+#if CODECOPY
+    codecopy_cmd_list(sh);
+#endif
 }

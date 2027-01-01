@@ -109,6 +109,7 @@ typedef struct {
     uint32_t start, units, sector;          // of the job: its place, and the sector it is at
     bool emptying;
     uint32_t swept;                         // the sectors before this one are done
+    bool left;                              // one of them still holds something: it doesn't take an erase
 } codearea_t;
 
 // What the flash holds. Nobody may be using a copy, and nothing be written. The budget is full.
@@ -145,6 +146,9 @@ void codearea_give_up(codearea_t *a);
 // way: that one erases everything, and then there is no list any more.
 void codearea_empty(codearea_t *a);
 static inline bool codearea_emptying(const codearea_t *a) { return a->emptying; }
+// In percent. And once it is over: something is still readable that no program uses.
+static inline unsigned codearea_emptied(const codearea_t *a) { return a->swept * 100u / CODEAREA_SECTORS; }
+static inline bool codearea_left(const codearea_t *a) { return a->left; }
 
 // Nothing is written or erased until it is told otherwise, but for codearea_empty().
 void codearea_rest(codearea_t *a, bool resting);

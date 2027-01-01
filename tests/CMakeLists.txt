@@ -674,6 +674,12 @@ add_executable(test_codearea test_codearea.c ${SOS_ROOT}/src/core/codearea.c ${S
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_codearea PRIVATE ${SOS_ROOT}/src)
 add_test(NAME codearea COMMAND test_codearea)
+# src/shell/codecopy_cmd.c: what `lslib` says of the copies, and `lslib empty`.
+add_executable(test_codecopy_cmd test_codecopy_cmd.c ${SOS_ROOT}/src/shell/codecopy_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/lslib_text.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_codecopy_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_codecopy_cmd PRIVATE SOS_CODE_IN_FLASH=1)
+add_test(NAME codecopy_cmd COMMAND test_codecopy_cmd)
 
 # src/core/parts.c, which the test includes: what programs share, in every order of starts and ends
 # (docs/design/shared-code.md §5). And src/shell/lslib_text.c.

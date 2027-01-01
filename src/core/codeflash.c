@@ -14,9 +14,8 @@
 #include "core/flashlayout.h"
 #include "core/flashop.h"
 
-// The end is fixed: 24 KB below the lowest store stay free, for new ones. The size is CODEAREA_BYTES, and nothing else.
-#define END   0xff0000u
-#define START (END - CODEAREA_BYTES)
+#define END   CODEFLASH_END
+#define START CODEFLASH_OFFSET
 #define STEP  4096u                     // a translation's, for where it begins and how long it is
 #define PART  (4u << 20)                // what one translation shows at most
 _Static_assert(END + 24 * 1024 <= FLASHLAYOUT_LOWEST_OFFSET, "the area ends below the stores");

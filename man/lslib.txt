@@ -3,6 +3,7 @@ NAME
 
 SYNOPSIS
     lslib
+    lslib empty                                 (root)
 
 DESCRIPTION
     When a compiled program runs twice ('man native'), its code is in memory
@@ -47,6 +48,32 @@ DESCRIPTION
     Everybody sees all lines, as in 'ps'. The path of a file outside the
     system's directories is shown whole only to those who run it, and root;
     others see its name.
+
+COPIES IN FLASH
+    Only on a Pico Plus 2 W, and only in a build with -DSOS_CODE_IN_FLASH=ON;
+    'lslib empty' too. There the board copies such code from memory to its
+    flash in the background, one second for each 4 KB. The next start runs it
+    from there, and it takes no memory but a few hundred bytes. At each start
+    the copy is compared with the file first. 'lslib' then also says:
+
+        (in flash)               the code runs from a copy
+        being copied to flash    below the file, among who uses it
+
+    and lists the copies, those no program uses too:
+
+          SIZE  HASH      USED  COPY IN FLASH
+        256 KB  b81e44d7   yes  mail
+        1 in flash, 256 KB of 6.0 MB
+
+    When there is no more room, the copies used longest ago make place.
+
+    'lslib empty' erases all copies, in up to 75 seconds. Those that programs
+    run from stay until the programs end; if the board restarts before that,
+    run it again. Until they are erased, whoever has the board and a cable can
+    read these programs' code and names. Nothing is switched off: a program
+    started after that is copied again. One that must never be there is built
+    with a mark in its file (SOS_NOTE_PRIVATE in sdk's abi.h). Neither
+    'config reset' nor 'sd format' erases the copies; 'shred' does.
 
 SEE ALSO
     ps, native, mem, pkg, kill

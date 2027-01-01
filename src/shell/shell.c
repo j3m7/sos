@@ -3323,6 +3323,12 @@ static const shell_word_t log_words[] = {
     {"file", levels, SHELL_ROOT}, {"rotate", rotate_words, SHELL_ROOT},
 #endif
     END};
+#ifdef SOS_CODE_IN_FLASH
+static const shell_word_t lslib_words[] = {{"empty", NULL, SHELL_ROOT}, END};
+#define LSLIB_WORDS lslib_words
+#else
+#define LSLIB_WORDS NULL
+#endif
 #ifdef SOS_PERMANENT_COMMANDS
 static const shell_word_t shred_words[] = {W("plan"), W("lock"), W("full"), END};
 static const shell_word_t secure_words[] = {W("plan"), END};
@@ -3539,7 +3545,7 @@ static const shell_cmd_t commands[] = {
 #endif
 #if SOS_HAVE_NATIVE
     {"native", NULL, native_command, NULL, SHELL_PATH | SHELL_STDIN},
-    {"lslib", NULL, lslib_command, NULL, 0},
+    {"lslib", NULL, lslib_command, LSLIB_WORDS, 0},
 #endif
 #if SOS_HAVE_PYTHON
     {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},

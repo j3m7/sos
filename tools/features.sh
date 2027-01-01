@@ -74,6 +74,7 @@ combos=(
     # the board tests of #1814 has both in an update slot, and nothing here checks that it still fits.
     "permanent-test:-DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
+    "permanent-plus2w-code-in-flash:--features-of plus2w -DSOS_PERMANENT_COMMANDS=ON -DSOS_SHARED_LIBS=ON -DSOS_CODE_IN_FLASH=ON"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
     # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card

@@ -197,6 +197,7 @@ static const count_t expected[] = {
     {"pkg/pkgcmd.c", 0, 0, 2, 0, 0},     // the system's area for root, else the user's own home; whose connection
     {"pkg/pkgpack.c", 0, 0, 2, 0, 0},    // where the installed cc is looked for: root has no own packages; root builds nothing
     {"pkg/pkgkeys.c", 0, 0, 1, 0, 0},    // `pkg key add` and `remove`; anyone may list
+    {"shell/codecopy_cmd.c", 1, 0, 0, 0, 0},       // `lslib empty`
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on`, `off` and `reload`; `check` of others' pages, and help
     {"net/fw_cmd.c", 1, 0, 1, 0, 0},               // every change to the filter; help
@@ -274,7 +275,7 @@ TEST(every_rights_gate_is_accounted_for) {
 // file, SHELL_ROOT, SHELL_CONSOLE, shell_rights()
 static const flags_t expected_flags[] = {
     // The tables: the words of each command that only root, or only the console, gets.
-    {"shell/shell.c", 51, 8, 0},                   // + `core1` and `sample` of the test builds; SHELL_CONSOLE: those of §8.2 that are words, named below
+    {"shell/shell.c", 52, 8, 0},                   // + `core1` and `sample` of the test builds; SHELL_CONSOLE: those of §8.2 that are words, named below
     {"net/wifi_cmd.c", 13, 0, 0},
     {"net/wifi_ap_cmd.c", 1, 4, 0},                // set; on, off, key and key new
     {"pkg/pkgcmd.c", 2, 0, 0},           // `pkg key add`, `remove`

@@ -107,7 +107,7 @@ static void from_part(void *of, uint32_t from, uint8_t *to, uint32_t n) {
     memcpy(to, (const uint8_t *)(uintptr_t)(((const part_t *)of)->at + from), n);
 }
 
-static bool in_flash(const part_t *p) {
+bool codecopy_runs(const part_t *p) {
     return p->at >= CODEFLASH_WINDOW && p->at - CODEFLASH_WINDOW < CODEAREA_BYTES;
 }
 
@@ -123,7 +123,7 @@ static void begin_one(void) {
     part_t *p;
     all->look = false;
     for (unsigned i = 0; (p = parts_at(i)); i++) {
-        if (!p->ready || p->retired || p->file->stays_out || in_flash(p))
+        if (!p->ready || p->retired || p->file->stays_out || codecopy_runs(p))
             continue;
         const char *name = strrchr(p->file->path, '/');
         codearea_new_t w = { .file_len = p->file_len, .at = p->at % CODEAREA_UNIT, .code = p->code,
@@ -162,9 +162,36 @@ bool codecopy_give_way(void) {
     return true;
 }
 
+// Code that runs from a copy that is to go: no other start gets it.
+static void retire_leaving(void) {
+    const codearea_copy_t *c;
+    part_t *p;
+    for (unsigned i = 0; (p = parts_at(i)); i++)
+        for (unsigned k = 0; codecopy_runs(p) && (c = codearea_list(&all->area, k)); k++)
+            if (codecopy_at(c) == p->at && c->state == CODEAREA_LEAVING)
+                parts_retire(p);
+}
+
 void codecopy_made(void) {
-    if (all)
-        all->look = true;
+    if (!all)
+        return;
+    all->look = true;
+    retire_leaving();                   // one that was being compared when root emptied the area
+}
+
+codearea_t *codecopy_look(void) { return begin() ? &all->area : NULL; }
+
+const char *codecopy_empty(void) {
+    if (rests || flashop_holding())
+        return "not while new firmware is installed or on trial";
+    if (!begin())
+        return "out of memory";
+    give_up();
+    codearea_empty(&all->area);
+    retire_leaving();
+    all->due_ms = 0;
+    loop_due_now();
+    return NULL;
 }
 
 void codecopy_rest(bool rest) {
@@ -180,7 +207,7 @@ void codecopy_poll(void) {
     codearea_rest(&all->area, rest);
     if (rest && all->holds.part.part)
         give_up();
-    if (!rest && all->look && !all->holds.part.part)
+    if (!rest && all->look && !all->holds.part.part && !codearea_emptying(&all->area))
         begin_one();
     const uint64_t now = time_us_64() / 1000;
     if (now >= all->due_ms) {

@@ -408,6 +408,7 @@ void codearea_empty(codearea_t *a) {
             a->copy[i].state = CODEAREA_LEAVING;
     a->emptying = true;
     a->swept = 0;
+    a->left = false;
 }
 
 // A sector of a copy that is leaving: its header first, so that no boot finds it any more.
@@ -449,6 +450,7 @@ static void empty_step(codearea_t *a) {
         if ((o && a->copy[o - 1].state == CODEAREA_LEAVING && !a->copy[o - 1].wiped) || blank(a, s * CODEAREA_SECTOR))
             continue;
         erase(a, s * CODEAREA_SECTOR);
+        a->left |= !blank(a, s * CODEAREA_SECTOR);
         return;
     }
     if (a->swept < CODEAREA_SECTORS)

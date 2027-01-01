@@ -13,6 +13,10 @@
 
 #define CODEFLASH_WINDOW 0x10800000u    // the area's first byte, as a program sees it: the chip's translations 2 and 3
 
+// In the flash. The end is fixed: 24 KB below the lowest store stay free, for new ones. The size is CODEAREA_BYTES, and nothing else.
+#define CODEFLASH_END    0xff0000u
+#define CODEFLASH_OFFSET (CODEFLASH_END - CODEAREA_BYTES)
+
 extern const codearea_flash_t codeflash_chip;
 
 // At each start of a program, and before anything is read through the window: it is right from here on. Returns how often it was

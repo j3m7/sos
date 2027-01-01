@@ -268,8 +268,10 @@ static lslib_file_t file_is(void *arg, const part_file_t *f) {
     return strcmp(f->path, "/var/bin/mail") ? LSLIB_SAME : file_now;
 }
 
+static const part_t *flash_has;
+static bool in_flash(const part_t *p) { return p == flash_has; }
 static const char *lslib(void) {
-    static const lslib_ask_t ask = { .who = who, .file = file_is, .line = say };
+    static const lslib_ask_t ask = { .who = who, .file = file_is, .line = say, .in_flash = in_flash };
     said[0] = '\0';
     lslib_text(&ask);
     return said;
@@ -311,6 +313,25 @@ TEST(a_retired_part) {
     CHECK(parts_join(&two, 2, 1000, 3, hash_of(0)) && two.part == one.part);
     CHECK(parts_new(&three, 3, 1000, b, 8, 4, 3, &f) && !parts_loaded(&three, hash_of(0)) && three.part != one.part);
     CHECK(!parts_drop(&one) && parts_drop(&two) == a && parts_drop(&three) == b);
+}
+
+// Code that the writer of copies holds, alone or not, and code that runs from a copy.
+TEST(what_lslib_says_of_copies) {
+    static const part_file_t mail = { .path = "/var/bin/mail" };
+    static const uint8_t h[PARTS_HASH] = { 0xb8, 0x1e, 0x44, 0xd7 };
+    static uint8_t mem;
+    part_ref_t m = { 0 }, w = { 0 };
+    model_reset();
+    file_now = LSLIB_SAME;
+    CHECK(parts_new(&m, 104, 8, &mem, 4096, 0, 4096, &mail) && !parts_loaded(&m, h) && parts_join_file(&w, LSLIB_WRITER, m.part));
+    const char *is = lslib();
+    CHECK(strstr(is, "  4 KB  b81e44d7     1  /var/bin/mail\n") && strstr(is, "\n                        being copied to flash\n") && !strchr(is, '?'));
+    CHECK(!parts_drop(&m));
+    CHECK(strstr(lslib(), "  4 KB  b81e44d7     0  /var/bin/mail\n                        being copied to flash\n1 shared"));
+    flash_has = w.part;
+    CHECK(strstr(lslib(), "  /var/bin/mail (in flash)\n"));
+    flash_has = NULL;
+    CHECK(parts_drop(&w) == &mem);
 }
 
 TEST(what_lslib_says) {
@@ -376,5 +397,6 @@ TEST_MAIN(
     RUN(who_waits_stays_with_that_one);
     RUN(a_part_that_moves);
     RUN(a_retired_part);
+    RUN(what_lslib_says_of_copies);
     RUN(what_lslib_says);
 )

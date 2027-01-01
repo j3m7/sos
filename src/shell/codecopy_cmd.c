@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+
+#include "shell/codecopy_cmd.h"
+
+#include <stdio.h>
+
+#include "core/heap.h"
+#include "core/heaptag.h"
+#include "native/codecopy.h"
+#include "shell/lslib_text.h"
+#include "shell/progline.h"
+
+#define LOOK_US 100000u                 // how often to see how far it is
+
+typedef struct {
+    unsigned i, n;                      // the next one of the list; those shown
+    uint32_t bytes;
+    progline_t progress;
+} job_t;
+
+static bool over(job_t *j) {
+    heap_release(HEAP_NATIVE, j);
+    return false;
+}
+
+// Asks for each line anew: other things happen between two of them.
+static bool list_step(shell_t *sh, void *arg, bool cancel) {
+    job_t *j = arg;
+    const codearea_t *a = codecopy_area();
+    char line[LSLIB_LINE], name[CODEAREA_NAME + 1];
+    if (cancel || !a)
+        return over(j);
+    if (!shell_job_room(sh, 2 * LSLIB_LINE))
+        return true;
+    const codearea_copy_t *c = j->n < CODEAREA_COPIES ? codearea_list(a, j->i++) : NULL;
+    if (!c) {
+        if (j->n) {
+            lslib_copies_sum(j->n, j->bytes, line);
+            shell_printf(sh, "%s\n", line);
+        }
+        return over(j);
+    }
+    if (!j->n++)
+        shell_printf(sh, "\n" LSLIB_COPIES "\n");
+    codearea_name(a, c, name);
+    lslib_copy(c, name, line);
+    shell_printf(sh, "%s\n", line);
+    j->bytes += c->units * CODEAREA_UNIT;
+    shell_job_ready(sh);
+    return true;
+}
+
+static void refused(shell_t *sh, const char *why) {
+    shell_eprintf(sh, "lslib: %s\n", why);
+    shell_job_failed(sh);
+}
+
+static void run(shell_t *sh, shell_job_fn step) {
+    job_t *j = heap_zalloc(HEAP_NATIVE, sizeof *j);
+    if (!j) {
+        refused(sh, "out of memory");
+        return;
+    }
+    progline_start(&j->progress, sh, step != list_step);
+    shell_run_job(sh, step, j);
+}
+
+void codecopy_cmd_list(shell_t *sh) {
+    if (codecopy_look())
+        run(sh, list_step);
+    else
+        refused(sh, "out of memory");
+}
+
+// It is done by the main loop (codecopy_poll()): this only says so.
+static bool empty_step(shell_t *sh, void *arg, bool cancel) {
+    job_t *j = arg;
+    const codearea_t *a = codecopy_area();
+    const codearea_copy_t *c;
+    if (!cancel && a && codearea_emptying(a)) {
+        if (progline_due(&j->progress, sh)) {
+            char text[32];
+            snprintf(text, sizeof text, "erasing %u%%", codearea_emptied(a));
+            progline_draw(&j->progress, sh, text, NULL);
+        }
+        shell_job_wait_until(sh, shell_now_us() + LOOK_US);
+        return true;
+    }
+    progline_clear(&j->progress, sh);
+    if (cancel) {
+        shell_eprintf(sh, "lslib: the erasing goes on without this command\n");
+        return over(j);
+    }
+    for (unsigned i = 0; a && (c = codearea_list(a, i)); i++)
+        j->n += c->state == CODEAREA_LEAVING;
+    if (a && codearea_left(a))
+        refused(sh, "a part of the flash can't be erased: what was there may still be readable");
+    else
+        shell_printf(sh, j->n ? "erased, but for what programs run from\n" : "erased\n");
+    if (j->n)
+        shell_printf(sh, "%u %s in use and will be erased when the programs end ('lslib'). If the board restarts before that, "
+                         "run 'lslib empty' again.\n", j->n, j->n == 1 ? "copy is" : "copies are");
+    return over(j);
+}
+
+void codecopy_cmd_empty(shell_t *sh) {
+    if (!shell_require_root(sh))
+        return;
+    const char *no = codecopy_empty();
+    if (no)
+        refused(sh, no);
+    else
+        run(sh, empty_step);
+}

@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "core/codearea.h"
+#include "core/parts.h"
 #include "fs/fs.h"
 
 #ifdef SOS_CODE_IN_FLASH
@@ -54,6 +55,14 @@ void codecopy_rest(bool rest);
 // PSRAM is short: the writer gives up if that frees something. True: it did, try again. core/heaptag.c asks.
 bool codecopy_give_way(void);
 
+// --- for `lslib` (shell/codecopy_cmd.h) ---
+bool codecopy_runs(const part_t *p);    // this code runs from a copy
+// The area, looked for now if nobody did. NULL: no memory for that.
+codearea_t *codecopy_look(void);
+// Root empties it, in the background: codearea_emptying() until it is done. Copies in use go when their programs end, and no start gets
+// one any more. NULL, or why not now.
+const char *codecopy_empty(void);
+
 // All of this is forgotten, and looked for again at the next launch: after the area was erased by somebody else. Nobody uses one.
 void codecopy_forget(void);
 codearea_t *codecopy_area(void);        // NULL: nothing was looked for yet, or there was no memory for it
@@ -67,6 +76,8 @@ static inline uint32_t codecopy_at(const codearea_copy_t *c) { (void)c; return 0
 static inline void codecopy_made(void) { }
 static inline void codecopy_poll(void) { }
 static inline void codecopy_rest(bool rest) { (void)rest; }
+static inline bool codecopy_runs(const part_t *p) { (void)p; return false; }
+static inline codearea_t *codecopy_area(void) { return NULL; }
 static inline uint32_t codecopy_lost(void) { return 0; }
 static inline void codecopy_damaged(codearea_copy_t *c) { (void)c; }
 static inline void codecopy_remember(const fs_stat_t *st, const uint8_t key[CODEAREA_HASH]) { (void)st, (void)key; }

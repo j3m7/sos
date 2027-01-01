@@ -4874,7 +4874,7 @@ static void main_loop(unsigned seconds) {
         CHECK(erases - was <= 1 && heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM) < 4096);
         if (due_at == UINT64_MAX)
             return;
-        idle = due_at <= now ? idle + 1 : 0;
+        idle = due_at <= now && !codearea_emptying(codecopy_area()) ? idle + 1 : 0;     // that looks at some of the flash in each
         CHECK(idle < 50);
         if (idle >= 50)
             return;
@@ -5037,6 +5037,65 @@ TEST(no_copy_of_a_copy) {
     all_over();
 }
 
+// Root empties the area while the code runs from a copy, is being compared with one, or is being written: no start gets that copy any
+// more, not through the part in memory either, and it is gone when its programs are over. A start after that is copied anew.
+TEST(root_empties_the_area) {
+    for (unsigned how = 0; how < 40; how++) {
+        writer_fresh();
+        native("native /var/bin/x");
+        load_all();
+        ends_at(0);
+        if (!how)
+            main_loop(2);               // it is half written
+        else
+            main_loop(100);
+        native("native /var/bin/x");
+        if (how == 1)
+            load_all();
+        for (unsigned i = 1; i < how; i++) {
+            now += 1000;
+            native_poll();
+        }
+        trial = true;
+        CHECK(codecopy_empty() && !codearea_emptying(codecopy_area()));
+        trial = false;
+        codecopy_rest(true);
+        CHECK(codecopy_empty() && !codearea_emptying(codecopy_area()));
+        codecopy_rest(false);
+        CHECK(!codecopy_empty() && codearea_emptying(codecopy_area()));
+        load_all();
+        CHECK(is_loaded(0) && version_of(0) == 0);
+        bool was = from_flash(0);
+        CHECK(how != 1 || was);
+        native("native /var/bin/x");
+        load_all();
+        CHECK(is_loaded(1) && !from_flash(1) && version_of(1) == 0);
+        main_loop(200);
+        CHECK(!codearea_emptying(codecopy_area()) && copies_in(CODEAREA_GOOD) == 1 && copies_in(CODEAREA_LEAVING) == was);
+        CHECK(version_of(0) == 0 && version_of(1) == 0);
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(2) && version_of(2) == 0);
+        ends_at(0);
+        main_loop(200);
+        CHECK(copies_in(CODEAREA_LEAVING) == 0 && copies_in(CODEAREA_GOOD) == 1 && version_of(2) == 0);
+        all_over();
+    }
+}
+
+// What was loaded right before that gets its copy afterwards, without another start.
+TEST(loaded_before_it_is_emptied) {
+    writer_fresh();
+    codecopy_rest(true);
+    native("native /var/bin/x");
+    load_all();
+    codecopy_rest(false);
+    CHECK(!codecopy_empty());
+    main_loop(200);
+    CHECK_EQ(copies_in(CODEAREA_GOOD), 1);
+    all_over();
+}
+
 // The file says that its code stays out of flash. Each file's mark is for its own code.
 static void mark_private(uint8_t *f, size_t n) {
     for (uint32_t at = 52; at < 52 + 32u * f[44]; at += 32) {
@@ -5141,6 +5200,8 @@ static void with_copies(void) {
     RUN(it_rested_at_the_start);
     RUN(no_copy_of_a_copy);
     RUN(private_code);
+    RUN(root_empties_the_area);
+    RUN(loaded_before_it_is_emptied);
     RUN(it_cannot_be_written);
 #ifdef SOS_SHARED_LIBS
     RUN(copies_of_a_program_and_its_libraries);

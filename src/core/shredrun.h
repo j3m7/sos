@@ -29,7 +29,7 @@ typedef enum {
     SHRED_IDENTITY,                     // owner secret, console password, SSH host key: both copies
     SHRED_SYSTEM, SHRED_NETWORK,        // both copies
     SHRED_FAILCOUNT, SHRED_HISTORY,
-    SHRED_UPDATE,                       // what an update keeps beside its slots (Plus 2 W)
+    SHRED_UPDATE,                       // what an update keeps beside its slots, and the copies of programs' code (Plus 2 W)
     SHRED_AREAS,
 } shred_area_t;
 
