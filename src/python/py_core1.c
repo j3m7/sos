@@ -182,6 +182,7 @@ const core1_kind_t py_kind = {
     .boxed = true,
     .patience_s = 10,                   // as Lua's
     .vars = CORE1_VARS_PYTHON,
+    .line = script_line_sent,
     .answered = script_answered,
     .taken = script_taken,
     SCRIPT_KIND_CORE0

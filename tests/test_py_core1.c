@@ -126,6 +126,7 @@ static uint64_t line_from;
 static char names[256];
 
 script_prompt_t script_prompt_next(void) {
+    CHECK(py_kind.line != NULL);            // else the runner knows no wait for a line, and ends the script
     if (!typed[taken])
         return SCRIPT_PROMPT_QUIT;
     told.stop = false;                      // core 0 takes the stop back with the next line

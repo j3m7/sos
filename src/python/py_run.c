@@ -371,7 +371,9 @@ static bool line_raised(void *val, py_result_t *r) {
         if (*r != PY_STOPPED) {
             return true;
         }
-        run_reporting = false;                  // Ctrl-C while its text was made, which is the script's code
+        // Ctrl-C while its text was made, which is the script's code. (What it had printed stays in the report, in
+        // front of a later exit's.)
+        run_reporting = false;
         *r = PY_DONE;
         return false;
     }
