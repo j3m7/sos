@@ -86,7 +86,7 @@ static const char *round_text(uint32_t bytes, char *to, size_t cap) {
     if (kb < 100)
         snprintf(to, cap, "%lu", (unsigned long)(kb ? kb : 1));
     else if (kb < 995)
-        snprintf(to, cap, "%lu", (unsigned long)((kb + 5) / 10 * 10));
+        snprintf(to, cap, "%lu", (unsigned long)(kb + 5) / 10 * 10);
     else if (tenths < 100)
         snprintf(to, cap, "%lu.%lu", (unsigned long)(tenths / 10), (unsigned long)(tenths % 10));
     else
