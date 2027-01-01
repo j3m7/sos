@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# libc.sh <compiler's directory>: out/libc.a (the library) and out/sos.o (its startup code and system layer); with our own
+# libc.sh <compiler's directory>: out/libc.a (the library) and out/start.o (the beginning of a program that uses it); with our own
 # compiler (tools/build-cc.sh) out/note.o too, what an ELF program says about itself.
 set -euo pipefail
 export LC_ALL=C                             # the order of the files in the library
@@ -25,7 +25,7 @@ for name in $(grep -ohE '\b(tzrule|timeconv)_[a-z_]+\(' ../src/time/tzrule.h ../
 done
 objects=()
 for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/setjmp.S "${by_chip[@]}"; do
-    [ "$c" = libc/sos.c ] && continue               # out/sos.o, in every program
+    [ "$c" = libc/start.c ] && continue             # out/start.o, in every program
     o=out/libc/$(basename "$(dirname "$c")")_$(basename "${c%.*}").o
     text=()
     case $c in ../src/*) text=(-Dsnprintf=__zone_no_text) ;; esac       # libc/zone.c
@@ -38,7 +38,7 @@ printf '%s\n' libc/musl/*.c libc/musl/*/*.c | grep -vx "${own:+libc/musl/sqrtf.c
     [ "$own$1" = 1libc/musl/sqrt.c ] && set -- "$@" -Dsqrt=__sqrt_soft; shift 2; "$@" -o "$o"' - {} "$own" \
     "${cc[@]}" -Ilibc/musl/private -Ilibc/musl/src/internal -Ilibc/musl/src/include "${flags[@]}" -c {}
 objects+=(out/libc/musl_*.o)
-"${cc[@]}" "${flags[@]}" -c libc/sos.c -o out/sos.o
+"${cc[@]}" "${flags[@]}" -c libc/start.c -o out/start.o
 rm -f out/libc.a
 "${cc[@]}" -ar rcs out/libc.a "${objects[@]}"
 if [ "$own" ]; then

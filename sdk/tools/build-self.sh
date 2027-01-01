@@ -24,7 +24,7 @@ mkdir -p out/card/var/bin out/card/tinycc "$c/lib/include" "$c/include" "$c/exam
 cp -R libc/musl/include/* libc/include/*.h "$c/include/"
 cp -R "$tcc"/include/* "$c/lib/include/"
 cp out/libc.a "$tcc/thumb-libtcc1.a" "$c/lib/"
-"$tcc/thumb-tcc" -r out/sos.o out/note.o -o "$c/lib/crt1.o"      # what every program begins with
+"$tcc/thumb-tcc" -r out/start.o out/note.o -o "$c/lib/crt1.o"      # what every program begins with
 for l in m pthread; do                  # -lm and -pthread, which many Makefiles have: all there is of them is in libc.a
     "$tcc/thumb-tcc" -ar rcs "$c/lib/lib$l.a"
 done

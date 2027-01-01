@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The C library's system layer over the firmware's calls (src/native/abi.h), and the startup code of a
-// program that uses the library. What SOS has none of (processes, links, owners) fails with ENOSYS.
+// The C library's system layer over the firmware's calls (src/native/abi.h), and what begins and ends a
+// program that uses the library, for its own start.c. What SOS has none of (processes, links, owners) fails with ENOSYS.
 
 #include <dirent.h>
 #include <errno.h>
@@ -21,6 +21,7 @@
 #include "heap/use.h"
 #include "native/abi.h"
 #include "net/progconn_abi.h"
+#include "start.h"
 
 // The numbers that go to and from the firmware as they are: its interface (native/abi.h) is a promise of its own, and musl's
 // headers are another's. The structures (stat, dirent, times) are filled below field by field.
@@ -38,7 +39,6 @@ SAME(ENOSYS, SOS_ENOSYS); SAME(ENOTEMPTY, SOS_ENOTEMPTY); SAME(ESTALE, SOS_ESTAL
 SAME(ENOTTY, SOS_ENOTTY); SAME(ERANGE, SOS_ERANGE);
 _Static_assert(sizeof(off_t) == 8 && sizeof(time_t) == 8, "the firmware's offsets and times have 64 bits");
 
-int main(int argc, char **argv, char **envp);
 extern char **__environ;
 
 // errno, by its two names in musl (its headers' and its own files').
@@ -690,34 +690,12 @@ static void nothing(void) {}
 __attribute__((weak, alias("nothing"), visibility("hidden"))) void __funcs_on_exit(void);
 __attribute__((weak, alias("nothing"), visibility("hidden"))) void __stdio_exit(void);
 
-#ifdef SOS_ELF
-// Constructors and destructors (C has none, but __attribute__((constructor)) makes them): the linker's lists of
-// them, in their order. The destructors run after everything atexit() was given, as in musl.
-typedef void start_fn(int argc, char **argv, char **envp);
-extern start_fn *__preinit_array_start[], *__preinit_array_end[], *__init_array_start[], *__init_array_end[];
-extern void (*__fini_array_start[])(void), (*__fini_array_end[])(void);
-static unsigned to_end;                     // destructors that haven't run: none twice, if one calls exit()
-
-static void begin_all(int argc, char **argv, char **envp) {
-    to_end = (unsigned)(__fini_array_end - __fini_array_start);
-    for (unsigned i = 0; i < (unsigned)(__preinit_array_end - __preinit_array_start); i++)
-        __preinit_array_start[i](argc, argv, envp);
-    for (unsigned i = 0; i < (unsigned)(__init_array_end - __init_array_start); i++)
-        __init_array_start[i](argc, argv, envp);
-}
-
-static void end_all(void) {
-    while (to_end)
-        __fini_array_start[--to_end]();
-}
-#else
-static void begin_all(int argc, char **argv, char **envp) { (void)argc, (void)argv, (void)envp; }
-static void end_all(void) {}
-#endif
+static void (*end_program)(void);           // the program's destructors
 
 __attribute__((noreturn)) void exit(int status) {
     __funcs_on_exit();
-    end_all();
+    if (end_program)                        // after everything atexit() was given, as in musl
+        end_program();
     __stdio_exit();
     _exit(status);
 }
@@ -737,20 +715,10 @@ __attribute__((noreturn)) void __chk_fail(void) {
 }
 #endif
 
-#ifdef SOS_ELF
-// In the compiler's run time library, for the routines that compute doubles: only in programs that have those.
-extern void __thumb_has(unsigned what) __attribute__((weak));
-#endif
-
-void _start(int argc, char **argv, char **envp, unsigned has) {
-#ifdef SOS_ELF
-    if (__thumb_has)
-        __thumb_has(has);
-#else
-    (void)has;
-#endif
-    __environ = envp;
+void __sos_start(const struct __sos_start *p) {
+    __environ = p->envp;
     started_at = since_start();
-    begin_all(argc, argv, envp);
-    exit(main(argc, argv, envp));
+    end_program = p->end;
+    p->begin(p->argc, p->argv, p->envp);
+    exit(p->main(p->argc, p->argv, p->envp));
 }
