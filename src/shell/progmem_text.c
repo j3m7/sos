@@ -119,6 +119,9 @@ void progmem_copies_sum(unsigned n, uint32_t bytes, char line[PROGMEM_LINE]) {
 void progmem_use(const codeuse_line_t *l, bool lost, const codearea_copy_t *c, unsigned goes, const char *name, uint32_t now_s,
                  char line[PROGMEM_LINE]) {
     char starts[12] = "0", flash[12] = "0", last[24] = "-", place[12] = "-", size[16], path[PATH_SHOWN + 1];
+    line[0] = '\0';
+    if (!l && !c)
+        return;                         // never: there is one of them
     if (l) {
         snprintf(starts, sizeof starts, "%lu", (unsigned long)l->starts);
         snprintf(flash, sizeof flash, "%lu", (unsigned long)l->flash);
