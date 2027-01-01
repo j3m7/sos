@@ -30,6 +30,8 @@ Not in the firmware: `sdk/libc/musl` (<https://musl.libc.org>; MIT and licences 
 programs. `sdk/LICENCES.md` has the details, and the
 compiler's licence. The compiler's runtime library, parts of which are in such programs, has a few sequences of the Pico SDK's (BSD-3-Clause), and so has `sdk/libc/sqrt.S`.
 
+`libcompress.so.1` and `cc`'s `libz.a` have zlib, the one the firmware has (below), with more of its functions.
+
 ### XFOIL and AVL, for the apps
 
 Not in the firmware: `apps/foil` is ported from XFOIL 6.99 and `apps/vlm` from AVL 3.52, both GPL-2.0-or-later:

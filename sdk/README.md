@@ -21,6 +21,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `tools/run.py` | runs a program on the PC, in an emulated processor |
 | `tools/build-self.sh` | builds the compiler itself as a program for SOS, `out/cc`, and what goes with it on a card, `out/card` |
 | `tools/libc-so.sh` | the C library as a shared one, `out/libc.so.1`, called by `tools/libc.sh`. `SOS_SHARED=1` makes `cc.sh` and `build-self.sh` use it ([design](../docs/design/shared-code.md)) |
+| `tools/compress.sh` | compression for programs: zlib, as the shared library `out/libcompress.so.1` and as `out/libz.a`. Called by `tools/build-self.sh` |
 
     cd sdk
     tools/build-cc.sh ~/sos-cc
