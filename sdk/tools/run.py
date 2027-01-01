@@ -15,7 +15,7 @@ the program is ended, as by Ctrl-\\; `ctrl-c` is a key. The clock then begins in
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
 their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the user's (one with a port is for no other),
 NAME is the program's argv[0], as typed on a board, if not its bare name.
-NET_ERROR is what a connection that is refused is said to have failed for,
+NET_ERROR is what a connection that is refused is said to have failed for, NET_ISSUER whose root is missing,
 and `?some_words` among the keys waits until the screen shows "some words".
 FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an open to write, and "14:1:do" runs $DO before that call. CUT=<n>: the power goes before the n-th call that changes files, status 99.
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
@@ -490,7 +490,9 @@ class Program:
         if n == 43:
             c = self.conns[a[0]]
             state, error = (1, b"") if c[3] else (6, os.environ.get("NET_ERROR", "connection refused").encode()) if c[4] else (2 if c[6] else 4, b"")
-            return self.put(a[1], struct.pack("<IHH128s192x", min(a[2], 328), state, 0, error)[:a[2]])
+            issuer = os.environ.get("NET_ISSUER", "").encode()
+            return self.put(a[1], struct.pack("<IHH128s192xqII128s", min(a[2], 472), state, 8 if issuer and state == 6 else 0, error,
+                                              0, 0, 0, issuer)[:a[2]])
         if n == 2:
             self.conns.pop(a[0])[0].close()
             return 0
