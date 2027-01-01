@@ -570,7 +570,7 @@ static void connect_out(u32_t hold, int scale) {
     CHECK_EQ(sent_wnd, hold);               // the ACK behind the handshake
     segment_with(0, TCP_ACK, 0, 288, 0);
     if (conn) {
-        CHECK_EQ(conn->snd_wnd, scale > 0 ? 288u << scale : 288u);
+        CHECK_EQ(conn->snd_wnd, scale > 0 ? 65535u : 288u);     // 288 << 9 is more than 64 KB
         CHECK_EQ(conn->rcv_wnd, hold);
     }
     // A full window comes in and none of it is read, then all of it is.
@@ -581,6 +581,11 @@ static void connect_out(u32_t hold, int scale) {
         read_all(hold);
         CHECK_EQ(conn->rcv_wnd, hold);
         CHECK_EQ(sent_wnd, hold);
+        // Closed the way src/tls/tls.c does: a FIN, not the RST of a window that isn't whole.
+        tcpwnd_give_back(conn, hold);
+        CHECK_EQ(tcp_close(conn), ERR_OK);
+        CHECK(sent_flags & TCP_FIN);
+        CHECK(!(sent_flags & TCP_RST));
     }
     done();
     peer_port = was;
@@ -597,17 +602,19 @@ TEST(our_connections_offer_scaling_and_keep_their_window) {
     connect_out(SOS_TCP_WND_SMALL, 0);
 }
 
-// Who connects to us with the option gets it back and may offer a window above 64 KB; who doesn't
-// is answered without it. Our own window is the same either way.
+// Who connects to us with the option gets it back; who doesn't is answered without it. Our own
+// window is the same either way, and not scaled in the SYN-ACK.
 TEST(those_who_connect_get_scaling_only_if_they_offer_it) {
-    peer_scale = 7;
+    peer_scale = 5;
     open_syn();
-    peer_scale = -1;
     CHECK_EQ(sent_scale(), 0);
+    CHECK_EQ(sent_wnd, TCP_WND);
+    segment(0, TCP_SYN, 0);                     // the same SYN again
+    peer_scale = -1;
     segment_with(0, TCP_ACK, 0, 1000, 0);
     CHECK(conn != NULL);
     if (conn) {
-        CHECK_EQ(conn->snd_wnd, 1000u << 7);
+        CHECK_EQ(conn->snd_wnd, 1000u << 5);
         CHECK_EQ(conn->rcv_wnd, WND);
         CHECK_EQ(conn->mss, TCP_MSS);
         CHECK_EQ(fill(TCP_MSS), SND_CAP);       // what we queue doesn't grow with it
@@ -623,6 +630,37 @@ TEST(those_who_connect_get_scaling_only_if_they_offer_it) {
     if (conn)
         CHECK_EQ(conn->snd_wnd, 1000u);
     done();
+}
+
+// Whatever shift a peer names and whatever window it then states, it counts as 64 KB at most: lwIP's
+// persist timer takes it as 16 bits, and would see 65536 as 0. Then it closes, and opens again.
+TEST(a_peers_scaled_window_fits_in_16_bits) {
+    static const struct { int scale; u16_t wnd; u32_t want; } c[] = {
+        {0, 65535, 65535}, {7, 511, 65408}, {7, 512, 65535}, {7, 1024, 65535}, {14, 4, 65535}, {14, 3, 49152},
+        {14, 65535, 65535}, {15, 1, 16384}, {255, 1, 16384}, {255, 65535, 65535},     // above 14 is 14
+    };
+    for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        peer_scale = c[i].scale;
+        open_syn();
+        peer_scale = -1;
+        segment_with(0, TCP_ACK, 0, c[i].wnd, 0);
+        CHECK(conn != NULL);
+        if (!conn)
+            continue;
+        CHECK_EQ(conn->snd_wnd, c[i].want);
+        CHECK_EQ(conn->snd_wnd_max, 65535u);    // the SYN's
+        segment_with(0, TCP_ACK, 1, c[i].wnd, 0);
+        segment_with(1, TCP_ACK, 0, 0, 0);      // closed: only a newer segment can say so
+        CHECK_EQ(conn->snd_wnd, 0u);
+        CHECK_EQ(tcp_write(conn, "x", 1, TCP_WRITE_FLAG_COPY), ERR_OK);
+        tcp_output(conn);
+        CHECK(conn->persist_backoff > 0);       // it waits, and asks
+        segment_with(1, TCP_ACK, 0, c[i].wnd, 0);
+        CHECK_EQ(conn->snd_wnd, c[i].want);
+        CHECK_EQ(conn->persist_backoff, 0);
+        CHECK(conn->unsent == NULL);            // sent
+        done();
+    }
 }
 
 TEST_MAIN(
@@ -654,4 +692,5 @@ TEST_MAIN(
     RUN(the_persist_timer_stops_when_nothing_waits);
     RUN(a_handshake_ends_with_a_segment_in_the_window);
     RUN(our_connections_offer_scaling_and_keep_their_window);
-    RUN(those_who_connect_get_scaling_only_if_they_offer_it);)
+    RUN(those_who_connect_get_scaling_only_if_they_offer_it);
+    RUN(a_peers_scaled_window_fits_in_16_bits);)

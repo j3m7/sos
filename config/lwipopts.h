@@ -142,8 +142,9 @@ signed char sos_dns_local(const char *name, size_t n, struct ip4_addr *address);
 // are. Offered all the same, because servers of deb.debian.org (Fastly) leave many connections
 // without the option unanswered: they acknowledge the request, then only probe our window as if it
 // were closed, though every packet of ours states it open (2026-12-31: 4 of 7 without the option
-// failed, none of 8 with it). A peer that agrees may offer us more than 64 KB; what we queue is
-// bounded by TCP_SND_BUF. TCP_WND must stay below 64 KB: lwIP's patch counts on it (src/net/patches).
+// failed, none of 8 with it). A peer's own window counts as 64 KB at most, more than
+// TCP_SND_BUF lets us queue. TCP_WND must stay below 64 KB too: our patch counts on it
+// (src/net/patches/lwip-tcp-in-window.patch).
 #define LWIP_WND_SCALE              1
 #define TCP_RCV_SCALE               0
 #if TCP_WND > 0xffff
