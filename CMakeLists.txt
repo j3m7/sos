@@ -603,7 +603,7 @@ set(SOS_SOURCES_FILES
     src/files/unz_pair.c
     src/files/gzip.c
     src/files/gzw.c
-    src/files/extract.c
+    src/files/extract.c src/files/extract_card.c
     src/files/tar.c
     src/files/tarread.c
     src/files/tar_create.c

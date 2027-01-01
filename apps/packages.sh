@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# packages.sh [<key> <directory>]: builds the programs in C (Tetris, mail, irc, cc) and the shared libraries and makes every app's package (pack.py), then
+# packages.sh [<key> <directory>]: builds the programs in C (Tetris, mail, irc, cc, tar) and the shared libraries and makes every app's package (pack.py), then
 # says where the new ones are. `just packages`.
 #   without arguments: not signed, in apps/out, in place of the ones there: to try on a board
 #   <key> <directory>: signed, beside the ones there: to publish, a checkout of the branch `packages` (README.md)
@@ -29,7 +29,7 @@ fi
 tcc=${SOS_CC_DIR-$top/build-cc}
 
 cd "$top"
-echo "building Tetris, mail, irc and cc"
+echo "building Tetris, mail, irc, cc and tar"
 sdk/tools/build-cc.sh "$tcc"
 sdk/tools/libc.sh "$tcc"
 sdk/tools/screen-so.sh "$tcc"
@@ -38,6 +38,7 @@ python3 -I sdk/tools/apart.py sdk/out/tetris
 apps/mail/build.sh "$tcc" -O2 sdk/out/mail
 apps/irc/build.sh "$tcc" -O2 sdk/out/irc
 sdk/tools/build-self.sh "$tcc"
+apps/tar/build.sh "$tcc" -O2 sdk/out       # with the library that build-self.sh makes
 # Code and data at a bad place in the cache: said, no reason to stop.
 if "${PYTHON:-python3}" -c 'import unicorn' 2> /dev/null; then
     echo "where mail, irc and cc lie in the cache, one to two minutes:"

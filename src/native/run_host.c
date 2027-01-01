@@ -53,6 +53,8 @@
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program says what heap it needs
 #define NATIVE_LEAST (64u * 1024)       // ... and at least so much, if its code takes the most of that
 #define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
+#define LOAD_ROOM (8 * 1024u)           // read at once, if the SRAM has it to spare: a start is about a sixth shorter than with 4 KB
+#define LOAD_LEAVES HEAP_RESERVE        // ... so much then stays free beyond what is kept for SSH and TLS
 #define CLEAR_STEP (16 * 1024u)         // of the code region between two looks at the clock
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `kill`
 
@@ -731,7 +733,7 @@ static bool load_done(prog_t *p) {
 
 // A step for the program or one of its libraries, whichever has something to do. One that waits for another start doesn't hold up
 // the rest: two programs could wait for each other's libraries else, until both give up.
-static bool load_apart(prog_t *p) {
+static bool load_apart(prog_t *p, uint8_t *buf, uint32_t room) {
     bool cleared = p->task->stage == NATIVE_READY, all = true;
     __dmb();
     for (unsigned i = 0; i < 1 + (p->libs ? p->libs->n : 0); i++) {
@@ -741,7 +743,7 @@ static bool load_apart(prog_t *p) {
         bool *done = p->libs ? &p->libs->done[i] : NULL;
         if (done && *done)
             continue;
-        codeload_step_t is = codeload_step(lib ? lib->load : p->load, lib ? &lib->at : &p->task->at, p->aside->data, sizeof p->aside->data,
+        codeload_step_t is = codeload_step(lib ? lib->load : p->load, lib ? &lib->at : &p->task->at, buf, room,
                                            cleared, time_us_64(), &due, &why);
         if (is == CODELOAD_MORE)
             return true;
@@ -765,9 +767,9 @@ static bool load_apart(prog_t *p) {
 }
 
 // One step of the loading: core 1 has cleared the memory and waits. False: it is over, the file is bad, or it has to wait.
-static bool load_part(prog_t *p) {
+static bool load_part(prog_t *p, uint8_t *buf, uint32_t room) {
     if (p->load)
-        return load_apart(p);
+        return load_apart(p, buf, room);
     const load_t *l = &p->task->at;
     uint8_t *arena = (uint8_t *)(uintptr_t)l->mem.code.start;
     uint32_t code = l->mem.code.end - l->mem.code.start;
@@ -781,13 +783,13 @@ static bool load_part(prog_t *p) {
         p->piece++, p->piece_done = 0;
     if (p->piece < LOAD_PIECES) {
         const load_piece_t *part = &l->piece[p->piece];
-        // Up to the file's next block: a read across two of them takes three card commands, not one.
-        uint32_t n = sizeof p->aside->data - (part->from + p->piece_done) % sizeof p->aside->data;
+        // Up to the next multiple of what is read at once: from there on it is whole blocks, by one card command.
+        uint32_t n = room - (part->from + p->piece_done) % room;
         if (n > part->len - p->piece_done)
             n = part->len - p->piece_done;
-        if (!read_at(&p->file, part->from + p->piece_done, p->aside->data, n))
+        if (!read_at(&p->file, part->from + p->piece_done, buf, n))
             return load_failed(p, "the file can't be read, or was cut short");
-        memcpy(arena + (part->to - l->mem.code.start) + p->piece_done, p->aside->data, n);
+        memcpy(arena + (part->to - l->mem.code.start) + p->piece_done, buf, n);
         p->piece_done += n;
         return true;
     }
@@ -796,11 +798,14 @@ static bool load_part(prog_t *p) {
 
 static void load_step(prog_t *p) {
     uint64_t began = time_us_64();
-    while (load_part(p))
+    // For this pass only: nobody has it while a start waits, and no end of one has to give it back.
+    uint8_t *large = heap_admits(LOAD_ROOM + heap_reserve() + LOAD_LEAVES) ? heap_alloc(HEAP_NATIVE, LOAD_ROOM) : NULL;
+    while (load_part(p, large ? large : p->aside->data, large ? LOAD_ROOM : sizeof p->aside->data))
         if (time_us_64() - began >= LOAD_US) {
             loop_due_now();
-            return;
+            break;
         }
+    heap_release(HEAP_NATIVE, large);
 }
 
 // --- the time its calls take (test builds, `load polls`) --------------------------------------------------

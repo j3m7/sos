@@ -158,6 +158,7 @@ static void store(void) {
 static void setup(void) {
     host_setup();
     tzshow_source(NULL);
+    unsetenv("TZ");
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/out"), FS_OK);
 }
 
@@ -557,6 +558,7 @@ TEST(dates) {
 
     setup();                                // the same in a zone: only the DOS date moves
     tzshow_source(zone);
+    setenv("TZ", zone(), 1);               // a program's
     store();
     run("unzip /a.zip -d /out");
     CHECK(stat_of("/out/dos", &st));
@@ -564,6 +566,7 @@ TEST(dates) {
     CHECK(stat_of("/out/ut", &st));
     CHECK_EQ(st.mtime.sec, T_FIXTURES);
     tzshow_source(NULL);
+    unsetenv("TZ");
 }
 
 TEST(bad_data_is_deleted_and_the_rest_extracted) {
