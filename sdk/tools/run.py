@@ -11,7 +11,7 @@ With KEYS set there is a full screen of 24 x 80, and time passes only while the 
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, `[ a b ]` is there all at once, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
-the program is ended, as by Ctrl-\\; `ctrl-c` is a key. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. TAKEN=3: SOS says nothing of the place in the first file, as when another user took it over. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
+the program is ended, as by Ctrl-\\; `ctrl-c` is a key. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. TAKEN=3: SOS says nothing of the place in the first file, as when another user took it over. OWNER=0: whose every file is. AS and AT: the user ($USER, `ann`) and their home ($HOME, `/`; empty: none). ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
 their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the user's (one with a port is for no other),
 NAME is the program's argv[0], as typed on a board, if not its bare name.
@@ -214,7 +214,7 @@ class Program:
         self.arena_size = SIZE + self.apart
         self.room = room = 1 << 20 if self.apart else 0       # behind the arena, for the code of libraries: to be read only
         strings = [os.environ.get("NAME", os.path.basename(argv[0]))] + argv[1:]
-        env = ["USER=ann", "HOME=/"] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
+        env = ["USER=" + os.environ.get("AS", "ann")] + [f"HOME={home}" for home in [os.environ.get("AT", "/")] if home] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
         block = b"".join(s.encode() + b"\0" for s in strings + env)
         words = len(strings) + len(env) + 2
         args = (4 * words + len(block) + 7) & ~7
