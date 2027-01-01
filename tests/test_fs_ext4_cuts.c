@@ -49,6 +49,7 @@
 //   - a .part file holds a prefix of a save;
 //   - the second name still has its content, and the other files a prefix of theirs;
 //   - what waits in /.removing is a save, whole, and the background removes it.
+// And for each save, as it returned: the same without what the card's open write could still lose.
 // (src/files/stage.c's own replace is cut in test_stage.c.)
 //
 // With --soak: the 64 KB budget of a board without PSRAM (the allocator refuses past it, the
@@ -102,9 +103,23 @@ static fs_time_t now(void) {
     return fs_time_s(STAMP);
 }
 
+// The card's driver leaves a write open behind its last block, for the next one to go on in it, and
+// until it ends the card may not have programmed any of it. A write elsewhere or the driver's sync
+// (fs_ext4_device_t.flush) ends it. A read does too, if it gets to the card: the read-ahead may
+// have the answer (files/sdcard.c), so none is counted. What a power cut could take: from here on.
+static size_t open_from;
+static uint64_t open_end;                   // the sector after it
+
+static bool flush(void) {
+    open_from = writes;
+    return true;
+}
+
 static void on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
     (void)ctx;
     if (!recording) return;
+    if (sector != open_end) open_from = writes;
+    open_end = sector + count;
     if (writes == record_cap) {
         record_cap = record_cap ? record_cap * 2 : 1024;
         record = realloc(record, record_cap * sizeof *record);
@@ -120,7 +135,8 @@ static void on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf
 // is test_fs_ext4.c's.
 static void attach(void) {
     fs_ext4_device_t d = { .bd = &rd.bd, .params = &ext4_format_default, .bytes = IMAGE_BYTES,
-                           .read = ramdisk_shape_read, .read_ctx = &rd, .now = now };
+                           .read = ramdisk_shape_read, .read_ctx = &rd, .now = now,
+                           .flush = flush };
     fs_ext4_attach(&d);
     fs_init(&fs_ext4_backend);
     fs_ext4_group_set(&group);
@@ -647,12 +663,13 @@ static const struct {
 static struct {
     int file;
     size_t size, called, back;
+    size_t sure;                        // so many writes the card had programmed as it returned
     bool refused;
 } saves[NP + NP_SAVES];
 static int n_saves;
 static size_t rp_ready;                 // the first files and the second name are on the card
 static size_t rp_room;                  // --full
-static unsigned seen_full, seen_busy, seen_revoked, seen_last, seen_later, seen_waiting;
+static unsigned seen_full, seen_busy, seen_revoked, seen_last, seen_later, seen_waiting, unsure, seen_open;
 
 static void rp_side(int i, char *name, size_t len) {
     snprintf(name, len, "/side%02d", i);
@@ -739,6 +756,7 @@ static bool replaces_workload(void) {
             err = fs_rename(&FS_USER, part, rp[f].name, FS_RENAME_REPLACE);
             if (err == FS_OK) {
                 saves[s].back = writes;
+                saves[s].sure = open_from;
                 saves[s].refused = false;
             }
             if (f == RP_READ) {
@@ -917,6 +935,28 @@ int main(int argc, char **argv) {
 
     unsigned cuts = 0;
     static char out[4096];
+    // Each save that returned, the power gone at once: without what the card hadn't programmed.
+    for (int s = NP; replaces && s < n_saves; s++) {
+        if (saves[s].refused) continue;
+        memcpy(rd.image, base, IMAGE_BYTES);
+        for (size_t i = 0; i < saves[s].sure; i++)
+            memcpy(rd.image + record[i].sector * 512, record[i].data, record[i].count * 512u);
+        attach();
+        const unsigned before = bad;
+        if (!mount_()) {
+            damage(saves[s].back, "no mount");
+            continue;
+        }
+        replaces_check(saves[s].back);
+        fs_unmount();
+        int e = ramdisk_e2fsck(&rd, out, sizeof out);
+        if (e != 0) damage(saves[s].back, "e2fsck %d\n%s", e, out);
+        unsure += bad != before;
+        seen_open += saves[s].sure < saves[s].back;
+    }
+    if (replaces)
+        printf("saves that were not on the card as they returned: %u; with a write still open: %u\n",
+               unsure, seen_open);
     // Of the replaces only from their first files on: before, it is the staged workload's ground.
     for (size_t k = rp_ready + offset; k <= writes; k += stride) {
         memcpy(rd.image, base, IMAGE_BYTES);

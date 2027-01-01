@@ -2527,7 +2527,10 @@ state, or the whole file under its final name. The cut test holds exactly that (
 
 **Replaces** (since 2027-01; before, three commits: the open group, the replace, the old file's
 removal). A replace joins the open group, which mostly holds the new file, and the group is
-committed before the call returns: a replace that returned is on the card, as before. The
+committed before the call returns: a replace that returned is on the card, as before. (The
+commit's write doesn't stay open in the driver: the checkpoint after it writes elsewhere, and the
+driver ends the one before that and asks the card how it went. What can stay open
+is the checkpoint's own end, which the log still holds. The cut test takes it away.) The
 old file's removal then joins the next group, as a delete does, and waits for its commit.
 
 - *The removal isn't in the replace's transaction.* Refused there, it would take the rename with it
