@@ -34,19 +34,19 @@ build-in dir *cmake_args:
     cmake --preset debug -B {{ quote(dir) }} "${@:2}"
     cmake --build {{ quote(dir) }}
 
-# Docs: docs/design/build-features.md §8; `just features no-lua plus2w` builds only those two.
+# Docs: docs/design/build-features.md §8; `just features lua-release plus2w` builds only those two.
 # Build every feature combination (build-features/<name>) and show sizes; a warning fails
 [positional-arguments]
 features *names:
     tools/features.sh "$@"
 
-# Eight feature combinations for a check before a PR: everything on, Lua off, the
+# Eight feature combinations for a check before a PR: the default, Lua on, the
 # Pico Plus 2 W, everything with the test commands (code only they compile, as `health fault`),
 # the optimised builds, whose warnings differ (release, minsize, the Plus as Release), and a board with no card
 # (it leaves out most of src/files/, so a call from elsewhere into that code fails only there, at the link); CI builds them all
 # (`just features`, the same lock)
 features-fast:
-    tools/features.sh full no-lua plus2w full-test release minsize plus2w-release pico2w-none
+    tools/features.sh full lua-release plus2w full-test release minsize plus2w-release pico2w-none
 
 # Host unit tests, built with Ninja and run in parallel; extra arguments go to ctest, e.g.
 # `just test -R 'config|words'` (`just test -j1` runs them one at a time)

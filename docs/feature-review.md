@@ -26,6 +26,9 @@ last ones change or erase things and are marked.
   dev-1's `min-image`. If not, flash main in your slot first, with
   `SOS_BOARD_WHO="<your name>"` set (`tools/flash.sh` refuses an older image or a slot that
   isn't yours).
+- [ ] The image has Lua (`version`: `LUA` before `(off:`) for section 15 and the other steps that
+  run `lua`. Neither board's image has it by default: build with `-DSOS_FEATURE_LUA=ON`
+  ([building.md](building.md#build-features)), or skip those steps.
 - [ ] You know the console password, and your SSH key is one the board trusts.
 - [ ] You have `sftp`, `ssh` and `picocom` on this machine, and a terminal at least 80x24.
 
@@ -1155,7 +1158,8 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 4. **[console]** `version`
    You should see: `features: none (off: LUA HTTPD WIREGUARD NATIVE PYTHON AP)`.
 5. `lua`, `httpd`, `wg`
-   You should see: each answers `<command>: unknown command (try 'help')`.
+   You should see: `lua: unknown command (this image has no Lua)`; the others answer
+   `<command>: unknown command (try 'help')`.
 6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd mount`, `sd check`, `net`
    You should see: the card's files, the pager, the card mounted again, `sd check`'s report of
    the mount (`sd check: ext4, mounted clean`, `sd check: writable`), and Wi-Fi connected: the
@@ -1163,7 +1167,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
    You should see: after login, `version` shows
-   `features: LUA HTTPD WIREGUARD (off: NATIVE PYTHON AP)` (on a Pico 2 W, NATIVE and PYTHON are off by default); `ssh $B` logs in.
+   `features: HTTPD WIREGUARD (off: LUA NATIVE PYTHON AP FORWARD)` (on a Pico 2 W, LUA, NATIVE and PYTHON are off by default); `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 
