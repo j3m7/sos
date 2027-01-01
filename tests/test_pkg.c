@@ -444,7 +444,8 @@ TEST(recipes_refused) {
     RECIPE("name: foil\nversion: 1\nbin: x a b\n", "bin: not a name and a file");
     RECIPE("name: foil\nversion: 1\nbin: x a -y b\n", "bin: not a name that can be typed");
     RECIPE("name: foil\nversion: 1\nbin: x a x b\n", "bin: the same name twice");
-    RECIPE("name: foil\nversion: 1\nbin: x a y b z c\n", "bin: more than two programs");
+    RECIPE("name: foil\nversion: 1\nbin: x a y b z c w d\n", "bin: more than three programs");
+    RECIPE("name: foil\nversion: 1\nbin: x a y b y c\n", "bin: the same name twice");
     static const char two[] = "name: cc\nversion: 1\nbin: cc sdk/out/cc  cc.static sdk/out/cc.static\n";
     unsigned line;
     CHECK(!pkgrecipe_read(two, sizeof two - 1, &recipe, &line));

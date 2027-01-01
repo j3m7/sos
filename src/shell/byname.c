@@ -22,6 +22,21 @@ bool byname_name_ok(const char *word) {
     return n <= BYNAME_NAME_MAX;
 }
 
+bool byname_is_sos_only(const char *name) {
+    static const char *const names[] = {
+        // They ask for a password, a passphrase or a key, or keep one.
+        "login", "passwd", "rootsecret", "scp", "sd", "secret", "setup", "sftp", "sign", "signkey", "ssh", "ssh-keygen", "su", "sudo", "wg", "wifi",
+        // They say who may do what, and what is trusted or installed.
+        "bootkey", "chmod", "chown", "config", "group", "key", "native", "pin", "pkg", "secure", "shred", "tls", "update", "user", "verify",
+        // They say what a name means and whose the shell is, or run a file of commands.
+        "attach", "exit", "help", "id", "logout", "sh", "which", "who", "whoami",
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
+        if (!strcmp(name, names[i]))
+            return true;
+    return false;
+}
+
 bool byname_prefix_ok(const char *prefix) {
     if (!prefix || !*prefix)
         return prefix != NULL;
