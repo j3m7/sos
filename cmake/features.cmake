@@ -30,7 +30,14 @@ if (SOS_HAVE_FILES)
 else()
     set(sos_files_default OFF)
 endif()
-sos_feature(LUA      "Lua scripts on core 1: lua" ON)
+# Lua is off by default on the Plus 2 W: it is to become a program there, as Python is (below). A build directory
+# configured while the default was ON keeps that.
+if (PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
+    set(sos_lua_default OFF)
+else()
+    set(sos_lua_default ON)
+endif()
+sos_feature(LUA      "Lua scripts on core 1: lua" ${sos_lua_default})
 sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
 sos_feature(WIREGUARD "The WireGuard tunnel: wg" ON)
 # Programs compiled from C (docs/design/native.md): on by default where they can run, on the board whose
@@ -54,9 +61,11 @@ endif()
 if (SOS_FEATURE_PYTHON AND NOT SOS_FEATURE_LUA)
     message(FATAL_ERROR "SOS_FEATURE_PYTHON=ON needs SOS_FEATURE_LUA=ON (docs/design/micropython.md §4)")
 endif()
-# The board's own Wi-Fi network (docs/design/access-point.md §10): in no preset while it is new.
+# The board's own Wi-Fi network (docs/design/access-point.md §10): on in the release presets (CMakePresets.json).
+# In the image it does nothing until root turns it on.
 sos_feature(AP       "The board's own Wi-Fi network: wifi ap" OFF)
-# Packets passed on between it and the network the board has joined (docs/design/forwarding.md).
+# Packets passed on between it and the network the board has joined (docs/design/forwarding.md):
+# the same.
 sos_feature(FORWARD  "Forwarding between the board's own Wi-Fi network and the joined one" OFF)
 if (SOS_FEATURE_FORWARD AND NOT SOS_FEATURE_AP)
     message(FATAL_ERROR "SOS_FEATURE_FORWARD=ON needs SOS_FEATURE_AP=ON (docs/design/forwarding.md §8)")

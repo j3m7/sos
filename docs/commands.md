@@ -158,7 +158,7 @@ pasted are left out.
 | `date [-u] [+<format>]` | any | the date and time ([page](../man/date.txt)) |
 | `sleep <time>...` | any | wait a while ([page](../man/sleep.txt)) |
 | `ps` | any | what runs on the board, and whose it is ([page](../man/ps.txt)) |
-| `lslib`<br>`lslib empty` *(root)*<br>`lslib flash on\|off` *(root)* | any (marked forms: root) | what programs share in memory, and who uses it ([page](../man/lslib.txt)) |
+| `progmem`<br>`progmem -v`<br>`progmem empty` *(root)*<br>`progmem flash on\|off` *(root)* | any (marked forms: root) | programs' code in memory and in flash, and who uses it ([page](../man/progmem.txt)) |
 | `<command line> &`<br>`jobs`<br>`jobs -o %<n>` | any | commands running in the background, and their held output ([page](../man/jobs.txt)) |
 | `kill <id>...    (its user, root)`<br>`kill %<n>` | any | stop a program or script, or a background job ([page](../man/kill.txt)) |
 | `fg`<br>`fg %<n>` | any | bring a background or stopped job to the foreground ([page](../man/fg.txt)) |
@@ -207,9 +207,9 @@ pasted are left out.
 |---|---|---|
 | `config`<br>`config reset` *(console only)* | any (marked forms: console only) | show the saved configuration, or erase it ([page](../man/config.txt)) |
 | `glitch`<br>`glitch on <0-3>` *(root)*<br>`glitch watch <0-3>` *(root)*<br>`glitch off` *(root)*<br>`glitch default` *(root)*<br>`glitch trig` *(root)* | any (marked forms: root) | the RP2350 glitch detector: setting, state and resets ([page](../man/glitch.txt)) |
-| `bootkey`<br>`bootkey add` *(console only)*<br>`bootkey revoke <slot>` *(console only)* | any (marked forms: console only) | the boot keys this board trusts (changing them: special builds) ([page](../man/bootkey.txt)) |
-| `secure plan`<br>`secure` *(console only)* | any (marked forms: console only) | make an open board a secured one, for good (special builds only) ([page](../man/secure.txt)) |
-| `shred plan [lock] [full]` *(root)*<br>`shred [full]` *(root)*<br>`shred lock [full]` *(root)* | root | destroy everything the board keeps, for good (special builds only) ([page](../man/shred.txt)) |
+| `bootkey`<br>`bootkey add` *(console only)*<br>`bootkey revoke <slot>` *(console only)* | any (marked forms: console only) | the boot keys this board trusts (changing them: for good) ([page](../man/bootkey.txt)) |
+| `secure plan`<br>`secure` *(console only)* | any (marked forms: console only) | make an open board a secured one, for good ([page](../man/secure.txt)) |
+| `shred plan [lock] [full]` *(root)*<br>`shred [full]` *(root)*<br>`shred lock [full]` *(root)* | root | destroy everything the board keeps, for good ([page](../man/shred.txt)) |
 | `update` *(root)*<br>`update install <file>` *(root)*<br>`update keep` *(root)*<br>`update back` *(root)* | root | the board's two firmware slots, and new firmware from a file ([page](../man/update.txt)) |
 | `sign <in> <out> <key.pem>` | any | sign a firmware image with your own key ([page](../man/sign.txt)) |
 | `signkey <key.pem>`<br>`signkey new <key.pem>`<br>`signkey public <key.pem>` | any | make a key for signing firmware, or show one's hash ([page](../man/signkey.txt)) |

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// ui <file> [end]: what views.c does, with libscreen alone (view/libscreen.h): views.sh gives both the same keys. It is also
-// the example of how a program uses it.
+// ui <file> [end]: the file's lines as a list (view/libscreen.h). Enter shows the file in the pager over it (there, `J` starts it
+// again), `e` opens the editor over it (Ctrl-O saves), `q` goes back or ends. views.sh runs it; it is also the example of all three.
 
 #include <errno.h>
 #include <stdio.h>

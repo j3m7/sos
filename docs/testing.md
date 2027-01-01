@@ -100,7 +100,9 @@ failed, and see that it no longer does. It checks that issue, not everything aga
 Hold a board only while a specific test or task is using it, and name that test in the slot's
 note (`lock.sh take` needs one; [Boards and board slots](development.md#boards-and-board-slots)).
 
-- Before taking it, have the image built and the test ready.
+- Before taking it, have the image built and the test ready. A release preset needs
+  `-DSOS_PERMANENT_COMMANDS=OFF` for a shared board, which refuses the image otherwise
+  ([Boards and board slots](development.md#boards-and-board-slots)).
 - Flash the image your test needs: the board has whatever the last session left on it. Nobody
   puts `main` back before releasing.
 - Release it before you edit code, wait for a review or CI, or stop for the user. Take it again

@@ -1051,6 +1051,7 @@ static char bn_word[64];                // the word it was last asked about
 static int bn_nwords;                   // and the words after it
 static char bn_ran[8][512];             // the `lua` and `sh` lines run, words joined by '|'
 static int bn_ran_n;
+static bool bn_named[8];                // was the command told that the line was made of a name?
 
 static const bn_file_t *bn_at(const char *path) {
     for (const bn_file_t *f = bn_files; f->path; f++)
@@ -1115,7 +1116,8 @@ static bool bn_may_exec(void *ctx, const char *path, byname_kind_t kind) {
     return bn_at(path) && !strstr(path, "-flat");
 }
 
-static const char *bn_gate(void *ctx, byname_kind_t kind) {
+static const char *bn_gate(void *ctx, byname_kind_t kind, const char *path) {
+    (void)path;
     (void)ctx;
     return kind == BYNAME_LUA && bn_no_lua ? "ls -l /sys/bin/lua" : NULL;
 }
@@ -1283,6 +1285,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strncmp(argv[0], "bn-", 3) || !strncmp(argv[0], "pn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
+    if (!SOS_HAVE_LUA && !strcmp(argv[0], "lua"))
+        return false;
     if (strcmp(argv[0], "nosuch") && !shell_redirect_open(sh))     // as shell_dispatch()
         return true;
     int file = 1;                           // past `lua`'s options, as lua_command() goes
@@ -1292,6 +1296,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     bool app = !strcmp(argv[0], "lua") || !strcmp(argv[0], "native");
     if ((app || !strcmp(argv[0], "sh")) && argc > file && bn_at(argv[file])) {
         char *to = bn_ran[bn_ran_n < 8 ? bn_ran_n : 7];
+        bn_named[bn_ran_n < 8 ? bn_ran_n : 7] = sh->by_name;
         to[0] = '\0';
         for (int i = 0; i < argc; i++)       // each word as it reached the command
             snprintf(to + strlen(to), 512 - strlen(to), i ? "|%s" : "%s", argv[i]);
@@ -1692,7 +1697,11 @@ static const shell_cmd_t t_commands[] = {
     {"key", NULL, NULL, t_key, 0}, {0}};
 static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
 static const shell_cmd_t t_files[] = {
-    C("ls"), {"lua", NULL, NULL, t_lua, SHELL_PATH}, {"log", NULL, NULL, t_log, 0},
+    C("ls"),
+#if SOS_HAVE_LUA
+    {"lua", NULL, NULL, t_lua, SHELL_PATH},
+#endif
+    {"log", NULL, NULL, t_log, 0},
     {"cat", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB},
     {FILEFORM_CAT, NULL, NULL, NULL, SHELL_HIDDEN},
     // The commands whose words are expanded (globbing.md §3.1), hidden from Tab's tests.
@@ -1720,6 +1729,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"srclate", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"native", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"src", NULL, NULL, NULL, SHELL_HIDDEN},    {"srcbad", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcskip", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcfail", NULL, NULL, NULL, SHELL_HIDDEN}, {"srcno", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
@@ -2266,7 +2276,7 @@ TEST(answer_goes_to_callback_not_command) {
 }
 
 // A job prints the question itself and asks it there (shell_ask_here()).
-static const char *here_prints, *here_prompt;
+static const char *here_prints = "", *here_prompt = "";
 static bool here_step(shell_t *s, void *arg, bool cancel) {
     (void)arg;
     if (cancel)
@@ -15813,6 +15823,14 @@ TEST(a_native_program_runs_by_its_name_as_native_with_the_words) {
     CHECK_LACKS("unknown command");
     CHECK_EQ(bn_ran_n, 1);
     CHECK(!strcmp(bn_ran[0], "native|/var/bin/pn-prog|-c|b c||x.c"));
+    CHECK(bn_named[0] && !sh.by_name);                  // files/maystart.h: for this one call
+    type("native /var/bin/pn-prog\r");
+    CHECK(bn_ran_n == 2 && !bn_named[1]);
+    type("/var/bin/pn-prog\r");                         // its path as the first word is a name, too
+    CHECK(bn_ran_n == 3 && bn_named[2] && !sh.by_name);
+    type("bn-lua\r");
+    CHECK(bn_ran_n == 4 && !bn_named[3]);
+    bn_ran_n = 1;
     clear_out();
     type("say hi | pn-prog | grep rd\r");               // reads a pipe, with a filter after it
     idle(8);
@@ -15989,6 +16007,30 @@ TEST(a_by_name_line_in_the_background_and_timed) {
     CHECK_HAS("unknown interpreter");
     CHECK_HAS("(failed)");
     CHECK_EQ(bn_ran_n, 2);
+}
+
+// Every way in tells the command that it was a name, and no other line of the same script is told so.
+TEST(a_program_by_its_name_is_told_so_every_way) {
+    bn_as("alice", 1000, "/home/alice");
+    ff_reset();
+    ff_put("/x.sh", "pn-prog one\nnative /var/bin/pn-prog two\npn-prog three > /out\nnative /var/bin/pn-prog four\n");
+    type("sh /x.sh\r");
+    idle(40);
+    CHECK_EQ(bn_ran_n, 4);
+    CHECK(bn_named[0] && !bn_named[1] && bn_named[2] && !bn_named[3] && !sh.by_name);
+    bn_ran_n = 0;
+    type("pn-prog &\r");
+    idle(8);
+    type("native /var/bin/pn-prog &\r");
+    idle(8);
+    type("time pn-prog\r");
+    idle(8);
+    type("say hi | pn-prog\r");
+    idle(8);
+    type("say hi | native /var/bin/pn-prog\r");
+    idle(8);
+    CHECK_EQ(bn_ran_n, 5);
+    CHECK(bn_named[0] && !bn_named[1] && bn_named[2] && bn_named[3] && !bn_named[4] && !sh.by_name);
 }
 
 TEST(a_by_name_command_starts_a_pipe_chain) {
@@ -16795,6 +16837,33 @@ TEST(tty_gives_programs_the_screen) {
     CHECK(!strstr(fake.out, "terminal"));
 }
 
+#if !SOS_HAVE_LUA
+// A build without Lua (test_shell_line_no_lua): a script's start says so, by `lua` and by its name, and so does a
+// language that isn't there; any other unknown word is that.
+TEST(a_build_without_lua_says_so) {
+    bn_card = true;
+    start(&io_plain);
+    type("lua /x.lua\r");
+    CHECK_OUT("lua /x.lua\nlua: unknown command (this image has no Lua)\nsos> ");
+    type("bn-lua a b\r");
+    CHECK_HAS("bn-lua: a Lua script, and this image has no Lua\n");
+    type("nosuch\r");
+    CHECK_HAS("nosuch: unknown command (try 'help')\n");
+    clear_out();
+    type("echo a | lua /x.lua\r");
+    CHECK_HAS("lua: unknown command (this image has no Lua)\n");
+    type("echo a | bn-lua\r");
+    CHECK_HAS("bn-lua: a Lua script, and this image has no Lua\n");
+    type("echo a | nosuch\r");
+    CHECK_HAS("nosuch: not a filter");
+    char why[120];
+    const char *no = shell_sub_check(&sh, "lua /x.lua", true, why, sizeof(why));
+    CHECK(no && !strcmp(no, "lua: unknown command (this image has no Lua)"));
+    bn_card = false;
+}
+
+TEST_MAIN(RUN(a_build_without_lua_says_so);)
+#else
 TEST_MAIN(
     OVER_THE_POOL
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
@@ -16966,6 +17035,7 @@ TEST_MAIN(
     RUN(no_card_is_an_unknown_command_as_before);
     RUN(a_by_name_line_keeps_its_redirect_and_pipe_stages);
     RUN(a_by_name_line_in_the_background_and_timed);
+    RUN(a_program_by_its_name_is_told_so_every_way);
     RUN(a_by_name_command_starts_a_pipe_chain);
     RUN(a_lua_app_after_a_pipe_reads_it_and_a_shell_script_is_refused);
     RUN(a_script_line_may_name_a_script);
@@ -17393,3 +17463,4 @@ TEST_MAIN(
     RUN(tty_gives_programs_the_screen);
     POOL_CASES
 )
+#endif

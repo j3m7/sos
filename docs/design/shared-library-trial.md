@@ -312,7 +312,7 @@ code, and the Pico 2 W.
 - 2026-12-31: the files are FDPIC from the start, also for a program's own code.
 - 2026-12-31: a shared part counts toward nobody's `-m` (shared-code.md §9), and a command shows what is loaded and who uses it (§10 there).
 
-- 2026-12-31: that command is `lslib`, and everybody sees everything in it.
+- 2026-12-31: that command is `progmem`, and everybody sees everything in it.
 - 2026-12-31: **libc won't be the only library.** For `pkg`, `unzip`, `man` and `tar` outside of the firmware, later: "there is a lot of shared code in screen management, decompression, and some of these can be packaged as libraries as well." §12.
 
 **Open:** how many programs are to run at once: §11.
@@ -349,7 +349,7 @@ Nothing here is decided or built. Today it is four (`CORE1_PLACES`), scripts amo
 
 ## 12. More libraries than libc
 
-Nothing in the files, the loader or `lslib` may take libc for the only one, even while it is. What that means, and whether the screen code and zlib pay. *Counted* in object files of the r9 form, 2026-12-31.
+Nothing in the files, the loader or `progmem` may take libc for the only one, even while it is. What that means, and whether the screen code and zlib pay. *Counted* in object files of the r9 form, 2026-12-31.
 
 **What changes against §3 to §5:**
 - **A library may need others:** screen needs libc. Each file says it in `DT_NEEDED`, program and library alike. The loader collects them all before it takes any memory, each once, also in a circle. A program gets **at most four**, with a message for more.
@@ -365,7 +365,7 @@ Nothing in the files, the loader or `lslib` may take libc for the only one, even
 - **One open file from the test to the last byte,** opened with the starter's rights. While it is open nobody can open it for writing, and what is being written can't be opened to be run (ext4.md §4.3). Root can still take the file from a user who starts a program: the read then says so, and the start fails.
 
 **Where they lie:** `/var/lib/<name>.so.<number>`, root's, as libc. The number changes when old programs no longer work with it, and both files can be there. Each library is a package of its own, and a program's package names those it needs.
-An update replaces the file by a rename, and `lslib` shows who still runs with the old one.
+An update replaces the file by a rename, and `progmem` shows who still runs with the old one.
 
 **When `/var/lib` is missing or damaged,** no program that needs a library starts. So what repairs an installation doesn't need one: getting files onto the board and installing a package stay in the firmware, as a static program lies on the card as well. An editor for such a case can be static, about 40 KB more on the card.
 

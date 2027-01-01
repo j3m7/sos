@@ -11,8 +11,9 @@ DESCRIPTION
         alice$ cc hello.c -o hello
         alice$ ./hello
 
-    The options are TinyCC's: 'cc -h' and 'cc -hh' list them. Root has to
-    have opened /sys/bin/native for you ('man native').
+    The options are TinyCC's: 'cc -h' and 'cc -hh' list them. To start what
+    you compiled, root has to have opened /sys/bin/native for you ('man
+    native'), and for cc too if you installed it at home.
 
     Programs share the C library, /var/lib/libc.so.1 from the package libc,
     which keeps them small. Without that file they don't start, and cc itself
@@ -31,6 +32,20 @@ DESCRIPTION
 
     zlib's functions for files (gzopen() and so on) and inflateBack() aren't
     there. With -static it needs no package.
+
+  What is special here
+    Some of what cc does is for programs of SOS on this board, and would be
+    wrong or useless elsewhere. The compiler by itself does none of it: cc
+    turns it on.
+
+    Atomic operations (<stdatomic.h>) are plain loads and stores. A program's
+    data is in PSRAM, where the processor's own (ldrex, strex) never succeed.
+    Plain ones are right only because a program has one thread, no signal
+    handlers, and no memory that others write to.
+        -mno-plain-atomics    the processor's own. For variables in the
+                              chip's SRAM; in a program of SOS they hang.
+
+    Say this option when linking, not only with -c.
 
     cc.static is the same compiler with the library in it, and so are all the
     programs it makes. It is there for repairs: it runs whatever happens to

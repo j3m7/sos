@@ -207,8 +207,8 @@ reach it. Not reported upstream unless an item says so.
    session instead (found by `fuzz_sftp`, #296; workaround #311). **Fixed upstream** after
    1.6.0, by commit 8ae0df0d "sftp: answer every failed server request" (wolfSSH PR #1372):
    every failed handler now queues a status reply. Found by bisecting with an upstream-only
-   reproducer; not reported, since master is fixed. The workaround in `server.c` can go when
-   SOS moves to a wolfSSH release with that commit.
+   reproducer; not reported, since master was fixed. SOS has it since wolfSSH 1.7.0; `server.c`
+   still clears the stale value, which costs nothing.
 8. `wolfSSH_get_error()` can report `WS_WANT_WRITE` while `wolfSSH_OutputPending()` is 0, so
    it doesn't always mean output is waiting for the socket. Confirmed on wolfSSH 1.6.0 and on
    master (f0d0527c) with an upstream-only reproducer, by two paths:
@@ -221,21 +221,21 @@ reach it. Not reported upstream unless an item says so.
 
    When `server.c` treated `WS_WANT_WRITE` alone as "stuck sending", the download path made
    8 MB SFTP downloads on dev-1 about a quarter slower. Checking `wolfSSH_OutputPending()` and
-   TCP room as well removed the slowdown (#334); keep those checks until wolfSSH is fixed.
-   Reported upstream as wolfSSL/wolfssh#1401.
+   TCP room as well removed the slowdown (#334). Reported upstream as wolfSSL/wolfssh#1401 and
+   **fixed** in 1.7.0 (commit 714e143). `server.c` keeps its checks: no board run has shown yet
+   that they can go.
 9. An SFTP request with an empty path (a zero-length string) makes the server call `memcpy()`
    with a NULL source: `GetStringRef()` returns NULL for an empty string, and both
    `GetAndCleanPath()` (RMDIR, MKDIR, REMOVE, OPEN, OPENDIR, RENAME...) and REALPATH copy from
-   it. It's undefined behaviour, though nothing is copied. It still reproduces on master
-   (f0d0527c). SOS's fuzz build turns off UBSan's nonnull check for `wolfsftp.c` alone
-   (`tests/CMakeLists.txt`; found by `fuzz_sftp`, #296).
+   it. It's undefined behaviour, though nothing is copied (found by `fuzz_sftp`, #296).
+   **Fixed** in 1.7.0 (commit b6a99c7).
 
    Upstream on a POSIX filesystem also resolves the empty path to the session's start directory,
    so RMDIR `""` removes that directory when it is empty. On SOS the start path is `/`, and
    the root is no entry to remove. RMDIR `""` and REMOVE `""` change nothing on the card
    (`the_root_is_no_entry_to_change` in `tests/test_sftp_fs.c`; `test_wolfssh_host` checks that
    `""` resolves to `/`).
-   Reported upstream as wolfSSL/wolfssh#1400.
+   Reported upstream as wolfSSL/wolfssh#1400 and **fixed** in 1.7.0 (commit 16e5871).
 10. `wolfsftp.c`: SETSTAT and FSETSTAT are compiled out under `WOLFSSH_FATFS` (the dispatch in
     `wolfSSH_SFTP_read()` and `SFTP_SetFileAttributes*()`), so the server answers every attribute change
     with a failure, and every `scp` upload prints `scp: remote fsetstat: Failure` (OpenSSH sets
@@ -250,26 +250,20 @@ reach it. Not reported upstream unless an item says so.
     file's SHA-256) adds `WOLFSSH_SFTP_DIRS_FULL(ssh)` (0 upstream) to OPENDIR's check of
     wolfSSH's handle cap: `src/ssh/sftp_wolf.c` adds SOS's own directory limits there
     (`sftp_fs_dirs_full()`), so a refusal gets the same FAILURE status as wolfSSH's cap.
-11. Two upstream commits made after v1.6.0-stable, and changes of SOS's own, carried as patches until a wolfSSH release
-    has them (`cmake/wolfssh_patch.cmake`; each patch's header names its commit and what it
-    leaves out):
-    - `src/ssh/patches/wolfsftp-readdir-bound.patch`, commit eba6020 ("sftp: bound READDIR
-      replies and report errors"), applied to `wolfsftp.c` after the SETSTAT patch: at most
-      `WOLFSSH_MAX_SFTP_READDIR` entries (upstream 100, SOS 32 in `config/user_settings.h`) in
-      one READDIR reply, the handle keeping its place, and a failure answered with FAILURE
-      (`tests/test_sftp_readdir_wolfssh.c`);
-    - `src/ssh/patches/wolfsftp-permission-denied.patch`, SOS's own (not an upstream commit):
-      OPEN, OPENDIR, STAT, LSTAT, REMOVE and RENAME answer a port's `WS_PERMISSIONS` with
-      `SSH_FX_PERMISSION_DENIED` instead of FAILURE or NOFILE (permissions.md §4; the port's side
-      is `sftp_fs_refused()` in `src/ssh/sftp_fs.c`);
-    - `src/ssh/patches/wolfssh-kex-key-init.patch`, commit 505df91 ("Free only the KEX keys that
-      were initialized"), applied to `internal.c`, which takes the place of upstream's in the
-      build (`tests/test_wolfssh_host.c` fails each key allocation of an ECDH key exchange in
-      turn).
+11. Changes of SOS's own, carried as patches (`cmake/wolfssh_patch.cmake` lists them all; each
+    patch's header says what it does). The two upstream commits SOS carried on 1.6.0 (eba6020, bounded
+    READDIR replies, and 505df91, freeing only the KEX keys that were initialized) are in 1.7.0.
+    Among those that remain:
+    - `src/ssh/patches/wolfsftp-permission-denied.patch`: a port may say with which status a failed
+      file call is answered. OPEN, OPENDIR, STAT, LSTAT, REMOVE and RENAME answer a refusal for want
+      of a right with `SSH_FX_PERMISSION_DENIED` instead of FAILURE or NOFILE (permissions.md §4; the
+      port's side is `told()` in `src/ssh/sftp_wolf.c`);
     - `src/ssh/patches/wolfssh-client.patch`, SOS's own, for its SSH client
       (docs/design/ssh-client.md): the password callback may say that it has none yet
       (`WS_AUTH_PENDING`, and the request is made at a later call), and a client refuses a packet
-      larger than `WOLFSSH_CLIENT_MAX_PACKET_SZ` (`tests/test_sshc.c`).
+      larger than `WOLFSSH_CLIENT_MAX_PACKET_SZ` (`tests/test_sshc.c`);
+    - `src/ssh/patches/wolfssh-rekey-no-memory.patch`, for the client too: with no memory for a new
+      exchange of keys the session ends (`tests/test_sshc.c`).
 12. Changes of SOS's own to wolfSSL (`cmake/wolfssl_patch.cmake`, checked against the file's
     SHA-256; the patched copy takes the place of upstream's file in the firmware and the host
     tests): `src/tls/patches/wolfssl-internal-tls12-curve.patch`, applied to `internal.c`: a TLS
@@ -368,7 +362,7 @@ in `lib/micropython/SOS-CHANGES.md`:
 | Component | Source | License |
 |---|---|---|
 | wolfSSL / wolfCrypt 5.9.6 | `lib/wolfssl` (submodule) | GPL-3.0 (commercial license also available) |
-| wolfSSH 1.6.0 (`src/ssh/pico-sshd/server.c` and `src/ssh/sftp_wolf.c` use `<wolfssh/internal.h>`: check them on an update) | `lib/wolfssh` (submodule) | GPL-3.0 (commercial license also available) |
+| wolfSSH 1.7.0 (`src/ssh/pico-sshd/server.c` and `src/ssh/sftp_wolf.c` use `<wolfssh/internal.h>`: check them on an update) | `lib/wolfssh` (submodule) | GPL-3.0 (commercial license also available) |
 | Lua 5.5.1 (core and base/string/table/math/utf8/coroutine libraries) | `lib/lua` (submodule) | MIT |
 | zlib 1.4 (inflate, deflate, crc32, adler32; no gz* file functions; `Z_SOLO`) | `lib/zlib` (submodule) | zlib |
 | Raspberry Pi Pico SDK 2.3.1 | `PICO_SDK_PATH` | BSD-3-Clause |

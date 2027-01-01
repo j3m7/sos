@@ -126,6 +126,9 @@ extern "C"
    channel without a pty is refused. */
 #define WOLFSSH_SHELL
 #define NO_TERMIOS
+/* No chacha20-poly1305@openssh.com (new in wolfSSH 1.7.0, and first in its list): OpenSSH's clients
+   ask for it first, so every session would change from AES to it. Not measured on a board. */
+#define WOLFSSH_NO_CHACHA20_POLY1305
 /* SFTP on the SD card, with wolfSSH's user file system: wolfsftp.c is compiled through
  * src/ssh/sftp_wolf.c, which defines every file macro it uses, onto SOS's file layer (src/fs) and
  * src/ssh/sftp_fs.c (wolfSSH's FatFs port, WOLFSSH_FATFS, until #1196: its file functions dropped
@@ -147,11 +150,11 @@ extern "C"
  * In wolfsftp.c only SETSTAT/FSETSTAT's sizes use it; reads and writes go to sftp_fs.c with the
  * request's two offset words, never through wResolveOffset(). */
 #define WOLFSSH_MAX_FILE_OFFSET 0x7FFFFFFFFFFFFFFFULL
-/* WOLFSSH_MAX_SFTP_RW stays at wolfSSH's default, 32 KB: wolfSSH refuses (fatally) a READ for
- * more than it, and OpenSSH's sftp asks for 32 KB. Each request is handled in one main-loop pass,
+/* WOLFSSH_MAX_SFTP_RW stays at wolfSSH's default, 32 KB: wolfSSH answers a READ for more with that
+ * much, and OpenSSH's sftp asks for 32 KB. Each request is handled in one main-loop pass,
  * so a 32 KB reply holds the loop while it's encrypted (see docs/files.md,
  * "File transfer (SFTP)"). */
-/* At most 32 entries in one READDIR reply (wolfsftp-readdir-bound.patch; upstream's default is
+/* At most 32 entries in one READDIR reply (upstream's default is
  * 100): a reply is built whole in the heap before it's sent. On dev-1 (Release), listing a
  * directory of 250 files with ~31-character names over sftp raised the ssh/tls heap peak from
  * 51,732 to 70,572 bytes (+18.8 KB for a 100-entry reply) and the heap top by 8.2 KB; 32 entries

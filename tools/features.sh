@@ -47,6 +47,9 @@ combos=(
     "forward:-DSOS_FEATURE_AP=ON -DSOS_FEATURE_FORWARD=ON"
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
+    # The release presets have the access point, forwarding and the permanent commands; the Debug images above have none.
+    # Without them as Release, which is also what our shared boards run as far as the permanent commands go:
+    "release-plain:--preset release -DSOS_FEATURE_AP=OFF -DSOS_FEATURE_FORWARD=OFF -DSOS_PERMANENT_COMMANDS=OFF"
     "minsize:--preset minsize"
     "minsize-test:--preset minsize -DSOS_TEST_COMMANDS=ON"  # the test commands optimised, without the stack trace's flags
     # "--features-of <preset>" stands for that preset's SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER
@@ -57,15 +60,19 @@ combos=(
     # Release image its board passes run.
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
+    "plus2w-release-plain:--preset release --features-of plus2w -DSOS_FEATURE_AP=OFF -DSOS_FEATURE_FORWARD=OFF -DSOS_PERMANENT_COMMANDS=OFF"
     # Native programs are on there by default: off as Release, off with the test commands (whose
-    # `core1 box` then brings the box's files itself), off with Python on, and on without Lua.
+    # `core1 box` then brings the box's files itself), off with Lua and Python on.
     "plus2w-no-native-release:--preset release --features-of plus2w -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-no-native-test:--features-of plus2w -DSOS_FEATURE_NATIVE=OFF -DSOS_TEST_COMMANDS=ON"
-    "plus2w-no-lua-test:--features-of plus2w -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
-    "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
+    "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-no-libs-test:--features-of plus2w -DSOS_SHARED_LIBS=OFF -DSOS_TEST_COMMANDS=ON"     # without shared libraries (shared-code.md §11)
     "plus2w-no-code-in-flash-test:--features-of plus2w -DSOS_CODE_IN_FLASH=OFF -DSOS_TEST_COMMANDS=ON"     # programs run from PSRAM alone (program-file.md §8)
-    "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
+    # Lua and Python are off there by default, until each is a program of its own. These keep what the firmware has of
+    # them building: Lua alone, and both, as the image that somebody makes with them and with the test commands.
+    "plus2w-lua-release:--preset release --features-of plus2w -DSOS_FEATURE_LUA=ON"
+    "plus2w-python-release:--preset release --features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON"
+    "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
     # The Pico 2 W with update slots (SOS_OTA, docs/design/ota.md §3.1) isn't built for now: too little room in them
     # (#2058 has what it needs to come back). The Plus 2 W's builds have the slots.
     # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.
@@ -73,7 +80,6 @@ combos=(
     # With the test commands too (what only both bring, `crash keymode` for one) where there is room: the image for
     # the board tests of #1814 has both in an update slot, and nothing here checks that it still fits.
     "permanent-test:-DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
-    "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
     "permanent-plus2w-no-code-in-flash:--features-of plus2w -DSOS_PERMANENT_COMMANDS=ON -DSOS_CODE_IN_FLASH=OFF"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
@@ -88,11 +94,11 @@ combos=(
     "pico2w-none-test:--features-of pico2w-none -DSOS_TEST_COMMANDS=ON"
     # `psram` (docs/design/psram.md §8, SOS_PSRAM_TEST) is in Plus 2 W test builds only: with the
     # card and Lua, and with neither (its M2 and core 1 guard compiled both ways).
-    "plus2w-psram-test:--features-of plus2w -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
-    "plus2w-none-no-lua-psram-test:--features-of plus2w-none -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
+    "plus2w-psram-test:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
+    "plus2w-none-psram-test:--features-of plus2w-none -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
     # `sample` (docs/design/code-placement.md §3, SOS_SAMPLER) is in test builds only, of both boards.
     "release-sampler:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"
-    "plus2w-release-sampler:--preset plus2w-release -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"
+    "plus2w-release-sampler:--preset release --features-of plus2w -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"
     # The stack peak's call chains (SOS_STACK_TRACE, docs/development.md): every C file built with
     # -finstrument-functions, in the Release image it is used with.
     "release-stack-trace:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON"
@@ -178,7 +184,7 @@ def values(name, seen=()):
     for parent in [inherits] if isinstance(inherits, str) else inherits:
         out.update(values(parent, seen + (name,)))
     out.update({k: v for k, v in p.get("cacheVariables", {}).items()
-                if k.startswith("SOS_FEATURE_") or k in ("PICO_BOARD", "SOS_CARRIER", "SOS_OTA")})
+                if k.startswith("SOS_FEATURE_") or k in ("PICO_BOARD", "SOS_CARRIER", "SOS_OTA", "SOS_PERMANENT_COMMANDS")})
     return out
 print(" ".join(f"-D{k}={v['value'] if isinstance(v, dict) else v}"
                for k, v in values(sys.argv[1]).items()))
@@ -281,9 +287,15 @@ for entry in "${combos[@]}"; do
     dir=build-features/$name
     log=$dir.log
     mkdir -p build-features
-    preset=debug
+    preset=debug own=''
     if [[ $flags =~ ^--preset[[:space:]]+([A-Za-z0-9_-]+)[[:space:]]*(.*)$ ]]; then
         preset=${BASH_REMATCH[1]} flags=${BASH_REMATCH[2]}
+        # The -U below takes away what the preset sets itself (board, carrier, OTA, features), so that is given again.
+        if ! own=$(preset_features "$preset"); then
+            printf '%-20s no preset %s in CMakePresets.json\n' "$name" "$preset"
+            failed=1
+            continue
+        fi
     fi
     if [[ $flags =~ ^--features-of[[:space:]]+([A-Za-z0-9_-]+)[[:space:]]*(.*)$ ]]; then
         if ! of=$(preset_features "${BASH_REMATCH[1]}"); then
@@ -293,8 +305,9 @@ for entry in "${combos[@]}"; do
         fi
         flags="$of ${BASH_REMATCH[2]}"
     fi
+    flags="$own $flags"                 # the last -D of a name counts
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
-    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER -U SOS_OTA -U SOS_CODE_IN_FLASH ${SOS_CMAKE_ARGS:-} \
+    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER -U SOS_OTA -U SOS_PERMANENT_COMMANDS -U SOS_CODE_IN_FLASH ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
         printf '%-20s configure failed: %s\n' "$name" "$log"
         failed=1

@@ -14,17 +14,15 @@
 #include <unistd.h>
 
 #include "account.h"
-#include "edit/editor.h"
-#include "edit/list.h"
-#include "page.h"
+#include "conn.h"
+#include "libscreen.h"
 #include "store.h"
-#include "view.h"
 
 #define IDLE_MS   1000                  // without a key: then it is saved
 #define LATEST_US 10000000u             // or at the latest
 #define ROOM      (64u << 10)           // for what is written
 
-static editor_t editor;
+static ui_edit *editor;
 static struct stat known;               // the file as it was read or saved last
 
 static bool changed(const char *path) {
@@ -36,11 +34,11 @@ static bool changed(const char *path) {
 static bool save(const char *path, bool over) {
     if (!over && changed(path))
         return errno = EBUSY, false;
-    size_t n = editor_saved_len(&editor), at = 0, done = 0, k;
+    size_t n = ui_edit_length(editor), at = 0, done = 0, k;
     char *all = malloc(n + 2);
     if (!all)
         return errno = ENOMEM, false;
-    while ((k = editor_export(&editor, &at, all + done, n + 2 - done)) > 0)
+    while ((k = ui_edit_read(editor, &at, all + done, n + 2 - done)) > 0)
         done += k;
     bool ok = store_write(path, (const uint8_t *)all, done) && stat(path, &known) == 0;
     int e = errno;
@@ -57,7 +55,7 @@ static const char *not_saved(int e) {
 
 static bool save_and_say(const char *path, bool over) {
     bool ok = save(path, over);
-    editor_saved(&editor, ok, ok ? "saved" : not_saved(errno));
+    ui_edit_saved(editor, ok, ok ? "saved" : not_saved(errno));
     return ok;
 }
 
@@ -81,11 +79,12 @@ static const char *open_editor(const char *path, const char *name) {
         return strerror(e);
     }
     known = st;
-    size_t n = (size_t)st.st_size, got = 0, most = n + ROOM < EDITOR_MAX_TEXT ? n + ROOM : EDITOR_MAX_TEXT;
-    char *to = st.st_size >= 0 && n <= EDITOR_MAX_TEXT ? editor_open(&editor, name, n, most, true) : NULL;
-    if (!to) {
+    size_t n = (size_t)st.st_size, got = 0, most = n + ROOM < ui_edit_max() ? n + ROOM : ui_edit_max();
+    char *to = NULL;
+    editor = st.st_size >= 0 && n <= ui_edit_max() ? ui_edit_new(name, n, most, &to) : NULL;
+    if (!editor) {
         close(fd);
-        return n > EDITOR_MAX_TEXT ? "it is too large for the editor" : "not enough memory";
+        return n > ui_edit_max() ? "it is too large for the editor" : "not enough memory";
     }
     ssize_t k = 0;
     while (got < n && (k = read(fd, to + got, n - got)) > 0)
@@ -94,8 +93,8 @@ static const char *open_editor(const char *path, const char *name) {
     if (got < n)
         return k < 0 ? strerror(errno) : "it changed just now";
     size_t at = start_of(to, n);
-    editor_opened(&editor);
-    editor_goto(&editor, editor_crlf(&editor) ? 0 : at);
+    ui_edit_start(editor);
+    ui_edit_goto(editor, ui_edit_crlf(editor) ? 0 : at);
     return NULL;
 }
 
@@ -103,15 +102,15 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
     bool touched = false, tried = false;        // tried: it can't be saved, and no key came since
     uint64_t since = 0;                         // the first change that isn't saved; 0: none
     compose_t end = COMPOSE_LEFT;
-    memset(&editor, 0, sizeof editor);
+    editor = NULL;
     *why = open_editor(path, name);
     if (*why)
-        return editor_free(&editor), COMPOSE_REFUSED;
-    editor_message(&editor, note);
-    view_ctrl_c_in_turn(true);
+        return ui_edit_free(editor), COMPOSE_REFUSED;
+    ui_edit_message(editor, note);
+    ui_ctrl_c_in_turn(true);
     for (;;) {
-        int key = view_key(editor_screen(&editor), since && !tried ? IDLE_MS : -1);
-        if (key == VIEW_FAILED) {
+        int key = ui_key(ui_edit_screen(editor), since && !tried ? IDLE_MS : -1);
+        if (key == UI_FAILED) {
             int e = errno;
             if (since)
                 save(path, false);
@@ -119,47 +118,45 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
             end = COMPOSE_FAILED;
             break;
         }
-        bool prompt = editor_asking(&editor);
-        if (key == KEY_RESIZED) {
-            editor_resize(&editor, view_rows(), view_cols());
-        } else if (key != KEYS_NONE) {
+        bool prompt = ui_edit_asking(editor);
+        if (key != UI_IDLE && key != UI_KEY_RESIZED) {
             tried = false;
             // Leaving saves too; only if that fails the editor asks whether to leave without.
-            if ((key == 17 || key == 24) && !prompt && editor_modified(&editor) && !editor_leaving(&editor) && save_and_say(path, false))
+            if ((key == 17 || key == 24) && !prompt && ui_edit_modified(editor) && !ui_edit_leaving(editor) && save_and_say(path, false))
                 since = 0;
-            editor_action_t a = editor_key(&editor, key);
-            if (a == EDITOR_QUIT) {
-                end = editor_modified(&editor) ? COMPOSE_DROPPED : changed(path) ? COMPOSE_CHANGED : COMPOSE_LEFT;
+            int a = ui_edit_key(editor, key);
+            if (a == UI_QUIT) {
+                end = ui_edit_modified(editor) ? COMPOSE_DROPPED : changed(path) ? COMPOSE_CHANGED : COMPOSE_LEFT;
                 break;
             }
-            if (a == EDITOR_SAVE) {
+            if (a == UI_SAVE) {
                 save_and_say(path, true);
                 since = 0;
             }
         }
-        touched = touched || editor_modified(&editor);
-        if (!editor_modified(&editor)) {
+        touched = touched || ui_edit_modified(editor);
+        if (!ui_edit_modified(editor)) {
             since = 0;
             continue;
         }
         if (!since)
-            since = view_now_us();
-        if (tried || (key != KEYS_NONE && view_now_us() - since < LATEST_US))
+            since = conn_now_us();
+        if (tried || (key != UI_IDLE && conn_now_us() - since < LATEST_US))
             continue;
         if (save(path, false)) {                     // without a word: a message or a question may be on the screen
-            editor_saved_quietly(&editor);
+            ui_edit_saved(editor, true, NULL);
             since = 0;
         } else {
             int e = errno;
             tried = true;
-            since = view_now_us();              // not again at every key
+            since = conn_now_us();          // not again at every key
             if (!prompt)
-                editor_message(&editor, not_saved(e));
+                ui_edit_message(editor, not_saved(e));
         }
     }
     int e = errno;
-    view_ctrl_c_in_turn(false);
-    editor_free(&editor);
+    ui_ctrl_c_in_turn(false);
+    ui_edit_free(editor);
     errno = e;
     return end != COMPOSE_LEFT || touched ? end : COMPOSE_UNTOUCHED;
 }
@@ -184,52 +181,54 @@ static void draft_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
              d->subject[0] ? plain(d->subject) : "(no subject)");
 }
 
-static void read_drafts(const char *home, const char *account, list_t *page) {
+static void read_drafts(const char *home, const char *account, ui_list *page) {
     n_drafts = drafts_list(home, account, drafts, DRAFTS_MAX);
     if (n_drafts < 0) {
         n_drafts = 0;
-        list_message(page, strerror(errno));
+        ui_list_message(page, strerror(errno));
     }
 }
 
 int compose_choose(const char *home, const char *account, char name[DRAFTS_NAME]) {
-    static list_t page;
-    static const int codes[] = { KEY_RIGHT, KEY_LEFT, 0 };
+    static const int codes[] = { UI_KEY_RIGHT, UI_KEY_LEFT, 0 };
     int chosen = 0;
     drafts = malloc(DRAFTS_MAX * sizeof *drafts);
     if (!drafts)
         return 2;
     n_drafts = 0;
-    list_init(&page, "write: Enter opens, d deletes", (list_source_t){ .count = draft_count, .row = draft_row }, "d");
-    list_bind(&page, codes);
-    read_drafts(home, account, &page);
-    list_changed(&page, 0);
-    if (!n_drafts && !list_has_message(&page))
+    ui_rows from = { .size = sizeof from, .count = draft_count, .row = draft_row };
+    ui_list *page = ui_list_new("write: Enter opens, d deletes", &from, "d", codes);
+    if (!page)
+        return free(drafts), 2;
+    read_drafts(home, account, page);
+    ui_list_changed(page, 0);
+    if (!n_drafts && !ui_list_has_message(page))
         chosen = 2;
     while (!chosen) {
-        int a = list_next(&page, -1);
-        size_t i = list_cursor(&page);
-        if (a == VIEW_FAILED) {
+        int a = ui_list_next(page, -1);
+        size_t i = ui_list_cursor(page);
+        if (a == UI_FAILED) {
             chosen = -1;
-        } else if (a == LIST_OPEN || (a == LIST_KEY && list_last_key(&page) == KEY_RIGHT)) {
+        } else if (a == UI_OPEN || (a == UI_KEY && ui_list_last_key(page) == UI_KEY_RIGHT)) {
             chosen = i ? 1 : 2;
             if (i)
                 strcpy(name, drafts[i - 1].name);
-        } else if (a == LIST_KEY && list_last_key(&page) == 'd' && i) {
-            list_choose(&page, 1, "delete this draft for good? (y/N)", "yn");
-        } else if (a == LIST_ANSWER && !list_answer(&page)->cancelled && list_answer(&page)->choice == 'y' && i) {
+        } else if (a == UI_KEY && ui_list_last_key(page) == 'd' && i) {
+            ui_list_choose(page, 1, "delete this draft for good? (y/N)", "yn");
+        } else if (a == UI_ANSWER && !ui_list_answer(page)->cancelled && ui_list_answer(page)->choice == 'y' && i) {
             char path[STORE_PATH];
             drafts_path(home, account, drafts[i - 1].name, path, sizeof path);
             if (!drafts_remove(path))
-                list_message(&page, strerror(errno));
-            read_drafts(home, account, &page);
-            list_changed(&page, LIST_KEEP);
-        } else if (a == LIST_QUIT || (a == LIST_KEY && list_last_key(&page) == KEY_LEFT)) {
+                ui_list_message(page, strerror(errno));
+            read_drafts(home, account, page);
+            ui_list_changed(page, UI_KEEP);
+        } else if (a == UI_QUIT || (a == UI_KEY && ui_list_last_key(page) == UI_KEY_LEFT)) {
             break;
         }
     }
     int e = errno;
     free(drafts);
+    ui_list_free(page);
     errno = e;
     return chosen;
 }

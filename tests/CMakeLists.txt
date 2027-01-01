@@ -187,6 +187,15 @@ add_executable(test_shell_line test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 target_link_options(test_shell_line PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 add_test(NAME shell_line COMMAND test_shell_line)
+# What a build without Lua says of a script and of `lua`: one case of its own.
+add_executable(test_shell_line_no_lua test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_shell_line_no_lua PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_shell_line_no_lua PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
+target_compile_options(test_shell_line_no_lua PRIVATE -USOS_HAVE_LUA -DSOS_HAVE_LUA=0 -Wno-unused-function -Wno-unused-variable)
+add_test(NAME shell_line_no_lua COMMAND test_shell_line_no_lua)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
 # a full pool's fallback to SRAM, and a pool too small to grow them.
@@ -575,7 +584,7 @@ add_test(NAME pin_cmd COMMAND test_pin_cmd)
 
 # `ps` and `kill`: the table, and what of it whom is shown (docs/design/ps-kill.md).
 add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/script/script_opts.c
-    ${SOS_ROOT}/src/shell/lslib_cmd.c ${SOS_ROOT}/src/shell/lslib_text.c ${SOS_ROOT}/src/core/parts.c)
+    ${SOS_ROOT}/src/shell/progmem_cmd.c ${SOS_ROOT}/src/shell/progmem_text.c ${SOS_ROOT}/src/core/sensors.c ${SOS_ROOT}/src/core/parts.c)
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
 add_test(NAME ps_cmd COMMAND test_ps_cmd)
@@ -674,16 +683,21 @@ add_executable(test_codearea test_codearea.c ${SOS_ROOT}/src/core/codearea.c ${S
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_codearea PRIVATE ${SOS_ROOT}/src)
 add_test(NAME codearea COMMAND test_codearea)
-# src/shell/codecopy_cmd.c: what `lslib` says of the copies, and `lslib empty`.
-add_executable(test_codecopy_cmd test_codecopy_cmd.c ${SOS_ROOT}/src/shell/codecopy_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/lslib_text.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+# src/core/codeuse.c: how often programs were started, and when last (`progmem -v`).
+add_executable(test_codeuse test_codeuse.c ${SOS_ROOT}/src/core/codeuse.c)
+target_include_directories(test_codeuse PRIVATE ${SOS_ROOT}/src)
+add_test(NAME codeuse COMMAND test_codeuse)
+
+# src/shell/codecopy_cmd.c: what `progmem` says of the copies, and `progmem empty`.
+add_executable(test_codecopy_cmd test_codecopy_cmd.c ${SOS_ROOT}/src/shell/codecopy_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/progmem_text.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/codeuse.c ${SOS_ROOT}/src/core/sensors.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_codecopy_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_codecopy_cmd PRIVATE SOS_CODE_IN_FLASH=1)
 add_test(NAME codecopy_cmd COMMAND test_codecopy_cmd)
 
 # src/core/parts.c, which the test includes: what programs share, in every order of starts and ends
-# (docs/design/shared-code.md §5). And src/shell/lslib_text.c.
-add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/lslib_text.c ${SOS_ROOT}/src/shell/termtext.c)
+# (docs/design/shared-code.md §5). And src/shell/progmem_text.c.
+add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/progmem_text.c ${SOS_ROOT}/src/core/sensors.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_parts PRIVATE ${SOS_ROOT}/src)
 add_test(NAME parts COMMAND test_parts)
 
@@ -757,11 +771,11 @@ add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
 set(NATIVE_HOST_SRC test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c
     ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/native/codeload.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/files/filehash.c ${SOS_ROOT}/src/files/rootalone.c
+    ${SOS_ROOT}/src/native/codeload.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/files/filehash.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/maystart.c
     ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/progline.c ${FS_MEM_SRC})
 add_executable(test_native_host ${NATIVE_HOST_SRC})
 # And as a test build, which times the program's calls (`load polls`).
 add_executable(test_native_host_timed ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/core/polltime.c)
@@ -769,7 +783,7 @@ target_compile_definitions(test_native_host_timed PRIVATE SOS_TEST_COMMANDS=1)
 # And without shared libraries, as the switch has it.
 add_executable(test_native_host_one ${NATIVE_HOST_SRC})
 # And with code that runs from flash (#2153): all of it once more, and what only that has.
-add_executable(test_native_host_flash ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/native/codecopy.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+add_executable(test_native_host_flash ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/native/codecopy.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/codeuse.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 target_compile_definitions(test_native_host_flash PRIVATE SOS_SHARED_LIBS=1 SOS_CODE_IN_FLASH=1)
 foreach(t native_host native_host_timed native_host_one native_host_flash)
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
@@ -785,6 +799,11 @@ target_compile_definitions(test_native_host_timed PRIVATE SOS_SHARED_LIBS=1)
 add_executable(test_rootalone test_rootalone.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC} ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_rootalone PRIVATE ${SOS_ROOT}/src)
 add_test(NAME rootalone COMMAND test_rootalone)
+# src/files/maystart.c: who may start a native program.
+add_executable(test_maystart test_maystart.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/path.c
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_maystart PRIVATE ${SOS_ROOT}/src)
+add_test(NAME maystart COMMAND test_maystart)
 
 # src/make/: `make`. Its runs over directories of this PC beside GNU make's over the same.
 find_program(GNU_MAKE NAMES gmake make REQUIRED)
@@ -1327,6 +1346,8 @@ if (BASH_EXE)
     add_test(NAME man_bundle_date COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/man-bundle-test.sh)
     # cmake/deps.cmake and tools/deps.sh: each library's tree at the commit the checkout pins.
     add_test(NAME deps COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/deps-test.sh)
+    # tools/build-dir.sh and `just clean-all`: a build directory's symlink to a place that isn't there. And the SDK's check.
+    add_test(NAME build_setup COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/build-setup-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/clean-tmp.sh: which leftovers in a temporary directory go, and which stay.
@@ -1717,8 +1738,9 @@ set(IRC_CLIENT_SRC ${SOS_ROOT}/apps/irc/irc_client.c ${SOS_ROOT}/apps/irc/irc_se
 add_executable(test_irc_client test_irc_client.c ${IRC_CLIENT_SRC})
 target_include_directories(test_irc_client PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
 add_test(NAME irc_client COMMAND test_irc_client)
-# irc_view.c: its screen, on a terminal emulator, with more room for the typed line than the program lets it have.
-set(IRC_VIEW_SRC ${SOS_ROOT}/apps/irc/irc_view.c ${SOS_ROOT}/sdk/view/line.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/prompt.c
+# irc_view.c: its screen, on a terminal emulator, over libscreen without its view.c (uihost.h).
+set(IRC_VIEW_SRC ${SOS_ROOT}/apps/irc/irc_view.c ${SOS_ROOT}/sdk/view/ui.c ${SOS_ROOT}/sdk/view/line.c ${SOS_ROOT}/src/edit/screen.c
+    ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c)
 add_executable(test_irc_view test_irc_view.c ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
 target_include_directories(test_irc_view PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc ${SOS_ROOT}/sdk/view)
@@ -2081,6 +2103,9 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_compile_definitions(wolfssh_host PUBLIC WOLFSSH_USER_IO)
     target_include_directories(wolfssh_host SYSTEM PUBLIC ${WOLFSSH_ROOT})
     target_link_libraries(wolfssh_host PUBLIC wolfssl_host)
+    if (SOS_FUZZ)          # the fuzzers steer by the paths taken inside wolfSSH too
+        target_compile_options(wolfssh_host PRIVATE -fsanitize=fuzzer-no-link)
+    endif()
     target_compile_options(wolfssh_host PRIVATE -w)
 
     # wolfSSH's SFTP server as the firmware builds it: wolfsftp.c through src/ssh/sftp_wolf.c,
@@ -2090,11 +2115,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/shell/record.c ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
         ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
-    # wolfSSH 1.6.0's GetAndCleanPath() copies an empty path with memcpy(r, NULL, 0) (fuzz_sftp,
-    # tests/fuzz/corpus/sftp/crash-empty-path): undefined, harmless, upstream's. UBSan's nonnull
-    # check is off for wolfsftp.c alone; a copy of more than nothing from NULL still faults (ASan).
-    set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS
-        "-w;-fno-sanitize=nonnull-attribute")
+    set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS -w)
     # The patched wolfsftp.c (cmake/wolfssh_patch.cmake), as the firmware's.
     sos_wolfsftp_patched(${WOLFSSH_ROOT})
     set_property(SOURCE ${SOS_ROOT}/src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
@@ -2955,7 +2976,7 @@ add_test(NAME script_fs COMMAND test_script_fs)
 # src/files/byname_fs.c, the card's side of running a script by its name (docs/design/run-by-name.md),
 # through the file layer over its card in memory (FS_MEM_SRC; over ext4 as its twin): each
 # question as the shell's user, only a regular file counts, no card and a card that isn't adopted.
-add_executable(test_byname_fs test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
+add_executable(test_byname_fs test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c
     ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_byname_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -2971,6 +2992,15 @@ target_include_directories(test_byname_fs_plain PRIVATE ${CMAKE_CURRENT_SOURCE_D
 target_compile_definitions(test_byname_fs_plain PRIVATE FS_MEM_ENTRIES=1024)
 target_compile_options(test_byname_fs_plain PRIVATE -USOS_HAVE_NATIVE -DSOS_HAVE_NATIVE=0)
 add_test(NAME byname_fs_plain COMMAND test_byname_fs_plain)
+# The same in a build without Lua.
+add_executable(test_byname_fs_no_lua test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_byname_fs_no_lua PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_byname_fs_no_lua PRIVATE FS_MEM_ENTRIES=1024)
+target_compile_options(test_byname_fs_no_lua PRIVATE -USOS_HAVE_LUA -DSOS_HAVE_LUA=0 -Wno-unused-function -Wno-unused-variable)
+add_test(NAME byname_fs_no_lua COMMAND test_byname_fs_no_lua)
 # src/files/samepath.c: a directory moved into itself (#492), a file onto itself, refused by mv,
 # cp and SFTP rename, through the file layer over its card in memory (FS_MEM_SRC) and over ext4
 # as its twin.
@@ -3387,7 +3417,7 @@ sos_fuzz(irc_session ${SOS_ROOT}/apps/irc/irc_session.c ${SOS_ROOT}/apps/irc/irc
 sos_fuzz(irc_client ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
 foreach(t replay_irc_client fuzz_irc_client)
     if (TARGET ${t})
-        target_compile_definitions(${t} PRIVATE LINEEDIT_MAX=510)
+        target_compile_definitions(${t} PRIVATE LINEEDIT_MAX=1024)
     endif()
 endforeach()
 sos_fuzz_use(irc_msg INCLUDE ${SOS_ROOT}/apps/irc)

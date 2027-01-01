@@ -389,7 +389,100 @@ TEST(a_wait_sees_the_wakes_of_later_passes_only) {
     CHECK(!loop_woken_since(0, since));
 }
 
+// loop_wanted(): a poll goes on with its own work until something else is there.
+TEST(the_loop_is_wanted_for_anything_but_its_own) {
+    start(1000);
+    (void)loop_pass_begin();            // start()'s pass asked for nothing
+    CHECK(!loop_wanted(WAKE_FILE_CALL, now_us));
+    loop_wake(WAKE_FILE_CALL);
+    CHECK(!loop_wanted(WAKE_FILE_CALL, now_us));
+    for (unsigned i = 0; i < WAKE_CLASSES; i++) {
+        uint32_t other = 1u << i;
+        if (other == WAKE_FILE_CALL)
+            continue;
+        loop_wake(other);               // during the pass
+        CHECK(loop_wanted(WAKE_FILE_CALL, now_us));
+        (void)loop_pass_begin();        // it began this pass: what it is for may come later in it
+        CHECK(loop_wanted(WAKE_FILE_CALL, now_us));
+        (void)loop_pass_begin();
+        CHECK(!loop_wanted(WAKE_FILE_CALL, now_us));
+    }
+}
+
+TEST(the_loop_is_wanted_when_a_time_is_due) {
+    start(1000);
+    (void)loop_pass_begin();
+    loop_due(1500);
+    CHECK(!loop_wanted(WAKE_FILE_CALL, 1499) && loop_wanted(WAKE_FILE_CALL, 1500));
+    (void)loop_pass_begin();            // asked for in the pass before, and not again yet
+    CHECK(!loop_wanted(WAKE_FILE_CALL, 1499) && loop_wanted(WAKE_FILE_CALL, 1500));
+    (void)loop_pass_begin();
+    CHECK(!loop_wanted(WAKE_FILE_CALL, 1500));
+    loop_due_now();
+    CHECK(loop_wanted(WAKE_FILE_CALL, 1));
+    (void)loop_pass_begin();
+    CHECK(loop_wanted(WAKE_FILE_CALL, 1));
+    (void)loop_pass_begin();
+    CHECK(!loop_wanted(WAKE_FILE_CALL, 1));
+}
+
+TEST(only_the_polls_after_it_count_from_the_last_pass) {
+    start(1000);
+    (void)loop_pass_begin();
+    loop_due(1100);                     // before it: in the next pass they have had their turn when it is asked
+    loop_rest_follows();
+    CHECK(loop_wanted(WAKE_FILE_CALL, 1100) && loop_due_at() == 1100);
+    loop_due(1300);
+    (void)loop_pass_begin();
+    CHECK(!loop_wanted(WAKE_FILE_CALL, 1299) && loop_wanted(WAKE_FILE_CALL, 1300));
+    loop_due_now();
+    loop_rest_follows();
+    CHECK_EQ(loop_due_at(), 0);
+    (void)loop_pass_begin();
+    CHECK(!loop_wanted(WAKE_FILE_CALL, 5000));
+    loop_rest_follows();
+    loop_due_now();
+    (void)loop_pass_begin();
+    CHECK(loop_wanted(WAKE_FILE_CALL, 1));
+}
+
+TEST(a_wake_from_outside_is_told_apart) {
+    start(1000);
+    (void)loop_pass_begin();
+    loop_wake(WAKE_CORE1 | WAKE_LOOP | WAKE_FILE_CALL);
+    CHECK(!loop_woken_by(WAKE_OUTSIDE));
+    const uint32_t outside[] = { WAKE_CONSOLE, WAKE_CONSOLE_ROOM, WAKE_SSH_PRE, WAKE_SSH_SFTP, WAKE_SSH_IN(0), WAKE_SSH_IN(WAKE_SSH_SLOTS - 1),
+                                 WAKE_SSH_ROOM(0), WAKE_SSH_ROOM(WAKE_SSH_SLOTS - 1), WAKE_NET, WAKE_HTTPD };
+    for (unsigned i = 0; i < sizeof outside / sizeof *outside; i++) {
+        loop_wake(outside[i]);
+        CHECK(loop_woken_by(WAKE_OUTSIDE));     // since the pass began
+        (void)loop_pass_begin();
+        CHECK(loop_woken_by(WAKE_OUTSIDE));     // it began the pass
+        (void)loop_pass_begin();
+        CHECK(!loop_woken_by(WAKE_OUTSIDE));
+    }
+}
+
+TEST(taken_bits_start_no_pass_and_the_others_stay) {
+    start(1000);
+    loop_wake(WAKE_FILE_CALL | WAKE_NET);
+    loop_take(WAKE_FILE_CALL);
+    CHECK_EQ(loop_pass_begin(), WAKE_NET);
+    loop_wake(WAKE_FILE_CALL);
+    loop_take(WAKE_FILE_CALL);
+    loop_sleep(fake_clock, fake_wait);
+    CHECK_EQ(waits, 1);                 // it sleeps
+    loop_take(WAKE_FILE_CALL);
+    loop_wake(WAKE_FILE_CALL);          // after the take: kept
+    CHECK_EQ(loop_pass_begin(), WAKE_FILE_CALL);
+}
+
 TEST_MAIN(
+    RUN(the_loop_is_wanted_for_anything_but_its_own);
+    RUN(the_loop_is_wanted_when_a_time_is_due);
+    RUN(only_the_polls_after_it_count_from_the_last_pass);
+    RUN(a_wake_from_outside_is_told_apart);
+    RUN(taken_bits_start_no_pass_and_the_others_stay);
     RUN(an_idle_pass_sleeps_to_the_cap);
     RUN(work_ready_skips_the_sleep_and_the_next_pass_clears_it);
     RUN(a_wake_during_the_pass_skips_the_sleep);

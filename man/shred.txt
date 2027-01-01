@@ -1,5 +1,5 @@
 NAME
-    shred - destroy everything the board keeps, for good (special builds only)
+    shred - destroy everything the board keeps, for good
 
 SYNOPSIS
     shred plan [lock] [full]                    (root)
@@ -7,8 +7,8 @@ SYNOPSIS
     shred lock [full]                           (root)
 
 DESCRIPTION
-    Only in a build with -DSOS_PERMANENT_COMMANDS=ON: no board has run it yet,
-    and what it writes is for good. 'version' says whether this build has it.
+    What it writes is for good, and no board has run it yet. The release builds
+    have it; 'version' says whether this one does.
 
     For a board that is lost to you, sold, retired or about to be taken:
     nothing on it can be read afterwards, by anyone, with any key. There is no
@@ -18,7 +18,7 @@ DESCRIPTION
 
     'shred' destroys the settings, passwords, keys, users, the SSH host key,
     the history and the root secret, and erases the SD card in the slot, and the
-    copies of programs' code in flash, where there are any ('man lslib'). The
+    copies of programs' code in flash, where there are any ('man progmem'). The
     firmware and the boot keys it trusts stay: run 'setup' to use the board
     again. A secured board gets a new root secret, which opens nothing from
     before. There is room in the chip for two of those.

@@ -36,6 +36,7 @@ void conn_wait(bool sending);           // until the server has said something, 
 void conn_reason(void);                 // conn_why from the connection itself, if that is what failed and nothing is there yet
 
 uint32_t conn_now(void);                // ms
+uint64_t conn_now_us(void);
 bool conn_random(void *to, size_t n);
 
 #endif

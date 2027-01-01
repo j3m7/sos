@@ -7,7 +7,7 @@ Only root installs it, for everyone, and the library `libc` with it:
 pkg install libscreen
 ```
 
-A program that needs it says so when it is missing. Its code is in memory once for all of them (`man lslib`).
+A program that needs it says so when it is missing. Its code is in memory once for all of them (`man progmem`).
 
 **What it offers** is in [`sdk/view/libscreen.h`](../../sdk/view/libscreen.h), with what a program is promised; `sdk/tests/ui.c` is an example. The list
 [`sdk/view/offers.txt`](../../sdk/view/offers.txt) has the version each name came with. A new name raises the second number of the version here, a

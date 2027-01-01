@@ -3,5 +3,4 @@
 -MP
 -I../../src
 -I../../sdk/view
--DPROMPT_IN_PROGRAM
 -I.

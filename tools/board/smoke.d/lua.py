@@ -14,6 +14,7 @@ import time
 
 SECTION = "15"
 DIR = "/smoke-lua"
+USES_LUA = True              # left out on an image without it
 FILES = ["greet.lua", "g.lua", "n.lua", "tick.lua", "tick.txt", "f.txt", "a.lua", "side.lua", "main.lua",
          "ask.lua", "copy.lua", "copy.txt", "copied.txt"]
 

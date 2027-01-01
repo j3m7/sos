@@ -1203,6 +1203,23 @@ __attribute__((weak)) bool pkg_board_has_psram(void) {
     return heap_pool_ready(HEAP_POOL_PSRAM);
 }
 
+// Weak, for the host test: whether scripts in Lua run here.
+__attribute__((weak)) bool pkg_board_has_lua(void);
+__attribute__((weak)) bool pkg_board_has_lua(void) {
+    return SOS_HAVE_LUA;
+}
+
+// Is `c` an app or a module in Lua: does it bring a file of it?
+static bool in_lua(const coming_t *c) {
+    pkg_file_t f;
+    for (size_t at = 0; pkg_next_file(c->text, c->len, &at, &f);) {
+        const size_t n = strlen(f.path);
+        if (n > 4 && !strcmp(f.path + n - 4, ".lua"))
+            return true;
+    }
+    return false;
+}
+
 // What speaks against `c`, in pieces. False once all of it is said.
 static bool judge_one(shell_t *sh, job_t *j, const coming_t *c) {
     const pkg_t *have = installed(j, c->pkg.name);
@@ -1233,6 +1250,8 @@ static bool judge_one(shell_t *sh, job_t *j, const coming_t *c) {
     }
     if (c->pkg.psram && !pkg_board_has_psram())
         FAULT(c->pkg.name, ": only for a board with PSRAM");
+    if (!have && !j->force && !pkg_board_has_lua() && in_lua(c))    // one that is there may still be updated
+        FAULT(c->pkg.name, ": in Lua, and " NO_LUA " (-f installs it all the same)");
     if (!have && !j->force) {
         fs_err_t err = is_there(j, pkgarea_path(&j->area, j->path, "apps/", c->pkg.name));
         if (err == FS_OK)

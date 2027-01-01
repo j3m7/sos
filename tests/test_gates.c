@@ -197,7 +197,7 @@ static const count_t expected[] = {
     {"pkg/pkgcmd.c", 0, 0, 2, 0, 0},     // the system's area for root, else the user's own home; whose connection
     {"pkg/pkgpack.c", 0, 0, 2, 0, 0},    // where the installed cc is looked for: root has no own packages; root builds nothing
     {"pkg/pkgkeys.c", 0, 0, 1, 0, 0},    // `pkg key add` and `remove`; anyone may list
-    {"shell/codecopy_cmd.c", 2, 0, 0, 0, 0},       // `lslib empty`, and `lslib flash on` and `off`
+    {"shell/codecopy_cmd.c", 2, 0, 0, 0, 0},       // `progmem empty`, and `progmem flash on` and `off`
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on`, `off` and `reload`; `check` of others' pages, and help
     {"net/fw_cmd.c", 1, 0, 1, 0, 0},               // every change to the filter; help
@@ -908,7 +908,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"log", "log console", "root"}, {"log", "log file", "root"}, {"log", "log rotate", "root"},
         {"log", "log rotate at", "root"}, {"pin", "pin", "root"}, {"pin", "pin <n> watch", "root"},
         {"glitch", "glitch on", "root"}, {"glitch", "glitch off", "root"},
-        {"lslib", "lslib empty", "root"}, {"lslib", "lslib flash", "root"},
+        {"progmem", "progmem -v", "any"}, {"progmem", "progmem empty", "root"}, {"progmem", "progmem flash", "root"},
         {"temp", "temp cal", "change"},
         // reboot, poweroff and the log (permissions.md §10)
         {"reboot", "reboot", "root"}, {"poweroff", "poweroff", "root"},

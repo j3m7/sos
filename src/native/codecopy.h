@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "core/codearea.h"
+#include "core/codeuse.h"
 #include "core/parts.h"
 #include "fs/fs.h"
 
@@ -48,7 +49,7 @@ void codecopy_remember(const fs_stat_t *st, const uint8_t key[CODEAREA_HASH]);
 
 // A start has loaded code that others may have: there may be something to copy.
 void codecopy_made(void);
-// Root's switch, a setting (`lslib flash off`): nothing is copied, and no start gets a copy; what is in flash stays there. Also off: the
+// Root's switch, a setting (`progmem flash off`): nothing is copied, and no start gets a copy; what is in flash stays there. Also off: the
 // setting is stored and can't be read, as somebody may have turned it off so that no code can be read there.
 bool codecopy_off(void);
 // It was changed. Off: a copy being written is given up, and what runs from flash goes on, for itself. So does a start that has its code
@@ -62,8 +63,15 @@ void codecopy_rest(bool rest);
 // again. core/heaptag.c asks.
 bool codecopy_give_way(size_t n);
 
-// --- for `lslib` (shell/codecopy_cmd.h) ---
+// --- for `progmem` (shell/codecopy_cmd.h) ---
 bool codecopy_runs(const part_t *p);    // this code runs from a copy
+// Before a start takes memory, so that what is kept for good doesn't lie behind it. False: no memory, and starts aren't counted.
+bool codecopy_counts(void);
+// A program has its code and its libraries: each of them was started, once. And it is over, for each that was.
+void codecopy_started(const part_t *p);
+void codecopy_ended(const part_t *p);
+// Since the boot. NULL: nothing was started, or there was no memory for it.
+const codeuse_t *codecopy_use(void);
 // The area, looked for now if nobody did. NULL: no memory for that.
 codearea_t *codecopy_look(void);
 // Root empties it, in the background: codearea_emptying() until it is done. Copies in use go when their programs end, and no start gets
@@ -83,6 +91,9 @@ static inline uint32_t codecopy_at(const codearea_copy_t *c) { (void)c; return 0
 static inline void codecopy_made(void) { }
 static inline bool codecopy_off(void) { return true; }
 static inline void codecopy_poll(void) { }
+static inline bool codecopy_counts(void) { return false; }
+static inline void codecopy_started(const part_t *p) { (void)p; }
+static inline void codecopy_ended(const part_t *p) { (void)p; }
 static inline void codecopy_rest(bool rest) { (void)rest; }
 static inline bool codecopy_runs(const part_t *p) { (void)p; return false; }
 static inline codearea_t *codecopy_area(void) { return NULL; }

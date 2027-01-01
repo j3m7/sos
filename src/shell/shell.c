@@ -120,7 +120,7 @@
 #include "files/script_fs.h"
 #if SOS_HAVE_NATIVE
 #include "native/codecopy.h"
-#include "shell/lslib_cmd.h"
+#include "shell/progmem_cmd.h"
 #include "make/make_fs.h"
 #endif
 #include "files/sdcard.h"
@@ -217,8 +217,8 @@ static void cmd_version(shell_t *sh) {
                      "everyday use.\n");
 #endif
 #ifdef SOS_PERMANENT_COMMANDS
-    shell_printf(sh, "THIS IMAGE HAS THE PERMANENT COMMANDS (secure, bootkey add and revoke, shred): only for a "
-                     "board that may be lost.\n");
+    shell_printf(sh, "THIS IMAGE HAS THE PERMANENT COMMANDS (secure, bootkey add and revoke, shred): what "
+                     "they write is for good.\n");
 #endif
     shell_printf(sh, "board: serial %s (%s, %s)\n", serial, SOS_BOARD_NAME, SOS_CARRIER_NAME);
     shell_printf(sh, "chip: %s\n", chip);
@@ -704,11 +704,11 @@ static void cmd_load_polls(shell_t *sh) {
     // What ended each sleep (core/loopwake.h): work ready, a wake, a due time, or the cap.
     const loopwake_stats_t *w = loop_stats();
     shell_printf(sh, "sleeps: %lu passes: %lu ready, %lu woken, %lu due, %lu cap; %lu waits; "
-                     "longest awake run %lu; core 1 wakes %lu\n",
+                     "longest awake run %lu; core 1 wakes %lu, for files %lu\n",
                  (unsigned long)w->passes, (unsigned long)w->by_due_now,
                  (unsigned long)w->by_wake, (unsigned long)w->by_due, (unsigned long)w->by_cap,
                  (unsigned long)w->waits, (unsigned long)w->awake_run_max,
-                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CORE1)]);
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CORE1)], (unsigned long)w->wakes[__builtin_ctz(WAKE_FILE_CALL)]);
     // Passes that took each class's bit: SSH summed over the slots.
     uint32_t ssh_in = 0, ssh_room = 0;
     for (unsigned i = 0; i < WAKE_SSH_SLOTS; i++) {
@@ -2081,7 +2081,7 @@ static void cmd_config(shell_t *sh, char *args) {
     format_temp_delta(tcal, sizeof(tcal), c->temp_offset);
     shell_printf(sh, "temp cal:      %s\n", c->temp_offset ? tcal : "off");
 #ifdef SOS_CODE_IN_FLASH
-    shell_printf(sh, "code in flash: %s ('lslib flash')\n", codecopy_off() ? "off" : "on");
+    shell_printf(sh, "code in flash: %s ('progmem flash')\n", codecopy_off() ? "off" : "on");
 #endif
 #if SOS_HAVE_FILES // the log files and the card detect pin are the card's
     unsigned days = c->log_rotate_days ? c->log_rotate_days : CONFIG_LOG_ROTATE_DAYS_DEFAULT;
@@ -3329,11 +3329,11 @@ static const shell_word_t log_words[] = {
 #endif
     END};
 #ifdef SOS_CODE_IN_FLASH
-static const shell_word_t lslib_flash_words[] = {W("on"), W("off"), END};
-static const shell_word_t lslib_words[] = {{"empty", NULL, SHELL_ROOT}, {"flash", lslib_flash_words, SHELL_ROOT}, END};
-#define LSLIB_WORDS lslib_words
+static const shell_word_t progmem_flash_words[] = {W("on"), W("off"), END};
+static const shell_word_t progmem_words[] = {W("-v"), {"empty", NULL, SHELL_ROOT}, {"flash", progmem_flash_words, SHELL_ROOT}, END};
+#define PROGMEM_WORDS progmem_words
 #else
-#define LSLIB_WORDS NULL
+#define PROGMEM_WORDS NULL
 #endif
 #ifdef SOS_PERMANENT_COMMANDS
 static const shell_word_t shred_words[] = {W("plan"), W("lock"), W("full"), END};
@@ -3551,7 +3551,7 @@ static const shell_cmd_t commands[] = {
 #endif
 #if SOS_HAVE_NATIVE
     {"native", NULL, native_command, NULL, SHELL_PATH | SHELL_STDIN},
-    {"lslib", NULL, lslib_command, LSLIB_WORDS, 0},
+    {"progmem", NULL, progmem_command, PROGMEM_WORDS, 0},
 #endif
 #if SOS_HAVE_PYTHON
     {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},

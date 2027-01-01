@@ -1,7 +1,7 @@
 # cc: a C compiler that runs on the board
 
 TinyCC with a code generator for this processor, a C library for SOS and a front end (`cc.c`) that tells it where its files are. On a Pico
-Plus 2 W whose firmware has native programs; root has to open `/sys/bin/native` for the user (`man native`).
+Plus 2 W whose firmware has native programs; everybody may start it if root installed it, but root has to open `/sys/bin/native` for a user to start what it makes (`man native`).
 
 ```
 cc hello.c -o hello
@@ -19,13 +19,17 @@ into one program.
 The options are TinyCC's: `cc -h` and `cc -hh` list them. `cc -ar rcs libx.a a.o b.o` makes a library, and `cc -ar r libx.a b.o` puts a new
 `b.o` into it.
 
-**Copies of a program share its code** in memory when its file can be changed by nobody but root (`man lslib`). `cc` makes every
+**Copies of a program share its code** in memory when its file can be changed by nobody but root (`man progmem`). `cc` makes every
 program so that this works, with code and data apart; there is no option to give. `-mno-fdpic` makes object files for programs in
 one part, which never share. On a board `cc` can't link such a program, as the C library there is for the other form; on a PC,
 `SOS_CC_FORM=one` with `sdk/tools/build-cc.sh` makes a compiler and a library for them. The two can't be mixed: object files and
 libraries made with `-mno-fdpic`, or by a `cc` that didn't know the form yet, are refused with `the object file was made without
 -mfdpic`. Make them again, with `make -B` where there is a Makefile, as `make` doesn't look at which compiler made a file. A
 program built so needs firmware that knows the form; an older one says `the program isn't built for SOS`.
+
+**Atomic operations** (`<stdatomic.h>`) work, by plain loads and stores: a program here has one thread, and nobody else writes to its
+memory. `-mno-plain-atomics` links the processor's own instead. They succeed only in the chip's SRAM, and a program's data is in
+PSRAM: here such a program hangs.
 
 `examples/` has a few programs to try. What the compiler can do, and the memory it takes, is in
 `sdk/README.md`.

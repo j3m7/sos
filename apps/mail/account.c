@@ -18,7 +18,7 @@
 #include "proto/folderlist.h"
 #include "proto/session.h"
 #include "shell/termtext.h"
-#include "view.h"
+#include "libscreen.h"
 #include "store.h"
 #include "sync.h"
 
@@ -141,7 +141,7 @@ static bool until(mail_state_t wanted) {
                 snprintf(conn_why, sizeof conn_why, "%s", mail_session_error(&session));
             return false;
         }
-        if (conn_stopped && (wanted != MAIL_S_DONE || view_interrupted())) {     // q lets it say goodbye, Ctrl-C doesn't
+        if (conn_stopped && (wanted != MAIL_S_DONE || ui_interrupted())) {     // q lets it say goodbye, Ctrl-C doesn't
             snprintf(conn_why, sizeof conn_why, "stopped");
             return false;
         }

@@ -12,7 +12,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `start/` | the startup code every program begins with; `note.c`, what a program says about itself; `memory.c`, what the compiler calls, for programs without the C library |
 | `libc/` | the C library: musl's files in `musl/`, the layer over SOS's calls in `sos.c` and `musl/sos/`, the beginning of a program in `start.c`, the heap in `heap/` |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
-| `view/` | SOS's own full-screen list, pager and editor for a program: with a typed line and rows of its own. `libscreen.h` is all of it as a shared library, for new programs; `tests/ui.c` is an example. `view.h`, `page.h` and `line.h` are for programs that have the sources built in, as mail and irc do |
+| `view/` | SOS's own full-screen list, pager and editor for a program: with a typed line and rows of its own. `libscreen.h` is what a program sees of it, as a shared library; mail and irc use it, and `tests/ui.c` is an example. `files.sh` says what such a program is built with |
 | `tests/` | `programs.sh` builds the examples, `hostile/`, programs that try to get out, and `net/`, a download for a board (it and `hostile/bad_net.c` need the network); `libc.sh` tests the library, `self.sh` the compiler as a program: it makes itself, and its package; `screen.sh` the screen calls, `views.sh` the full-screen views; `self-board.py` the compiler making itself on a board, by hand; `ends-board.py` how programs end on a board, by hand; `two-board.py` two programs, and four, at once on a board, by hand; `kill-board.py` `kill` for scripts and a card job on a board, by hand; `compare-board.py` the programs of two compilers or two C libraries beside each other on a board, by hand, with `compare-kit.sh`, which builds them, and `compare-standin.sh`, which tries the script without a board |
 | `tools/build-cc.sh` | downloads the pinned sources of our compiler and builds it for this PC; in `cc`'s source package it takes those there |
 | `tools/cc.sh` | compiles a program for SOS; with `--libc`, with the library `tools/libc.sh` built |
@@ -43,6 +43,12 @@ What it hasn't, it refuses with a message:
 - constructors and destructors with a priority;
 - object files for another processor, or that pass floats in registers of the FPU (`-mfloat-abi=hard`).
 
+Atomic operations (`<stdatomic.h>`) are plain loads and stores in programs for SOS: `-mplain-atomics`, which `cc` on a board and `tools/cc.sh`
+turn on. A program's data is in PSRAM, where the processor's own `ldrex` and `strex` never succeed. The plain ones are right as long as a
+program has one thread, no signal handlers and no memory that others write to. The compiler by itself links the real ones, for code whose
+variables are in the chip's SRAM: `-mno-plain-atomics` on a board. GCC puts the real ones into the code; `tools/apart.py`, which
+`tools/gcc.sh` runs, refuses a program that has any, unless told that they are meant (`-with-strex`).
+
 Constructors and destructors run in programs with the C library only (`tools/cc.sh` without `--libc` leaves them out).
 
 A computed `goto` out of the scope of an array of variable length doesn't give the array's memory back before the function returns, as with GCC.
@@ -61,7 +67,7 @@ for byte. The program is 0.41 MB in memory, and needs besides, in heap:
 ### On a board
 
 Install its package (../apps/README.md), or copy `out/card/var` of `tools/build-self.sh` to the card: `cc` to `/var/cc`, `bin/cc` to `/var/bin/cc`
-(`chmod +x`). The firmware needs native programs, and root has to open `/sys/bin/native` for the user (`man native`).
+(`chmod +x`). The firmware needs native programs. What you build yourself only runs if root has opened `/sys/bin/native` for you (`man native`).
 
     cp /var/cc/examples/hello.c .          # from its package: ~/apps/cc/examples, or /var/apps/cc/examples
     cc hello.c -o hello
@@ -83,6 +89,8 @@ instruction of the processor.
 
 The C library is musl, without threads, wide-character streams, networks, processes and locales other than "C". What differs from Linux:
 
+- A file opened by `sos_call(SOS_CALL_OPEN, ...)` with `SOS_O_UNFINISHED` goes when the program ends, however that is, unless it was renamed or kept first (`src/files/openfiles_abi.h`).
+- A directory that a shell or a script works in can't be removed or moved: `EBUSY`.
 - `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted, 16 files each time. Without `$HOME` both fail.
 - SOS opens no file twice while it is being written: the second `open()` fails with `EBUSY`. `freopen()` of a stream's own file works, as the stream closes it first; when it then can't be opened, the file is closed all the same.
 - A program may have 64 files open, though SOS gives it six: those only read are closed and opened again as needed. When their directory gets another name meanwhile, they aren't found any more.

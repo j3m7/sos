@@ -11,6 +11,7 @@ sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 app=$sos/apps/irc
 cd "$sos/sdk"
 tools/libc.sh "$tcc" > /dev/null
+tools/screen-so.sh "$tcc"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
@@ -19,7 +20,7 @@ mkdir "$work/root"
 session() {
     local mem=220 at=$work/$1$2 level=$2 login=$3 keys=$4 status=0 server
     shift 4
-    [ "$level" = -O2 ] || mem=256               # only the other is what a board gets
+    [[ $level == -O2 && ${SOS_SHARED-1} ]] || mem=256       # only the other is what a board gets
     python3 -I "$app/tests/server.py" "$at.port" "$at.log" ${login:+"$login"} & server=$!
     for _ in $(seq 100); do [ -e "$at.port" ] && break; sleep 0.05; done
     MEM=$((mem << 10)) NET=$(cat "$at.port") SECRETS="${secrets-irc=s3cret other=wrong old@7000=x}" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "${work_root:-$work/root}" \
@@ -164,6 +165,12 @@ $(spell 'later')ctrl-n ?_zed_| ctrl-o ?new show q w o r d ctrl-w ctrl-y ctrl-y e
     has "list$l.out" "ended with 0"
     has "list$l.log" "PRIVMSG #sos later"
     has "list$l.log" "PRIVMSG zed wordword"
+    # The terminal gets narrow and low with a line half typed, and wide again: the messages are wrapped anew, the line is still there.
+    session size "$l" "" "?logged_in $(spell '/join #sos')?red h a l f 40x8 ?half show 100x20 ?half show enter ?you_said $(spell /quit)" -p -n ann irc.example
+    has "size$l.out" "ended with 0"
+    grep -qx "  that has to be wrapped a long line" "$work/size$l.out"
+    grep -qx "  long line that has to be wrapped a long line that has to be wrapped" "$work/size$l.out"
+    has "size$l.log" "PRIVMSG #sos half"
     # A message as long as one can be, and a line longer than the program takes (killed and put back: fewer keys).
     session long "$l" "" "?logged_in $(spell '/join #sos')?red x*84 ctrl-u ctrl-y*4 enter ?you_said ctrl-y*6 y*7 enter ?too_long ctrl-u $(spell /quit)" -p -n ann irc.example
     has "long$l.out" "ended with 0"

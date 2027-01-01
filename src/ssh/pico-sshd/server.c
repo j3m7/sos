@@ -1769,14 +1769,16 @@ static void ssh_session_process_input(ssh_session_t *ss)
 			if (channel_id == 0)
 				ss->eof_received = true;
 			break;
-		case WS_CHANNEL_CLOSED:
-			/* wolfSSH has answered the close and removed the channel, and doesn't say
-			   which one it was. Without the session channel there is nothing more to do:
-			   no output can go out, and the client may keep the TCP connection open, so
-			   end the session here or it would hold its slot and shell (#1103).
+		case WS_CHANNEL_CLOSED: {
+			/* wolfSSH has answered the close and removed the channel, or keeps it, marked
+			   closed, while it holds data not read yet (since 1.7.0). Without the
+			   session channel there is nothing more to do: no output can go out, and
+			   the client may keep the TCP connection open, so end the
+			   session here or it would hold its slot and shell (#1103).
 			   wolfSSH_accept() only completes with the channel open, so in CS_CONNECT a
 			   missing channel 0 has been closed. */
-			if (!wolfSSH_ChannelFind(ss->ssh, 0, WS_CHANNEL_ID_SELF)) {
+			WOLFSSH_CHANNEL *ch = wolfSSH_ChannelFind(ss->ssh, 0, WS_CHANNEL_ID_SELF);
+			if (!ch || ch->closeRxd) {
 				ip_addr_t ip;
 				uint16_t port;
 				if (ssh_session_get_client_ip(ss, &ip, &port) == ERR_OK)
@@ -1789,6 +1791,7 @@ static void ssh_session_process_input(ssh_session_t *ss)
 			}
 			LOG_MSG(LOG_DEBUG, "Channel closed: %u", channel_id);
 			return;
+		}
 		default:
 			LOG_MSG(LOG_NOTICE, "SSH unknown error: %d", rc);
 			ssh_close_session(ss);
@@ -1991,11 +1994,12 @@ static void ssh_session_sftp(ssh_session_t *ss)
 	   arrived, and come back when there's more. */
 	if (!wolfSSH_SFTP_PendingSend(ss->ssh) && wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) <= 0) {
 		res = SSH_TIMED(st, wolfSSH_worker(ss->ssh, NULL));
-		err = wolfSSH_get_error(ss->ssh);
+		/* A close or an EOF is in the result, once. The error may be that of a send after
+		   it, WS_WANT_WRITE while TCP is full, which is no reason to go on. */
+		err = (res == WS_CHANNEL_CLOSED || res == WS_EOF) ? res : wolfSSH_get_error(ss->ssh);
 		if (res < 0 && res != WS_CHAN_RXD && err != WS_WANT_READ && err != WS_WANT_WRITE &&
 		    err != WS_CHAN_RXD && err != WS_REKEYING && err != WS_WINDOW_FULL) {
-			if (err == WS_EOF || err == WS_CHANNEL_CLOSED || res == WS_EOF ||
-			    res == WS_CHANNEL_CLOSED) {
+			if (err == WS_EOF || err == WS_CHANNEL_CLOSED) {
 				ssh_session_disconnect(ss);	/* client done */
 			} else {
 				LOG_MSG(LOG_INFO, "SSH session %u: sftp: worker %d (error %d)",
@@ -2014,8 +2018,8 @@ static void ssh_session_sftp(ssh_session_t *ss)
 	}
 
 	/* wolfSSH_SFTP_read() resets a WS_WANT_READ/WRITE left in ssh->error, but not a
-	   WS_CHAN_RXD from an earlier worker pass. A request it fails without a reply (an
-	   unknown handle in FSTAT or READ...) then sees the stale WS_CHAN_RXD as "try again":
+	   WS_CHAN_RXD from an earlier worker pass. A request it fails without a reply (until
+	   wolfSSH 1.7.0 an unknown handle in FSTAT or READ...) then sees the stale WS_CHAN_RXD as "try again":
 	   it keeps the request, and every retry fails the same way, so the session spins and
 	   never ends (#296). Clear it, so that failure ends the session as it does otherwise. */
 	if (ss->ssh->error == WS_CHAN_RXD)

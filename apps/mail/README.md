@@ -8,7 +8,7 @@ package. A card may still have the page of the old built-in `mail`, and that one
 `man install --clean`.
 
 It needs a firmware with the command `secret` and without a built-in `mail` (with one, `pkg` refuses the package), and root
-has to open `/sys/bin/native` for the user (`man native`). Root has no mail, as root has no secrets.
+has to install it, for everybody, or to open `/sys/bin/native` for the user (`man native`). Root has no mail, as root has no secrets.
 
 **Before 1.1.0 it was called `pmail`.** After the upgrade, change what starts it by that name: cron entries (`cron` lists yours) and
 scripts. Accounts, mail and secrets stay as they are.
@@ -51,7 +51,7 @@ whose cron starts programs (`man cron`): `cron add every 15m -- native bin/mail 
 
 ## Building it on the board
 
-With the package `cc`, 1.0.1 or later. On a PC, `just packages` makes `apps/out/mail-<version>-source.tgz`;
+With the packages `cc`, 1.2.0 or later, and `libscreen`. On a PC, `just packages` makes `apps/out/mail-<version>-source.tgz`;
 copy it to the board, and there:
 
 ```

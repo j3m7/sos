@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // src/core/parts.c, the list of what programs share: every state that up to four programs can bring it into, by any order of
-// starts, ends, kills in the middle and files replaced in between (tests/parts_model.h). And src/shell/lslib_text.c.
+// starts, ends, kills in the middle and files replaced in between (tests/parts_model.h). And src/shell/progmem_text.c.
 
 #include <setjmp.h>
 #include <stdio.h>
@@ -25,7 +25,7 @@ static const char *broken;
 static jmp_buf out;
 _Noreturn void parts_broken(void) { longjmp(out, 1); }
 
-#include "shell/lslib_text.h"
+#include "shell/progmem_text.h"
 
 // --- every order -------------------------------------------------------------------------------------------
 
@@ -240,21 +240,21 @@ TEST(who_waits_stays_with_that_one) {
     CHECK_EQ(parts_next(&c, 1000), PARTS_COMPARE);
 }
 
-// --- what lslib says --------------------------------------------------------------------------------------------
+// --- what progmem says --------------------------------------------------------------------------------------------
 
 static char said[4096];
 static bool as_root;
-static lslib_file_t file_now;
+static progmem_file_t file_now;
 
 static void say(void *arg, const char *line) {
     (void)arg;
-    CHECK(strlen(line) < LSLIB_LINE);
+    CHECK(strlen(line) < PROGMEM_LINE);
     strcat(strcat(said, line), "\n");
 }
 
-static bool who(void *arg, uint32_t id, lslib_who_t *w) {
+static bool who(void *arg, uint32_t id, progmem_who_t *w) {
     (void)arg;
-    static const lslib_who_t all[] = { { "alice", "/var/bin/mail", true }, { "alice", "/var/bin/irc", true },
+    static const progmem_who_t all[] = { { "alice", "/var/bin/mail", true }, { "alice", "/var/bin/irc", true },
                                        { "bob", "/var/bin/mail", false }, { "carol", "/home/carol/a\nb", false } };
     if (id < 104 || id > 107)
         return false;
@@ -263,17 +263,17 @@ static bool who(void *arg, uint32_t id, lslib_who_t *w) {
     return true;
 }
 
-static lslib_file_t file_is(void *arg, const part_file_t *f) {
+static progmem_file_t file_is(void *arg, const part_file_t *f) {
     (void)arg;
-    return strcmp(f->path, "/var/bin/mail") ? LSLIB_SAME : file_now;
+    return strcmp(f->path, "/var/bin/mail") ? PROGMEM_SAME : file_now;
 }
 
 static const part_t *flash_has;
 static bool in_flash(const part_t *p) { return p == flash_has; }
-static const char *lslib(void) {
-    static const lslib_ask_t ask = { .who = who, .file = file_is, .line = say, .in_flash = in_flash };
+static const char *progmem(void) {
+    static const progmem_ask_t ask = { .who = who, .file = file_is, .line = say, .in_flash = in_flash };
     said[0] = '\0';
-    lslib_text(&ask);
+    progmem_text(&ask);
     return said;
 }
 
@@ -316,30 +316,30 @@ TEST(a_retired_part) {
 }
 
 // Code that the writer of copies holds, alone or not, and code that runs from a copy.
-TEST(what_lslib_says_of_copies) {
+TEST(what_progmem_says_of_copies) {
     static const part_file_t mail = { .path = "/var/bin/mail" };
     static const uint8_t h[PARTS_HASH] = { 0xb8, 0x1e, 0x44, 0xd7 };
     static uint8_t mem;
     part_ref_t m = { 0 }, w = { 0 };
     model_reset();
-    file_now = LSLIB_SAME;
-    CHECK(parts_new(&m, 104, 8, &mem, 4096, 0, 4096, &mail) && !parts_loaded(&m, h) && parts_join_file(&w, LSLIB_WRITER, m.part));
-    const char *is = lslib();
+    file_now = PROGMEM_SAME;
+    CHECK(parts_new(&m, 104, 8, &mem, 4096, 0, 4096, &mail) && !parts_loaded(&m, h) && parts_join_file(&w, PROGMEM_WRITER, m.part));
+    const char *is = progmem();
     CHECK(strstr(is, "  4 KB  b81e44d7     1  /var/bin/mail\n") && strstr(is, "\n                        being copied to flash\n") && !strchr(is, '?'));
     CHECK(!parts_drop(&m));
-    CHECK(strstr(lslib(), "  4 KB  b81e44d7     0  /var/bin/mail\n                        being copied to flash\n1 shared"));
+    CHECK(strstr(progmem(), "  4 KB  b81e44d7     0  /var/bin/mail\n                        being copied to flash\n1 shared"));
     flash_has = w.part;
-    CHECK(strstr(lslib(), "  /var/bin/mail (in flash)\n"));
+    CHECK(strstr(progmem(), "  /var/bin/mail (in flash)\n"));
     flash_has = NULL;
     CHECK(parts_drop(&w) == &mem);
 }
 
-TEST(what_lslib_says) {
+TEST(what_progmem_says) {
     static const part_file_t libc = { .path = "/var/lib/libc.so.1" }, mail = { .path = "/var/bin/mail" }, tool = { .path = "/root/tools/x\ny" };
     static const uint8_t h1[PARTS_HASH] = { 0x3f, 0x9a, 0x0c, 0x21 }, h2[PARTS_HASH] = { 0xb8, 0x1e, 0x44, 0xd7 };
     part_ref_t l[4] = { 0 }, m[2] = { 0 }, t = { 0 };
     model_reset();
-    CHECK_STR(lslib(), "nothing is shared\n");
+    CHECK_STR(progmem(), "nothing is shared\n");
     CHECK(parts_new(&l[3], 107, 9, &pool[0], 106 * 1024, 0, 106 * 1024, &libc));
     CHECK(parts_loaded(&l[3], h1) == NULL);
     for (unsigned i = 3; i--;)
@@ -347,7 +347,7 @@ TEST(what_lslib_says) {
     CHECK(parts_new(&m[1], 106, 8, &pool[1], 255 * 1024 + 1, 0, 255 * 1024 + 1, &mail));
     CHECK(parts_loaded(&m[1], h2) == NULL);
     CHECK(parts_join(&m[0], 104, 8, 255 * 1024 + 1, h2));
-    CHECK_STR(lslib(),
+    CHECK_STR(progmem(),
               "  SIZE  HASH      USED  FILE\n"
               "106 KB  3f9a0c21     4  /var/lib/libc.so.1\n"
               "                        104 alice /var/bin/mail\n"
@@ -359,20 +359,20 @@ TEST(what_lslib_says) {
               "                        106 bob\n"
               "2 shared, 362 KB\n");
     as_root = true;
-    CHECK(strstr(lslib(), "107 carol /home/carol/a b\n") != NULL);
+    CHECK(strstr(progmem(), "107 carol /home/carol/a b\n") != NULL);
     as_root = false;
 
     // Replaced and gone; a user that is over in `ps` already; a part being loaded, by a stranger; megabytes.
-    file_now = LSLIB_REPLACED;
-    CHECK(strstr(lslib(), "/var/bin/mail (old: the file was replaced)\n") != NULL);
+    file_now = PROGMEM_REPLACED;
+    CHECK(strstr(progmem(), "/var/bin/mail (old: the file was replaced)\n") != NULL);
     CHECK(strstr(said, "/var/lib/libc.so.1\n") != NULL);
-    file_now = LSLIB_GONE;
-    CHECK(strstr(lslib(), "/var/bin/mail (old: the file is gone)\n") != NULL);
-    file_now = LSLIB_UNKNOWN;
-    CHECK(strstr(lslib(), "/var/bin/mail\n") != NULL);
+    file_now = PROGMEM_GONE;
+    CHECK(strstr(progmem(), "/var/bin/mail (old: the file is gone)\n") != NULL);
+    file_now = PROGMEM_UNKNOWN;
+    CHECK(strstr(progmem(), "/var/bin/mail\n") != NULL);
     CHECK(parts_drop(&l[0]) == NULL && parts_drop(&m[0]) == NULL);
     CHECK(parts_new(&t, 99, 7, &pool[2], 1500 * 1024, 0, 1500 * 1024, &tool));
-    CHECK(strstr(lslib(), "1.4 MB  -            1  x y (being loaded)\n                        99 ?\n3 shared, 1.8 MB\n") != NULL);
+    CHECK(strstr(progmem(), "1.4 MB  -            1  x y (being loaded)\n                        99 ?\n3 shared, 1.8 MB\n") != NULL);
     CHECK(strstr(said, "root") == NULL);
     static const char *const places[][2] = { { "/var/lib/x", "/var/lib/x" }, { "/var/apps/a/x", "/var/apps/a/x" },
                                              { "/var/binx/y", "y" }, { "/home/a/var/bin/z", "z" }, { "/x", "x" } };
@@ -381,7 +381,7 @@ TEST(what_lslib_says) {
         char is[64];
         t.part->file = &f;
         snprintf(is, sizeof is, "     1  %s (being loaded)\n", places[i][1]);
-        CHECK(strstr(lslib(), is) != NULL);
+        CHECK(strstr(progmem(), is) != NULL);
     }
     CHECK(strstr(said, "     1  /var/bin/mail\n                        106 bob\n") != NULL);
 }
@@ -397,6 +397,6 @@ TEST_MAIN(
     RUN(who_waits_stays_with_that_one);
     RUN(a_part_that_moves);
     RUN(a_retired_part);
-    RUN(what_lslib_says_of_copies);
-    RUN(what_lslib_says);
+    RUN(what_progmem_says_of_copies);
+    RUN(what_progmem_says);
 )

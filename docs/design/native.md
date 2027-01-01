@@ -142,7 +142,11 @@ flash and write and execute all of the programs' memory: its box is wider than t
 - **No exclusive accesses in PSRAM.** The SDK sends every exclusive access to the chip's global
   monitor, which covers SRAM only; anywhere else they always report failure, and a loop around
   one never ends (datasheet §2.1.6.2). The compiler and the library must not use them for a
-  program's atomics. The fork has a mode for that ("user atomics without exclusives", its #21).
+  program's atomics. Our compiler links plain loads and stores for them, `-mplain-atomics`, which
+  is off in the compiler itself and turned on by `cc` and `sdk/tools/cc.sh`; `sdk/tools/apart.py`
+  refuses a finished program with a `strex`. That relies on one thread, no signal handlers, and no
+  memory that two programs, or SOS and a program, write at the same time. Whoever brings one of
+  these has to give the programs other atomics first.
 - **Stopping it is the hard stop** (lua-arena.md §5.7) after 1 s instead of 10 (§12.4): the
   program holds no lock and no memory but its own. What it left open on core 0 is closed by the
   end-of-task path.
@@ -212,9 +216,12 @@ standard three.
   `x` bit. So `open` takes the mode of the file it makes, under the fixed mask of 022 that every new
   file and directory gets (permissions.md §3; `mkdir` too). `chmod` changes a mode later, and does
   what the shell's `chmod` lets the program's user do, no more and no less (question 7).
-- **A request costs a pass of core 0's loop**, so small reads and writes are what makes a program
-  slow. The library buffers in blocks of 4 KB. What a call costs is measured before anything is
-  tuned.
+- **A request costs a pass of core 0's loop**, about 1 ms, so small reads and writes are what makes a program
+  slow. The library buffers in blocks of 4 KB. Requests for files that follow one another are served in one pass,
+  the programs in turns, for 10 ms at most and only while nothing else wants the loop: a wake of any other kind
+  (typing, the network, a script, output, a program's end), a time that is due, or work that is ready ends it, and
+  for 50 ms after typing or the network it is one call per pass as before, so a transfer or an echo isn't slowed
+  (`serve_following()`, `loop_wanted()`).
 - **The numbers and structures are a promise**: programs on the card outlive a firmware update.
   Numbers are never reused, structures carry their size, and an unknown call returns an error.
 - **Not offered:** starting a program, running a shell line (the user decided the same for Lua,
@@ -292,6 +299,19 @@ yasos_libc is left. The heap is SOS's own, by TLSF's method (`sdk/libc/heap/heap
 
 - **The gate:** `/sys/bin/native`, made `root:root` 0700, so only root may start programs until
   root gives it to a group. groups.md §5 is built for it.
+- **Installed programs need no gate** (the user, 2026-12-31). Who starts a program by its name, or by its path as the first
+  word of a line, may do so if it is `/var/bin/<name>` and root's alone: the file that was opened, and every directory above it, are
+  root's and not writable by others (`files_root_alone()`). [maystart.h](../../src/files/maystart.h) is the one rule, for the start and for
+  `which`, `help` and Tab. The file's own `x` bits are asked first, with the starter's rights, so `chmod 700` takes a program from the
+  others, and `pkg` keeps that over an update: the new file gets the same group and loses the same bits just before it gets the name.
+  - `byname_run()` marks the shell for the one call of `native_command()`. A typed `native /var/bin/irc`, with or without `-m`, has no
+    mark and asks the gate.
+  - A shell without a user has the gate only. So has everybody on a card that isn't adopted.
+  - `sd adopt` closes `/var/bin` and `/var/lib` (0700), each if anything is in it: that card's root was another one. What a package's
+    unfinished change left in `/var/apps` gets another name, or the next `pkg` would put it in place behind root's back. The mount puts the
+    other directories of the layout right, but leaves these two as narrow as it finds them, or as they are if it can't look.
+  - It opens code that root chose to everybody: the box ([§4](#4-the-box)) is what stands between a program that a user's
+    file leads astray and the firmware.
 - **The long form** is `native [-m <size>] <file> [<arg>...]`.
 - **By name:** a file that starts with the format's magic bytes is a native program, found in the
   same places and needing the same `x` bit. That is tested before run-by-name.md's rule that a
@@ -409,8 +429,8 @@ host like the rest of SOS.
   Non-secure MPU at its first instruction (phase 2). That Non-secure code couldn't reach the flash or
   OTP even so is from the datasheet (§10.6) and the settings read on the board, not from an attempt.
 - **The YAFF loader:** that so little is needed is from the file's tables. None was written.
-- **Atomics:** a search of the compiler, linked with its library, found no exclusive access. What
-  the fork makes of a program's own atomics wasn't tried.
+- **Atomics:** a search of the compiler, linked with its library, found no exclusive access. A
+  program's own atomics hung on the board until they became plain loads and stores (see "No exclusive accesses in PSRAM").
 - **The double coprocessor:** whether anything privileged on core 1 uses it.
 - **Licences** of the library's files, one by one.
 
@@ -495,7 +515,7 @@ way to a DMA channel, so what was checked stays as it was.
 | `open` to append | the position is the size at each write |
 | `open` with a mode | made with `FS_O_EXCL` first; only if this call made the file, `fs_set_mode()` with the mode under 022 |
 | `open` to empty a file that must exist | a check, then create and empty: the layer refuses emptying without creating |
-| `rename` | with `FS_RENAME_REPLACE` |
+| `rename` | with `FS_RENAME_REPLACE`. A directory that a shell or a script works in, or one above it, answers `EBUSY` (`rm_cwd_used()`), for `rmdir` too: without saying whose it is |
 | `unlink`, `rmdir` | the first refuses a directory, the second anything else: the layer's remove takes both |
 | `readdir` | up to 32 names and kinds per request, since a request costs a pass of core 0's loop |
 | `fstat` | new in the layer, by the open file; asking by the path is wrong after a rename |
@@ -516,13 +536,26 @@ way to a DMA channel, so what was checked stays as it was.
   left; only one behind a gap can end half way, with some of the gap's zeros and none of its bytes; the program's files stay locked for others only until these closes. An error at a close is
   printed. No other core 1 task starts before that is done.
 
+- **Looking and changing in one request.** Between two requests of a program another user's command may run, between two
+  steps of a request never. So what `tar` looks at before it changes it has calls of its own (`openfiles_abi.h`):
+
+| Call | What it does in one pass |
+|---|---|
+| `open` with `SOS_O_UNFINISHED` | makes a file that SOS removes when the program ends, in any way, unless a rename or `KEEP` came first. SOS keeps its inode, generation and card, and looks at them again in the pass that removes it: another's file under that name stays |
+| `SOS_CALL_KEEP` | this file is done, or goes now |
+| `SOS_CALL_RENAME_AS` | a rename that replaces nothing, or only of an unfinished file of this program's. With `SOS_RENAME_PERM` the file first takes the mode of one in the directory it goes to, and for root's program its owner and group (`fs_take_mode()`): so a file that root saves stays its owner's |
+| `SOS_CALL_SETATTR_IF` | a date and a mode, if the name still leads to the file that a `stat` gave. `SOS_ATTR_NARROW`: the mode only loses bits |
+| `SOS_CALL_MKDIR_STAT` | makes a directory and says which one |
+
+  A path in a call may have 511 bytes, as on the card; the C library's `PATH_MAX` stays 256. `SOS_CALL_PROGRESS` shows a
+  progress line as `tar`'s is (`shell/progline.h`), through the same filter as everything a program prints.
+
 ### 12.4 Starting and stopping
 
 - **Who:** `/sys/bin/native` is made `root:root` 0700, with the record of a later `chmod` that groups.md §5
-  describes. Nobody but root starts a program until root gives the gate to a group. The program runs as
+  describes. Nobody but root passes it until root gives it to a group; what root installed needs none (§8). The program runs as
   its starter, root included (question 1). Core 0 keeps a pointer to that user's credential, no copy: `user del`
   makes it "nobody"'s, for a program that still runs too.
-  Starting by name tests the same gate.
 - **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is
   taken ([program-net.md](program-net.md) §6). The boot script is Lua's and can't start one.
 - **Memory:** what the file's header asks for in PSRAM (the heap, `-heap-size=<bytes>` of the compiler; its code,
@@ -788,7 +821,7 @@ script doesn't: there it ends the script, as before.
 - **Time:** a frame is one draw and one wait for a key, so two passes of core 0's loop. Nobody has measured that for
   a program. Joining the two calls would save one pass; it is not done before the figures ask for it.
 - **A program that draws without a pause** keeps core 0 as busy as one that writes without a pause. Each
-  request is at most 4 KB, one is served per pass, and rows go out only as the connection takes them, so
+  request is at most 4 KB, one for the screen is served per pass, and rows go out only as the connection takes them, so
   frames in between are skipped.
 
 ### 13.7 The steps

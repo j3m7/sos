@@ -16,6 +16,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "core/cardpaths.h"
 #include "script/script_opts.h"
@@ -49,6 +50,16 @@ typedef enum {
 // `#!/sys/bin/lua` runs `lua <file>` and the gate is tested where every Lua start is tested
 // (script_host.c, docs/design/groups.md §5).
 #define BYNAME_LUA_PATH CARD_GATE_LUA
+#define NO_LUA "this image has no Lua"      // what everything that would start a script says in a build without it
+
+// What to say of the word `name`, which no command has, if it starts a language left out of the build. NULL: it doesn't.
+static inline const char *byname_left_out(const char *name) {
+    if (!SOS_HAVE_LUA && !strcmp(name, "lua"))
+        return NO_LUA;
+    if (!SOS_HAVE_PYTHON && !strcmp(name, "python"))
+        return "this image has no Python";
+    return NULL;
+}
 
 // What a native program's file starts with (native/load.c reads the rest). In a build without them too: such a file is
 // never taken for a shell script. Nor is one in the format before ELF, which the loader refuses in plain words.
@@ -106,7 +117,9 @@ typedef struct {
     // NULL when the caller may start what runs a `kind` (its gate, docs/design/groups.md §5, tested with
     // the starter's credential; a shell script has none), else why not, in words for "not allowed: ..."
     // ("ls -l /sys/bin/lua").
-    const char *(*gate)(void *ctx, byname_kind_t kind);
+    // `path`, for a native program, is a file that may_exec() says yes to: one that root installed needs no gate
+    // (files/maystart.h). NULL: the gate alone, for every file of that kind.
+    const char *(*gate)(void *ctx, byname_kind_t kind, const char *path);
 } byname_card_t;
 
 // Find what `word` names and what it is. `user` is the shell's user, whose `bin` is searched

@@ -344,7 +344,9 @@ A board's section can ask for more, checked before anything is sent; the checks 
   (`SOS_BURN_IMAGE`, which can write OTP), one with the permanent commands (`SOS_PERMANENT_COMMANDS`) or a console-only-forced one
   (`SOS_FORCE_CONSOLE_ONLY`) is refused, found by the lines `version` prints for them. Both
   options stay in a reused build directory's cache, so a later everyday build there is still
-  special. `SOS_FLASH_SPECIAL_IMAGE=1` allows them (the [OTP runbook](otp/dev-1/RUNBOOK.md)).
+  special. The release presets have the permanent commands, so build for a shared board with
+  `cmake --preset plus2w-release -DSOS_PERMANENT_COMMANDS=OFF` (or `release`), then `just build plus2w-release`.
+  `SOS_FLASH_SPECIAL_IMAGE=1` allows them (the [OTP runbook](otp/dev-1/RUNBOOK.md)).
 
 All these refusals exit 3, and `just flash-check` runs them as well.
 
@@ -693,6 +695,7 @@ half: about 35 minutes for each run, and the builds, flashes and formats around 
    tools/board/lock.sh take --board dev-1 --who NAME --expect 150m --note "bench v0.1.0 vs main"
    just new-worktree bench-v0.1.0 v0.1.0
    (cd ~/sos-wt/bench-v0.1.0 && just build release)
+   tools/build-dir.sh build-release && cmake --preset release -DSOS_PERMANENT_COMMANDS=OFF
    just build release
    ```
 
@@ -908,7 +911,7 @@ shows that print. Measure one scenario per reset: `load polls reset`, run the sc
 | first line | seconds counted, passes, the passes' average and longest work time, and how long ago the longest pass ended |
 | `between passes` | the time from one pass's end to the next one's start: the sleep (100 ms at most, shorter when a wake or a due time ends it), or almost nothing after a hurried pass |
 | `card` | calls into the card's driver (reads, writes, syncs; an SD card's own waits are inside them), their time together and the longest one; then the same for the longest pass, which shows whether one call waited or many added up |
-| `sleeps` | what ended each pass's sleep (`core/loopwake.h`): `ready` (no sleep: a step had work), `woken` (a wake: core 1, the console, SSH, the network or the loop's own work), `due` (a time a poll or job asked for), `cap` (the 100 ms); the waits made (more than the sleeps: a wait can return early); the longest run of passes without a sleep; and the passes that took core 1's wake |
+| `sleeps` | what ended each pass's sleep (`core/loopwake.h`): `ready` (no sleep: a step had work), `woken` (a wake: core 1, the console, SSH, the network or the loop's own work), `due` (a time a poll or job asked for), `cap` (the 100 ms); the waits made (more than the sleeps: a wait can return early); the longest run of passes without a sleep; the passes that took core 1's wake; and those that took the wake of a program's call for a file, which has its own |
 | `wakes` | the passes that took the console's wake, its USB buffer's (`console room`), a logged-in SSH shell session's input (all slots) and output room (`ssh room`), an SFTP session's, and one from a connection not logged in yet; the waits held to decision 5's 1 ms gap for those; the network's (TLS, NTS, SNTP, DNS, `ping`, Wi-Fi) and the loop's own (`loop`: a ring drained, held output shown, a chat post, a log message); and the batch steps that `loop_step_more()` ended because someone typed |
 | `runs` | passes the section ran in |
 | `avg us`, `max us` | its time per run, average and longest |
