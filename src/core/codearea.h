@@ -136,6 +136,9 @@ void codearea_name(const codearea_t *a, const codearea_copy_t *c, char name[CODE
 // Write a copy, by codearea_step(). False: one is being written, there is one already, it doesn't fit, or nothing
 // is written any more until the next boot.
 bool codearea_write(codearea_t *a, const codearea_new_t *what);
+// So many ms until the budget covers all of it, with what has to make room for it: 0: now. Who begins earlier may stop halfway, and the
+// erases are gone for nothing.
+uint64_t codearea_wait(codearea_t *a, uint64_t now_ms, const codearea_new_t *what);
 static inline bool codearea_writing(const codearea_t *a) { return a->job != CODEAREA_NO_JOB; }
 // Too many sectors didn't take: nothing is written until the next boot.
 static inline bool codearea_off(const codearea_t *a) { return a->failures >= CODEAREA_FAILURES; }

@@ -267,6 +267,21 @@ static void evict(codearea_t *a, codearea_copy_t *c) {
 
 // --- writing --------------------------------------------------------------------------------------
 
+static void tick(codearea_t *a, uint64_t now_ms) {
+    if (now_ms > a->now) {
+        a->credit = now_ms - a->now < FULL - a->credit ? a->credit + (now_ms - a->now) : FULL;
+        a->now = now_ms;
+    }
+}
+
+uint64_t codearea_wait(codearea_t *a, uint64_t now_ms, const codearea_new_t *what) {
+    tick(a, now_ms);
+    // Its own sectors, and a header for each unit, as if the smallest copies lay there, and for one that begins before it.
+    uint64_t units = units_of(what->at, what->code), need = (units * (CODEAREA_UNIT / CODEAREA_SECTOR + 1) + 1) * ERASE_COST;
+    need = need < FULL ? need : FULL;
+    return need > a->credit ? need - a->credit : 0;
+}
+
 bool codearea_write(codearea_t *a, const codearea_new_t *what) {
     if (a->job != CODEAREA_NO_JOB || a->emptying || codearea_off(a) ||
         !what->name[0] || !possible(what->file_len, what->at, what->code) ||
@@ -419,7 +434,9 @@ static void wipe(codearea_t *a, codearea_copy_t *c) {
             return;
         }
     } else {
-        erase(a, c->unit * CODEAREA_UNIT + c->wiped * CODEAREA_SECTOR);
+        uint32_t at = c->unit * CODEAREA_UNIT + c->wiped * CODEAREA_SECTOR;
+        erase(a, at);
+        a->left |= !blank(a, at);
     }
     c->wiped++;
 }
@@ -479,10 +496,7 @@ void codearea_rest(codearea_t *a, bool resting) {
 }
 
 bool codearea_step(codearea_t *a, uint64_t now_ms, uint8_t buf[CODEAREA_SECTOR], uint64_t *due_ms) {
-    if (now_ms > a->now) {
-        a->credit = now_ms - a->now < FULL - a->credit ? a->credit + (now_ms - a->now) : FULL;
-        a->now = now_ms;
-    }
+    tick(a, now_ms);
     *due_ms = a->now;
     a->buf = buf;
     if (a->emptying) {

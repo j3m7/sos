@@ -148,15 +148,12 @@ static bool erase_at(uint32_t offset) {
 // The copies of programs' code: by what is in the flash, not by any list. Up to 75 s. Also in an image that makes none: the one
 // before it may have.
 static bool erase_code(void) {
-    bool all = true;
 #if PICO_FLASH_SIZE_BYTES >= CODEFLASH_END
-    for (uint32_t at = CODEFLASH_OFFSET; at < CODEFLASH_END; at += FLASH_SECTOR_SIZE) {
-        wdog_feed();
-        if (!is_blank(at) && !erase_at(at))
-            all = false;
-    }
+    static const shredrun_sectors_t sectors = { is_blank, erase_at, wdog_feed };
+    return shredrun_sectors(&sectors, CODEFLASH_OFFSET, CODEFLASH_END, FLASH_SECTOR_SIZE);
+#else
+    return true;
 #endif
-    return all;
 }
 
 static bool both(unsigned id) {

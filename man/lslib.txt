@@ -67,6 +67,8 @@ COPIES IN FLASH
         1 in flash, 256 KB of 6.0 MB
 
     When there is no more room, the copies used longest ago make place.
+    To spare the flash, no more is erased in a day than the area has, on
+    average: after much copying, the next copy may wait for hours.
 
     'lslib empty' erases all copies, in up to 75 seconds, without asking, and
     says how many. Those that programs

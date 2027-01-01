@@ -3,6 +3,7 @@
 
 #include "native/codecopy.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "core/codeflash.h"
@@ -10,6 +11,7 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
+#include "core/psheap.h"
 #include "native/codeload.h"
 #include "pico/time.h"
 
@@ -31,6 +33,8 @@ typedef struct {
     uint32_t uses;
     codeload_has_t holds;               // the code that is being copied; none: nothing is
     bool look;                          // there may be a part without a copy
+    uint64_t begin_ms;                  // not before this: the budget doesn't cover it
+    bool said;                          // that something can't be erased
     uint64_t due_ms;                    // codearea_step()'s next
     uint64_t look_ms;                   // is_there()'s
 } copies_t;
@@ -121,8 +125,9 @@ static bool is_there(const part_file_t *f) {
 }
 
 // Begins with a part that has no copy, if there is one. The rest waits until that is done.
-static void begin_one(void) {
+static void begin_one(uint64_t now) {
     part_t *p;
+    uint64_t wait = NEVER;
     all->look = false;
     for (unsigned i = 0; (p = parts_at(i)); i++) {
         if (!p->ready || p->retired || p->file->stays_out || codecopy_runs(p))
@@ -131,13 +136,24 @@ static void begin_one(void) {
         codearea_new_t w = { .file_len = p->file_len, .at = p->at % CODEAREA_UNIT, .code = p->code,
                              .name = name ? name + 1 : p->file->path, .source = from_part, .ctx = p };
         memcpy(w.hash, p->hash, sizeof w.hash);
-        if (codearea_find(&all->area, w.file_len, w.at, w.code, w.hash) || !is_there(p->file) || !codearea_write(&all->area, &w))
+        if (codearea_find(&all->area, w.file_len, w.at, w.code, w.hash) || !is_there(p->file))
+            continue;
+        uint64_t ms = codearea_wait(&all->area, now, &w);
+        if (ms) {                       // it isn't held for that: if its programs end before, the next start begins anew
+            wait = ms < wait ? ms : wait;
+            continue;
+        }
+        if (!codearea_write(&all->area, &w))
             continue;
         if (parts_join_file(&all->holds.part, 0, p)) {
             all->due_ms = 0;
             return;
         }
         codearea_give_up(&all->area);
+    }
+    if (wait != NEVER) {
+        all->look = true;
+        all->begin_ms = now + wait;
     }
 }
 
@@ -147,6 +163,7 @@ static void end_one(void) {
     if (codearea_find(&all->area, p->file_len, p->at % CODEAREA_UNIT, p->code, p->hash)) {
         parts_retire(p);
         all->look = true;               // for the next one
+        all->begin_ms = 0;
     }
     codeload_give(&all->holds);
 }
@@ -157,8 +174,9 @@ static void give_up(void) {
     codeload_give(&all->holds);
 }
 
-bool codecopy_give_way(void) {
-    if (!all || !all->holds.part.part || parts_users(all->holds.part.part) > 1)
+bool codecopy_give_way(size_t n) {
+    const part_t *p = all ? all->holds.part.part : NULL;
+    if (!p || parts_users(p) > 1 || !psheap_fits_with(p->mem, n))
         return false;
     give_up();
     return true;
@@ -178,6 +196,7 @@ void codecopy_made(void) {
     if (!all)
         return;
     all->look = true;
+    all->begin_ms = 0;
     retire_leaving();                   // one that was being compared when root emptied the area
 }
 
@@ -213,9 +232,9 @@ void codecopy_poll(void) {
         all->due_ms = 0;                // what is to be erased may have become so meanwhile
         return;
     }
-    if (all->look && !all->holds.part.part && !codearea_emptying(&all->area))
-        begin_one();
     const uint64_t now = time_us_64() / 1000;
+    if (all->look && now >= all->begin_ms && !all->holds.part.part && !codearea_emptying(&all->area))
+        begin_one(now);
     if (all->holds.part.part && now >= all->look_ms) {
         all->look_ms = now + LOOK_MS;
         if (!is_there(all->holds.part.part->file))
@@ -233,8 +252,12 @@ void codecopy_poll(void) {
         else if (all->holds.part.part && due != NEVER && due > now + PATIENCE_MS)
             give_up();
     }
+    const bool left = codearea_left(&all->area) && !codearea_emptying(&all->area);
+    if (left && !all->said)             // also of a copy that went long after root asked for it
+        printf("flash: a part of a program's copy can't be erased, and may still be readable\n");
+    all->said = left;
     if (all->look && !all->holds.part.part)
-        loop_due_now();
-    else if (all->due_ms != NEVER)
+        loop_due(all->begin_ms * 1000);
+    if (all->due_ms != NEVER)
         loop_due(all->due_ms * 1000);
 }

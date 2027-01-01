@@ -52,8 +52,9 @@ void codecopy_made(void);
 void codecopy_poll(void);
 // Nothing is written until it is told otherwise: while new firmware is installed. (During its trial neither, without being told.)
 void codecopy_rest(bool rest);
-// PSRAM is short: the writer gives up if that frees something. True: it did, try again. core/heaptag.c asks.
-bool codecopy_give_way(void);
+// PSRAM is short: the writer gives up if `n` bytes fit then, and only then, as what it has written so far is lost. True: it did, try
+// again. core/heaptag.c asks.
+bool codecopy_give_way(size_t n);
 
 // --- for `lslib` (shell/codecopy_cmd.h) ---
 bool codecopy_runs(const part_t *p);    // this code runs from a copy

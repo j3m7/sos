@@ -76,7 +76,8 @@ static uint32_t label_bytes(const char *path) {
 
 // The place in each CORE1_ARENA_WAY bytes, as near to the arenas' as its boundary allows: flash and PSRAM share a cache. A library
 // has another one: if it began where the programs do, the beginnings of both would push each other out. At least 256 bytes into
-// the way, as a copy in flash will have something before it (#2153).
+// the way, as a copy in flash has its header before it (#2153). On a boundary of 2048 and more (a program: 4096) it begins with the
+// way, and never gets a copy.
 #define LIB_AT 1984u
 _Static_assert(LIB_AT % CORE1_MEM_ALIGN == 0 && LIB_AT >= 256 && LIB_AT < CORE1_ARENA_WAY, "a region's start, in the way");
 

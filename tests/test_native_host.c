@@ -4930,8 +4930,9 @@ TEST(the_writer_gives_way) {
         CHECK(codearea_writing(codecopy_area()));
         if (!used)
             ends_at(0);
-        CHECK_EQ(codecopy_give_way(), !used);
-        CHECK(!codecopy_give_way() && codearea_writing(codecopy_area()) == used && (parts_at(0) != NULL) == used);
+        CHECK(!codecopy_give_way(POOL_BYTES));                      // that wouldn't fit without it either
+        CHECK_EQ(codecopy_give_way(4096), !used);
+        CHECK(!codecopy_give_way(4096) && codearea_writing(codecopy_area()) == used && (parts_at(0) != NULL) == used);
         main_loop(3600);
         CHECK_EQ(copies_in(CODEAREA_GOOD), used);
         if (!used) {
@@ -4944,10 +4945,11 @@ TEST(the_writer_gives_way) {
             for (size_t b = POOL_BYTES; b > 64; b /= 2)
                 while (n < 64 && (rest[n] = psheap_alloc(b)))
                     n++;
-            CHECK(parts_at(0) && !heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, POOL_BYTES));   // it tried
-            CHECK(!parts_at(0) && !codearea_writing(codecopy_area()));
+            CHECK(parts_at(0) && !heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, POOL_BYTES));   // more than there is
+            CHECK(!heap_alloc_psram_top(HEAP_HEALTH, POOL_BYTES / 2) && !heap_psram_top_fits(POOL_BYTES / 2));
+            CHECK(parts_at(0) && codearea_writing(codecopy_area()));
             void *got = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 4096);
-            CHECK(got != NULL);
+            CHECK(got != NULL && !parts_at(0) && !codearea_writing(codecopy_area()));
             heap_release(HEAP_HEALTH, got);
             while (n)
                 psheap_free(rest[--n]);
@@ -4979,6 +4981,24 @@ TEST(the_writer_rests) {
             CHECK_EQ(copies_in(CODEAREA_GOOD), 1);
             all_over();
         }
+}
+
+// The budget doesn't cover the copy: nothing is erased for it, nothing held, and it is written once the budget does.
+TEST(it_waits_for_the_budget) {
+    writer_fresh();
+    codecopy_rest(true);
+    native("native /var/bin/x");
+    load_all();
+    codecopy_area()->credit = 0;
+    codecopy_rest(false);
+    unsigned was = erases;
+    const uint64_t from = now;
+    main_loop(100);
+    CHECK(erases == was && parts_users(parts_at(0)) == 1 && !codearea_writing(codecopy_area()));
+    main_loop(3600);
+    CHECK(now - from < 1000 * 1000000ull);
+    CHECK(copies_in(CODEAREA_GOOD) == 1 && erases > was && now - from >= (erases - was) * 56250000ull);
+    all_over();
 }
 
 // What gets none: a file that isn't root's alone, one that is no longer there. And none is written twice.
@@ -5250,6 +5270,7 @@ static void with_copies(void) {
     RUN(it_writes_a_copy);
     RUN(the_writer_gives_way);
     RUN(the_writer_rests);
+    RUN(it_waits_for_the_budget);
     RUN(what_is_not_copied);
     RUN(it_rested_at_the_start);
     RUN(no_copy_of_a_copy);
