@@ -178,7 +178,7 @@ is set aside for it. Files, connections and secrets each have one place on core 
 
 | | Who |
 |---|---|
-| Start a program | whom the gate `/sys/bin/native` lets, root only by default, as now ([groups.md](groups.md) §5) |
+| Start a program | everybody what root installed in `/var/bin`, by name ([native.md](native.md) §8); anything else whom the gate `/sys/bin/native` lets, root only by default ([groups.md](groups.md) §5) |
 | `CONNECT` from a program | whoever may start one. A right of its own comes with the capabilities |
 | `secret` | every user, for their own |
 
