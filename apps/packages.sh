@@ -32,6 +32,7 @@ cd "$top"
 echo "building Tetris, mail, irc and cc"
 sdk/tools/build-cc.sh "$tcc"
 sdk/tools/libc.sh "$tcc"
+sdk/tools/screen-so.sh "$tcc"
 sdk/tools/cc.sh "$tcc" --libc -O2 -heap-size=16384 apps/tetris/rules.c apps/tetris/tetris.c -o sdk/out/tetris
 python3 -I sdk/tools/apart.py sdk/out/tetris
 apps/mail/build.sh "$tcc" -O2 sdk/out/mail

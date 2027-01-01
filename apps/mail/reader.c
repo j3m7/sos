@@ -19,7 +19,7 @@
 #include "edit/list.h"
 #include "edit/pager.h"
 #include "folders.h"
-#include "libscreen.h"
+#include "page.h"
 #include "render.h"
 #include "send.h"
 #include "proto/imap.h"
@@ -476,10 +476,10 @@ static int choose_folder(const char *title, const char *at) {
     else if (folders.more)
         list_message(&page, "not all of them: the server has more than fit");
     for (;;) {
-        int a = ui_list_next(&page, counting);
+        int a = list_next(&page, counting ? 0 : -1);
         if (a == VIEW_FAILED)
             return trouble = strerror(errno), LEAVE;
-        if (a == UI_IDLE && counting) {
+        if (a == LIST_IDLE && counting) {
             counting = folders_count(&folders);
             list_redraw(&page);
         } else if (a == LIST_OPEN || (a == LIST_KEY && list_last_key(&page) == KEY_RIGHT)) {
@@ -923,7 +923,7 @@ const char *reader_run(const char *mail, const char *name) {
     view_ctrl_c_ends();
     for (int go_on = 0; go_on != LEAVE;) {
         show_status();
-        int a = ui_list_next(&list, false);
+        int a = list_next(&list, -1);
         if (a == VIEW_FAILED) {
             trouble = strerror(errno);
             break;
