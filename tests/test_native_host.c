@@ -249,6 +249,10 @@ static openfiles_ans_t call(uint32_t number, uint32_t a0, uint32_t a1, const cha
 
 // --- the shell ---------------------------------------------------------------------------------------
 
+static bool failed;
+static bool failed_cut;                 // ... and not by shell_job_failed_whole()
+void shell_job_failed(shell_t *s) { failed = true; failed_cut |= !s->job.whole; }
+
 static char said[4096], out[8192];
 static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
 static void in_part(shell_sub_t *s) { sh.job.route = s; }
@@ -257,7 +261,6 @@ static void *job_args[CORE1_PLACES];
 #define job     jobs[cur]
 #define job_arg job_args[cur]
 static shell_t *asked_shells[CORE1_PLACES];
-static bool failed;
 static int space = 4096;
 
 static void say(char *to, size_t cap, const char *fmt, va_list ap) {
@@ -303,7 +306,6 @@ static void err_say(const char *buf, size_t len) {
     }
 }
 void shell_ewrite(shell_t *s, const char *buf, size_t len) { (void)s; err_say(buf, len); }
-void shell_job_failed(shell_t *s) { (void)s; failed = true; }
 static int dropped_rest;
 void shell_drop_rest(shell_t *s) { (void)s; dropped_rest++; }
 const void *shell_job_owner(shell_t *s) { return &s->cwd; }
@@ -2364,6 +2366,31 @@ TEST(from_a_pipe) {
         step(false);
         nothing_held();
     }
+}
+
+// What follows it is told that its output is cut: by its own word with a status other than 0, or when it didn't come to its end.
+TEST(an_output_that_is_cut) {
+    static const struct { native_end_t end; int status; bool says, fails, cut; } S[] = {
+        { NATIVE_EXITED, 0, false, false, false }, { NATIVE_EXITED, 0, true, false, false },
+        { NATIVE_EXITED, 1, false, true, false },  { NATIVE_EXITED, 1, true, true, true },
+        { NATIVE_EXITED, 255, true, true, true },  { NATIVE_STOPPED, 0, false, true, true },
+        { NATIVE_BAD_STACK, 0, false, true, true },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh();
+        out_pipe = true;
+        failed_cut = false;
+        native("native /prog");
+        loaded();
+        CHECK(!t->output_cut);          // not the last one's
+        t->output_cut = S[i].says;
+        core1_ends(S[i].end, S[i].status);
+        step(false);
+        CHECK_EQ(failed, S[i].fails);
+        CHECK_EQ(failed_cut, S[i].cut);
+        nothing_held();
+    }
+    out_pipe = false;
 }
 
 // Core 0 writes where the part lay at the start, whatever core 1's record says later.
@@ -7117,6 +7144,7 @@ TEST_MAIN(
     RUN(asks_in_the_background);
     RUN(asks_as_a_part_of_a_background_list); RUN(nobody_to_ask_in_the_background);
     RUN(stops_at_a_question);
+    RUN(an_output_that_is_cut);
     RUN(from_a_pipe);
     RUN(aside_is_core_0s_own);
     RUN(time_and_directory);

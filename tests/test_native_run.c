@@ -25,7 +25,7 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 24, 29, 49, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 26, 29, 50, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
 }
@@ -99,6 +99,8 @@ TEST(asks) {
         { SOS_CALL_RENAME_AS, { C, 5, D, 7 | SOS_RENAME_NEW | SOS_RENAME_PERM(3) }, { 5, SOS_RENAME_NEW | SOS_RENAME_PERM(3) }, { { C, 5 }, { D, 10 } }, { 0 } },
         { SOS_CALL_RENAME_AS, { C, 5, D, 511 | SOS_RENAME_NEW }, { 5, SOS_RENAME_NEW }, { { C, 5 }, { D, 511 } }, { 0 } },
         { SOS_CALL_SETATTR_IF, { C, 5, D, 28 }, { 5 }, { { C, 5 }, { D, 28 } }, { 0 } },
+        { SOS_CALL_TAKE_PERM, { C, 5, 4, 1 }, { 4, 1 }, { { C, 5 } }, { 0 } },
+        { SOS_CALL_UNLINK_IF, { C, 5, D, 12 }, { 5 }, { { C, 5 }, { D, 12 } }, { 0 } },
         { SOS_CALL_MKDIR_STAT, { C, 5, 0700 | 48u << 16, D }, { 0700, 48 }, { { C, 5 } }, { D, 48 } },
         { SOS_CALL_PROGRESS, { C, 160, 7 }, { 7 }, { { C, 160 } }, { 0 } },
         { SOS_CALL_CHMOD, { C, 5, 0600 }, { 0600 }, { { C, 5 } }, { 0 } },
@@ -153,7 +155,7 @@ TEST(asks_with_bad_spans) {
         { SOS_CALL_OPEN, 0, 1, false }, { SOS_CALL_STAT, 0, 1, false }, { SOS_CALL_STAT, 2, 3, true },
         { SOS_CALL_ACCESS, 0, 1, false }, { SOS_CALL_UNLINK, 0, 1, false }, { SOS_CALL_RENAME, 0, 1, false },
         { SOS_CALL_RENAME, 2, 3, false }, { SOS_CALL_MKDIR, 0, 1, false }, { SOS_CALL_RMDIR, 0, 1, false },
-        { SOS_CALL_CHMOD, 0, 1, false }, { SOS_CALL_KEEP, 0, 1, false }, { SOS_CALL_RENAME_AS, 0, 1, false },
+        { SOS_CALL_CHMOD, 0, 1, false }, { SOS_CALL_KEEP, 0, 1, false }, { SOS_CALL_TAKE_PERM, 0, 1, false }, { SOS_CALL_RENAME_AS, 0, 1, false },
         { SOS_CALL_RENAME_AS, 2, 3, false },
         { SOS_CALL_PROGRESS, 0, 1, false }, { SOS_CALL_OPENDIR, 0, 1, false }, { SOS_CALL_READ, 1, 2, true },
         { SOS_CALL_FSTAT, 1, 2, true }, { SOS_CALL_READDIR, 1, 2, true }, { SOS_CALL_WRITE, 1, 2, false },
@@ -162,17 +164,22 @@ TEST(asks_with_bad_spans) {
         { SOS_CALL_SCREEN_DRAW, 0, 1, false }, { SOS_CALL_SCREEN_KEY, 0, 1, true },
         { SOS_CALL_CONNECT, 0, 1, false }, { SOS_CALL_SECRET_SEND, 0, 1, false }, { SOS_CALL_CONN_INFO, 1, 2, true }, { SOS_CALL_RANDOM, 0, 1, true },
     };
-    // The two whose numbers stand elsewhere.
+    // The three whose numbers stand elsewhere.
     for (size_t k = 0; k < sizeof BAD / sizeof *BAD; k++) {
         native_look_t l = native_look(&MEM, SOS_CALL_SETATTR_IF, (uint32_t[4]){ D, 5, BAD[k].at, 28 });
+        CHECK(BAD[k].readable ? l.what == NATIVE_ASK : answers(l, -SOS_EFAULT));
+        l = native_look(&MEM, SOS_CALL_UNLINK_IF, (uint32_t[4]){ D, 5, BAD[k].at, 12 });
         CHECK(BAD[k].readable ? l.what == NATIVE_ASK : answers(l, -SOS_EFAULT));
         CHECK(answers(native_look(&MEM, SOS_CALL_MKDIR_STAT, (uint32_t[4]){ D, 5, 0700 | 48u << 16, BAD[k].at }), -SOS_EFAULT));
         if (BAD[k].readable)
             continue;
         CHECK(answers(native_look(&MEM, SOS_CALL_SETATTR_IF, (uint32_t[4]){ BAD[k].at, BAD[k].len, D, 28 }), -SOS_EFAULT));
+        CHECK(answers(native_look(&MEM, SOS_CALL_UNLINK_IF, (uint32_t[4]){ BAD[k].at, BAD[k].len, D, 12 }), -SOS_EFAULT));
         CHECK(answers(native_look(&MEM, SOS_CALL_MKDIR_STAT, (uint32_t[4]){ BAD[k].at, BAD[k].len, 48u << 16, D }), -SOS_EFAULT));
     }
     CHECK(answers(native_look(&MEM, SOS_CALL_SETATTR_IF, (uint32_t[4]){ D, 5, D, 27 }), -SOS_EINVAL));
+    CHECK(answers(native_look(&MEM, SOS_CALL_UNLINK_IF, (uint32_t[4]){ D, 5, D, 11 }), -SOS_EINVAL));
+    CHECK(answers(native_look(&MEM, SOS_CALL_UNLINK_IF, (uint32_t[4]){ D, 5, D, 0xffffffff }), -SOS_EINVAL));
     CHECK(answers(look(SOS_CALL_PROGRESS, D, SOS_PROGRESS_MAX + 1, 0), -SOS_EINVAL));
     for (size_t i = 0; i < sizeof SPAN / sizeof *SPAN; i++) {
         for (size_t k = 0; k < sizeof BAD / sizeof *BAD; k++) {
@@ -213,6 +220,8 @@ TEST(its_own_calls) {
     CHECK(!l.value && native_look(&MEM, SOS_CALL_HEAP, (uint32_t[4]){ 0x11202000, 0, 0, SOS_HEAP_ASKS }).value == 1);
     l = look(SOS_CALL_HEAP_TO, 0xfffffff0, 1, 2);
     CHECK(l.what == NATIVE_HEAP_TO && l.at == 0xfffffff0);      // checked where it is done
+    l = look(SOS_CALL_OUTPUT_CUT, 0xffffffff, 1, 2);
+    CHECK(l.what == NATIVE_SAYS_CUT && !l.value);
     l = look(SOS_CALL_HEAP, 0x11202000, 0x1120fff4, 12);
     CHECK(l.what == NATIVE_HEAP && l.at == 0x11202000 && l.use == 0x1120fff4);
     l = look(SOS_CALL_HEAP, 0x11202000, 0x11200000, 12);

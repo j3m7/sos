@@ -260,7 +260,11 @@ void shell_run_job(shell_t *sh, shell_job_fn fn, void *arg) {
     job = arg;
 }
 
-void shell_job_failed(shell_t *sh) { sh->job.failed = true; }
+// As in the firmware: what comes after it is told, unless everything was written (shell_job_failed_whole()).
+void shell_job_failed(shell_t *sh) {
+    sh->job.failed = true;
+    sh->job.cut |= !sh->job.whole;
+}
 
 #ifndef __arm__
 __attribute__((visibility("default"))) int program_main(int argc, char **argv);
@@ -280,5 +284,7 @@ int main(int argc, char **argv) {
         shell_job_failed(&shell);
     }
     flush();
+    if (shell.job.cut)
+        sos(SOS_CALL_OUTPUT_CUT, 0, 0, 0, 0);       // an older SOS doesn't know it, and nobody is told
     return shell.job.misused ? 2 : shell.job.failed;
 }
