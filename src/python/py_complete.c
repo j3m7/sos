@@ -73,9 +73,23 @@ static void places_of_prompt(places_t *p) {
     add(p, &mp_module_builtins.globals->map);
 }
 
+// Where `name`, a qstr, is in the map. mp_map_lookup() compares pointers only while every key is a qstr; with
+// another key in the map (`globals()[x] = 1`) it may call that key's __eq__, so then the table is walked here.
+static mp_map_elem_t *find_in(mp_map_t *map, mp_obj_t name) {
+    if (map->all_keys_are_qstrs) {
+        return mp_map_lookup(map, name, MP_MAP_LOOKUP);
+    }
+    for (size_t at = 0; at < map->alloc; at++) {
+        if (map->table[at].key == name) {
+            return &map->table[at];
+        }
+    }
+    return NULL;
+}
+
 static mp_map_elem_t *find(const places_t *p, size_t n, mp_obj_t name) {
     for (size_t i = 0; i < n; i++) {
-        mp_map_elem_t *e = mp_map_lookup(p->map[i], name, MP_MAP_LOOKUP);
+        mp_map_elem_t *e = find_in(p->map[i], name);
         if (e) {
             return e;
         }

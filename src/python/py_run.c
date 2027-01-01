@@ -408,7 +408,8 @@ static MP_NOINLINE void line_files(void) {
 
 // What a line may leave behind that the next one would trip over. An exception puts most of it right by itself;
 // an abort passes the frames of functions, whose module's names would stay in place of the prompt's, and
-// either may leave something asked for, or the heap locked (micropython.heap_lock()).
+// either may leave the heap locked (micropython.heap_lock()). That a pending exception or the abort's flag is
+// still set isn't known to happen: clearing them is a precaution.
 static void put_right(void) {
     mp_globals_set(&MP_STATE_VM(dict_main));
     mp_locals_set(&MP_STATE_VM(dict_main));
@@ -441,6 +442,21 @@ static MP_NOINLINE py_result_t prepare(const py_script_t *script) {
 }
 
 // Not inlined, as run() isn't: the collector has to see `block`.
+// py_complete() raises nothing and runs none of the script's code. If that were wrong, it would cost the Tab, not
+// the session.
+static MP_NOINLINE size_t complete(const char *token, char *out, size_t cap) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        nlr_set_abort(&nlr);
+        size_t n = py_complete(token, out, cap);
+        nlr_set_abort(NULL);
+        nlr_pop();
+        return n;
+    }
+    nlr_set_abort(NULL);
+    return 0;
+}
+
 static MP_NOINLINE py_result_t session(const py_script_t *script) {
     const py_prompt_t *p = script->prompt;
     void *ctx = run_ops->ctx;
@@ -456,7 +472,7 @@ static MP_NOINLINE py_result_t session(const py_script_t *script) {
         if (next == PY_TAB) {
             size_t cap;
             char *names = p->room(ctx, &cap);
-            p->names(ctx, py_complete(text, names, cap));
+            p->names(ctx, complete(text, names, cap));
             continue;
         }
         if (reset) {

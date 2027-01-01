@@ -329,7 +329,8 @@ default** at the feature level proposed here:
   be compiled.
 - **Files:** after each line what was written goes to the card, and files that no variable holds any more are closed.
   That takes a collection, made only while a file is open.
-- **Tab** (`src/python/py_complete.c`) reads dictionaries only, so it runs no code of the script, and allocates nothing.
+- **Tab** (`src/python/py_complete.c`) reads dictionaries only and compares no keys but plain
+  names, so it runs no code of the script. It allocates nothing.
 - **Waiting** is the runner's wait for a line, as Lua's, in which the prompt has no turns.
 - **Errors of a line** are normal output, as Lua's are, so they stay in order with what the line printed.
 

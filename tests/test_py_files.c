@@ -27,6 +27,7 @@ static uint8_t payload[SCRIPT_REQ_DATA];
 static unsigned calls[SOS_CALL_CLOSEDIR + 1];
 static unsigned stop_at, asked;                 // Ctrl-C at that call; 0: never
 static bool stop;
+static bool cut;                                // at the prompt: this line is aborted at its first READDIR
 
 static script_told_t told = {.job = {.data = payload, .cwd = "/home"}};
 script_told_t *script_me = &told;
@@ -47,7 +48,7 @@ script_result_t script_call(const script_call_t *c, const void *data, size_t len
                             const uint8_t **got, uint32_t *got_len) {
     CHECK(len <= SCRIPT_REQ_DATA && c->number < sizeof(calls) / sizeof(calls[0]));
     calls[c->number]++;
-    if (++asked == stop_at)
+    if (++asked == stop_at || (cut && c->number == SOS_CALL_READDIR))
         stop = true;
     if (asked == leave_at)
         ANN.uid = ANN.gid = 1001;
@@ -85,7 +86,7 @@ static void write_text(void *ctx, const char *s, size_t len, py_text_t what) {
 
 static py_stop_t poll(void *ctx) {
     (void)ctx;
-    return stop ? PY_INTERRUPT : PY_GO;
+    return !stop ? PY_GO : cut ? PY_ABORT : PY_INTERRUPT;
 }
 
 static uint32_t seed(void *ctx) {
@@ -100,14 +101,20 @@ static const char *stat_file(void *ctx, const char *path, py_kind_t *kind) {
     return NULL;
 }
 
-// The prompt's lines, if that is what runs; after each, how many files are open is printed.
+// The prompt's lines, if that is what runs; after each, how many files are open is printed. CUT in front of one: `cut`.
+#define CUT "\x01"
 static const char *const *typed;
 
 static py_next_t next_line(void *ctx, const char **text, bool *reset) {
     (void)ctx;
     (void)reset;
-    *text = *typed;
-    return *typed++ ? PY_LINE : PY_QUIT;
+    const char *s = *typed++;
+    if (!s)
+        return PY_QUIT;
+    cut = *s == *CUT;
+    stop = false;
+    *text = s + cut;
+    return PY_LINE;
 }
 
 static void line_done(void *ctx, bool more) {
@@ -485,6 +492,23 @@ TEST(at_the_prompt) {
     CHECK_STR(out, "3\n<0>3\n<0><1>2\n<1>2\n<1>1\n<1>3\n<1><0>0\n<0><0>'abc'\n<0>1\n<0>");
 }
 
+// A listing that is aborted closes its directory: there are places for two.
+TEST(aborted_listings) {
+    setup();
+    static const char *const lines[] = {
+        "import os; open('a', 'w').close()", CUT "os.listdir()", CUT "os.listdir()", CUT "os.listdir()", "os.listdir()", NULL,
+    };
+    typed = lines;
+    CHECK_EQ(run(""), PY_DONE);
+    typed = NULL;
+    cut = false;
+    CHECK_STR(err, "");
+    CHECK_STR(out, "<0><0><0><0>['a']\n<0>");
+    CHECK_EQ(calls[SOS_CALL_OPENDIR], 4);
+    CHECK_EQ(calls[SOS_CALL_CLOSEDIR], 4);
+}
+
 TEST_MAIN(RUN(write_and_read); RUN(modes); RUN(refusals); RUN(buffer); RUN(pieces); RUN(write_after_reading); RUN(forgotten);
           RUN(forgotten_deep); RUN(card_troubles); RUN(fsync); RUN(rights_change); RUN(all_written_at_the_end);
-          RUN(os_module); RUN(stopped); RUN(memory_runs_out); RUN(at_the_prompt);)
+          RUN(os_module); RUN(stopped); RUN(memory_runs_out); RUN(at_the_prompt);
+          RUN(aborted_listings);)

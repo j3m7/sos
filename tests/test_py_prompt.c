@@ -323,6 +323,22 @@ TEST(tab_finds_names) {
     SHOWS(".>>>o.ab ", "class O: pass", "", "o = O(); o.ab = 1", "setattr(o, 'a\\x1b[2J', 1); setattr(o, 'a b', 1)", TAB "o.a");
 }
 
+// Keys that are no names, in the prompt's own variables and in a class: a lookup that compared them would call their
+// __eq__, which is the script's. It uses no variable itself: looking one up would bring it here again. It raises once
+// bad[0] is set, so that the keys can be put in.
+TEST(tab_compares_no_keys) {
+#define ODD_KEY "class K:", "  def __init__(s, n, seen, bad): s.n = n; s.seen = seen; s.bad = bad", "  def __hash__(s): return s.n", \
+                "  def __eq__(s, o):", "    s.seen.append(1)", "    if s.bad[0]: raise s.bad[1]", "    return False", "",            \
+                "seen = []; bad = [0, ValueError('compared')]; abc = 1"
+    CHECK_EQ(type_in(LINES(ODD_KEY, "for i in range(300): globals()[K(i, seen, bad)] = i", "", "n = seen[:]; bad[0] = 1",
+                           TAB "ab", TAB "seen.app", TAB "nope.x", TAB "prin", "bad[0] = 0", "'on'"), HEAP), PY_DONE);
+    CHECK(strstr(out, ">abc abs seen.append print ") != NULL);
+    CHECK(strstr(out, "'on'\n>") != NULL);
+    CHECK_EQ(type_in(LINES(ODD_KEY, "C = type('C', (), {K(i, seen, bad): i for i in range(50)})", "C.abc = 1; c = C()",
+                           "n = len(seen); bad[0] = 1", TAB "c.ab", TAB "C.ab", TAB "c.nope.x", "bad[0] = 0", "len(seen) - n"), HEAP), PY_DONE);
+    CHECK(strstr(out, ">c.abc C.abc >0\n>") != NULL);
+}
+
 // Only whole names, and not a byte past the room there is.
 TEST(tab_has_room) {
     for (names_room = 0; names_room < 24; names_room++) {
@@ -336,4 +352,4 @@ TEST(tab_has_room) {
 
 TEST_MAIN(RUN(values_and_variables); RUN(statements_over_lines); RUN(a_long_statement_is_dropped); RUN(errors_go_on);
           RUN(leaving); RUN(memory_runs_out); RUN(an_unfinished_statement_is_kept); RUN(a_stop_anywhere_in_a_line);
-          RUN(tab_finds_names); RUN(tab_has_room);)
+          RUN(tab_finds_names); RUN(tab_compares_no_keys); RUN(tab_has_room);)
