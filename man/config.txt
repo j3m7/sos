@@ -6,10 +6,11 @@ SYNOPSIS
     config reset        (console only)
 
 DESCRIPTION
-    'config' shows what is saved: hostname, whether a console password is
-    set, the Wi-Fi networks, the users (root and any others), the number of
-    trusted keys, the NTS server, the periodic sync, and the RTC and chip
-    temperature calibrations. Changes made by 'setup', 'wifi', 'user', 'key',
+    'config' shows what is saved: hostname, whether a console password is set,
+    the Wi-Fi networks, the users (root and any others), the number of trusted
+    keys, the NTS server, the periodic sync, the RTC and chip temperature
+    calibrations, and on a Pico Plus 2 W whether programs' code is copied to
+    flash ('lslib flash'). Changes made by 'setup', 'wifi', 'user', 'key',
     'hostname', 'timectl', 'temp cal' and 'passwd' are saved in flash
     immediately, survive reflashing, and only root can make them ('setup',
     'passwd' and 'config reset' only on the serial console).
@@ -37,7 +38,8 @@ DESCRIPTION
     encrypted card is unmounted. Set the board up again with 'setup', or
     provision it from the development machine (ninja provision).
     Copies of programs' code in flash stay ('man lslib'): before you give the
-    board away, erase them with 'lslib empty', or use 'shred'.
+    board away, erase them with 'lslib empty', or use 'shred'. If 'lslib flash'
+    was off, it is on again.
     Every user's running Lua script is stopped first, and the board says
     so. The uids start over, so a user added before the board restarts is
     refused ('user add' says to restart first): a new user must never be

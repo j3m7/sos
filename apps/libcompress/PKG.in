@@ -1,5 +1,5 @@
 name: libcompress
-version: 1.0.0
+version: 1.0.1
 about: compression that programs share: zlib
 needs: libc >= 1.0
 board: psram

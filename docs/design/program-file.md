@@ -207,18 +207,45 @@ copy of everything (§8.1).
 - **The protection:** the code's region covers exactly this program's code, in PSRAM or flash; its grain is 32 bytes in both. The
   number of regions stays.
 
-**Code in flash:**
-- **A fixed place** in whole erase blocks of 4 KB, with a table of what lies where. Code that finds its data by r9 runs there
-  unchanged; no address is written into flash.
-- **Updates:** a program's blocks can't be erased while a copy of it runs. Either the update waits or refuses, or the new version
-  goes to other blocks and the old ones are freed at the last end.
-- **While flash is written** nothing can run from it. Core 1 is paused for that today, wherever its program lies, so nothing new
-  is needed, but a program in flash can't be promised to go on.
-- **The cache** (16 KB, for flash and PSRAM together) serves it like the firmware. A random read takes about as long from flash as from
-  PSRAM since the fast flash mode (282 and 305 ns, measured on dev-4). It saves the code's PSRAM and the loading time, and is not
-  expected to be faster.
-- **Wear, room beside the firmware's two images, and what a secured board says to unsigned code in flash** need a design of
-  their own.
+**Code in flash** (`src/core/codearea.c`, `src/native/codecopy.c`; the Plus 2 W; `SOS_CODE_IN_FLASH=OFF` leaves it out). A file whose code can be
+shared (shared-code.md §5) starts from PSRAM, is copied to flash behind that, and runs from there at later starts. No address is written into
+flash: the code finds its data by r9.
+- **The place:** 6 MB from 0x9f0000, behind the firmware's two images, mapped at 0x10800000. There is no table that could break: each copy
+  has a header, which is written last, and a boot finds the copies by their headers.
+- **A start that takes a copy** compares every byte of it with the file on the card, and the file's hash. Only what is equal runs; otherwise
+  the code goes to PSRAM, and a copy with the file's hash but other bytes is erased. So such a start still reads the file. A start beside a
+  program that runs the code already joins it, as in PSRAM (shared-code.md §5).
+- **The writer** copies one file at a time, a sector of 4 KB a second, and keeps only that one in memory. It gives the memory back if a start
+  needs it. A short program that ends meanwhile is copied after a later start.
+- **Updates:** a new file is another copy. The old one stays while a program runs from it, and goes when its room is needed.
+- **While flash is written** nothing can run from it. Core 1 is paused for that, wherever its program lies.
+- **Wear:** the next copy goes behind the last one, round and round, and no more is erased in a day than the whole area, on average, after one area's
+  worth at each start of the board. What was used longest ago makes room.
+- **Firmware updates:** nothing is copied or emptied during `update install` and the trial of new firmware.
+- **Who has the board and a cable can read the copies,** also with an encrypted card. `SOS_NOTE_PRIVATE` (§3) keeps a file out, root's
+  `lslib empty` erases all, and so does `shred`. This holds for a secured board too.
+- **Root's switch:** `lslib flash off`, a saved setting, on when never set. Off, nothing is copied, a copy under way is given up, and no start gets
+  a copy or joins a program that runs from one; that program runs on. A start that is comparing at that moment reads the file again, for PSRAM; one that
+  has its code or a library's by then keeps it. The copies stay, and `lslib empty` works. On again, they are compared and used.
+  Settings that are stored and can't be read count as off: somebody may have turned it off so that no code can be read.
+
+Measured on a Plus 2 W at 218 MHz (2027-01-01), over SSH, medians of 8 starts:
+
+| | from PSRAM | from flash |
+|---|---|---|
+| `irc --help`, first start | 184 ms | 167 ms |
+| `mail` without an account, first start | 370 ms | 318 ms |
+| `cc -v`, first start | 416 ms | 374 ms |
+| PSRAM that Tetris takes, with the C library | 222 KB | 94 KB |
+| eight programs that only compute | 100 % | 99.4 to 102.4 % of the time |
+
+- **Starts until all runs from flash:** irc, mail, cc and Tetris started in turn, 5 s between the end of one and the next start, with nothing in flash: the 4th, 6th, 9th and 3rd start of
+  each, 195 s after the first of all.
+- **The network meanwhile:** no ping lost. Sending 2 MB to the board took 5.7 s, 6.0 s during copying, and 13.3 s beside `lslib empty` (632 KB, 13 s).
+- **Resets** in the middle of copying and erasing (14, by `crash panic`, all but one at 150 MHz): no damaged copy afterwards.
+- **Power cuts** by the plug (6, at 218 MHz): no damaged copy, every program right afterwards, the card writable. The four during copying came
+  in time; for the two during erasing the board can't tell, as the headers go first.
+- **Not tested on a board:** `sd format` during a copy, and the part of `shred` that erases the area.
 
 **What §3 to §5 leave open for it:** the note's third word, the OS/ABI byte that is checked, and the parts with a base. PC-relative
 files go on working beside it.
@@ -282,7 +309,7 @@ the compiler's runtime (`rt_builtin`) is one large file: a runtime cut finer wou
 | Who finds a library | a **small dynamic linker in the box**, in place of today's fix-up routine: it reads the names (`DT_NEEDED`), looks symbols up and puts addresses in, with the program's rights |
 | Who loads it | **core 0**, asked by a call with a name: it opens the file, lays it out with the function it has for programs, and answers with where the parts are (FDPIC's load map). The privileged part reads no symbol and no list of names |
 | Until when | all at the start, nothing looked up later; the call is closed before the program's own code runs |
-| Where it lies | code in PSRAM, one copy with a count of its users; in flash later, as a program's (§8). Data in each program's own data region |
+| Where it lies | code in PSRAM, one copy with a count of its users, or a copy in flash, as a program's (§8). Data in each program's own data region |
 | The protection | one region more per library, for its code. A program uses two today and the chip has eight, so **four libraries at most** would leave two in reserve |
 | Which file | one fixed directory of root's, by a name with a number: `libc.so.1`. The number goes up when old programs would no longer run with it |
 | Updates | the new file goes in by a rename. Programs that run keep the copy they have, new ones get the new one: two copies for a while. Which copy is the same goes by the content's hash |

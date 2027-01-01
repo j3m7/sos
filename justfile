@@ -66,7 +66,8 @@ test-sdk cc="build-cc":
     sdk/tests/programs.sh {{ quote(cc) }}
     sdk/tests/libc.sh {{ quote(cc) }}
     SOS_SHARED= sdk/tests/libc.sh {{ quote(cc) }}
-    sdk/tests/offers.py
+    sdk/tests/offers.py libc
+    "${PYTHON:-python3}" sdk/tests/string-asm.py {{ quote(cc) }}
     sdk/tests/bool.sh {{ quote(cc) }}
     sdk/tests/screen.sh {{ quote(cc) }}
     sdk/tests/piped.sh {{ quote(cc) }}

@@ -119,6 +119,7 @@
 #include "files/rm.h"
 #include "files/script_fs.h"
 #if SOS_HAVE_NATIVE
+#include "native/codecopy.h"
 #include "shell/lslib_cmd.h"
 #include "make/make_fs.h"
 #endif
@@ -2079,6 +2080,9 @@ static void cmd_config(shell_t *sh, char *args) {
     char tcal[SENSORS_TEXT_MAX + 1];
     format_temp_delta(tcal, sizeof(tcal), c->temp_offset);
     shell_printf(sh, "temp cal:      %s\n", c->temp_offset ? tcal : "off");
+#ifdef SOS_CODE_IN_FLASH
+    shell_printf(sh, "code in flash: %s ('lslib flash')\n", codecopy_off() ? "off" : "on");
+#endif
 #if SOS_HAVE_FILES // the log files and the card detect pin are the card's
     unsigned days = c->log_rotate_days ? c->log_rotate_days : CONFIG_LOG_ROTATE_DAYS_DEFAULT;
     shell_printf(sh, "log rotation:  every %u day%s at %02u:%02u UTC%s\n", days,
@@ -3325,7 +3329,8 @@ static const shell_word_t log_words[] = {
 #endif
     END};
 #ifdef SOS_CODE_IN_FLASH
-static const shell_word_t lslib_words[] = {{"empty", NULL, SHELL_ROOT}, END};
+static const shell_word_t lslib_flash_words[] = {W("on"), W("off"), END};
+static const shell_word_t lslib_words[] = {{"empty", NULL, SHELL_ROOT}, {"flash", lslib_flash_words, SHELL_ROOT}, END};
 #define LSLIB_WORDS lslib_words
 #else
 #define LSLIB_WORDS NULL
