@@ -18,6 +18,8 @@ NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words".
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
+What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
+one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call.
 A program's shared libraries come from <directory>/lib, from LIBS, or without either from sdk/out, and lie behind its arena."""
 import fcntl
 import base64
@@ -36,7 +38,8 @@ import sys
 import tempfile
 import time
 
-from unicorn import UC_ARCH_ARM, UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_INTR, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
+from unicorn import (UC_ARCH_ARM, UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_INTR, UC_MODE_MCLASS, UC_MODE_THUMB, UC_PROT_ALL, UC_PROT_NONE,
+                     Uc, UcError)
 from unicorn import arm_const as A
 
 import dcp
@@ -44,6 +47,7 @@ import dcp
 BASE, SIZE = 0x11000000, int(os.environ.get("MEM", 1 << 20))     # MEM: the arena in bytes, as native -m
 APART = 36864                           # between code and data of a program in two parts; not out of MEM, as a board has no such gap
 REGS = [getattr(A, f"UC_ARM_REG_R{i}") for i in range(13)] + [A.UC_ARM_REG_SP, A.UC_ARM_REG_LR]
+HEAP_ASKS, CLEAR_MORE = 0xC1EA20AD, 1 << 16
 O_KNOWN = 0o3 | 0o100 | 0o200 | 0o1000 | 0o2000
 O_UNFINISHED = 0x10000000
 
@@ -219,6 +223,11 @@ class Program:
         uc.ctl_set_cpu_model(A.UC_CPU_ARM_CORTEX_M33)
         uc.mem_map(BASE, self.arena_size + room)
         uc.mem_write(BASE, bytes(arena))
+        first, self.shut, self.asked = (self.heap + 31 & ~31) + CLEAR_MORE, None, 0
+        if first < self.low & ~31 and not os.environ.get("SOS_OLD"):
+            self.shut = first, self.low & ~31
+            uc.mem_write(first, b"\xa5" * (self.shut[1] - first))
+            self.protect(UC_PROT_NONE)
         at, table_words = top + 4 * words, []
         for group in (strings, env):
             for s in group:
@@ -507,12 +516,29 @@ class Program:
             self.show()
         return self.status
 
+    def protect(self, how):
+        at, end = self.shut[0] + 4095 & ~4095, self.shut[1] & ~4095
+        if at < end:
+            self.uc.mem_protect(at, end - at, how)
+
+    # Cleared up to `to` at least, in steps of 64 KB, and where it ends then.
+    def opened(self, to):
+        if self.shut and to > self.shut[0]:
+            self.protect(UC_PROT_ALL)
+            at, end = self.shut
+            new = min(end, at + (to - at + 65535 & ~65535))
+            self.uc.mem_write(at, bytes(new - at))
+            self.shut = (new, end) if new < end else None
+            if self.shut:
+                self.protect(UC_PROT_NONE)
+        return self.shut[0] if self.shut else self.low
+
     def count(self, uc, at, size, data):
         self.code += size
 
     # What isn't zero any more: the highest byte of the heap, the lowest of the stack.
     def show(self):
-        room = bytes(self.uc.mem_read(self.heap, self.low - self.heap)).rstrip(b"\0")
+        room = bytes(self.uc.mem_read(self.heap, (self.shut[0] if self.shut else self.low) - self.heap)).rstrip(b"\0")
         stack = bytes(self.uc.mem_read(self.low, self.top - self.low)).lstrip(b"\0")
         print(f"memory: program {self.heap - BASE - self.apart}, heap {len(room)}, stack {len(stack)} of {self.top - self.low}, "
               f"files open at once {self.most}, calls {self.calls}"
@@ -520,6 +546,7 @@ class Program:
         if self.use:                    # what it tells SOS for `ps` and `time`
             now, most, to = struct.unpack("<III", self.uc.mem_read(self.use, 12))
             print(f"it says: {now} in use, {most} at most, heap {to - self.heap}", file=sys.stderr)
+            print(f"it asked for more {self.asked} times", file=sys.stderr)
 
     def strex(self, uc, at, size, _):
         """A program's data is in PSRAM on a board, and there strex never stores (RP2350 datasheet, 2.1.6)."""
@@ -756,7 +783,12 @@ class Program:
         if n == 36:
             put(a[0], struct.pack("<II", self.heap, self.low))
             self.use = a[1] if a[2] == 12 else 0
-            return 0
+            if os.environ.get("SOS_OLD"):
+                return 0
+            return self.opened(0) if a[3] == HEAP_ASKS else self.opened(self.low) * 0
+        if n == 48 and not os.environ.get("SOS_OLD"):
+            self.asked += 1
+            return self.opened(a[0]) if a[0] <= self.low else -12
         return -38
 
     EXIT = 30

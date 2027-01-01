@@ -63,6 +63,13 @@ static bool core0_drains, core0_loads, stop_when_waiting, spoil;
 static bool tty[3];
 static unsigned leave_at;               // this entry ends it, and how
 static box_back_t leave_how;
+static uint32_t lost_at;                // where a lost frame is
+static bool lost_whole;                 // ... as the chip writes one there: the program has a stack of its own
+static bool code_apart;
+static bool linked;                     // it has a library: link_fix() comes first
+#ifdef SOS_SHARED_LIBS
+static uint32_t linked_heap;             // ... and says that the heap begins here
+#endif
 static uint32_t first[4], first_r9, first_sp, first_pc;
 
 static void code_may(int prot) {
@@ -116,10 +123,11 @@ void core0_turn(void) {
     answer_mail();
     if (!core0_loads || t.stage != NATIVE_READY)
         return;
-    // The data region is clear before anything of the file is in.
+    // Its data and stack are clear before anything of the file is in, and the rest is as the last one left it.
+    const core1_span_t later = native_gap(&t.at, t.cleared);
     for (uint32_t at = t.at.mem.data.start; at < t.at.mem.data.end; at++)
-        if (arena[at - BASE])
-            CHECK(!"dirty");
+        if (arena[at - BASE] != (at >= later.start && at < later.end ? DIRTY : 0))
+            CHECK(!"dirty, or cleared too early");
     code_may(PROT_READ | PROT_WRITE);
     memset(arena, 0, t.at.mem.code.end - BASE);
     for (int i = 0; i < LOAD_PIECES; i++)
@@ -153,7 +161,7 @@ void core1_place_wait(core1_place_t *p, uint64_t until) {
         nap(until);
 }
 // The runner gives the others a turn after 64 KB of zeros at most: what the routine left in the stack goes in such steps.
-static bool routine_fills, stop_in_stack;
+static bool routine_fills, stop_in_stack, stop_while_opening;
 static uint32_t stated_stack, filled_to, still_dirty;
 static void look_at_stack(void) {
     if (!routine_fills || !entries)
@@ -167,16 +175,28 @@ static void look_at_stack(void) {
 void core1_place_pause(core1_place_t *p) {
     pauses += p == &place;
     look_at_stack();
-    if (stop_in_stack && entries)
+    if ((stop_in_stack && entries) || (stop_while_opening && entries > 1))
         place.stop = true;
 }
 
-static unsigned tables_changed;
+static unsigned tables_changed, opened;     // ... and how often for more memory
+static core1_span_t shut;               // what the program couldn't reach by the last table
 void core1_place_table(core1_place_t *p) {
-    CHECK(p == &place && p->table.n == (tables_changed ? 2u : 3u));
+    const core1_span_t gap = t.at.mem.gap, data = t.at.mem.data;
+    const bool two = gap.start < gap.end;
+    CHECK(p == &place && p->table.n == (tables_changed ? 2u : 3u) + two);
     CHECK(tables_changed || t.stage == NATIVE_LOADED);     // where the code is may only be known then
     CHECK(p->table.at[0].start == t.at.mem.code.start && p->table.at[0].end == t.at.mem.code.end && !(p->table.may[0] & CORE1_MAY_WRITE));
-    CHECK(p->table.at[1].start == t.at.mem.data.start && p->table.at[1].end == t.at.mem.data.end && !(p->table.may[1] & CORE1_MAY_RUN));
+    CHECK(p->table.at[1].start == data.start && p->table.at[1].end == (two ? gap.start : data.end) && !(p->table.may[1] & CORE1_MAY_RUN));
+    CHECK(!two || (p->table.at[2].start == gap.end && p->table.at[2].end == data.end && p->table.may[2] == p->table.may[1]));
+    if (tables_changed > 1) {           // what it opens is clear already, all the rest still shut
+        opened++;
+        CHECK(shut.start < shut.end && (!two || (gap.end == shut.end && gap.start > shut.start && (gap.start - shut.start) % 65536 == 0)));
+        for (uint32_t at = shut.start; at < shut.end; at++)
+            if (arena[at - BASE] != (two && at >= gap.start ? DIRTY : 0))
+                CHECK(!"opened before it was clear, or cleared and not opened");
+    }
+    shut = gap;
     tables_changed++;
 }
 
@@ -190,10 +210,22 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
     CHECK_EQ(p->waiting, CORE1_WAIT_NONE);
     CHECK_EQ(r->psplim, t.at.stack_low);
     uint32_t *frame = (uint32_t *)(uintptr_t)r->psp;
+#ifdef SOS_SHARED_LIBS
+    if (linked && !entries) {
+        entries++;
+        CHECK_EQ(frame[6], (uint32_t)(uintptr_t)link_fix & ~1u);
+        link_fix_t *f = (link_fix_t *)(uintptr_t)frame[0];
+        CHECK(f->n == 2 && f->heap == t.at.heap && t.at.mem.gap.start && f->heap_end == t.at.mem.gap.start);    // no further than it may go
+        f->heap = linked_heap;
+        frame[0] = LINK_DONE;
+        return BOX_CALL;
+    }
+#endif
     if (entries++ == 0) {               // load_fix(), and the call it returns to
         CHECK_EQ(frame[6], (uint32_t)(uintptr_t)load_fix & ~1u);
         CHECK_EQ(frame[5], (uint32_t)(uintptr_t)native_fix_back | 1);
-        CHECK(p->table.n == 3 && p->table.at[2].start == native_fix_at().start && p->table.at[2].end == native_fix_at().end);
+        const unsigned last = p->table.n - 1;
+        CHECK(p->table.at[last].start == native_fix_at().start && p->table.at[last].end == native_fix_at().end);
         CHECK_EQ(tables_changed, 1);
         load_fix_t f;                   // its pointers are 32 bits long only on a board
         memcpy(&f, (void *)(uintptr_t)frame[0], sizeof f);
@@ -206,7 +238,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
         }
         return leave_at == 1 ? leave_how : BOX_CALL;
     }
-    CHECK(p->table.n == 2 && tables_changed == 2);      // the routine's region is gone, and the MPU knows
+    CHECK(tables_changed == 2 + opened && shut.start == t.at.mem.gap.start);    // the routine's region is gone, and the MPU knows
     unsigned i = entries - 2;
     if (!i) {
         look_at_stack();
@@ -246,12 +278,14 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
         frame[2] = BOX_FRAME_BASIC;
     }
     memcpy(returns, frame + 1, sizeof returns);
-    if (calls[i].lost)
-        r->psp = BASE;                  // in the code
+    if (calls[i].lost) {
+        r->psp = lost_at ? lost_at : BASE;      // in the code
+        if (lost_whole)
+            memmove((void *)(uintptr_t)r->psp, frame, BOX_FRAME_BASIC);
+    }
     return leave_at == entries ? leave_how : BOX_CALL;
 }
 
-static bool code_apart;
 static native_end_t go(const char *name, const call_t *c, unsigned n) {
     char path[512];
     snprintf(path, sizeof path, "%s/%s", NATIVE_DATA, name);
@@ -278,6 +312,7 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     memset(&t, 0, sizeof t);
     memset(&aside, 0, sizeof aside);
     t.aside = &aside;
+    aside.libs.n = linked;
     const char *why;
     uint32_t len, arch = load_more_at(file, file_len, &len, &why);
     // The arena starts where the code's region ends with a page: all of it can be protected.
@@ -292,6 +327,9 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
         CHECK(!load_layout_apart(&t.at, file, file + arch, file_len, BASE, (core1_span_t){ BASE + ((code + 8191) & ~4095u), BASE + BYTES }, 64));
     }
     CHECK(code_apart || (t.at.mem.code.end & 4095u) == (t.at.elf.two ? 4064u : 0));      // the data of tables-two.elf is 32 bytes past a multiple of 64
+    t.cleared = native_first_clear(&t.at);
+    shut = (core1_span_t){ 0 };
+    opened = 0;
     t.argc = 3;
     t.argv = 0x1234;
     t.envp = 0x5678;
@@ -662,6 +700,113 @@ TEST(what_it_uses) {
     code_apart = false;
 }
 
+// Its memory is cleared as far as it asks: a gap that it can't touch before its stack, which only gets smaller, and zeros before
+// it does (core1_place_table() looks at each byte).
+TEST(clears_as_it_is_asked) {
+    for (int apart = 0; apart < 2; apart++) {
+        const char *name = apart ? "tables-two.elf" : "hello.elf";
+        code_apart = apart;
+        fresh();
+        CHECK_EQ(go(name, (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
+        const uint32_t heap = t.at.heap, low = t.at.stack_low, c = t.at.mem.gap.start, end = t.at.mem.gap.end, to = (heap + 7) & ~7u;
+        CHECK(c >= heap + 65536 && c < heap + 65536 + 32 && c % 32 == 0 && end <= low && low - end < 32 && end - c > 65536 && end - c < 3 * 65536);
+        CHECK(!opened && tables_changed == 2);
+#define ASKS { .number = SOS_CALL_HEAP, .a = { to, 0, 0, SOS_HEAP_ASKS } }
+#define TO(at) { .number = SOS_CALL_HEAP_TO, .a = { (at) } }
+        // Each call with an address in the gap is refused until it is open; what lies across its start too.
+        fresh();
+        core0_answers = true;
+        CHECK_EQ(go(name, (call_t[]){ ASKS, { .number = SOS_CALL_CLOCK, .a = { c - 8 } }, { .number = SOS_CALL_CLOCK, .a = { c } }, { .number = SOS_CALL_CLOCK, .a = { c - 4 } },
+                                      { .number = SOS_CALL_CLOCK, .a = { end - 4 } }, { .number = SOS_CALL_WRITE, .a = { 1, c - 1, 2 } }, TO(c), TO(c + 1), { .number = SOS_CALL_CLOCK, .a = { c } },
+                                      { .number = SOS_CALL_CLOCK, .a = { c + 65536 - 4 } }, TO(c + 65536), TO(heap), TO(0), EXIT(0) }, 14), NATIVE_EXITED);
+        CHECK(answers[0] == c && !answers[1] && *(uint32_t *)(void *)(arena + (to - BASE)) == heap && *(uint32_t *)(void *)(arena + (to + 4 - BASE)) == low);
+        for (int i = 2; i < 6; i++)
+            CHECK_EQ((int32_t)answers[i], -SOS_EFAULT);
+        CHECK(answers[6] == c && answers[7] == c + 65536 && !answers[8] && (int32_t)answers[9] == -SOS_EFAULT);
+        CHECK(answers[10] == c + 65536 && answers[11] == c + 65536 && answers[12] == c + 65536 && opened == 1);
+        // To the end: all of it in one piece, the stack's bytes before its region's line too. Not behind it.
+        const uint32_t all[] = { low, end, end - 1, c + 2 * 65536 + 1 };
+        for (int i = 0; i < 4; i++) {
+            fresh();
+            CHECK_EQ(go(name, (call_t[]){ ASKS, TO(low + 1), TO(0xffffffff), TO(0x20000000), TO(all[i]), TO(low), { .number = SOS_CALL_CLOCK, .a = { end - 4 } }, EXIT(0) }, 8), NATIVE_EXITED);
+            for (int k = 1; k < 4; k++)
+                CHECK_EQ((int32_t)answers[k], -SOS_ENOMEM);
+            CHECK(answers[4] == low && answers[5] == low && !answers[6] && opened == 1 && !t.at.mem.gap.end);
+        }
+        // One that says nothing of it, or something else, has all of it from then on; what it says later changes nothing.
+        static const uint32_t OTHER[] = { 0, 1, SOS_HEAP_ASKS + 1, SOS_HEAP_ASKS ^ 0x80000000u, 0x11202000, 0xffffffff };
+        for (unsigned i = 0; i < sizeof OTHER / sizeof *OTHER; i++) {
+            fresh();
+            CHECK_EQ(go(name, (call_t[]){ { .number = SOS_CALL_HEAP, .a = { to, 0, 0, OTHER[i] } }, { .number = SOS_CALL_CLOCK, .a = { c } }, ASKS, TO(low), EXIT(0) }, 5), NATIVE_EXITED);
+            CHECK(!answers[0] && !answers[1] && answers[2] == low && answers[3] == low && opened == 1);
+        }
+        // Its use, kept in the gap: not read; and a frame there is none.
+        fresh();
+        CHECK_EQ(go(name, (call_t[]){ { .number = SOS_CALL_HEAP, .a = { to, c, 12, SOS_HEAP_ASKS } }, EXIT(0) }, 2), NATIVE_EXITED);
+        CHECK(!t.use_at);
+        const uint32_t lost[] = { BASE, c, end - 32, c - 8, end - 8 };
+        for (unsigned i = 0; i < sizeof lost / sizeof *lost; i++) {
+            fresh();
+            lost_at = lost[i];
+            CHECK_EQ(go(name, (call_t[]){ { .number = SOS_CALL_ISATTY, .lost = true }, EXIT(0) }, 2), NATIVE_BAD_STACK);
+        }
+        // Elsewhere in its memory one is taken, and where the gap was once that is open: it goes on there.
+        lost_whole = true;
+        const uint32_t there[] = { (heap + 7) & ~7u, c - BOX_FRAME_BASIC, end & ~7u, c };
+        for (unsigned i = 0; i < sizeof there / sizeof *there; i++) {
+            fresh();
+            lost_at = there[i];
+            CHECK_EQ(go(name, (call_t[]){ i == 3 ? (call_t)TO(c + 1) : (call_t){ .number = SOS_CALL_ISATTY }, { .number = SOS_CALL_ISATTY, .lost = true }, EXIT(7) }, 3), NATIVE_EXITED);
+            CHECK_EQ(t.status, 7);
+        }
+        lost_at = 0;
+        lost_whole = false;
+        // A stop while it clears: it never gets there.
+        for (int old = 0; old < 2; old++) {
+            fresh();
+            stop_while_opening = true;
+            CHECK_EQ(go(name, (call_t[]){ old ? (call_t){ .number = SOS_CALL_HEAP, .a = { to } } : (call_t)TO(low), EXIT(0) }, 2), NATIVE_STOPPED);
+            CHECK(!opened && t.at.mem.gap.start == c && entries == 2);
+            stop_while_opening = false;
+        }
+    }
+    code_apart = false;
+}
+
+// How far, for a layout: 64 KB behind the data, a multiple of 32, or all of it where the gap would be none.
+#ifdef SOS_SHARED_LIBS
+// Where the linker says that the heap begins: behind the data, and not in what isn't cleared.
+TEST(the_linkers_heap) {
+    fresh();
+    CHECK_EQ(go("hello.elf", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
+    const uint32_t heap = t.at.heap, c = t.at.mem.gap.start;
+    const struct { uint32_t at; bool good; } WHERE[] = { { heap, true }, { heap + 8, true }, { c - 8, true }, { c, true }, { c + 8, false }, { t.at.stack_low & ~7u, false },
+                                                         { heap - 8, false }, { heap + 4, false }, { 0, false }, { 0xfffffff8, false } };
+    linked = true;
+    for (unsigned i = 0; i < sizeof WHERE / sizeof *WHERE; i++) {
+        fresh();
+        linked_heap = WHERE[i].at;
+        CHECK_EQ(go("hello.elf", (call_t[]){ EXIT(3) }, 1), WHERE[i].good ? NATIVE_EXITED : NATIVE_DAMAGED);
+        CHECK(!WHERE[i].good || (t.status == 3 && t.at.heap == linked_heap));
+    }
+    linked = false;
+}
+#endif
+
+TEST(how_far_it_is_cleared_first) {
+    load_t l = { .mem.data = { 0x11200000, 0x11300000 }, .heap = 0x11200008, .stack_low = 0x112f7fc8, .stack_top = 0x112fffc8 };
+    CHECK_EQ(native_first_clear(&l), 0x11210020);
+    core1_span_t gap = native_gap(&l, native_first_clear(&l));
+    CHECK(gap.start == 0x11210020 && gap.end == 0x112f7fc0);
+    l.heap = 0x112e7fa0;
+    CHECK_EQ(native_first_clear(&l), 0x112f7fa0);           // 32 bytes of a gap
+    for (l.heap = 0x112e7fa1; l.heap <= l.stack_low; l.heap += 31) {
+        CHECK_EQ(native_first_clear(&l), 0x11300000);
+        gap = native_gap(&l, native_first_clear(&l));
+        CHECK(!gap.start && !gap.end);
+    }
+}
+
 // The look at a stack by itself: nothing used, its first and its last word, and one too large to look at.
 TEST(how_deep_a_stack_is) {
     code_may(PROT_READ | PROT_WRITE);
@@ -682,6 +827,11 @@ TEST(how_deep_a_stack_is) {
 TEST_MAIN(
     map_arena();
     RUN(what_it_uses);
+    RUN(clears_as_it_is_asked);
+#ifdef SOS_SHARED_LIBS
+    RUN(the_linkers_heap);
+#endif
+    RUN(how_far_it_is_cleared_first);
     RUN(how_deep_a_stack_is);
     RUN(a_run);
     RUN(large_stack);

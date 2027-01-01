@@ -147,7 +147,9 @@ static bool go(core1_place_t *p, native_task_t *t, native_end_t *end) {
         break;
     }
     *end = NATIVE_BAD_STACK;
-    return box_frame(t->at.mem.data, t->regs.psp, t->regs.exc_return) != 0;
+    // Anywhere in its memory but where it may not go itself. (The chip's limit keeps a program's stack above stack_low: begin().)
+    const uint32_t frame = box_frame(t->at.mem.data, t->regs.psp, t->regs.exc_return);
+    return frame && box_may(&t->at.mem, t->regs.psp, frame, true);
 }
 
 // Zeros from `at` to `end`, whose length the program's file may choose: in steps, each with a turn for the others after it.
@@ -173,10 +175,29 @@ static bool clear(core1_place_t *p, uint32_t at, uint32_t end) {
     return true;
 }
 
+// What isn't cleared yet, up to `to` at least: zeros first, then the program may go there. In steps of CLEAR_STEP, as it will ask
+// again. False when a stop came: it never runs again then.
+static bool open_up(core1_place_t *p, native_task_t *t, uint32_t to) {
+    load_t *l = &t->at;
+    const uint32_t from = l->mem.gap.start, end = l->mem.gap.end;
+    if (from >= end || to <= from)
+        return true;
+    const uint32_t steps = (to - from - 1) / CLEAR_STEP + 1;
+    to = steps > (end - from) / CLEAR_STEP ? end : from + steps * CLEAR_STEP;
+    if (!clear(p, from, to))
+        return false;
+    __dmb();
+    l->mem.gap = to < end ? (core1_span_t){ to, end } : (core1_span_t){0};
+    if (!box_regions(&p->table, &l->mem, (core1_span_t){0}))
+        return false;                   // never: it needs no more regions than before
+    core1_place_table(p);
+    return true;
+}
+
 // The addresses are in: the program itself, from its first instruction to its end.
 static native_end_t run_program(core1_place_t *p, native_task_t *t, uint32_t r9) {
     native_end_t end;
-    const load_t *l = &t->at;
+    load_t *l = &t->at;
     if (!box_regions(&p->table, &l->mem, (core1_span_t){0}))
         return NATIVE_BAD_CHIP;         // never: the last one had one more
     core1_place_table(p);
@@ -221,6 +242,18 @@ static native_end_t run_program(core1_place_t *p, native_task_t *t, uint32_t r9)
             memcpy((void *)(uintptr_t)w.at, (uint32_t[2]){ t->at.heap, t->at.stack_low }, 2 * sizeof(uint32_t));
             if (w.use)
                 t->use_at = w.use;
+            if (w.value)
+                w.value = (int32_t)(l->mem.gap.start ? l->mem.gap.start : l->stack_low);
+            else
+                stopped = !open_up(p, t, l->stack_low);     // one that knows nothing of it: as it always was
+            break;
+        case NATIVE_HEAP_TO:
+            if (w.at > l->stack_low) {
+                w.value = -SOS_ENOMEM;
+                break;
+            }
+            stopped = !open_up(p, t, w.at);
+            w.value = (int32_t)(l->mem.gap.start ? l->mem.gap.start : l->stack_low);
             break;
         case NATIVE_SLEEP:
             stopped = !nap(p, w.us);
@@ -245,6 +278,8 @@ static native_end_t run_linked(core1_place_t *p, native_task_t *t) {
     uint32_t top = (l->stack_top - sizeof(link_fix_t)) & ~7u;
     link_fix_t *f = (link_fix_t *)(uintptr_t)top;
     link_fixes(f, l, &t->aside->libs);
+    if (l->mem.gap.start)
+        f->heap_end = l->mem.gap.start;
     begin(t, (uint32_t)(uintptr_t)link_fix, top, (uint32_t)(uintptr_t)native_fix_back | 1, (uint32_t[4]){ top }, 0);
     if (!go(p, t, &end))
         return end;
@@ -262,7 +297,7 @@ static native_end_t run_linked(core1_place_t *p, native_task_t *t) {
     }
     if (bad)
         return bad == LINK_NOT_OURS ? NATIVE_NOT_OUR_TWO : bad == LINK_NO_ROOM ? NATIVE_NO_ROOM : NATIVE_DAMAGED;
-    if (heap % 8 || heap < l->heap || heap > l->stack_low)
+    if (heap % 8 || heap < l->heap || heap > (l->mem.gap.start ? l->mem.gap.start : l->stack_low))
         return NATIVE_DAMAGED;
     l->heap = heap;
     return run_program(p, t, r9);
@@ -271,11 +306,12 @@ static native_end_t run_linked(core1_place_t *p, native_task_t *t) {
 
 static native_end_t run(core1_place_t *p, native_task_t *t) {
     native_end_t end;
-    const load_t *l = &t->at;
+    load_t *l = &t->at;
     if (!box_sau_ok(NULL) || !box_faults_ok())
         return NATIVE_BAD_CHIP;
     // What the last user left. The code region is core 0's to clear.
-    if (!clear(p, l->mem.data.start, l->mem.data.end))
+    const core1_span_t later = native_gap(l, t->cleared);
+    if (!clear(p, l->mem.data.start, later.start ? later.start : l->mem.data.end) || (later.start && !clear(p, later.end, l->mem.data.end)))
         return NATIVE_STOPPED;
     __dmb();
     t->stage = NATIVE_READY;
@@ -283,6 +319,8 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
     if (!wait_for(p, t, NATIVE_LOADED))
         return NATIVE_STOPPED;
 
+    // Exactly what wasn't cleared above, whatever the layout says by now. Nothing was loaded there: load_apart().
+    l->mem.gap = later;
     // Now it is known where the code lies. This code can't write there from here on.
     if (!box_regions(&p->table, &l->mem, native_fix_at()))
         return NATIVE_BAD_CHIP;         // never: the loader laid it out for this
