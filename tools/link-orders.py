@@ -36,7 +36,9 @@
 # Ctrl-C, TERM or HUP (--held: you hold it already, and keep it); a flash that is going on is waited
 # for. What it runs on the board is bench.py's: /bench on the card, removed at the end. The board
 # keeps the last image. It stops when the board isn't free (--wait: it waits), runs another commit,
-# clock or program than it should, or has restarted in between.
+# clock or program than it should, or has restarted in between. The Plus 2 W's preset builds without Lua: for
+# bench.py's group lua, configure the tree first with `cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON`, which
+# its build directory keeps; else say --only hash.
 #
 # report: the table again. A figure's range is over its orders. Two versions differ when the ranges
 # don't overlap, or, with the second at the places of the first, when it is faster (or slower) in

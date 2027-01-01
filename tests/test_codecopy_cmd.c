@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/shell/codecopy_cmd.c over the real src/core/codearea.c: the copies of programs' code that `lslib` lists, `lslib empty`,
-// and the setting `lslib flash`.
+// src/shell/codecopy_cmd.c over the real src/core/codearea.c: the copies of programs' code that `progmem` lists, `progmem empty`,
+// and the setting `progmem flash`.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -13,7 +13,7 @@
 #include "core/settings.h"
 #include "native/codecopy.h"
 #include "shell/codecopy_cmd.h"
-#include "shell/lslib_text.h"
+#include "shell/progmem_text.h"
 #include "shell/progline.h"
 #include "test.h"
 
@@ -33,7 +33,7 @@ static void put(char *buf, size_t cap, const char *fmt, va_list ap) {
 void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh; va_list ap; va_start(ap, fmt); put(out, sizeof out, fmt, ap); va_end(ap); }
 void shell_eprintf(shell_t *sh, const char *fmt, ...) { (void)sh; va_list ap; va_start(ap, fmt); put(err, sizeof err, fmt, ap); va_end(ap); }
 void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
-bool shell_job_room(shell_t *sh, int need) { (void)sh; CHECK(need >= LSLIB_LINE && need <= SHELL_ROOM_MAX); return room; }
+bool shell_job_room(shell_t *sh, int need) { (void)sh; CHECK(need >= PROGMEM_LINE && need <= SHELL_ROOM_MAX); return room; }
 void shell_job_ready(shell_t *sh) { (void)sh; }
 void shell_job_wait_until(shell_t *sh, uint64_t at) { (void)sh; CHECK(at == 1000 + 100000); }
 uint64_t shell_now_us(void) { return 1000; }
@@ -136,7 +136,7 @@ TEST(the_list) {
     copy(0x5d, "x\n\033[2Jy", 200);
     codearea_use(&area, a);
     const char *is = list();
-    CHECK(!strncmp(is, "\n" LSLIB_COPIES "\n256 KB  b8b8b8b8   yes  mail\n1.5 MB  5d5d5d5d    no  x", 84));
+    CHECK(!strncmp(is, "\n" PROGMEM_COPIES "\n256 KB  b8b8b8b8   yes  mail\n1.5 MB  5d5d5d5d    no  x", 84));
     CHECK(!strchr(is, '\033') && strstr(is, "\n2 in flash, 1.8 MB of 6.0 MB\n") && !failed);
     codearea_damaged(&area, a);
     CHECK(strstr(list(), "  mail (damaged: it will be erased)\n"));
@@ -150,7 +150,7 @@ TEST(the_list) {
     CHECK(step(false) && out[0] && !step(true) && !held);
     no_memory = true;
     begin(codecopy_cmd_list);
-    CHECK(!job && failed == 1 && !strcmp(err, "lslib: out of memory\n"));
+    CHECK(!job && failed == 1 && !strcmp(err, "progmem: out of memory\n"));
 }
 
 static void on(shell_t *sh) { codecopy_cmd_switch(sh, true); }
@@ -168,24 +168,24 @@ TEST(the_switch) {
     CHECK_STR(out, "flash: on: programs are copied to flash, and start from there\n");
     begin(off);
     CHECK(saves == 1 && switched == 1 && conf.code_flash_off == 1 && !failed);
-    CHECK_STR(logged, "lslib: flash off");
-    CHECK_STR(out, OFF "no copy is in flash, but parts of one may be, where whoever has the board can read them: 'lslib empty' erases those\n");
+    CHECK_STR(logged, "progmem: flash off");
+    CHECK_STR(out, OFF "no copy is in flash, but parts of one may be, where whoever has the board can read them: 'progmem empty' erases those\n");
     CHECK_STR(list(), OFF_LISTED);
     copy(1, "mail", 32);
     begin(off);                         // as it is: not written again, and it says the same
     CHECK(saves == 1 && switched == 1);
-    CHECK_STR(out, OFF "1 copy is still in flash, 256 KB, where whoever has the board can read it: 'lslib empty' erases it\n");
+    CHECK_STR(out, OFF "1 copy is still in flash, 256 KB, where whoever has the board can read it: 'progmem empty' erases it\n");
     copy(2, "irc", 16);
     begin(off);
-    CHECK_STR(out, OFF "2 copies are still in flash, 384 KB, where whoever has the board can read them: 'lslib empty' erases them\n");
+    CHECK_STR(out, OFF "2 copies are still in flash, 384 KB, where whoever has the board can read them: 'progmem empty' erases them\n");
     CHECK(strstr(list(), "\n2 in flash, 384 KB of 6.0 MB\n" OFF_LISTED));
     no_memory = true;                   // what is there can't be counted
     begin(off);
-    CHECK_STR(out, OFF "what is in flash already stays there, where whoever has the board can read it: 'lslib empty' erases it\n");
+    CHECK_STR(out, OFF "what is in flash already stays there, where whoever has the board can read it: 'progmem empty' erases it\n");
     no_memory = false;
     begin(on);
     CHECK(saves == 2 && switched == 2 && !conf.code_flash_off && !failed);
-    CHECK_STR(logged, "lslib: flash on");
+    CHECK_STR(logged, "progmem: flash on");
     CHECK(!strstr(list(), "flash: off"));
 }
 
@@ -208,7 +208,7 @@ TEST(the_switch_not_saved) {
         begin(k ? on : off);
         CHECK(!saves && !switched && failed == 1 && !logged[0]);
         CHECK_STR(err, "not changed: damaged\n");
-        CHECK(k ? !out[0] : !strncmp(out, OFF, strlen(OFF)) && strstr(out, "'lslib empty'"));
+        CHECK(k ? !out[0] : !strncmp(out, OFF, strlen(OFF)) && strstr(out, "'progmem empty'"));
     }
 }
 
@@ -238,15 +238,15 @@ TEST(emptying) {
     me.login_uid = 0;
     not_now = "not now";
     begin(codecopy_cmd_empty);
-    CHECK(!job && failed == 1 && !codearea_emptying(&area) && !strcmp(err, "lslib: not now\n"));
+    CHECK(!job && failed == 1 && !codearea_emptying(&area) && !strcmp(err, "progmem: not now\n"));
     not_now = NULL;
     codearea_use(&area, b);
     begin(codecopy_cmd_empty);
     CHECK(step(false) && !strcmp(drawn, "erasing 0%"));
     steps(1000000);
     CHECK(!step(false) && !held && !failed && !drawn[0]);
-    CHECK_STR(out, "erased 1 copy, 16 KB\n1 copy is in use and will be erased when the programs end ('lslib'). "
-                   "If the board restarts before that, run 'lslib empty' again.\n");
+    CHECK_STR(out, "erased 1 copy, 16 KB\n1 copy is in use and will be erased when the programs end ('progmem'). "
+                   "If the board restarts before that, run 'progmem empty' again.\n");
     codearea_unuse(&area, b);
     begin(codecopy_cmd_empty);
     steps(1000000);

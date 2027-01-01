@@ -7,6 +7,7 @@
 # script may run meanwhile). What it doesn't do: the 16 KB limit and the console lock (by hand).
 
 import re
+import time
 
 import boardio          # tools/board, on smoke.py's path
 
@@ -15,6 +16,7 @@ DIR = "/smoke-jobs"
 FILES = []
 NEEDS_CARD = False      # no file is read or written: runs on a board without a card
 USES_LUA = True         # its long job is a Lua loop: root's alone without a card (smoke.py)
+WITHOUT_LUA = True      # on an image without it the long job is a ping, and what needs Lua is left out
 
 
 # A notice comes at the prompt: over `ssh -T` (no terminal) the prompt can't be erased, so it
@@ -36,47 +38,61 @@ def quick_job(ssh):
 
 
 LOOP = "lua -e 'for i = 1, 300 do print(\"tick \" .. i) sos.sleep(100) end' &"
+PING = "ping 1.1.1.1 60 &"
+
+
+def long_job(ssh):
+    """The line of a job that prints for 30 s or more, what `jobs` shows of it, and its output's lines."""
+    if "this image has no Lua" in ssh.run("lua /x.lua"):
+        return PING, r"ping 1\.1\.1\.1", [r"^ping 1\.1\.1\.1.*: ", r"seq=\d+"]
+    return LOOP, "lua -e", [r"^tick 1$", r"^tick \d+$"]
 
 
 def held_then_killed(ssh):
     """A job that prints for 30 s: nothing on screen while it runs, `jobs` lists it, `jobs -o`
     shows what it holds, `kill` stops it with its notice."""
-    out = ssh.run(LOOP)
-    ok, why = _all(out, [r"^\[1\] lua -e"])
+    line, shown, prints = long_job(ssh)
+    out = ssh.run(line)
+    ok, why = _all(out, [r"^\[1\] " + shown])
     if not ok:
         return ok, why
-    if re.search(r"^tick ", ssh.run("version"), re.M):
+    if re.search(prints[-1], ssh.run("version"), re.M):
         return False, "a background job's output reached the screen"
-    ok, why = _all(ssh.run("jobs"), [r"^\[1\] running +\d+ s +lua -e",
+    ok, why = _all(ssh.run("jobs"), [r"^\[1\] running +\d+ s +" + shown,
                                      r"^ +\d+ bytes of output held$"])
     if not ok:
         return ok, why
-    ok, why = _all(ssh.run("jobs -o %1", timeout=20), [r"^tick 1$", r"^tick \d+$"])
+    if line is PING:
+        time.sleep(2)
+    ok, why = _all(ssh.run("jobs -o %1", timeout=20), prints)
     if not ok:
         return ok, why
     out = ssh.run("kill %1", timeout=20)
     out += "\n" + ssh.run("jobs")
-    return _all(out, [NOTICE + r"\[1\] killed: lua -e", r"^no background jobs$"])
+    return _all(out, [NOTICE + r"\[1\] killed: " + shown, r"^no background jobs$"])
 
 
 def ctrl_z_then_bg(ssh):
     """Ctrl-Z stops a foreground job; `bg` runs it on; `kill` ends it."""
-    out = ssh.run(LOOP[:-2], keys="\x1a", keys_after=1.0)
-    ok, why = _all(out, [r"^\[1\] stopped: lua -e"])
+    line, shown, _ = long_job(ssh)
+    out = ssh.run(line[:-2], keys="\x1a", keys_after=1.0)
+    ok, why = _all(out, [r"^\[1\] stopped: " + shown])
     if not ok:
         return ok, why
-    ok, why = _all(ssh.run("jobs"), [r"^\[1\] stopped +\d+ s +lua -e"])
+    ok, why = _all(ssh.run("jobs"), [r"^\[1\] stopped +\d+ s +" + shown])
     if not ok:
         return ok, why
-    ok, why = _all(ssh.run("bg"), [r"^\[1\] lua -e .* &$"])
+    ok, why = _all(ssh.run("bg"), [r"^\[1\] " + shown + r" .* &$"])
     if not ok:
         return ok, why
     out = ssh.run("kill %1", timeout=20)
-    return _all(out, [NOTICE + r"\[1\] killed: lua -e"])
+    return _all(out, [NOTICE + r"\[1\] killed: " + shown])
 
 
 def question_stops(ssh):
     """A job that asks in the background stops; `bg` refuses it; `kill` cancels its question."""
+    if "this image has no Lua" in ssh.run("lua /x.lua"):
+        return True, "left out: its question is Lua's prompt"
     out = ssh.run("lua &")
     out += "\n" + ssh.run("jobs")
     ok, why = _all(out, [NOTICE + r"\[1\] stopped: lua \(asks a question; 'fg %1'\)$",

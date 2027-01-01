@@ -48,7 +48,7 @@ void codecopy_remember(const fs_stat_t *st, const uint8_t key[CODEAREA_HASH]);
 
 // A start has loaded code that others may have: there may be something to copy.
 void codecopy_made(void);
-// Root's switch, a setting (`lslib flash off`): nothing is copied, and no start gets a copy; what is in flash stays there. Also off: the
+// Root's switch, a setting (`progmem flash off`): nothing is copied, and no start gets a copy; what is in flash stays there. Also off: the
 // setting is stored and can't be read, as somebody may have turned it off so that no code can be read there.
 bool codecopy_off(void);
 // It was changed. Off: a copy being written is given up, and what runs from flash goes on, for itself. So does a start that has its code
@@ -62,7 +62,7 @@ void codecopy_rest(bool rest);
 // again. core/heaptag.c asks.
 bool codecopy_give_way(size_t n);
 
-// --- for `lslib` (shell/codecopy_cmd.h) ---
+// --- for `progmem` (shell/codecopy_cmd.h) ---
 bool codecopy_runs(const part_t *p);    // this code runs from a copy
 // The area, looked for now if nobody did. NULL: no memory for that.
 codearea_t *codecopy_look(void);

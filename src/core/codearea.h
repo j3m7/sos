@@ -128,7 +128,7 @@ void codearea_unuse(codearea_t *a, codearea_copy_t *c);
 // Its bytes aren't its file's, though the hash is. To be told while it is in use by whoever found out.
 void codearea_damaged(codearea_t *a, codearea_copy_t *c);
 
-// For `lslib`: one after the other from i = 0, NULL past the last; and its name, as it is in the flash, which
+// For `progmem`: one after the other from i = 0, NULL past the last; and its name, as it is in the flash, which
 // is anybody's text: termtext_line() before it is printed. "" while it is being erased.
 const codearea_copy_t *codearea_list(const codearea_t *a, unsigned i);
 void codearea_name(const codearea_t *a, const codearea_copy_t *c, char name[CODEAREA_NAME + 1]);

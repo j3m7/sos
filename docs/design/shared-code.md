@@ -156,7 +156,7 @@ copy B:       | table, variables | heap ... | stack | arguments |
 4. The routine relocates the data. The program starts with r9 set.
 
 **The list of shared parts** (`src/core/parts.c`) has for each part its hash, the length of its file, its place, its users, and "being loaded" or "ready". The rules that matter most:
-- **How many use a part isn't kept as a number.** The part has a list of references, one in each program's record, and "how many" is that list's length. So it can't differ from what `lslib` shows.
+- **How many use a part isn't kept as a number.** The part has a list of references, one in each program's record, and "how many" is that list's length. So it can't differ from what `progmem` shows.
 - **The reference is given back together with the program's memory** (`core1_place_give()`), never by a mechanism beside it. A second release does nothing, as that reference is in no list any more.
 - **To join a part takes** the same hash, the same length of the file and the same size of its code. A path or a time is never enough. A library is never taken for a program, nor the other way round. For libraries there is a second way, without reading the file again (§11).
 - **A reference is checked before it is followed:** it must name the part whose list it is in, and a list can't be longer than there are records. Else SOS stops with a message, as with a damaged heap. A record that was moved or used again would otherwise free code that others run.
@@ -203,7 +203,7 @@ The gate `/sys/bin/native` and the `x` bit are asked first, at each start, on a 
 - **What a part being loaded waits for** is listed: core 1 has to clear the program's memory first, so also for the turns of other programs. The loading goes on from the main loop, as today, and never from the starter's connection, or a starter who stops reading could hold it.
 - **The limit for waiting,** with a test in which the other start never ends.
 - **Privileged code writes for a program only into its data:** `box_may()` and `box_frame()` stay the only ways, with the part as code. A hostile test for each call that writes, with its target in the part, and one for a call made with the stack pointer in it. With root's programs having root's rights, this is what stands between a user and root.
-- **What `lslib` asks while it goes through the list** mustn't let the main loop run.
+- **What `progmem` asks while it goes through the list** mustn't let the main loop run.
 
 **As built** (2026-12-31: `src/native/codeload.c` loads the code, `src/native/run_host.c` starts it):
 - **The code's memory is taken before the program's own,** so the code lies at the start of the free PSRAM and the message about missing memory says what is left beside it. Within each 8 KB of the cache's way it lies where an arena's start does (`CORE1_ARENA_AT`).
@@ -249,9 +249,9 @@ makes compiler and library for programs in one part, for comparisons.
 |---|---|---|---|
 | **1. r9 in the compiler** | §4 behind an option; the linker orders the data, writes the pairs and OS/ABI 65. Today's form stays the default. No change to SOS | the random programs and the type tests in both forms; a test for each kind of address and pointer; the emulator's loader puts code and data at unrelated places, a different distance each run | code gets larger than today's by more than 1 % in `mail`, `irc` or `cc`; any of the eight programs over 5 % slower on the board |
 | **2. Two bases in the loader** | files of OS/ABI 65 load, each copy with its own code. The routine from flash | damaged files and the fuzzer as for ELF, with our compiler's files; the hostile programs; each check taken out once | the privileged part has to read relocations, or believe a number from the box |
-| **3. The list, not wired in** | a pure module, with what `lslib` shows of each part: every order of start, end, kill, failure, reset | PC, all orders of up to four users, a fuzzer | the count needs a release that isn't tied to the program's own memory |
-| **4. Sharing** | §5 whole with `-m` as in §9 and `lslib` (§10), behind a build switch | emulator: one is killed in its start while another waits for the part; the last user goes while core 0 writes out one of its constants; core 1's reset with two users; `read()` into shared code; a user's copy of root's file; the file replaced between two readings, by one of the same length; a part that goes while another start hashes; a fault inside the routine; `lslib` after each of these. Freed parts are filled with an instruction that faults | any of these fails for a reason of the design |
-| **5. dev-4** | `mail`, `irc`, `cc` twice, with the hostile programs beside them | memory back after the last end, and `lslib` shows nothing; the default and `-m` near the limit; start times first and second; the eight programs against today's form, with the part at several places of the cache | a second start takes over 50 ms longer than today's; memory is missing at the end |
+| **3. The list, not wired in** | a pure module, with what `progmem` shows of each part: every order of start, end, kill, failure, reset | PC, all orders of up to four users, a fuzzer | the count needs a release that isn't tied to the program's own memory |
+| **4. Sharing** | §5 whole with `-m` as in §9 and `progmem` (§10), behind a build switch | emulator: one is killed in its start while another waits for the part; the last user goes while core 0 writes out one of its constants; core 1's reset with two users; `read()` into shared code; a user's copy of root's file; the file replaced between two readings, by one of the same length; a part that goes while another start hashes; a fault inside the routine; `progmem` after each of these. Freed parts are filled with an instruction that faults | any of these fails for a reason of the design |
+| **5. dev-4** | `mail`, `irc`, `cc` twice, with the hostile programs beside them | memory back after the last end, and `progmem` shows nothing; the default and `-m` near the limit; start times first and second; the eight programs against today's form, with the part at several places of the cache | a second start takes over 50 ms longer than today's; memory is missing at the end |
 
 **After step 1 there is something to keep** (smaller programs), and after step 2 the way to code in flash is open. Steps 3 to 5 are for sharing alone. The limits are decided (the user, 2026-12-31).
 
@@ -326,7 +326,7 @@ The first has no advice about `-m`, as less of it wouldn't help. If the code is 
 - **Room for the code, none for the rest:** the second message. A part it had joined stays for the others, one it had just made goes.
 - **Nothing can be thrown out to make room,** as a part without users isn't kept.
 - **A start can fail though its code is in memory already.** That needs another start of the same program that was killed while it loaded, and two that then load at the same moment, or one that waited longer than the limit: for a short time both have a copy. Trying again helps. I accept that, as the other way would be to wait for a second start.
-- **It can be seen:** the sizes in `lslib` and the MEMORY in `ps` add up to what programs take.
+- **It can be seen:** the sizes in `progmem` and the MEMORY in `ps` add up to what programs take.
 
 - **Nobody can hold more by it than by running programs today:** a part lives only as long as a copy runs, and today each copy has its code as well.
 - **After an update** programs that run keep the old part, new ones get the new one. Both are there until the last old copy ends. The log of a fault names the part's hash, or nobody knows which version it was.
@@ -336,14 +336,14 @@ The first has no advice about `-m`, as less of it wouldn't help. If the code is 
 
 ## 10. Seeing what is shared
 
-**Asked for by the user, 2026-12-31:** "I also need a way to see what shared libraries are loaded and who is using them." The form below is approved ("lslib is good").
+**Asked for by the user, 2026-12-31:** "I also need a way to see what shared libraries are loaded and who is using them." The form below is approved. The name is the user's of 2027-01-01: the command lists code in flash too, and programs as well as libraries.
 
-**A command of its own, `lslib`,** in the form of Linux's `lsmod`: what is loaded, its size, by how many it is used and by whom. Linux has nothing that shows just this. There one asks `lsof` or `/proc/<number>/maps`, which list a line for each program and file.
+**A command of its own, `progmem`,** in the form of Linux's `lsmod`: what is loaded, its size, by how many it is used and by whom. Linux has nothing that shows just this. There one asks `lsof` or `/proc/<number>/maps`, which list a line for each program and file.
 
 With the library (sizes *worked out*, hashes and numbers invented). `mail` runs twice, `irc` and `cc` once:
 
 ```
-root# lslib
+root# progmem
   SIZE  HASH      USED  FILE
 106 KB  3f9a0c21     4  /var/lib/libc.so.1
                         104 alice /var/bin/mail
@@ -373,7 +373,7 @@ After an update of `mail` that `alice` still runs from before:
 - **"old"** when the path has another file now, by the file's number, size and time, and "(old: the file is gone)" when there is none. It is looked up when the command runs. That needs the card; without it nothing is said.
 - **Two paths with the same bytes,** a copy or a hard link, share one part. FILE is the path it was loaded from.
 - **The number is that of `ps`,** so `kill 104` works from here as well.
-- **What isn't shared isn't in the list.** The code of such a program counts in its MEMORY in `ps`. For all others MEMORY is what each has for itself. So `ps` and the last line of `lslib` add up to what programs take.
+- **What isn't shared isn't in the list.** The code of such a program counts in its MEMORY in `ps`. For all others MEMORY is what each has for itself. So `ps` and the last line of `progmem` add up to what programs take.
 - **Nothing there:** "nothing is shared". A test of a board can look for that at its end.
 - **A path is shown as `ps` shows it:** cut to 95 bytes, control characters made harmless. **Everybody sees the whole path under the system's places** (`/var/bin`, `/var/lib`, `/var/apps`). Of a program that lies elsewhere, in a home or in `/root`, others see the name without the directories; who started it, and root, see the path. For the part's own line it is enough to be one of its users. The rule goes by the path alone, so no line needs the card for it.
 - **A part being loaded** is in the list too, as its memory is taken: "-" for the hash, and "(being loaded)".
@@ -384,7 +384,7 @@ After an update of `mail` that `alice` still runs from before:
 - *`lsof`:* its FD column has the right words (`txt` a program's code, `mem` a library, `DEL` a replaced one). But who types it expects all open files, and each part's size would come once for each user of it.
 - *An option of `ps`:* `ps` has a line for each program. A part has several programs, so it would be another table under the same name, and Linux's `ps -m` and `-L` mean threads.
 
-**When:** the list of parts (step 3) holds what is shown. The path and the file's number, size and time lie with the part, in PSRAM that no program can write, and cost no SRAM. The text (`src/shell/lslib_text.c`) is written and tested with it. The command comes with sharing (step 4) and is used on the board in step 5. It begins with programs' code alone; libraries need nothing new, however many there are. `kill`, `ps`, `native` and `mem` get a word in their manuals.
+**When:** the list of parts (step 3) holds what is shown. The path and the file's number, size and time lie with the part, in PSRAM that no program can write, and cost no SRAM. The text (`src/shell/progmem_text.c`) is written and tested with it. The command comes with sharing (step 4) and is used on the board in step 5. It begins with programs' code alone; libraries need nothing new, however many there are. `kill`, `ps`, `native` and `mem` get a word in their manuals.
 
 ## 11. Shared libraries
 
@@ -471,6 +471,6 @@ firmware has, unchanged.
 - **It needs `libc.so.1`,** so there is one heap. `apps/pack.py` refuses a program that has one of these libraries without `libc.so.1`.
 - **Keys typed during a search wait for its end.** Ctrl-C and Ctrl-G stop it at once, and drop what was typed before them.
 - **Its data, 15 KB, is each program's own:** the frame being sent and one row at its widest, mostly.
-- **Not for other people's programs yet:** `cc` on a board doesn't bring the header. What is offered can't be taken back, so our own programs use it first.
+- **Not for other people's programs yet:** `cc` on a board doesn't bring the header. What is offered can't be taken back, so our own programs use it first: `mail` and `irc`.
 
 **Nothing here takes core 1 for granted,** as §5 says for programs.

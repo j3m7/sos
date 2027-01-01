@@ -6,7 +6,8 @@
 # <directory>: from this compiler, and from the tree's C library. So two compilers are one tree and two directories. Two C
 # libraries are two trees and one compiler; as both must run the same tests, name one tree for them each time, --want's too.
 # Everything is copied to a temporary folder first: nothing is written in a tree. A program that doesn't build
-# is named in <directory>/MISSING, with the first error; the run needs that file to be empty.
+# is named in <directory>/MISSING, with the first error; the run needs that file to be empty. The programs share their libraries:
+# the board needs the packages libc and libscreen.
 #
 # compare-kit.sh --want <tree> <directory>: what they must print, from the same sources and this PC's compiler and library,
 # and the files they read.
@@ -94,6 +95,9 @@ make_() {                                       # <name> <command>...: the comma
     fi
 }
 tools/libc.sh "$tcc" > "$work/said" 2>&1 || { cat "$work/said"; exit 1; }
+if [ -x tools/screen-so.sh ]; then              # an older tree has none, and mail and irc don't need it there
+    tools/screen-so.sh "$tcc" > "$work/said" 2>&1 || { cat "$work/said"; exit 1; }
+fi
 for c in examples/{hello,args,ask,clock,copy,doubles,files,tables}.c \
     tests/hostile/{dirty,read_sram,run_data,write_code,write_flash,deep_stack,loop,flood,sleeps,bad_calls,bad_spans,forged_return,leaves_open,keeps,spins}.c; do
     make_ "$(basename "$c" .c)" tools/cc.sh "$tcc" -O2 "$c" -o "$to/$(basename "$c" .c)"

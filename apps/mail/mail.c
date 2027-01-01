@@ -23,7 +23,7 @@
 #include "send.h"
 #include "settings.h"
 #include "store.h"
-#include "view.h"
+#include "libscreen.h"
 
 static const char *account;
 
@@ -231,7 +231,7 @@ static int read_mail(const char *home) {
     if (!account_settings(home, account, &s))
         return gone_wrong();
     const char *bad = reader_run(home, account);
-    return view_interrupted() ? 130 : bad ? failed(account, bad) : 0;
+    return ui_interrupted() ? 130 : bad ? failed(account, bad) : 0;
 }
 
 static int list_accounts(const char *home) {

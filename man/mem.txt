@@ -31,7 +31,7 @@ DESCRIPTION
     without Lua leaves its tag out ('version' shows the features
     line).
     'native' is what compiled programs hold, with the code that they share
-    ('man lslib').
+    ('man progmem').
     After a task has run on core 1 (a Lua script, say), also how deep the
     last task went into core 1's 32 KB stack, and which kind it was. That
     stack is heap, counted under 'core1' while a task runs and for 30 s
