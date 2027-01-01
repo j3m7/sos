@@ -181,27 +181,6 @@ static void report_hops(shell_t *sh, fetch_job_t *j) {
         shell_eprintf(sh, PLAIN_WARNING);
 }
 
-// After a failed request: if the handshake failed for want of a trusted root, say which and
-// what to do about it. Not when the approved list wasn't used: the error has said so and why, and
-// the root may be in it.
-static void tls_hint(shell_t *sh, const fetch_job_t *j) {
-    const tls_stats_t *ts = http_tls_stats(j->req);
-    if (!ts || !ts->untrusted || ts->roots_unused)
-        return;
-    if (ts->untrusted_issuer[0]) {
-        shell_eprintf(sh, "fetch: no trusted root for ");
-        write_text(sh, ts->untrusted_issuer, strlen(ts->untrusted_issuer));
-        shell_ewrite(sh, "\n", 1);
-    }
-    http_url_t u;                               // the host whose chain failed (the last hop)
-    if (!http_url_parse_any(http_url(j->req), &u, true))
-        shell_eprintf(sh, "fetch: to trust its root, run 'tls roots add %s' as root "
-                         "(man tls)\n", u.host);
-    else
-        shell_eprintf(sh, "fetch: to trust its root, run 'tls roots add <host>' as root "
-                         "(man tls)\n");
-}
-
 static void hash(fetch_job_t *j, const uint8_t *p, size_t n) {
     if (j->sha_hw)
         sha256hw_update(p, n);
@@ -306,7 +285,7 @@ static bool finish(shell_t *sh, fetch_job_t *j, fetch_end_t how, const char *why
     } else if (how == END_FAILED) {
         shell_eprintf(sh, "fetch: %s\n", why);
         if (j->phase == F_HEADERS)
-            tls_hint(sh, j);
+            http_root_hint(sh, "fetch", j->req);
     }
 #if SOS_HAVE_FILES
     if (j->open) {

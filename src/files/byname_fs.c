@@ -288,6 +288,9 @@ static __attribute__((noinline)) bool which_one(shell_t *sh, const char *word, c
         return true;
     }
     bool found = shell_byname_which(sh, word, out, BYNAME_WHICH_MAX);
+    const char *package = byname_package(word);
+    if (!found && package && !strcmp(out, "not found"))
+        snprintf(out, BYNAME_WHICH_MAX, "not found (" BYNAME_NOW_PROGRAM ")", word, package);
     shell_printf(sh, "%s: %s\n", word, out);
     return found;
 }

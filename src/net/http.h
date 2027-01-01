@@ -122,6 +122,10 @@ const char *http_url(const http_req_t *r);
 // Close the connection and free everything. r may be NULL.
 void http_close(http_req_t *r);
 
+// After a failed request: if the handshake failed for want of a trusted root, says whose and what to do about it,
+// each line beginning with the command's name.
+void http_root_hint(shell_t *sh, const char *command, const http_req_t *r);
+
 // The `http` shell command: http get|head <url>, http post <url> <text>.
 void http_command(shell_t *sh, char *args);
 

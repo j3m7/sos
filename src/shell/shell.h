@@ -1291,7 +1291,8 @@ const char *shell_sub_check(shell_t *sh, const char *line, bool cwd_unsure, char
 // own shell. `granted` is the SHELL_ROOT and SHELL_CONSOLE bits the line may use (0: neither).
 const char *shell_sub_check_as(unsigned granted, const char *line, char *why, size_t size);
 // How many words of `line`, each a part's first or after a `|` (run-by-name.md §5), no command table and no pipe filter knows, a
-// path /var/bin/<name> aside; the first of them is copied into `word` (`size` bytes). 0 also for a line that doesn't split.
+// path /var/bin/<name> aside; the first of them is copied into `word` (`size` bytes). A pattern and a `$?` count: what they name is
+// known only when the line starts. 0 also for a line that doesn't split.
 // Only the words are read, never the card. `cron add` asks it, to refuse a line that would run a script by its name.
 unsigned shell_line_unknown_words(const char *line, char *word, size_t size);
 

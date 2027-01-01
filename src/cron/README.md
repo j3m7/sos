@@ -74,8 +74,8 @@ its output in the log (#673). The design, with the decisions behind it, is
 - **The add check.** `cron add` runs `shell_sub_check_as()` for the entry's user (`SHELL_ROOT`
   for root's line, none for a user's) and refuses `sh` with a file the entry's user may not run
   (`cron_port_may_run(who, path)`: read and execute, any path; the same test the run's own open
-  makes). A word no command knows, as the first word or after a `|`, that is a name
-  (`byname_name_ok()`) or has a `/` is refused ("give the path", `names_script()` over `shell_line_unknown_words()`): a script run
+  makes). A word no command knows, as a part's first or after a `|`, is refused, whatever it looks like: a name, a path, a
+  pattern, a `$?` ("give the path", `names_script()` over `shell_line_unknown_words()`): a script run
   by its name (run-by-name.md §5) would change what an entry means when a file is added to a `bin`. Only the name of a program in `/var/bin` is taken,
   and `put_paths()` has written its whole path into the line before the check (`cron_port_installed()` looks at the card). A program or `sh` script of
   root's that others can change, or that has a directory above it that they can, is refused
