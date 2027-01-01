@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Julio Martinez
 """A model of the RP2350's double-precision coprocessor for run.py, which sets it to work when DCP is set: the instructions that our
 compiler's library and libc/sqrt.S use, in the order they use them (RP2350 datasheet, 3.6.2). It takes subnormal numbers for zero and gives
-zero for them, as the chip does. Its tables for 1/Y and 1/sqrt(X) aren't written down there: these are an RP2350 A2's, read out.
+zero for them, as the chip does. Its tables for 1/Y and 1/sqrt(X) aren't written down there: these are an RP2350 A2's, read out, and
+an A4 has the same.
 tests/libc/sqrt.c on a board says what the chip does."""
 import math
 import struct
