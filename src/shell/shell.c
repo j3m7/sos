@@ -217,8 +217,8 @@ static void cmd_version(shell_t *sh) {
                      "everyday use.\n");
 #endif
 #ifdef SOS_PERMANENT_COMMANDS
-    shell_printf(sh, "THIS IMAGE HAS THE PERMANENT COMMANDS (secure, bootkey add and revoke, shred): only for a "
-                     "board that may be lost.\n");
+    shell_printf(sh, "THIS IMAGE HAS THE PERMANENT COMMANDS (secure, bootkey add and revoke, shred): what "
+                     "they write is for good.\n");
 #endif
     shell_printf(sh, "board: serial %s (%s, %s)\n", serial, SOS_BOARD_NAME, SOS_CARRIER_NAME);
     shell_printf(sh, "chip: %s\n", chip);

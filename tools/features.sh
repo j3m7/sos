@@ -47,6 +47,9 @@ combos=(
     "forward:-DSOS_FEATURE_AP=ON -DSOS_FEATURE_FORWARD=ON"
     "full-test:-DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
+    # The release presets have the access point, forwarding and the permanent commands; the Debug images above have none.
+    # Without them as Release, which is also what our shared boards run as far as the permanent commands go:
+    "release-plain:--preset release -DSOS_FEATURE_AP=OFF -DSOS_FEATURE_FORWARD=OFF -DSOS_PERMANENT_COMMANDS=OFF"
     "minsize:--preset minsize"
     "minsize-test:--preset minsize -DSOS_TEST_COMMANDS=ON"  # the test commands optimised, without the stack trace's flags
     # "--features-of <preset>" stands for that preset's SOS_FEATURE_*, PICO_BOARD and SOS_CARRIER
@@ -57,6 +60,7 @@ combos=(
     # Release image its board passes run.
     "plus2w:--features-of plus2w"
     "plus2w-release:--preset release --features-of plus2w"
+    "plus2w-release-plain:--preset release --features-of plus2w -DSOS_FEATURE_AP=OFF -DSOS_FEATURE_FORWARD=OFF -DSOS_PERMANENT_COMMANDS=OFF"
     # Native programs are on there by default: off as Release, off with the test commands (whose
     # `core1 box` then brings the box's files itself), off with Lua and Python on.
     "plus2w-no-native-release:--preset release --features-of plus2w -DSOS_FEATURE_NATIVE=OFF"
@@ -76,7 +80,6 @@ combos=(
     # With the test commands too (what only both bring, `crash keymode` for one) where there is room: the image for
     # the board tests of #1814 has both in an update slot, and nothing here checks that it still fits.
     "permanent-test:-DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
-    "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
     "permanent-plus2w-no-code-in-flash:--features-of plus2w -DSOS_PERMANENT_COMMANDS=ON -DSOS_CODE_IN_FLASH=OFF"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
@@ -181,7 +184,7 @@ def values(name, seen=()):
     for parent in [inherits] if isinstance(inherits, str) else inherits:
         out.update(values(parent, seen + (name,)))
     out.update({k: v for k, v in p.get("cacheVariables", {}).items()
-                if k.startswith("SOS_FEATURE_") or k in ("PICO_BOARD", "SOS_CARRIER", "SOS_OTA")})
+                if k.startswith("SOS_FEATURE_") or k in ("PICO_BOARD", "SOS_CARRIER", "SOS_OTA", "SOS_PERMANENT_COMMANDS")})
     return out
 print(" ".join(f"-D{k}={v['value'] if isinstance(v, dict) else v}"
                for k, v in values(sys.argv[1]).items()))
@@ -284,13 +287,12 @@ for entry in "${combos[@]}"; do
     dir=build-features/$name
     log=$dir.log
     mkdir -p build-features
-    preset=debug
+    preset=debug own=''
     if [[ $flags =~ ^--preset[[:space:]]+([A-Za-z0-9_-]+)[[:space:]]*(.*)$ ]]; then
         preset=${BASH_REMATCH[1]} flags=${BASH_REMATCH[2]}
-        # The -U below would take away what the preset sets itself (board, carrier, OTA, features), and build
-        # another image under its name.
-        if [[ -n $(preset_features "$preset") ]]; then
-            printf '%-20s --preset %s sets a board, carrier or features: --preset release --features-of %s\n' "$name" "$preset" "$preset"
+        # The -U below takes away what the preset sets itself (board, carrier, OTA, features), so that is given again.
+        if ! own=$(preset_features "$preset"); then
+            printf '%-20s no preset %s in CMakePresets.json\n' "$name" "$preset"
             failed=1
             continue
         fi
@@ -303,8 +305,9 @@ for entry in "${combos[@]}"; do
         fi
         flags="$of ${BASH_REMATCH[2]}"
     fi
+    flags="$own $flags"                 # the last -D of a name counts
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
-    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER -U SOS_OTA -U SOS_CODE_IN_FLASH ${SOS_CMAKE_ARGS:-} \
+    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER -U SOS_OTA -U SOS_PERMANENT_COMMANDS -U SOS_CODE_IN_FLASH ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
         printf '%-20s configure failed: %s\n' "$name" "$log"
         failed=1

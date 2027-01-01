@@ -299,6 +299,19 @@ yasos_libc is left. The heap is SOS's own, by TLSF's method (`sdk/libc/heap/heap
 
 - **The gate:** `/sys/bin/native`, made `root:root` 0700, so only root may start programs until
   root gives it to a group. groups.md §5 is built for it.
+- **Installed programs need no gate** (the user, 2026-12-31). Who starts a program by its name, or by its path as the first
+  word of a line, may do so if it is `/var/bin/<name>` and root's alone: the file that was opened, and every directory above it, are
+  root's and not writable by others (`files_root_alone()`). [maystart.h](../../src/files/maystart.h) is the one rule, for the start and for
+  `which`, `help` and Tab. The file's own `x` bits are asked first, with the starter's rights, so `chmod 700` takes a program from the
+  others, and `pkg` keeps that over an update: the new file gets the same group and loses the same bits just before it gets the name.
+  - `byname_run()` marks the shell for the one call of `native_command()`. A typed `native /var/bin/irc`, with or without `-m`, has no
+    mark and asks the gate.
+  - A shell without a user has the gate only. So has everybody on a card that isn't adopted.
+  - `sd adopt` closes `/var/bin` and `/var/lib` (0700), each if anything is in it: that card's root was another one. What a package's
+    unfinished change left in `/var/apps` gets another name, or the next `pkg` would put it in place behind root's back. The mount puts the
+    other directories of the layout right, but leaves these two as narrow as it finds them, or as they are if it can't look.
+  - It opens code that root chose to everybody: the box ([§4](#4-the-box)) is what stands between a program that a user's
+    file leads astray and the firmware.
 - **The long form** is `native [-m <size>] <file> [<arg>...]`.
 - **By name:** a file that starts with the format's magic bytes is a native program, found in the
   same places and needing the same `x` bit. That is tested before run-by-name.md's rule that a
@@ -540,10 +553,9 @@ way to a DMA channel, so what was checked stays as it was.
 ### 12.4 Starting and stopping
 
 - **Who:** `/sys/bin/native` is made `root:root` 0700, with the record of a later `chmod` that groups.md §5
-  describes. Nobody but root starts a program until root gives the gate to a group. The program runs as
+  describes. Nobody but root passes it until root gives it to a group; what root installed needs none (§8). The program runs as
   its starter, root included (question 1). Core 0 keeps a pointer to that user's credential, no copy: `user del`
   makes it "nobody"'s, for a program that still runs too.
-  Starting by name tests the same gate.
 - **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is
   taken ([program-net.md](program-net.md) §6). The boot script is Lua's and can't start one.
 - **Memory:** what the file's header asks for in PSRAM (the heap, `-heap-size=<bytes>` of the compiler; its code,

@@ -432,6 +432,7 @@ struct shell {
     // else NULL: they die with the line.
     const words_t *words;
     shell_shown_t shown;        // what the screen shows of the line
+    bool by_name;               // the `native` being run now was made of a program's name (byname_run()); native_command() takes it away
     bool one_line;              // it runs one line and ends (`ssh -t board <command>`): no prompt, no other line
     bool raw_full;              // shell_raw_pass_full(): no more keys for the job in this pass
     shell_ahead_t ahead;        // input typed while a job ran

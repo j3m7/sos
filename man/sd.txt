@@ -333,7 +333,13 @@ DESCRIPTION
     root's 'cron' names it at the top until then); every runtime's gate
     (/sys/bin/lua, 'man group') is put back to root:root and its default
     mode, since a gate names its group by a number that may be a new group's
-    after 'config reset'; every staging directory is emptied whole, files
+    after 'config reset'; /var/bin and /var/lib, each if anything is in it,
+    are closed to all but root (0700), since everybody may start the programs
+    there and this card's root was another one; an install, update or removal
+    of a package that wasn't finished is renamed in /var/apps (.ready or .old
+    to .ready-1 or .old-1), so that 'pkg' doesn't go on with it (look at all
+    three, or install the packages again with 'pkg install -f', then 'chmod
+    755 /var/bin /var/lib'); every staging directory is emptied whole, files
     and directories in it; and it lists what it kept and what it took, and
     names the top-level entries of the card that aren't root's. Last it
     writes this configuration's id to /sys/owners and mounts the card as

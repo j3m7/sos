@@ -1,7 +1,7 @@
 # cc: a C compiler that runs on the board
 
 TinyCC with a code generator for this processor, a C library for SOS and a front end (`cc.c`) that tells it where its files are. On a Pico
-Plus 2 W whose firmware has native programs; root has to open `/sys/bin/native` for the user (`man native`).
+Plus 2 W whose firmware has native programs; everybody may start it if root installed it, but root has to open `/sys/bin/native` for a user to start what it makes (`man native`).
 
 ```
 cc hello.c -o hello

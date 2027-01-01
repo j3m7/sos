@@ -1604,7 +1604,10 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
             v[n++] = argv[i];
     }
     v[n] = NULL;
-    if (!shell_execute(sh, n, v)) {             // a build without Lua or native programs
+    sh->by_name = kind == BYNAME_NATIVE;        // for native_command() in this one call: files/maystart.h
+    bool known = shell_execute(sh, n, v);
+    sh->by_name = false;                        // refused before it got there: not the next line's
+    if (!known) {                               // a build without Lua or native programs
         if (kind == BYNAME_LUA)
             shell_eprintf(sh, "%.32s: a Lua script, and " NO_LUA "\n", argv[0]);
         else

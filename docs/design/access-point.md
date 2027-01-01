@@ -1,6 +1,6 @@
 # A Wi-Fi network of the board's own: design note
 
-Status (2026-12-27): issues 1 to 4 of §12 are built (`SOS_FEATURE_AP`, off by default): the network
+Status (2026-12-27): issues 1 to 4 of §12 are built (`SOS_FEATURE_AP`, on in the release builds since 2027-01-01): the network
 runs, gives out addresses and answers for names. WPA3 and transition mode (#1809) were tried and are in
 `wifi ap set security` (§3.3); WPA2 stays the default. 2026-12-27, earlier: the user chose plain forwarding over source NAT for stage 3
 (§13). The same day the access point was tried on a board (§3.1), and five points that didn't fit
@@ -480,7 +480,7 @@ Wi-Fi starts. Its longest is 848 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 
 ## 10. Build option
 
-`SOS_FEATURE_AP` in `cmake/features.cmake`, OFF by default while it is new, on both boards. C code
+`SOS_FEATURE_AP` in `cmake/features.cmake`, on in the release presets and off elsewhere, on both boards. C code
 tests `SOS_HAVE_AP` with `#if`; `version`, `health` and `sos.features()` show it.
 
 | In the option | In every build |
