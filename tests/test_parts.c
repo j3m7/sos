@@ -19,6 +19,7 @@
 
 static const char *broken;
 #define MODEL_MUST(holds) do { if (!(holds) && !broken) broken = #holds; } while (0)
+#define PARTS_MAX 4u                    // as many programs: every order of more would take hours
 #include "parts_model.h"
 
 static jmp_buf out;
@@ -137,9 +138,9 @@ TEST(a_reference_to_nothing) {
     part_ref_t r = { 0 };
     CHECK(parts_drop(&r) == NULL);
     CHECK(parts_loaded(&r, hash_of(0)) == NULL);
-    CHECK(!parts_new(&r, 1, 10, NULL, 10, &a_file));
-    CHECK(!parts_new(&r, 1, 10, &pool[0], 10, NULL));
-    CHECK(!parts_new(&r, 1, 10, &pool[0], 10, &(part_file_t){ .path = NULL }));
+    CHECK(!parts_new(&r, 1, 10, NULL, 10, 0, 10, &a_file));
+    CHECK(!parts_new(&r, 1, 10, &pool[0], 10, 0, 10, NULL));
+    CHECK(!parts_new(&r, 1, 10, &pool[0], 10, 0, 10, &(part_file_t){ .path = NULL }));
     CHECK_EQ(parts_next(&r, 1000), PARTS_LOAD);
     CHECK(!r.own);                      // nothing to wait for: the next ask may still find one
     CHECK(parts_at(0) == NULL);
@@ -150,11 +151,11 @@ TEST(one_too_many_is_refused) {
     model_reset();
     part_ref_t r[PARTS_MAX + 1] = { 0 };
     for (unsigned i = 0; i < PARTS_MAX; i++)
-        CHECK(parts_new(&r[i], i, i, &pool[i], 8, &a_file));
-    CHECK(!parts_new(&r[PARTS_MAX], 9, 9, &in, 8, &a_file));
+        CHECK(parts_new(&r[i], i, i, &pool[i], 8, 0, 8, &a_file));
+    CHECK(!parts_new(&r[PARTS_MAX], 9, 9, &in, 8, 0, 8, &a_file));
     CHECK(r[PARTS_MAX].part == NULL);
     CHECK(parts_drop(&r[1]) == &pool[1]);
-    CHECK(parts_new(&r[PARTS_MAX], 9, 9, &in, 8, &a_file));
+    CHECK(parts_new(&r[PARTS_MAX], 9, 9, &in, 8, 0, 8, &a_file));
 }
 
 // Mistakes of the caller, and a file whose hash is all zeros, as that of a part being loaded.
@@ -162,7 +163,7 @@ TEST(what_a_part_is_holds) {
     static const uint8_t zeros[PARTS_HASH];
     model_reset();
     part_ref_t a = { 0 }, b = { 0 };
-    CHECK(parts_new(&a, 1, 1000, &pool[0], 8, &a_file));
+    CHECK(parts_new(&a, 1, 1000, &pool[0], 8, 0, 8, &a_file));
     CHECK(!parts_join(&b, 2, 1000, 8, zeros));
     CHECK(parts_loaded(&a, hash_of(0)) == NULL);
     CHECK(parts_loaded(&a, hash_of(1)) == NULL);
@@ -176,7 +177,7 @@ TEST(the_numbers_begin_again) {
     model_reset();
     last_serial = UINT32_MAX;
     part_ref_t a = { 0 }, b = { 0 };
-    CHECK(parts_new(&a, 1, 1000, &pool[0], 8, &a_file));
+    CHECK(parts_new(&a, 1, 1000, &pool[0], 8, 0, 8, &a_file));
     CHECK_EQ(parts_next(&b, 1000), PARTS_WAIT);
     CHECK(b.waits != 0);
 }
@@ -198,7 +199,7 @@ TEST(a_reference_that_is_not_its_own) {
     for (unsigned how = 0; how < 5; how++) {
         model_reset();
         part_ref_t a = { 0 }, b = { 0 }, c = { 0 };
-        CHECK(parts_new(&a, 1, 1000, &pool[0], 8, &a_file));
+        CHECK(parts_new(&a, 1, 1000, &pool[0], 8, 0, 8, &a_file));
         CHECK(parts_loaded(&a, hash_of(0)) == NULL);
         CHECK(parts_join(&b, 2, 1000, 8, hash_of(0)));
         CHECK(parts_join(&c, 3, 1000, 8, hash_of(0)));
@@ -219,8 +220,8 @@ TEST(one_that_is_ready_is_found_first) {
     for (unsigned first = 0; first < 2; first++) {
         model_reset();
         part_ref_t a = { 0 }, b = { 0 }, c = { 0 };
-        CHECK(parts_new(first ? &a : &b, 1, 1000, &pool[0], 8, &a_file));
-        CHECK(parts_new(first ? &b : &a, 2, 1000, &pool[1], 8, &a_file));
+        CHECK(parts_new(first ? &a : &b, 1, 1000, &pool[0], 8, 0, 8, &a_file));
+        CHECK(parts_new(first ? &b : &a, 2, 1000, &pool[1], 8, 0, 8, &a_file));
         CHECK(parts_loaded(&a, hash_of(0)) == NULL);
         CHECK_EQ(parts_next(&c, 1000), PARTS_COMPARE);
     }
@@ -230,9 +231,9 @@ TEST(one_that_is_ready_is_found_first) {
 TEST(who_waits_stays_with_that_one) {
     model_reset();
     part_ref_t a = { 0 }, b = { 0 }, c = { 0 };
-    CHECK(parts_new(&a, 1, 1000, &pool[0], 8, &a_file));
+    CHECK(parts_new(&a, 1, 1000, &pool[0], 8, 0, 8, &a_file));
     CHECK_EQ(parts_next(&c, 1000), PARTS_WAIT);
-    CHECK(parts_new(&b, 2, 1000, &pool[1], 8, &a_file));
+    CHECK(parts_new(&b, 2, 1000, &pool[1], 8, 0, 8, &a_file));
     CHECK(parts_loaded(&b, hash_of(1)) == NULL);
     CHECK_EQ(parts_next(&c, 1000), PARTS_WAIT);
     CHECK(parts_drop(&a) == &pool[0]);
@@ -275,21 +276,21 @@ static const char *lslib(void) {
 }
 
 TEST(what_lslib_says) {
-    static const part_file_t libc = { .path = "/lib/libc.so.1" }, mail = { .path = "/var/bin/mail" }, tool = { .path = "/root/tools/x\ny" };
+    static const part_file_t libc = { .path = "/var/lib/libc.so.1" }, mail = { .path = "/var/bin/mail" }, tool = { .path = "/root/tools/x\ny" };
     static const uint8_t h1[PARTS_HASH] = { 0x3f, 0x9a, 0x0c, 0x21 }, h2[PARTS_HASH] = { 0xb8, 0x1e, 0x44, 0xd7 };
     part_ref_t l[4] = { 0 }, m[2] = { 0 }, t = { 0 };
     model_reset();
     CHECK_STR(lslib(), "nothing is shared\n");
-    CHECK(parts_new(&l[3], 107, 9, &pool[0], 106 * 1024, &libc));
+    CHECK(parts_new(&l[3], 107, 9, &pool[0], 106 * 1024, 0, 106 * 1024, &libc));
     CHECK(parts_loaded(&l[3], h1) == NULL);
     for (unsigned i = 3; i--;)
         CHECK(parts_join(&l[i], 104 + i, 9, 106 * 1024, h1));
-    CHECK(parts_new(&m[1], 106, 8, &pool[1], 255 * 1024 + 1, &mail));
+    CHECK(parts_new(&m[1], 106, 8, &pool[1], 255 * 1024 + 1, 0, 255 * 1024 + 1, &mail));
     CHECK(parts_loaded(&m[1], h2) == NULL);
     CHECK(parts_join(&m[0], 104, 8, 255 * 1024 + 1, h2));
     CHECK_STR(lslib(),
               "  SIZE  HASH      USED  FILE\n"
-              "106 KB  3f9a0c21     4  /lib/libc.so.1\n"
+              "106 KB  3f9a0c21     4  /var/lib/libc.so.1\n"
               "                        104 alice /var/bin/mail\n"
               "                        105 alice /var/bin/irc\n"
               "                        106 bob   /var/bin/mail\n"
@@ -305,16 +306,16 @@ TEST(what_lslib_says) {
     // Replaced and gone; a user that is over in `ps` already; a part being loaded, by a stranger; megabytes.
     file_now = LSLIB_REPLACED;
     CHECK(strstr(lslib(), "/var/bin/mail (old: the file was replaced)\n") != NULL);
-    CHECK(strstr(said, "/lib/libc.so.1\n") != NULL);
+    CHECK(strstr(said, "/var/lib/libc.so.1\n") != NULL);
     file_now = LSLIB_GONE;
     CHECK(strstr(lslib(), "/var/bin/mail (old: the file is gone)\n") != NULL);
     file_now = LSLIB_UNKNOWN;
     CHECK(strstr(lslib(), "/var/bin/mail\n") != NULL);
     CHECK(parts_drop(&l[0]) == NULL && parts_drop(&m[0]) == NULL);
-    CHECK(parts_new(&t, 99, 7, &pool[2], 1500 * 1024, &tool));
+    CHECK(parts_new(&t, 99, 7, &pool[2], 1500 * 1024, 0, 1500 * 1024, &tool));
     CHECK(strstr(lslib(), "1.4 MB  -            1  x y (being loaded)\n                        99 ?\n3 shared, 1.8 MB\n") != NULL);
     CHECK(strstr(said, "root") == NULL);
-    static const char *const places[][2] = { { "/lib/x", "/lib/x" }, { "/var/lib/x", "/var/lib/x" }, { "/var/apps/a/x", "/var/apps/a/x" },
+    static const char *const places[][2] = { { "/var/lib/x", "/var/lib/x" }, { "/var/apps/a/x", "/var/apps/a/x" },
                                              { "/var/binx/y", "y" }, { "/home/a/var/bin/z", "z" }, { "/x", "x" } };
     for (unsigned i = 0; i < sizeof places / sizeof *places; i++) {
         part_file_t f = { .path = places[i][0] };

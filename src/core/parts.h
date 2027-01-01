@@ -23,9 +23,13 @@
 
 #define PARTS_HASH 32u
 #ifndef PARTS_MAX
-// At least as many as records that can have a reference at once, or parts_broken() takes a list that is in order for a
-// broken one, and SOS stops. Where the records are (native/run_host.c) the build checks it.
-#define PARTS_MAX  4u
+// Parts at once: programs' and libraries'. One that finds no line is loaded all the same, and nobody shares it.
+#define PARTS_MAX  8u
+#endif
+#ifndef PARTS_USERS
+// References there can be at once. At least as many, or parts_broken() takes a list that is in order for a broken one, and SOS
+// stops. Where the records are (native/run_host.c) the build checks it.
+#define PARTS_USERS 20u
 #endif
 
 // What only `lslib` needs. It lies with the part, in memory that no program can write.
@@ -40,6 +44,7 @@ typedef struct part_ref part_ref_t;
 typedef struct {
     void *mem;                          // NULL: a free line of the list
     uint32_t bytes;                     // of the memory
+    uint32_t at, code;                  // where the code and constants are, and how many bytes: what makes two parts the same
     uint64_t file_len;
     const part_file_t *file;
     part_ref_t *users;                  // the latest first; never empty
@@ -70,13 +75,16 @@ parts_next_t parts_next(part_ref_t *r, uint64_t file_len);
 // It has waited long enough: parts_next() says PARTS_LOAD from now on.
 void parts_alone(part_ref_t *r);
 
-// The file has been read and hashed: is there a part of the same content, in `bytes` of memory as this start worked out for
+// The file has been read and hashed: is there a part of the same content, with `code` bytes of code as this start worked out for
 // itself? Then it is a user of it now. False: parts_next() says PARTS_LOAD from now on.
-bool parts_join(part_ref_t *r, uint32_t id, uint64_t file_len, uint32_t bytes, const uint8_t hash[PARTS_HASH]);
+bool parts_join(part_ref_t *r, uint32_t id, uint64_t file_len, uint32_t code, const uint8_t hash[PARTS_HASH]);
+// The caller knows that part `p` is ready and of the very file it has open, which nobody has changed since it was read
+// (native/codeload.c): a user of it without a hash. Only for libraries. False: it isn't ready, or r has one already.
+bool parts_join_file(part_ref_t *r, uint32_t id, part_t *p);
 
-// A new part in memory the caller took for it, being loaded. False: the list is full, or r has a part already, or there is
+// A new part in `bytes` of memory the caller took for it, its `code` bytes of code at address `at`, being loaded. False: the list is full, or r has a part already, or there is
 // no path (all three a bug).
-bool parts_new(part_ref_t *r, uint32_t id, uint64_t file_len, void *mem, uint32_t bytes, const part_file_t *file);
+bool parts_new(part_ref_t *r, uint32_t id, uint64_t file_len, void *mem, uint32_t bytes, uint32_t at, uint32_t code, const part_file_t *file);
 
 // It is loaded. If another start has made the same one meanwhile, r is a user of that one now, and the memory of its own
 // comes back, for the caller to free. NULL: it stays. Look at r->part->mem only after this.
@@ -87,7 +95,7 @@ void *parts_loaded(part_ref_t *r, const uint8_t hash[PARTS_HASH]);
 void *parts_drop(part_ref_t *r);
 
 // One after the other from i = 0, in no order; NULL past the last. What it says holds until the next call that changes the list.
-const part_t *parts_at(unsigned i);
+part_t *parts_at(unsigned i);
 unsigned parts_users(const part_t *p);      // it checks the list too
 // The one behind `r`, or the first with NULL; NULL: that was the last.
 const part_ref_t *parts_user(const part_t *p, const part_ref_t *r);

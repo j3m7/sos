@@ -75,7 +75,7 @@ it is refused as "not built for SOS". A static Linux program would otherwise sta
 built with each program (`sdk/start/note.c`) and takes it as `-DSOS_HEAP=N`; `sdk/tools/gcc.sh` does that. A symbol set at the
 link doesn't work there: GNU ld takes its value for an address, and refuses an address in a part that can't be written.
 
-**Refused**: another machine or kind of file; a library (`PT_INTERP`; `DT_NEEDED`); thread-local data
+**Refused**: another machine or kind of file; one that asks for another loader (`PT_INTERP`), or for a library (`DT_NEEDED`) in an image without shared libraries ([shared-code.md](shared-code.md) §11); thread-local data
 (`PT_TLS`); relocations in code (`DT_TEXTREL`); `DT_RELA`, packed tables (`DT_RELR`, Android's), a table for calls to a library (`DT_PLTRELSZ`) and any other relocation; a segment both writable and
 executable; an unknown version or way to find data; numbers that don't fit the file, the arena or each other ("damaged").
 Each has its own message, except what only the routine in the box sees (`DT_NEEDED`, `DT_TEXTREL`, the relocations): that is "damaged" too.
@@ -253,7 +253,7 @@ Our compiler makes one unless `-mno-fdpic` is given. The file has OS/ABI 65 and 
 
 ## 9. Shared libraries, a sketch for the FDPIC step
 
-Not built. First the C library and SOS's own code for programs (`sdk/view`, the parts of `src/` it uses).
+**The loader is built** as [shared-code.md](shared-code.md) §11 says, behind a switch; what follows is the sketch from before. First the C library and SOS's own code for programs (`sdk/view`, the parts of `src/` it uses).
 
 ### 9.1 What they save
 

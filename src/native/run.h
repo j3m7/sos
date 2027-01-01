@@ -18,11 +18,13 @@
 #include "native/abi.h"
 #include "native/box_check.h"
 #include "native/load.h"
+#include "native/load_lib.h"
 
 #define NATIVE_OUT      2048u           // the output's ring
 #define NATIVE_ARGS_MAX 4096u           // bytes of arguments and environment, their pointers included
 #define NATIVE_WORDS    256             // arguments at most: a line's, its patterns expanded
 #define NATIVE_LINE     257u            // a line typed, with its newline
+#define NATIVE_NAME     48u             // a function's name in a message, cut to fit
 #define NATIVE_LAST     256u            // bytes kept of what isn't shown while its screen is open
 
 // --- run_call.c ------------------------------------------------------------------------------------
@@ -88,7 +90,7 @@ typedef enum { NATIVE_CLEARING, NATIVE_READY, NATIVE_LOADED } native_stage_t;
 typedef enum { NATIVE_NO_MAIL, NATIVE_ASKED, NATIVE_ANSWERED } native_mail_t;
 typedef enum {
     NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_NOT_OUR_TWO, NATIVE_BAD_STACK, NATIVE_BAD_CHIP,
-    NATIVE_FAULTED, NATIVE_CUT,
+    NATIVE_FAULTED, NATIVE_CUT, NATIVE_MISSING, NATIVE_NO_ROOM,
 } native_end_t;
 
 // The large parts of a program's record, in PSRAM (docs/design/psram.md §3.3): bytes that come from the program or go to it, and
@@ -100,6 +102,8 @@ typedef struct {
     char line[NATIVE_LINE];             // core 0's alone: what the person typed, until it is read
     char last[NATIVE_LAST];             // ... and the end of what it printed under its screen
     openfiles_paths_t paths;            // core 0's alone
+    // For link_fix(), which has no more rights than the program: so nothing that SOS goes by is in it. Read before the program runs.
+    load_libs_t libs;
 } native_aside_t;
 
 // In the task's SRAM block: in no region of the program's. Core 0 fills it before the start.
@@ -114,6 +118,7 @@ typedef struct {
     // Core 1's from here.
     volatile native_end_t end;
     volatile int32_t status;
+    uint32_t module;                    // NATIVE_DAMAGED, NATIVE_MISSING: of which module; 0: the program. The name is in aside->data then
     fault_info_t fault;                 // NATIVE_FAULTED: what is known of it
     box_regs_t regs;
     // What it uses (native_use_copy()): `use` is as of its last call, and of its end.

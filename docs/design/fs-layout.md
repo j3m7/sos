@@ -93,6 +93,7 @@ puts it right (`owners_mount()`, `src/files/owners.c`).
 │   ├── lua/
 │   │   ├── lib/             modules (package.path)
 │   │   └── autorun.lua
+│   ├── lib/                 shared libraries, <name>.so.<number> (shared-code.md)
 │   ├── man/                 the added manual pages, <topic>.txt (#979)
 │   ├── www/                 root's pages for the web server (httpd.md); a user's are in ~/public_html
 │   ├── inbox/               files uploaded for a console install (man.tgz, zones.bundle) [1777]
