@@ -246,7 +246,7 @@ def has_lua(version):
 
 
 def programs_only(version):
-    """Whether the image leaves tar, unzip, less, edit and man to their programs (docs/building.md)."""
+    """Whether the image leaves tar, unzip, less, edit, man and http to their programs (docs/building.md)."""
     m = re.search(r"^features: +(.*)$", version, re.M)
     return bool(m) and "PROGRAMS_ONLY" in m[1].split("(off:")[0].split()
 

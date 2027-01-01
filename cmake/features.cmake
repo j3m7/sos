@@ -63,7 +63,7 @@ if (SOS_FEATURE_PYTHON AND NOT SOS_FEATURE_LUA)
 endif()
 # The commands that are programs on the card too (the list: ported_commands in src/shell/byname.h), left out of the
 # firmware, so that their names start the programs: to try those before the built-in ones go. In no preset.
-sos_feature(PROGRAMS_ONLY "tar, unzip, less, edit and man only as programs from the card (Plus 2 W only)" OFF)
+sos_feature(PROGRAMS_ONLY "tar, unzip, less, edit, man and http only as programs from the card (Plus 2 W only)" OFF)
 if (SOS_FEATURE_PROGRAMS_ONLY AND NOT SOS_FEATURE_NATIVE)
     message(FATAL_ERROR "SOS_FEATURE_PROGRAMS_ONLY=ON needs SOS_FEATURE_NATIVE=ON, which starts the programs (docs/building.md)")
 endif()

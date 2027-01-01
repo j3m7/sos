@@ -71,7 +71,7 @@ static inline const char *byname_package(const char *name) {
     static const struct {
         const char *name, *package;
     } ported_commands[] = {
-        {"tar", "tar"}, {"unzip", "tar"}, {"less", "base"}, {"edit", "base"}, {"man", "base"},
+        {"tar", "tar"}, {"unzip", "tar"}, {"less", "base"}, {"edit", "base"}, {"man", "base"}, {"http", "http"},
     };
     for (size_t i = 0; SOS_HAVE_PROGRAMS_ONLY && i < sizeof(ported_commands) / sizeof(ported_commands[0]); i++)
         if (!strcmp(name, ported_commands[i].name))

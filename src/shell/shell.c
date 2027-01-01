@@ -563,7 +563,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
 #endif
     shell_printf(sh, "ps                what runs on core 1, and whose it is\n");
+#if !SOS_HAVE_PROGRAMS_ONLY
     shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
+#endif
 #if SOS_HAVE_FILES
     shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops); - for a pipe\n");
 #else
@@ -3432,9 +3434,11 @@ static const shell_word_t lua_words[] = {W("-e"),
                                          {"-m", LUA_SIZES(lua_m_words), 0},
                                          END};
 #endif
+#if !SOS_HAVE_PROGRAMS_ONLY
 static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
 static const shell_word_t http_words[] = {
     {"get", url_start, 0}, {"head", url_start, 0}, {"post", url_start, 0}, END};
+#endif
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t mem_hold_psram_words[] = {W("leave"), END};
 static const shell_word_t mem_hold_words[] = {
@@ -3582,7 +3586,9 @@ static const shell_cmd_t commands[] = {
 #if SOS_HAVE_FILES
     {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},
 #endif
+#if !SOS_HAVE_PROGRAMS_ONLY
     {"http", http_command, NULL, http_words, 0},
+#endif
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
     {"passwd", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES},
     {"pin", pin_command, NULL, NULL, SHELL_ROOT},
