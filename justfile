@@ -70,6 +70,7 @@ test-sdk cc="build-cc":
     "${PYTHON:-python3}" sdk/tests/string-asm.py {{ quote(cc) }}
     sdk/tests/bool.sh {{ quote(cc) }}
     sdk/tests/screen.sh {{ quote(cc) }}
+    sdk/tests/piped.sh {{ quote(cc) }}
     sdk/tests/views.sh {{ quote(cc) }}
     SOS_SHARED= sdk/tests/self.sh {{ quote(cc) }}
     SOS_SHARED= apps/tetris/tests/test.sh {{ quote(cc) }}
