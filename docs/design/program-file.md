@@ -234,7 +234,7 @@ files go on working beside it.
 
 ### 8.1 A program in two parts
 
-Our compiler makes one with `-mfdpic`. The file has OS/ABI 65 and version 0 of it; all of §3 holds but this:
+Our compiler makes one unless `-mno-fdpic` is given. The file has OS/ABI 65 and version 0 of it; all of §3 holds but this:
 
 | Part | What the loader accepts |
 |---|---|

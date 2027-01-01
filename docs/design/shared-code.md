@@ -1,6 +1,6 @@
 # Sharing a program's own code
 
-Status (2026-12-31): **a plan on paper, nothing built.** The order is the user's (2026-12-30): first optimisations of the compiler, then this, then the shared C library
+Status (2026-12-31): **built; every C program is made so without an option** (the user, 2026-12-31). §5 has "As built" and the figures; the rest is the plan as it was. Next is the shared C library
 ([shared-library-trial.md](shared-library-trial.md)). §9 has whose memory it is, §10 how to see what is shared. Pico Plus 2 W only.
 
 A program that is started twice keeps its code in memory once. The figures are from `sdk/tools/shared-sums.py`, with the compiler at 01a27323 (j3m7/tinycc) and
@@ -226,6 +226,13 @@ The gate `/sys/bin/native` and the `x` bit are asked first, at each start, on a 
 | of four | 5776 KB | 4924 KB |
 
 After the last copy has ended, nothing of it is held.
+
+`cc`, whose two copies share 333 KB, starts in 328 ms, and in 266 ms while another one runs; in one part it took 378 ms. It builds itself on the
+board in 25.7 s instead of 28.2 s, with the same bytes as on a PC.
+
+**The default** is a line in the compiler's `config.h`, which `sdk/tools/build-cc.sh` writes, so the PC's compiler, the packages and `cc` on a board have it from
+one place. `-mno-fdpic` turns it off. A library of each form on a board would take its space twice, so there is only the one; on a PC `SOS_CC_FORM=one`
+makes compiler and library for programs in one part, for comparisons.
 
 **Nothing here takes core 1 for granted** (the user, 2026-12-31: core 0's idle time may be used one day; new code that needs core 1 says why in a comment). Two copies of one program may run at the same moment, one on each core:
 - The routine has no data of its own, and all the loader knows is in the program's record and memory. Both cores see flash and PSRAM through one cache, so both see the same code.

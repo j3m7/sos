@@ -35,6 +35,7 @@ from unicorn import arm_const as A
 import dcp
 
 BASE, SIZE = 0x11000000, int(os.environ.get("MEM", 1 << 20))     # MEM: the arena in bytes, as native -m
+APART = 36864                           # between code and data of a program in two parts; not out of MEM, as a board has no such gap
 REGS = [getattr(A, f"UC_ARM_REG_R{i}") for i in range(13)] + [A.UC_ARM_REG_SP, A.UC_ARM_REG_LR]
 O_KNOWN = 0o3 | 0o100 | 0o200 | 0o1000 | 0o2000
 
@@ -76,7 +77,7 @@ def loader(sos):
     with tempfile.TemporaryDirectory(prefix="sos-run-") as d:       # a library stays loaded without its file
         with open(f"{d}/shim.c", "w") as f:
             f.write(SHIM)
-        subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", "-DLOAD_APART=36864u", f"-I{sos}/src", f"{d}/shim.c",
+        subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", f"-DLOAD_APART={APART}u", f"-I{sos}/src", f"{d}/shim.c",
                         *[s for s in src if os.path.exists(s)], "-o", f"{d}/shim.so"], check=True)
         lib = C.CDLL(f"{d}/shim.so")
     lib.shim.restype = C.c_char_p
@@ -89,20 +90,22 @@ class Program:
         self.calls = self.most = self.use = 0
         with open(argv[0], "rb") as f:
             image = f.read()
+        self.apart = APART if image[:4] == b"\x7fELF" and image[7] == 65 else 0
+        self.arena_size = SIZE + self.apart
         strings = [os.environ.get("NAME", os.path.basename(argv[0]))] + argv[1:]
         env = ["USER=ann", "HOME=/"] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
         block = b"".join(s.encode() + b"\0" for s in strings + env)
         words = len(strings) + len(env) + 2
         args = (4 * words + len(block) + 7) & ~7
-        arena, out = (C.c_uint8 * SIZE)(), (C.c_uint32 * 6)()
-        why = loader(sos).shim(image, len(image), arena, C.c_uint32(BASE), SIZE, args, out)
+        arena, out = (C.c_uint8 * self.arena_size)(), (C.c_uint32 * 6)()
+        why = loader(sos).shim(image, len(image), arena, C.c_uint32(BASE), self.arena_size, args, out)
         if why:
             sys.exit(f"refused: {why.decode()}")
         entry, r9, self.heap, self.low, self.top, self.data = out
         top = self.top
         uc = self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         uc.ctl_set_cpu_model(A.UC_CPU_ARM_CORTEX_M33)
-        uc.mem_map(BASE, SIZE)
+        uc.mem_map(BASE, self.arena_size)
         uc.mem_write(BASE, bytes(arena))
         at, table_words = top + 4 * words, []
         for group in (strings, env):
@@ -156,7 +159,7 @@ class Program:
 
     # Whether the program may hand over these bytes; for an answer, not in its code.
     def inside(self, at, n, answer):
-        return (self.data if answer else BASE) <= at and at + n <= BASE + SIZE
+        return (self.data if answer else BASE) <= at and at + n <= BASE + self.arena_size
 
     def screen(self, n, a):
         if n in (37, 38, 39) and not self.inside(a[0], min(a[1], 4) if n == 37 else a[1], n != 38):
@@ -378,7 +381,7 @@ class Program:
     def show(self):
         room = bytes(self.uc.mem_read(self.heap, self.low - self.heap)).rstrip(b"\0")
         stack = bytes(self.uc.mem_read(self.low, self.top - self.low)).lstrip(b"\0")
-        print(f"memory: program {self.heap - BASE}, heap {len(room)}, stack {len(stack)} of {self.top - self.low}, "
+        print(f"memory: program {self.heap - BASE - self.apart}, heap {len(room)}, stack {len(stack)} of {self.top - self.low}, "
               f"files open at once {self.most}, calls {self.calls}"
               + (f", {self.code / 1e6:.1f} MB of code run" if self.code else ""), file=sys.stderr)
         if self.use:                    # what it tells SOS for `ps` and `time`
