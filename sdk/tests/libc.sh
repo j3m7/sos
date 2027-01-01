@@ -275,4 +275,16 @@ for level in "${levels[@]}"; do
         fi
     done
 done
+# The last of the two options counts; and a program without the C library has them too.
+tools/cc.sh "$tcc" --libc -O2 -mno-dcp -mdcp tests/libc/sqrt.c -o "$work/last" 2> /dev/null
+cmp "$work/last" out/sqrt-O2 || failed=1
+echo 'int main(int n, char **v) { double d = n + 0.5; return d * d == 2.25 ? 0 : 1; }' > "$work/alone.c"
+for o in -mdcp -mno-dcp; do
+    tools/cc.sh "$tcc" "$o" "$work/alone.c" -o "$work/alone$o"
+    DCP=1 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "$work/alone$o" 2> "$work/used" || failed=1
+    case $o:$(cat "$work/used") in
+        -mdcp:[1-9]*" instructions for the coprocessor" | -mno-dcp:"0 instructions for the coprocessor") echo "without the C library, $o: $(cat "$work/used")" ;;
+        *) cat "$work/used"; failed=1 ;;
+    esac
+done
 [ -z "${failed:-}" ]

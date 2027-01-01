@@ -102,6 +102,9 @@ library is marked in the same way, by itself (`-shared -private-code`).
 results to the last bit. The math functions are made of them; those for floats (`sinf`) are faster still, and `sqrtf()` is one
 instruction of the processor.
 
+Make few calls to SOS, and keep the code between them small. After a call, the program's code usually has to be fetched from PSRAM or flash
+again: on a Pico Plus 2 W, work with 15 KB of code took 0.09 ms on its own, 0.5 ms after an `fstat()` and 1 ms after a `read()` of 4 KB.
+
 The C library is musl, without threads, wide-character streams, networks, processes and locales other than "C". What differs from Linux:
 
 - A file opened by `sos_call(SOS_CALL_OPEN, ...)` with `SOS_O_UNFINISHED` goes when the program ends, however that is, unless it was renamed or kept first (`src/files/openfiles_abi.h`).
