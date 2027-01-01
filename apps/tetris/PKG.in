@@ -1,6 +1,7 @@
 name: tetris
-version: 1.1.0
+version: 1.2.0
 about: Tetris
+needs: libc >= 1.0
 board: psram
 bin: tetris sdk/out/tetris
 tree: sdk/out/card/licences
