@@ -1,16 +1,17 @@
 # base: commands of SOS as programs
 
 The full-screen commands that are to leave the firmware, in C over the shared library [`libscreen`](../libscreen/README.md), for a Pico
-Plus 2 W. So far `less` and `edit`; `man` follows. There is no package of them yet: `pkg` refuses one with the name of a built-in command, and both
+Plus 2 W. They are `less`, `edit` and `man`. There is no package of them yet: `pkg` refuses one with the name of a built-in command, and all
 are that. Until the built-ins go, the programs are started by their path:
 
 ```
 /var/bin/less <file>
 <command> | /var/bin/less
 /var/bin/edit <file>
+/var/bin/man [<topic>]
 ```
 
-They need the packages `libc`, and `libscreen` 1.2.0 or later (1.1.0 for `less`): with an older one they don't start, and SOS says what is missing. `edit`
+They need the packages `libc`, and `libscreen` 1.2.0 or later (1.1.0 for `less`, 1.0.0 for `man`): with an older one they don't start, and SOS says what is missing. `edit`
 needs a firmware that knows unfinished files (after 1 January 2027), or it saves nothing.
 
 ## less
@@ -37,6 +38,15 @@ and the next start opens it or, if it is in a `.~save`, names it. What differs f
 - **If SOS has no memory left for the screen,** `edit` ends, and what wasn't saved is in `<file>.~save`. It says so.
 - **A file that was deleted while root edited it** comes back as root's, with its old mode. `edit` says so when the file's owner has changed.
 
+## man
+
+It lists the manual pages and shows one, those in `/sys/man` before those in `/var/man`, as the built-in `man` does (`man man`), and in a pipe or into a file it
+writes the page's text. What differs:
+
+- **`man install` stays in the firmware.** Any user may ask for it, and it writes to `/sys/man`, which a program of theirs can't. Without pages this program says so, and doesn't offer the download.
+- **What can't be read or written** is an error for the list too: a list that says nothing is whole. Only a page whose first lines can't be read stands there without its description.
+- **The list has every page,** where the built-in stops at 256 in a directory.
+
 ## Building them
 
 On a Linux PC, from the top of this repository:
@@ -48,4 +58,4 @@ sdk/tools/screen-so.sh build-cc
 apps/base/build.sh build-cc -O2 <directory>
 ```
 
-The tests are `tests/less.sh` and `tests/edit.sh`, part of `just test-sdk`.
+The tests are `tests/less.sh`, `tests/edit.sh` and `tests/man.sh`, part of `just test-sdk`.

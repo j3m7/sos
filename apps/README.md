@@ -11,7 +11,7 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`vpnconf/`](vpnconf/README.md) | a WireGuard file from what a VPN provider gives |
 | [`mail/`](mail/README.md) | mail as a program, `mail` ([design](../docs/design/mail-program.md)). In C, for a Pico Plus 2 W |
 | [`irc/`](irc/README.md) | a small IRC client, `irc`. In C, for a Pico Plus 2 W |
-| [`base/`](base/README.md) | `less` and `edit`, and later `man`: the commands that the firmware is to do without. In C, for a Pico Plus 2 W. No package yet |
+| [`base/`](base/README.md) | `less`, `edit` and `man`: the commands that the firmware is to do without. In C, for a Pico Plus 2 W. No package yet |
 | [`libc/`](libc/README.md) | the C library that programs can share |
 | [`libcompress/`](libcompress/README.md) | compression that programs can share: zlib |
 | [`libscreen/`](libscreen/README.md) | the full-screen list, pager and editor that programs can share |
