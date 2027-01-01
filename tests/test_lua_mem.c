@@ -317,7 +317,23 @@ TEST(a_new_block_by_realloc_reserved_keeps_the_reserve) {
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
+// Where core 0 looks for them: always as the counters are, also after a refusal and when all is given back.
+TEST(what_it_holds_is_told) {
+    lua_mem_t m;
+    uint32_t told[3] = {9, 9, 9};
+    lua_mem_begin(&m, 10000, NULL);
+    fake_heap(HEAP_RESERVE + 100000);
+    m.told = told;
+    char *a = lua_mem_alloc(&m, NULL, 0, 8000);
+    CHECK(a && told[0] == 8000 && told[1] == 8000);
+    CHECK(!lua_mem_alloc(&m, NULL, 0, 4000) && told[0] == 8000 && told[1] == 8000);
+    a = lua_mem_alloc(&m, a, 8000, 1000);
+    CHECK(a && told[0] == 1000 && told[1] == 8000);
+    CHECK(!lua_mem_alloc(&m, a, 1000, 0) && told[0] == 0 && told[1] == 8000 && told[2] == 9);
+}
+
 TEST_MAIN(
+    RUN(what_it_holds_is_told);
     RUN(growth_past_the_reserve_is_refused_shrinking_is_not);
     RUN(a_new_block_by_realloc_reserved_keeps_the_reserve);
     RUN(the_block_holds_the_payload_and_the_ring);

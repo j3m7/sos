@@ -163,6 +163,7 @@ typedef struct {
     void (*kill)(void *of);             // `kill` was asked, and the stop comes next; NULL: nothing to note
     void (*watch)(void *of);            // at each look of core 0's loop while it runs; NULL: nothing to see to
     bool leaves;                        // it never looks at a stop: it is taken off core 1 at once
+    void (*look)(void *of);             // for `ps`, before row(): what takes too long for a row; NULL: nothing does
 } core1_place_kind_t;
 
 typedef struct {

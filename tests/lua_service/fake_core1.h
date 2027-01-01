@@ -32,6 +32,7 @@ bool fake_core1_row(struct core1_row *r);
 void fake_core1_kill(void);
 bool fake_core1_at_prompt(void);
 const script_job_t *fake_core1_job(void);
+void fake_core1_uses(uint32_t now, uint32_t most);      // the script says so of its memory
 script_told_t *fake_core1_told(void);
 
 // The task is there and its memory with it: what follows does something only then.

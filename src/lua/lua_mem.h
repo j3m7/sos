@@ -56,6 +56,7 @@ typedef struct {
     uint32_t room;          // shared heap: bytes it may grow before the heap is looked at again
     void *tlsf;             // arena: its allocator; NULL if it couldn't be made
     size_t arena;           // arena: its bytes
+    volatile uint32_t *told; // where core 0 finds `used` and `peak`, after one another; NULL: nowhere
 } lua_mem_t;
 
 // What a script with this limit needs of the runner (core1_memory_take()): the block it shares

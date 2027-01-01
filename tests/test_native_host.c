@@ -437,6 +437,9 @@ meter_id_t meter_enter(meter_id_t id, uint64_t at) {
     return was;
 }
 void meter_leave(meter_id_t was, uint64_t at) { (void)at; metered = was; }
+static meter_memory_t used_most;
+static unsigned n_used;
+void meter_memory(meter_id_t id, const meter_memory_t *m) { CHECK(id == metered || id == 0 || id == 7); used_most = *m; n_used++; }
 static bool gate_shut, chip_open, no_cred;
 static uint32_t tick;                   // what each look at the clock takes
 uint64_t time_us_64(void) { return now += tick; }
@@ -2871,6 +2874,75 @@ TEST(the_rows_of_two) {
     all_over();
 }
 
+// What `ps` and `time` get of a program's memory; nothing of it goes to the next one in its place.
+TEST(the_memory_it_uses) {
+    core1_row_t r = {0};
+    fresh();
+    n_used = 0;
+    native("native /prog");
+    kind->look(jobs_of_places[0].of);           // nothing of it runs yet
+    CHECK(row(0, &r) && r.mem_bytes == 2 * 1024 * 1024 && !r.used_bytes);
+    loaded();
+    kind->look(jobs_of_places[0].of);
+    CHECK(row(0, &r) && !r.used_bytes);          // it has said nothing
+    const load_t *l = &t->at;
+    const uint32_t rest = l->mem.data.end - l->mem.code.start - (l->stack_top - l->heap);
+    t->use_at = l->heap;
+    t->low_sp = l->stack_top - 64;
+    t->use.now = 30000;
+    t->use.most = 50000;
+    t->use.to = l->heap + 60000;
+    CHECK(row(0, &r) && r.used_bytes == rest + 30000);
+    memset((void *)(uintptr_t)l->stack_low, 0, l->stack_top - l->stack_low);
+    memset((void *)(uintptr_t)(l->stack_top - 5000), 1, 4);
+    CHECK(row(0, &r) && r.used_bytes == rest + 30000);          // nobody has looked
+    kind->look(jobs_of_places[0].of);
+    CHECK(row(0, &r) && r.used_bytes == rest + 35000 && r.mem_bytes == 2 * 1024 * 1024);
+    t->use.now = t->use.most = t->use.to = 0xffffffff;
+    CHECK(row(0, &r) && r.used_bytes <= r.mem_bytes);
+    t->use.now = 0;
+    t->use.most = 50000;
+    t->use.to = l->heap + 60000;
+    t->stack_used = 7000;
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!n_used && !step(false));
+    CHECK(n_used == 1 && !strcmp(used_most.name, "prog") && used_most.most == rest + 67000 && used_most.given == 2 * 1024 * 1024);
+    CHECK(used_most.heap == 60000 && used_most.blocks == 50000 && used_most.stack == 7000 && !used_most.at_least);
+    native("native /prog");                     // the next one: nothing of the last one's, not even how deep its stack was
+    memset((void *)(uintptr_t)t->at.stack_low, 1, 64);          // the loader's
+    kind->look(jobs_of_places[0].of);
+    loaded();
+    CHECK(row(0, &r) && !r.used_bytes);
+    t->use_at = t->at.heap;
+    t->use.to = t->at.heap + 1000;
+    CHECK(row(0, &r) && r.used_bytes == rest + 1000);
+    t->use_at = t->use.to = 0;
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false) && n_used == 1);
+    // Its line goes before it does, by Ctrl-C: said while the line is there, as of its last call.
+    native("native /prog");
+    loaded();
+    t->use_at = t->at.heap;
+    t->use.to = t->at.heap + 1000;
+    t->low_sp = t->at.stack_top - 300;
+    CHECK(!step(true) && n_used == 2 && used_most.most == rest + 1300 && used_most.stack == 300 && !used_most.blocks && used_most.at_least);
+    core1_ends(NATIVE_STOPPED, 0);
+    native_poll();
+    CHECK_EQ(n_used, 2);                        // not once more: its line's number may be another one's by now
+    // A stack too large to search: not sure, unless all of it was used.
+    for (int all = 0; all < 2; all++) {
+        native("native /prog");
+        loaded();
+        t->at.stack_low = t->at.stack_top - NATIVE_STACK_LOOK - 8;
+        t->use_at = t->at.heap;
+        t->use.to = t->at.heap + 1000;
+        t->stack_used = all ? NATIVE_STACK_LOOK + 8 : 500;
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false) && used_most.stack == (all ? NATIVE_STACK_LOOK + 8 : 500) && used_most.at_least == !all);
+    }
+    nothing_held();
+}
+
 TEST(ctrl_c_and_user_del_with_two) {
     two();
     look_at(1);
@@ -3591,6 +3663,7 @@ TEST_MAIN(
     RUN(all_places_taken);
     RUN(kill_with_two);
     RUN(the_rows_of_two);
+    RUN(the_memory_it_uses);
     RUN(the_name_of_a_long_path);
     RUN(ctrl_c_and_user_del_with_two);
     RUN(two_questions);

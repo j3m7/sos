@@ -192,8 +192,11 @@ static void place_row(void *of, core1_row_t *r) {
 }
 static void *noted;
 static void place_kill(void *of) { noted = of; }
+static void *looked_at;
+static void place_look(void *of) { looked_at = of; }
 static const core1_place_kind_t placed = { .name = "native", .entry = place_entry, .patience_s = 1, .program = true,
-                                           .stops_by_cut = true, .cut = was_cut_of, .row = place_row, .kill = place_kill };
+                                           .stops_by_cut = true, .cut = was_cut_of, .row = place_row, .kill = place_kill,
+                                           .look = place_look };
 static unsigned watched;
 static void watch_(void *of) { CHECK(of); watched++; }
 static const core1_place_kind_t served = { .name = "unpacking", .entry = place_entry, .patience_s = 1, .leaves = true,
@@ -333,6 +336,13 @@ TEST(the_list_of_what_runs) {
     q->waiting = CORE1_WAIT_CORE0;
     now += 2000000;
     CHECK(core1_row(1, &r) && r.id == one + 1 && r.state == CORE1_ROW_ASKS && r.age_s == 2 && !core1_row(2, &r));
+    CHECK(core1_row(1, &r) && r.looks && !looked_at);               // ps asks for the look, a row alone doesn't
+    core1_row_look(2);
+    CHECK(!looked_at);
+    core1_row_look(1);
+    CHECK(looked_at == cut_text2);
+    core1_row_look(0);
+    CHECK(looked_at == cut_text);
     CHECK(core1_kill(one + 2) && !noted && !p->stop && !q->stop);       // nobody's number
     CHECK(!core1_kill(one + 1) && noted == cut_text2 && q->stop && !p->stop);
     CHECK(core1_row(1, &r) && r.state == CORE1_ROW_STOPPING);

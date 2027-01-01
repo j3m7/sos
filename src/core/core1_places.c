@@ -103,8 +103,15 @@ static bool places_row(unsigned i, core1_row_t *r) {
                : p->waiting != CORE1_WAIT_NONE ? CORE1_ROW_WAITS : CORE1_ROW_RUNS;
     r->age_s = core1_place_seconds(p);
     r->cpu_us = core1_place_used(p);
+    r->looks = job->kind->look != NULL;
     job->kind->row(job->of, r);
     return true;
+}
+
+static void places_look(unsigned i) {
+    const core1_place_t *p = held(i);
+    if (p && p->held->job.kind->look)
+        p->held->job.kind->look(p->held->job.of);
 }
 
 static const char *places_kill(uint32_t id) {
@@ -170,7 +177,7 @@ bool core1_place_part(unsigned i, unsigned n, core1_part_t *part) {
 
 static const core1_kind_t places_kind = {
     .name = "programs", .entry = core1_places_run, .stack = CORE1_PLACES_STACK, .places = true,
-    .detail = places_detail, .tick = core1_tick_nothing, .row = places_row, .kill = places_kill,
+    .detail = places_detail, .tick = core1_tick_nothing, .row = places_row, .look = places_look, .kill = places_kill,
     .at_prompt = places_at_prompt,
 };
 

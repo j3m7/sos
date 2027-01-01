@@ -44,6 +44,7 @@
 #include "net/progconn.h"
 #include "script/script_opts.h"
 #include "script/script_rights.h"
+#include "shell/termtext.h"
 #include "time/timesync.h"
 
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program says what heap it needs
@@ -76,6 +77,7 @@ typedef struct {
     uint16_t starter_uid;
     char starter_name[CONFIG_USER_NAME_MAX + 1];
     char desc[96];                      // the program's path, cut to fit
+    uint32_t stack_seen;                // native_look_stack()'s; 0: nobody has asked
     uint8_t name_at;                    // where its last part begins there; at the end: that was cut off
     char *args;                         // argv and envp as they go into its memory
     uint32_t args_len;
@@ -149,11 +151,15 @@ static void file_done(prog_t *p) {
 _Static_assert(NATIVE_LINE == SHELL_LINE_MAX + 1, "a line of the shell's and a newline");
 static void input_answer(shell_t *sh, char *answer, void *arg);
 
+static void note_memory(const prog_t *p);
+
 static void finish(prog_t *p) {
     file_done(p);
     if (p->asking && p->owner)          // every way here ends the question first: a guard
         shell_question_drop_by(p->owner, input_answer, job_of(p));
     p->asking = false;
+    if (p->owner)                       // else its line is over, and the number may be another one's: leaves_line()
+        note_memory(p);
     heap_release(HEAP_NATIVE, p->args);
     p->args = NULL;
     heap_release(HEAP_NATIVE, p->calls);   // nothing in it is open: files_closed()
@@ -178,6 +184,37 @@ static const char *short_name(const prog_t *p) {
     return p->desc[p->name_at] ? p->desc + p->name_at : "a program";
 }
 
+// Core 1's words, each read once: it may be changing them.
+static native_used_t used(const prog_t *p, uint32_t stack) {
+    const sos_use_t use = { p->task->use.now, p->task->use.most, p->task->use.to };
+    return native_used(&p->task->at, p->has.bytes, &use, stack);
+}
+
+// What it used, for `time`, while its memory is still its own. Before its end that is as of its last call.
+static void note_memory(const prog_t *p) {
+    const uint32_t whole = p->task->at.stack_top - p->task->at.stack_low;
+    uint32_t stack = p->task->stack_used;
+    bool at_least = whole > NATIVE_STACK_LOOK;
+    if (!stack && p->task->low_sp) {    // it still runs, or core 1 was reset
+        stack = p->task->at.stack_top - p->task->low_sp;
+        at_least = true;
+    }
+    native_used_t u = used(p, stack);
+    if (!u.known)
+        return;
+    meter_memory_t m = { .most = u.most, .given = u.given, .heap = u.heap, .blocks = u.blocks, .stack = u.stack,
+                         .at_least = at_least && u.stack < whole };
+    utf8_copy(m.name, sizeof m.name, short_name(p));
+    termtext_line(m.name, sizeof m.name - 1, m.name);
+    meter_memory(p->meter, &m);
+}
+
+// Its line is over before it is (Ctrl-C, a pipe nobody reads any more): `time` says what it had used at its last call.
+static void leaves_line(prog_t *p) {
+    note_memory(p);
+    p->owner = NULL;
+}
+
 static void native_row(void *of, core1_row_t *r) {
     const prog_t *p = of;
     r->uid = p->starter_uid;
@@ -190,8 +227,17 @@ static void native_row(void *of, core1_row_t *r) {
     const load_t *l = &p->task->at;
     uint32_t bytes = l->apart ? l->mem.data.end - l->mem.data.start + p->has.bytes : l->mem.data.end - l->mem.code.start;
     r->mem_bytes = (bytes + 1023) & ~1023u;     // `ps` says it in KB; what lies beside code is no whole number of them
+    native_used_t u = used(p, p->stack_seen);
+    r->used_bytes = u.known ? u.now : 0;
     snprintf(r->what, sizeof r->what, "%s", p->desc);
     core1_row_name(r, p->name_at, strlen(p->desc));
+}
+
+// Nothing of the stack is read before its use_at is set: until the program runs there is the loader's in it.
+static void native_look_stack(void *of) {
+    prog_t *p = of;
+    if (p->task->use_at)
+        p->stack_seen = native_stack_used(&p->task->at, p->task->low_sp);
 }
 
 static void native_kill(void *of) {
@@ -202,7 +248,7 @@ static void native_kill(void *of) {
 #define PATIENCE_S 1                    // a program that never calls can't see a stop
 static const core1_place_kind_t native_kind = {
     .name = "native", .entry = native_entry, .patience_s = PATIENCE_S, .program = true, .stops_by_cut = true, .doubles = true,
-    .cut = native_cut, .row = native_row, .kill = native_kill,
+    .cut = native_cut, .row = native_row, .look = native_look_stack, .kill = native_kill,
 };
 
 // --- the start ---------------------------------------------------------------------------------------
@@ -397,7 +443,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->piece = p->piece_done = p->cleared = 0;
         p->load_error[0] = p->cut_why[0] = p->close_error[0] = '\0';
         p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = false;
-        p->line_len = p->line_at = p->tail_len = p->last_len = 0;
+        p->line_len = p->line_at = p->tail_len = p->last_len = p->stack_seen = 0;
         p->tail_ok = true;
         p->piped = shell_input_piped(sh);
         bool person = shell_has_terminal(sh) && !shell_output_piped(sh);
@@ -824,7 +870,7 @@ static void poll_task(prog_t *p) {
     // Its question went away with the shell's line or session: nobody will answer.
     if (p->asking && p->owner && !shell_question_pending_by(p->owner, input_answer, job_of(p))) {
         p->asking = false;
-        p->owner = NULL;
+        leaves_line(p);
         stop(p);
     }
     if (runs(p)) {
@@ -1159,7 +1205,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
         p->over_told = true;
     }
     if (!answer) {
-        p->owner = NULL;                // native_poll() finishes up
+        leaves_line(p);                 // native_poll() finishes up
         stop(p);
         return;
     }
@@ -1190,7 +1236,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (cancel) {                       // Ctrl-C, or the session ended: native_poll() finishes up
-        p->owner = NULL;
+        leaves_line(p);
         stop(p);
         return false;
     }

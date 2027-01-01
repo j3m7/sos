@@ -201,6 +201,9 @@ void script_screen_close(void);
 
 // --- the job ---------------------------------------------------------------------------------------------
 
+// Where a language keeps what it uses of its memory up to date, for `ps` and `time`: two words, bytes it holds now and the most it held.
+volatile uint32_t *script_mem_used(void);
+
 // At its start, and at its end with its result. In between the error's buffer is the language's to fill.
 void script_job_begin(void);
 char *script_job_error(size_t *cap);

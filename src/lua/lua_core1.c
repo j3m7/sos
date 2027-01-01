@@ -1819,6 +1819,7 @@ static void run_job(void) {
     uint64_t t0 = started_us = script_now_us();
     leaving = false;
     lua_mem_begin(&mem, script_job.mem_limit, script_job.mem);
+    mem.told = script_mem_used();
     script_job_begin();
     size_t cap;
     char *error = script_job_error(&cap);

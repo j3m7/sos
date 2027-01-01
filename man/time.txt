@@ -28,6 +28,7 @@ DESCRIPTION
         card: 617 KB read, 28 KB written
         net:  1251 KB in, 9 KB out
         heap: 45 KB at most
+        mem:  mail 1331 of 4096 KB at most (heap 1229, 1126 in use, stack 9)
 
     cpu     the processor time spent in the line's own steps, on core 0. What
             the board does meanwhile for others isn't in it, nor is receiving
@@ -55,6 +56,20 @@ DESCRIPTION
             Plus 2 W 12 KB) counts if the line was the one to start core 1,
             and there a script's own of 32 KB always, in the heap or in PSRAM.
             A script's memory in PSRAM counts whole.
+    mem     the most that a program or a script in Lua used of the memory it
+            was given ('native -m', 'lua -m'). If the line ran several, it is
+            the one that used most. For a program it is its code, unless that
+            can be shared ('lslib'), its variables and arguments, and, in
+            brackets, how far its heap went, the most that malloc() had given
+            out of it at once, and its stack at its deepest. What 'native -m'
+            has to give is more: room for all of its stack (32 KB, if the
+            program doesn't ask for another size), however little it used. One
+            that went beyond its stack shows all of it. For a program that
+            Ctrl-C or the end of a pipe stopped it is the state at its last
+            call to SOS. Then, and for a stack over 64 KB, the stack is the
+            deepest seen at such a call: 'at least'. For a script it is what
+            Lua took for it, without Lua's own stack. The line is left out
+            for a program that doesn't say what it uses ('man ps').
 
     'card' and 'net' are left out when there was none. Times are always in
     seconds with three decimals, sizes in KB (1024 bytes), rounded up. A pipe

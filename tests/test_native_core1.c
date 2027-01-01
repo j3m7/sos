@@ -47,6 +47,9 @@ typedef struct {
     uint32_t number, a[4];
     bool lost;                          // its frame isn't in its own memory
     bool over_frame;                    // its answer is to go over its frame
+    uint32_t says_at;                   // before the call it writes `says` there; 0: nothing
+    sos_use_t says;
+    uint32_t deep;                      // ... and a word so far down in its stack
 } call_t;
 static call_t calls[16];                // the program; answers[] is what each gave
 static uint32_t answers[16];
@@ -175,7 +178,8 @@ void core1_place_table(core1_place_t *p) {
 }
 
 fault_info_t fault_taken(void);
-fault_info_t fault_taken(void) { return (fault_info_t){ .cfsr = 0x82, .addr = 0x20000000, .program = true }; }
+static uint32_t fault_cfsr = 0x82;
+fault_info_t fault_taken(void) { return (fault_info_t){ .cfsr = fault_cfsr, .addr = 0x20000000, .program = true }; }
 
 box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
     CHECK(p == &place && r == &t.regs);
@@ -217,6 +221,8 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
                 CHECK(!"the stack holds something");
     } else {
         answers[i - 1] = frame[0];
+        if (t.use_at && calls[i - 1].says_at == t.use_at && calls[i - 1].number != SOS_CALL_HEAP)   // `ps` has it from then on
+            CHECK(t.use.now == calls[i - 1].says.now && t.use.most == calls[i - 1].says.most && t.use.to == calls[i - 1].says.to);
         CHECK(!memcmp(returns, frame + 1, sizeof returns));     // r1 to xPSR as they were at the call
     }
     if (i >= n_calls) {
@@ -225,6 +231,10 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
     }
     if (stop_at_entry == entries)
         place.stop = true;
+    if (calls[i].says_at)
+        memcpy(arena + (calls[i].says_at - BASE), &calls[i].says, sizeof calls[i].says);
+    if (calls[i].deep)
+        memset(arena + (t.at.stack_top - calls[i].deep - BASE), 1, 4);
     memcpy(frame, calls[i].a, sizeof calls[i].a);
     frame[4] = calls[i].number;
     if (calls[i].over_frame) {
@@ -598,8 +608,68 @@ TEST(sleeps) {
     }
 }
 
+// What the program says it uses, copied at each call and at its end, and how deep its stack went.
+TEST(what_it_uses) {
+    for (int apart = 0; apart < 2; apart++) {
+        const char *name = apart ? "tables-two.elf" : "hello-O2";
+        code_apart = apart;
+        fresh();
+        CHECK_EQ(go(name, (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);    // where its memory is
+        const uint32_t at = t.at.heap & ~7u, to = at + 64, end = t.at.mem.data.end, stack = t.at.stack_top - t.at.stack_low;
+        CHECK(!t.use_at && !t.use.to && !t.stack_used);
+#define HEAP(use, size) { .number = SOS_CALL_HEAP, .a = { to, (use), (size) }, .says_at = at, .says = { 1, 2, 3 } }
+        // At the last call before one that leaves it there, and then at the end, which no call comes before.
+        for (int how = 0; how < 4; how++) {
+            fresh();
+            leave_at = how ? 4 : 0;
+            leave_how = how == 1 ? BOX_LOOK : BOX_FAULT;
+            fault_cfsr = how == 3 ? CFSR_STKOF : 0x82;
+            CHECK_EQ(go(name, (call_t[]){ HEAP(at, 12), { .number = SOS_CALL_ISATTY, .says_at = at, .says = { 40, 50, to }, .deep = 400 },
+                                          { .number = SOS_CALL_EXIT, .says_at = at, .says = { 7, 90, to + 8 }, .deep = 1000 } }, 3),
+                     how == 0 ? NATIVE_EXITED : how == 1 ? NATIVE_CUT : NATIVE_FAULTED);
+            CHECK(t.use_at == at && t.use.now == 7 && t.use.most == 90 && t.use.to == to + 8);
+            CHECK_EQ(t.stack_used, how == 3 ? stack : 1000);
+            CHECK(!answers[0] && *(uint32_t *)(void *)(arena + (to - BASE)) == t.at.heap);
+        }
+        leave_at = 0;
+        fault_cfsr = 0x82;
+        // Not in memory that it may write, not whole, not at a word's address, not of that size: as if it had said nothing.
+        const struct { uint32_t at, n; } bad[] = { { t.at.mem.code.start, 12 }, { t.at.mem.code.end - 12, 12 }, { end - 8, 12 }, { end, 12 }, { at + 1, 12 },
+                                                   { at + 2, 12 }, { at, 0 }, { at, 8 }, { at, 16 }, { at, 0xffffffff }, { 0, 12 }, { 0xfffffffc, 12 }, { 0x20000000, 12 } };
+        for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
+            fresh();
+            CHECK_EQ(go(name, (call_t[]){ HEAP(bad[i].at, bad[i].n), EXIT(0) }, 2), NATIVE_EXITED);
+            CHECK(!answers[0] && !t.use_at && !t.use.to && !t.stack_used);
+        }
+        // Another place later; a bad one after a good one changes nothing.
+        fresh();
+        CHECK_EQ(go(name, (call_t[]){ HEAP(at, 12), HEAP(at + 16, 12), HEAP(3, 12), { .number = SOS_CALL_EXIT, .says_at = at + 16, .says = { 4, 5, 6 } } }, 4), NATIVE_EXITED);
+        CHECK(t.use_at == at + 16 && t.use.now == 4 && t.use.most == 5 && t.use.to == 6);
+    }
+    code_apart = false;
+}
+
+// The look at a stack by itself: nothing used, its first and its last word, and one too large to look at.
+TEST(how_deep_a_stack_is) {
+    code_may(PROT_READ | PROT_WRITE);
+    load_t l = { .stack_low = BASE + 4096, .stack_top = BASE + 4096 + NATIVE_STACK_LOOK };
+    memset(arena, 0, BYTES);
+    arena[4095] = 1;
+    arena[4096 + NATIVE_STACK_LOOK] = 1;                        // beside it
+    CHECK_EQ(native_stack_used(&l, 0), 0);
+    arena[4096 + NATIVE_STACK_LOOK - 1] = 1;
+    CHECK_EQ(native_stack_used(&l, 0), 4);
+    arena[4096 + 3] = 1;
+    CHECK_EQ(native_stack_used(&l, 0), NATIVE_STACK_LOOK);
+    l.stack_top += 8;
+    CHECK_EQ(native_stack_used(&l, l.stack_top - 300), 300);
+    CHECK_EQ(native_stack_used(&l, 0), 0);
+}
+
 TEST_MAIN(
     map_arena();
+    RUN(what_it_uses);
+    RUN(how_deep_a_stack_is);
     RUN(a_run);
     RUN(large_stack);
     RUN(output);

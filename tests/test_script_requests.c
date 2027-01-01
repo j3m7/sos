@@ -503,7 +503,12 @@ TEST(a_scripts_row) {
     begin();
     core1_row_t r = {.state = CORE1_ROW_RUNS};
     CHECK(fake_core1_row(&r) && r.shell == &stub_sh && r.line && !r.cron && r.state == CORE1_ROW_RUNS);
-    CHECK(r.mem_bytes && !strcmp(r.what, "lua -e x"));
+    CHECK(r.mem_bytes && !r.used_bytes && !strcmp(r.what, "lua -e x"));
+    fake_core1_uses(5000, 7000);
+    CHECK(fake_core1_row(&r) && r.used_bytes == 5000);
+    fake_core1_uses(0xffffffff, 7000);
+    CHECK(fake_core1_row(&r) && r.used_bytes == r.mem_bytes);
+    stub_used_most = (meter_memory_t){0};
     CHECK(!r.name_at && r.name_len == 6);                       // others see "lua -e", not the code
     static const char prompt[] = "name: ";
     fake_core1_ask(LR_INPUT, "", 0, 0, prompt, sizeof(prompt));
@@ -513,6 +518,20 @@ TEST(a_scripts_row) {
     CHECK(fake_core1_row(&r) && r.state == CORE1_ROW_STOPPING);
     stub_shell_answer(SHELL_EOF);
     collect();
+    CHECK(stub_used_most.most == 7000 && stub_used_most.given == r.mem_bytes && !strcmp(stub_used_most.name, "lua -e"));
+    CHECK(!stub_used_most.heap && !stub_used_most.stack);
+    start();                            // the next one has said nothing
+    CHECK(fake_core1_row(&r) && !r.used_bytes);
+    stub_used_most = (meter_memory_t){0};
+    collect();
+    CHECK(!stub_used_most.most);
+    start();                            // Ctrl-C: said while its line is there, and not once more to whoever has the number then
+    fake_core1_uses(300, 400);
+    stub_shell_cancel();
+    CHECK_EQ(stub_used_most.most, 400);
+    stub_used_most = (meter_memory_t){0};
+    collect();
+    CHECK(!stub_used_most.most);
 
     uint32_t handle;                    // cron's: no shell
     CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
