@@ -10,8 +10,9 @@ SYNOPSIS
     <command> | python -e <code>
 
 DESCRIPTION
-    Only on a Pico Plus 2 W whose image was built with it (SOS_FEATURE_PYTHON,
-    off by default); others say that 'python' is an unknown command.
+    Only on a Pico Plus 2 W whose image was built with it, and with Lua, which
+    it needs (-DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON, both off by
+    default); others say "this image has no Python".
 
     The language is MicroPython 1.29: Python 3's syntax and most of its
     built-in types, but not all of Python, and few of its modules.

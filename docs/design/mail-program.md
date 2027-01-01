@@ -301,10 +301,10 @@ of the program's first sync and one of the firmware's, two to four of the others
 
 **The full-screen views (step 6, `sdk/view`):** the firmware's `src/edit/{list,pager,editor,prompt,screen}.c` build unchanged
 as a program's, but for the key that stops a search, whose name is a macro now. `view.c` turns what they write for a terminal into
-the rows of the screen calls, and the calls' keys into theirs; `sdk/tests/views.c` is a program with all three (80 KB), tested in
+the rows of the screen calls, and the calls' keys into theirs; a program with all three (80 KB) was tested in
 the emulator and tried on dev-3. There, 60 pages through a text of 176 KB cost core 0 0.75 s and 0.76 s, starting the program
 included, against 1.17 s twice for `more`, which reads its file from the card again as it goes. The first part of the new page came
-after about 48 ms, against 28 ms.
+after about 48 ms, against 28 ms. Since 2027-01 they are the shared library `libscreen` ([shared-code.md](shared-code.md) §11), which `mail` and `irc` use.
 
 Ctrl-C ends `mail` everywhere (native.md §13.5), also in the editor, where it copies a selection in the firmware.
 The reader's editor saves the draft as it is typed instead.

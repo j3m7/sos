@@ -14,7 +14,7 @@ unzip=(files/unzip files/zip_parse)
 . "$sos/sdk/tools/shared-default.sh"
 zlib=$sos/sdk/out/libz.a
 [[ -z $SOS_SHARED ]] || zlib=$sos/sdk/out/libcompress.so.1
-# The heap: a job of up to 32 KB, zlib's 56 KB at most, and 128 KB for the paths that an extraction remembers.
+# The heap: 197 KB at most, for an extraction of more paths than it remembers (16384); a listing 65, making a gzipped archive 68.
 make_one() {
     local name=$1 mark=$2
     shift 2

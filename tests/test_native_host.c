@@ -1637,7 +1637,9 @@ TEST(unfinished_files) {
         char path[402], *end = path, whole[420] = "";
         fresh();
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
-        native("native /prog");
+        static const char NAME[] = "/a-program-with-a-long-name";       // longer than the log has of it
+        CHECK_EQ(fs_rename(&FS_SYSTEM, "/prog", NAME, 0), FS_OK);
+        native("native /a-program-with-a-long-name");
         loaded();
         for (int i = 0; i < 4; i++) {
             end += sprintf(end, "/%c%098d", 'a' + i, i);
@@ -1666,6 +1668,17 @@ TEST(unfinished_files) {
         CHECK(!strcmp(whole, path));
         job = NULL;
     }
+    // A program chooses its files' names: none of their control bytes reaches the terminal.
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, FLAGS, 0644, "a\x1b]0;b\a\x1b[2J\nc.part").value, 3);
+    fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_IO);
+    err_out[0] = '\0';
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    CHECK(!strcmp(err_out, "native: /prog: /a.]0;b..[2J c.part is left (remove it)\n"));
     // Root's, ended by Ctrl-C: recorded once, as it was made (shell_log_change_as() above wants an owner).
     fresh();
     by_root();
@@ -2388,6 +2401,27 @@ TEST(a_screen) {
     step(false);
     CHECK(!failed && !out[0] && strstr(said, "5 bytes printed"));
     nothing_held();
+}
+
+// It opens where the program's progress line was, which goes first.
+TEST(a_screen_over_a_progress_line) {
+    fresh();
+    terminal = true;
+    native("native /prog");
+    loaded();
+    CHECK(progress("1", "") > 0);
+    now += 600000;
+    CHECK(progress("1", "") > 0);
+    err_out[0] = '\0';
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    CHECK(!strcmp(err_out, ERASE));
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!view() && job);
+    while (step(false)) {}
 }
 
 TEST(screen_refusals) {
@@ -5787,7 +5821,7 @@ TEST(off_with_libraries) {
 }
 #endif
 
-// `lslib empty` works while it is off.
+// `progmem empty` works while it is off.
 TEST(emptied_while_off) {
     writer_fresh();
     codecopy_rest(true);
@@ -6270,6 +6304,7 @@ TEST_MAIN(
     RUN(aside_is_core_0s_own);
     RUN(time_and_directory);
     RUN(a_screen);
+    RUN(a_screen_over_a_progress_line);
     RUN(screen_refusals);
     RUN(last_words);
     RUN(last_words_and_the_line_before);

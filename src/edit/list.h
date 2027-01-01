@@ -15,7 +15,7 @@
 // of any length. The list never holds its rows: it asks a source for the ones on screen, a row
 // at a time, so a folder of 20,000 messages costs a screenful. It keeps the cursor, the scroll
 // position, the search and the bottom row. Pure C, host tested. It is for C
-// programs, which show it with sdk/view/view.h (mail does): no command of the firmware uses it.
+// programs, which show it with libscreen (sdk/view/libscreen.h; mail does): no command of the firmware uses it.
 //
 // The screen: rows of the list, the cursor's in reverse video, and one bottom row for the
 // status (the title, the program's own words, the position: 12/480), the search prompt, or a

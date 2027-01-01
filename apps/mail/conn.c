@@ -38,6 +38,12 @@ uint32_t conn_now(void) {
     return (uint32_t)t.tv_sec * 1000u + (uint32_t)(t.tv_nsec / 1000000);
 }
 
+uint64_t conn_now_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
 bool conn_random(void *to, size_t n) { return call(SOS_CALL_RANDOM, ptr(to), (int)n, 0) == (int)n; }
 
 void conn_begin(const account_ui_t *who) {

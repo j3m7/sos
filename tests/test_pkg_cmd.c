@@ -812,6 +812,35 @@ TEST(names_that_are_taken) {
     clean("/var");
 }
 
+static bool no_lua;
+bool pkg_board_has_lua(void);
+bool pkg_board_has_lua(void) { return !no_lua; }
+
+// An image without Lua takes no app in it, unless told to; one that is there is updated, listed and removed.
+TEST(in_lua_without_lua) {
+    setup();
+    no_lua = true;
+    pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+    pack_to("/p/tui-2.tgz", "tui", "2", "", tui, &key_mine);
+    run("pkg install /p/tui-1.tgz");
+    HAS("tui: in Lua, and this image has no Lua (-f installs it all the same)");
+    CHECK_EQ(failed_calls, 1);
+    CHECK(!there("/var/apps/tui"));
+    run("pkg install -f /p/tui-1.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(there("/var/apps/tui/tui.lua"));
+    run("pkg install /p/tui-2.tgz");
+    CHECK_EQ(failed_calls, 0);
+    run("pkg remove tui");
+    CHECK_EQ(failed_calls, 0);
+    static const entry_t text[] = {{"apps/notes/lua.txt", "x\n"}, {0}};     // no script
+    pack_to("/p/notes-1.tgz", "notes", "1", "", text, &key_mine);
+    run("pkg install /p/notes-1.tgz");
+    CHECK_EQ(failed_calls, 0);
+    no_lua = false;
+    clean("/var");
+}
+
 TEST(what_is_typed) {
     static const char *const bad[] = {"pkg", "pkg frob", "pkg install", "pkg install -x a", "pkg list a", "pkg remove",
                                       "pkg info", "pkg info a b", "pkg key frob", "pkg remove -f a"};
@@ -2599,7 +2628,7 @@ TEST(the_apps_packed_here) {
 TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
           RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
-          RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
+          RUN(root_installs_for_everyone); RUN(in_lua_without_lua); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it);
           RUN(a_library_is_roots); RUN(a_library_without_a_signature); RUN(a_library_for_a_home); RUN(a_library_that_is_being_read); RUN(a_launcher_that_is_being_read); RUN(a_library_opened_too_late_to_be_asked_for); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(what_cant_be_looked_at_is_not_replaced);
