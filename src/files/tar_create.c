@@ -81,8 +81,12 @@ _Static_assert(ABS_LEN - 2 <= TAR_NAME_MAX - 2, "and reads back");
 // still opening, whose handshake tls_admit() promised that room (#914, the user's decision D5).
 #define HEAP_KEEP   ((unsigned)heap_reserve())
 #define LEVELS      16              // directories deep the walk goes
+#ifdef SOS_PROGRAM
+#define DIRS_OPEN   2               // a program's most (files/openfiles.h)
+#else
 #define DIRS_OPEN   4               // and how many of them it keeps open at a time
-#define LINE_MAX    (TAR_NAME_MAX + 96)
+#endif
+#define SAID_MAX    (TAR_NAME_MAX + 96)
 #define PART        ".part"
 #define QUEUE       (4 * BUF)       // to the output: what one piece of work may make (the
                                     // archive's end is 10 KB of zeros), waiting for room
@@ -128,7 +132,7 @@ typedef struct {
     progline_t prog;                // on a terminal, without v (#679)
     level_t level[LEVELS];
     gzw_t gzw;
-    char line[LINE_MAX];
+    char line[SAID_MAX];
     uint8_t buf[BUF];
     uint8_t zbuf[BUF];
     size_t zlen;                    // to a file: zbuf[0..zlen) of the archive, not yet written.
