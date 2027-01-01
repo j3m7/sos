@@ -71,6 +71,10 @@ is needed: `native -m 4M /var/bin/cc ...`.
 A program that says what heap it needs gets that and its code, data and stack, however small; one that doesn't gets 2 MB:
 `cc -heap-size=16384 hello.c -o hello`. Past that heap `malloc()` returns NULL, so leave some room.
 
+SOS may keep a copy of a program's code in the board's flash, where anybody who has the board can read it, also if the card is encrypted.
+`cc -private-code hello.c -o hello` marks a program whose code is never to be copied there. Say it where the program is linked; a shared
+library is marked in the same way, by itself (`-shared -private-code`).
+
 `+`, `-`, `*`, `/` and `sqrt()` of doubles use the chip's coprocessor when the firmware opens it to programs, and software otherwise, with the same
 results to the last bit. The math functions are made of them; those for floats (`sinf`) are faster still, and `sqrtf()` is one
 instruction of the processor.
