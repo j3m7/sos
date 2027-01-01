@@ -87,7 +87,7 @@ static bool ask(core1_place_t *p, native_task_t *t, native_look_t *w) {
     t->mail = NATIVE_ASKED;
     p->waits++;
     p->waiting = CORE1_WAIT_CORE0;
-    core1_wake();
+    loop_wake(native_file_call(&w->req) ? WAKE_FILE_CALL : WAKE_CORE1);
     __dmb();                            // (as above)
     while (t->mail != NATIVE_ANSWERED && !core1_place_leaves(p))
         core1_place_wait(p, UINT64_MAX);

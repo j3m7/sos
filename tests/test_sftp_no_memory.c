@@ -3,7 +3,7 @@
 //
 // A request of an SFTP client that there is no memory for, through pico-sshd's real server.c and
 // wolfSSH with SOS's patches (src/ssh/patches/wolfsftp-no-memory.patch) over the fake lwIP: the
-// session ends.
+// session ends. So does one whose client closes its channel while TCP has no room for the answer.
 
 #include <stdlib.h>
 #include <string.h>
@@ -116,6 +116,7 @@ static int my_send(WOLFSSH *ssh, void *buf, word32 sz, void *ctx) {
     if (!no_room)
         return real_send(ssh, buf, sz, ctx);
     waited++;
+    ssh_server_session(sh_server(), 0)->send_blocked = true;    // as send_cb() does: the poll tries again
     return WS_CBIO_ERR_WANT_WRITE;
 }
 
@@ -179,8 +180,53 @@ static void request_without_memory(bool blocked) {
 TEST(a_request_without_memory_ends_the_session) { request_without_memory(false); }
 TEST(with_output_queued_too) { request_without_memory(true); }
 
+// The client closes the channel and keeps the connection. The answer to the close finds no room in TCP:
+// the close counts all the same.
+static void channel_closed(bool full) {
+    nmsgs = 0;
+    sftp_session();
+    sh_begin(SH_LOGGED_IN);
+    real_send = sh_server()->ssh_ctx->ioSendCb;
+    sh_server()->ssh_ctx->ioSendCb = my_send;
+    static const uint8_t connect[] = {0x00, 0};
+    event(connect, sizeof(connect));
+    deliver(0);
+    passes(60, true);
+    ssh_session_t *ss = ssh_server_session(sh_server(), 0);
+    CHECK(ss->cstate == CS_CONNECT && ss->sftp);
+
+    waited = 0;
+    no_room = full;
+    size_t first = nmsgs;
+    uint8_t b[5];
+    b[0] = 97;                                      // CHANNEL_CLOSE
+    put32(b + 1, 0);
+    msg(b, sizeof(b));
+    deliver(first);
+    passes(6, false);
+    CHECK_EQ(waited > 0, full);
+    CHECK(ss->cstate != CS_CONNECT);
+    no_room = false;
+    passes(60, true);
+    // The poll sends what waited. Then the client has 2 s to hang up, and doesn't.
+    static const uint8_t later[] = {0x60, 1, 0x2c};  // 3 s
+    event(later, sizeof(later));
+    passes(6, true);
+    CHECK(!wolfSSH_OutputPending(ss->ssh) || ss->cstate == CS_NONE);
+    event(later, sizeof(later));
+    passes(6, true);
+    CHECK(ss->cstate == CS_NONE);                   // the slot is free again
+    CHECK(!fake_conn_open(sh_conn(0)));
+    sh_end();
+}
+
+TEST(a_channel_closed_ends_the_session) { channel_closed(false); }
+TEST(so_does_one_closed_while_tcp_is_full) { channel_closed(true); }
+
 TEST_MAIN(
     CHECK_EQ(wolfSSL_SetAllocators(my_malloc, my_free, my_realloc), 0);
     RUN(a_request_without_memory_ends_the_session);
     RUN(with_output_queued_too);
+    RUN(a_channel_closed_ends_the_session);
+    RUN(so_does_one_closed_while_tcp_is_full);
 )
