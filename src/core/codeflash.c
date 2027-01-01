@@ -29,21 +29,21 @@ static uint32_t translation(uint32_t from, uint32_t bytes) {
     return from / STEP << QMI_ATRANS2_BASE_LSB | bytes / STEP << QMI_ATRANS2_SIZE_LSB;
 }
 
-bool codeflash_map(void) {
+uint32_t codeflash_map(void) {
     static bool set;
+    static uint32_t lost;
     const uint32_t first = translation(START, PART), second = translation(START + PART, CODEAREA_BYTES - PART);
     if (set && qmi_hw->atrans[2] == first && qmi_hw->atrans[3] == second)
-        return true;
+        return lost;
     qmi_hw->atrans[2] = first;
     qmi_hw->atrans[3] = second;
     __dsb();
     // By address: PSRAM's lines in the same cache may have been written and not stored yet.
     xip_cache_invalidate_range(CODEFLASH_WINDOW - XIP_BASE, CODEAREA_BYTES);
-    bool lost = set;
-    set = true;
-    if (lost)
+    if (set && ++lost)
         printf("flash: the window for programs' code was lost, and is set again\n");
-    return !lost;
+    set = true;
+    return lost;
 }
 
 typedef struct {

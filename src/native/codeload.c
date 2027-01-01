@@ -45,13 +45,14 @@ struct codeload {
                                         // CHECKS: its code is compared with a copy in flash, and nothing of it is written
     codearea_copy_t *copy;              // CHECKS: that one, which what it has is using
     bool differs;                       // CHECKS: its bytes aren't the file's
+    uint32_t lost;                      // CHECKS: codecopy_lost() before the first of them was read
     bool again;                         // the second reading, after a copy that wasn't the file's: it must have this hash
     uint8_t before[PARTS_HASH];
     bool lib;
     const fs_cred_t *who;               // a library's
     kept_t *kept;                       // what it is read through, until its code has it
     uint32_t data, data_bytes;          // a library's data: from where in the file, how many bytes
-    bool shares;                        // it is root's file alone, so others may have its code
+    bool shares;                        // it is root's file alone, so others may have its code; and the list has a line for it
     uint64_t until;                     // WAITS: not longer; 0: it hasn't begun
     uint32_t cleared, at;               // of the code's memory; of the file, read
     filehash_t hash;
@@ -204,7 +205,29 @@ static bool try_copy(codeload_t *c) {
         c->copy = NULL;
     }
     c->differs = false;
+    c->lost = codecopy_lost();
     return c->copy;
+}
+
+// The copy won't do: memory for its code after all. Who waits for this start goes on waiting for it. NULL, or why not.
+static const char *to_memory(codeload_t *c) {
+    codeload_has_t *has = c->has;
+    void *had = has->own;               // without a place in the list
+    c->copy = NULL;
+    c->what = LOADS;
+    const char *why = take(c);
+    if (why)
+        return why;
+    if (has->part.part) {
+        const label_t *m = has->own;
+        had = parts_move(&has->part, has->own, has->bytes, has->at, &m->file);
+        if (!had)
+            return "its code is ready already (a bug)";
+        has->own = NULL;
+        has->bytes = 0;
+    }
+    give_memory(had);
+    return NULL;
 }
 
 // What it has of a copy is given back: from here on it is a start that has nothing yet.
@@ -273,6 +296,7 @@ const char *codeload_begin(codeload_t **out, codeload_has_t *has, fs_file_t *f, 
     c->who = who;
     *has = (codeload_has_t){ 0 };
     c->shares = files_root_alone(f, path, &c->st);
+    (void)codecopy_lost();              // also for who finds the code in memory: it may be that of a copy
     c->st.size = fs_size(f);
     c->more_at = lib ? load_lib_more_at(heads->head, c->st.size, &why) : load_more_at(heads->head, c->st.size, &c->more_len, &why);
     if (lib) {
@@ -427,13 +451,13 @@ static codeload_step_t ends(codeload_t *c, const char **why) {
     if (c->lib)
         library_key(hash, c->is.more + LOAD_LIB_HASH);
     loop_due_now();                     // for who waits for it
-    if (CODECOPY && c->shares && !c->lib)
+    if (CODECOPY && !c->lib)            // root's alone: no other is hashed
         codecopy_remember(&c->st, hash);
     if (again(c) && memcmp(hash, c->before, PARTS_HASH)) {
         *why = "the file was changed while it was read";
         return CODELOAD_FAILED;
     }
-    const bool its = checks(c) && !memcmp(hash, c->copy->hash, PARTS_HASH);
+    const bool its = checks(c) && codecopy_lost() == c->lost && !memcmp(hash, c->copy->hash, PARTS_HASH);
     if (c->what == LOADS || (its && !c->differs)) {
         give_memory(parts_loaded(&has->part, hash));
         keep_with_part(c);
@@ -442,9 +466,10 @@ static codeload_step_t ends(codeload_t *c, const char **why) {
     if (checks(c)) {                    // another file's of the same length, which stays; or damaged
         if (its)
             codecopy_damaged(c->copy);
-        leave_copy(c);
+        *why = to_memory(c);
         c->again = true;
         memcpy(c->before, hash, PARTS_HASH);
+        return *why ? CODELOAD_FAILED : CODELOAD_MORE;
     }
     if (parts_join(&has->part, c->id, c->st.size, c->code, hash)) {
         keep_with_part(c);

@@ -275,6 +275,25 @@ static const char *lslib(void) {
     return said;
 }
 
+// Its memory is exchanged while it is loaded: who waits for it goes on waiting for the same one.
+TEST(a_part_that_moves) {
+    model_reset();
+    static uint8_t a[8], b[8];
+    static const part_file_t f = { .path = "/var/bin/x" }, g = { .path = "/var/bin/y" };
+    part_ref_t one = { 0 }, two = { 0 };
+    CHECK(!parts_move(&one, b, 9, 5, &g));
+    CHECK(parts_new(&one, 1, 1000, a, 8, 4, 3, &f));
+    CHECK_EQ(parts_next(&two, 1000), PARTS_WAIT);
+    CHECK(!parts_move(&one, NULL, 9, 5, &g) && !parts_move(&one, b, 9, 5, NULL) && one.part->mem == a);
+    CHECK(parts_move(&one, b, 9, 5, &g) == a);
+    const part_t *p = one.part;
+    CHECK(p->mem == b && p->bytes == 9 && p->at == 5 && p->code == 3 && p->file == &g && p->file_len == 1000 && !p->ready);
+    CHECK_EQ(parts_next(&two, 1000), PARTS_WAIT);
+    CHECK(!parts_loaded(&one, hash_of(0)) && !parts_move(&one, a, 8, 4, &f) && p->mem == b);
+    CHECK_EQ(parts_next(&two, 1000), PARTS_COMPARE);
+    CHECK(parts_join(&two, 2, 1000, 3, hash_of(0)) && !parts_drop(&one) && parts_drop(&two) == b);
+}
+
 TEST(what_lslib_says) {
     static const part_file_t libc = { .path = "/var/lib/libc.so.1" }, mail = { .path = "/var/bin/mail" }, tool = { .path = "/root/tools/x\ny" };
     static const uint8_t h1[PARTS_HASH] = { 0x3f, 0x9a, 0x0c, 0x21 }, h2[PARTS_HASH] = { 0xb8, 0x1e, 0x44, 0xd7 };
@@ -336,5 +355,6 @@ TEST_MAIN(
     RUN(a_reference_that_is_not_its_own);
     RUN(one_that_is_ready_is_found_first);
     RUN(who_waits_stays_with_that_one);
+    RUN(a_part_that_moves);
     RUN(what_lslib_says);
 )

@@ -199,6 +199,7 @@ static void setup(slot_id_t from, uint32_t at) {
     for (unsigned i = 0; i < 6; i++)
         fake_pads.io[i] = i + 1;
     fake_qmi.m[0].timing = 7, fake_qmi.m[0].rfmt = 8, fake_qmi.m[0].rcmd = 9;
+    fake_qmi.atrans[2] = 10, fake_qmi.atrans[3] = 11;
     rom = ROM_RIGHT;
     core1_stops = readable = joined = listening = wdog_on = true;
     own_network = beside = false;
@@ -254,6 +255,9 @@ TEST(kept_after_a_minute) {
         CHECK(whole(to));                                   // the flag clear, all else as it was
         CHECK_MEM(fake_flash + UPDRUN_FIRST_OFFSET, image[from == SLOT_B], 4096);
         CHECK(fake_pads.io[5] == 6 && fake_qmi.m[0].timing == 7 && fake_qmi.m[0].rcmd == 9);
+#ifdef SOS_CODE_IN_FLASH
+        CHECK(fake_qmi.atrans[2] == 10 && fake_qmi.atrans[3] == 11);
+#endif
         CHECK(!loop_until(1000));
         CHECK_EQ(buys, 1);                                  // it would turn the watchdog off
         boot(SLOT_NONE);

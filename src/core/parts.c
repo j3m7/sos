@@ -104,6 +104,18 @@ void *parts_loaded(part_ref_t *r, const uint8_t hash[PARTS_HASH]) {
     return NULL;
 }
 
+void *parts_move(part_ref_t *r, void *mem, uint32_t bytes, uint32_t at, const part_file_t *file) {
+    part_t *p = r->part;
+    if (!p || p->ready || !mem || !file || !file->path)
+        return NULL;
+    void *had = p->mem;
+    p->mem = mem;
+    p->bytes = bytes;
+    p->at = at;
+    p->file = file;
+    return had;
+}
+
 void *parts_drop(part_ref_t *r) {
     part_t *p = r->part;
     void *mem = NULL;

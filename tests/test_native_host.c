@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include "core/core1.h"
 #include "core/core1_box_chip.h"
@@ -600,8 +601,18 @@ static void fresh(void) {
 #if CODECOPY
 // --- the flash: the area where programs see it on a board -----------------------------------------------------------------
 
-static uint8_t *const flash = (uint8_t *)(uintptr_t)CODEFLASH_WINDOW;
-static bool window_lost;
+// The chip's side. What programs see is the same memory once more, at the window's address: nothing before the window is set, and
+// with the translation lost other bytes.
+static uint8_t *flash;
+static int flash_fd;
+static enum { UNSET, RIGHT, LOST } window;
+static uint32_t losses;
+static void show(int as) {
+    void *at = (void *)(uintptr_t)CODEFLASH_WINDOW;
+    if (mmap(at, CODEAREA_BYTES, as == UNSET ? PROT_NONE : PROT_READ, MAP_SHARED | MAP_FIXED, flash_fd, as == LOST ? 4096 : 0) != at)
+        abort();
+    window = as;
+}
 static bool f_erase(void *c, uint32_t at) { (void)c; memset(flash + at, 0xff, CODEAREA_SECTOR); return true; }
 static bool f_program(void *c, uint32_t at, const uint8_t *from, uint32_t n) {
     (void)c;
@@ -611,10 +622,11 @@ static bool f_program(void *c, uint32_t at, const uint8_t *from, uint32_t n) {
 }
 static void f_read(void *c, uint32_t at, uint8_t *to, uint32_t n) { (void)c; memcpy(to, flash + at, n); }
 const codearea_flash_t codeflash_chip = { f_erase, f_program, f_read, NULL };
-bool codeflash_map(void) {
-    bool was = window_lost;
-    window_lost = false;
-    return !was;
+uint32_t codeflash_map(void) {
+    losses += window == LOST;
+    if (window != RIGHT)
+        show(RIGHT);
+    return losses;
 }
 
 static uint64_t flash_ms = 1000000;
@@ -656,7 +668,7 @@ static void no_copy_used(void) {
 }
 static void flash_fresh(void) {
     memset(flash, 0xff, CODEAREA_BYTES);
-    window_lost = false;
+    show(UNSET);
 }
 #else
 static void no_copy_used(void) { }
@@ -1552,7 +1564,11 @@ static void map_arena(void) {
         exit(1);
     }
 #if CODECOPY
-    if (mmap(flash, CODEAREA_BYTES, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != flash) {
+    flash_fd = memfd_create("flash", 0);
+    flash = ftruncate(flash_fd, CODEAREA_BYTES + 4096) ? MAP_FAILED
+                                                      : mmap(NULL, CODEAREA_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, flash_fd, 0);
+    if (flash == MAP_FAILED || mmap((void *)(uintptr_t)CODEFLASH_WINDOW, CODEAREA_BYTES, PROT_NONE,
+                                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != (void *)(uintptr_t)CODEFLASH_WINDOW) {
         perror("the flash's address");
         exit(1);
     }
@@ -4323,7 +4339,7 @@ static unsigned readings(void) {
     read_bytes = 0;
     return n;
 }
-// The code's bytes of a copy, through the window.
+// The code's bytes of a copy, for the one who writes the flash.
 static uint8_t *code_of(const codearea_copy_t *c) { return flash + codearea_code(c); }
 
 TEST(it_runs_from_flash) {
@@ -4354,28 +4370,59 @@ TEST(it_runs_from_flash) {
     }
 }
 
-// One bit of it is another: in its first byte, its last, and where the file has nothing. It runs from PSRAM, and the copy is no more.
+// One bit of it is another: in its first byte, the last of the file's, the first and last of the filling, and in the middle. It runs from
+// PSRAM, and the copy is no more.
 TEST(a_damaged_copy) {
-    for (int where = 0; where < 4; where++)
-        for (int lost = 0; lost < 2; lost++) {
+    for (int where = 0; where < 5; where++) {
+        shared_fresh();
+        codearea_copy_t *c = copied();
+        CHECK(in_code + 2 < c->code);           // the filling is more than one byte
+        code_of(c)[(uint32_t[]){ 0, in_code, in_code + 1, c->code - 1, c->code / 2 }[where]] ^= 16;
+        native("native /var/bin/x");
+        load_all();
+        CHECK(!from_flash(0) && version_of(0) == 0 && readings() == 2);
+        CHECK_EQ(c->state, CODEAREA_DAMAGED);
+        CHECK(c->users == 0 && parts_users(parts_at(0)) == 1 && !parts_at(1));
+        ends_at(0);
+        native("native /var/bin/x");            // not looked at again
+        load_all();
+        CHECK(version_of(0) == 0 && !from_flash(0) && readings() == 1);
+        all_over();
+    }
+}
+
+// The window shows other bytes from some moment on, and is set again by this start or by another one's: no copy is called damaged for
+// it, and what was compared meanwhile isn't believed.
+TEST(the_window_is_lost) {
+    unsigned before = 0, after = 0;
+    for (unsigned k = 0; k < 14; k++)
+        for (int another = 0; another < 2; another++) {
             shared_fresh();
             codearea_copy_t *c = copied();
-            uint8_t *at = code_of(c) + (uint32_t[]){ 0, in_code, c->code - 1, c->code / 2 }[where];
-            *at ^= 16;
+            put_version("/var/bin/y", 1, 0755);
+            uint32_t was = losses;
             native("native /var/bin/x");
             clears(0);
-            window_lost = lost;
+            tick = 20000;                       // one step in each pass
+            polls(k);
+            bool done = is_loaded(0);
+            show(LOST);
+            if (another) {
+                native("native /var/bin/y");
+                polls(1);
+            }
+            tick = 0;
             load_all();
-            CHECK(!from_flash(0) && version_of(0) == 0 && readings() == 2);
-            CHECK_EQ(c->state, lost ? CODEAREA_GOOD : CODEAREA_DAMAGED);
-            CHECK(c->users == 0 && parts_users(parts_at(0)) == 1 && !parts_at(1));
-            ends_at(0);
-            native("native /var/bin/x");        // not looked at again; only for the other reason it was good
-            *at ^= lost ? 16 : 0;
-            load_all();
-            CHECK(version_of(0) == 0 && from_flash(0) == lost && readings() == 1);
+            if (done && !another)
+                show(RIGHT);                    // nobody looked since
+            CHECK(is_loaded(0) && version_of(0) == 0 && (!another || version_of(1) == 1));
+            CHECK(from_flash(0) == done && c->state == CODEAREA_GOOD && c->users == done);
+            before += !done;
+            after += done;
+            CHECK(losses == was + (!done || another));
             all_over();
         }
+    CHECK(before > 4 && after > 4);
 }
 
 // Another file as long as the old one. The copy is the old one's and stays; the new one isn't read twice at each start.
@@ -4410,19 +4457,68 @@ TEST(a_copy_of_another_file) {
     nothing_held();
 }
 
-// Who waited for the one that compares in vain loads it, or joins: never more than one file's reading too many.
+// Who waits for the one that compares in vain goes on waiting, and joins what that one loads then: no second memory for the code.
 TEST(two_at_a_damaged_copy) {
+    for (int damaged = 0; damaged < 2; damaged++) {     // or another file's
+        shared_fresh();
+        codearea_copy_t *c = copied();
+        if (damaged)
+            code_of(c)[in_code] ^= 1;
+        else
+            put_version("/var/bin/x", 1, 0755);
+        native("native /var/bin/x");
+        native("native /var/bin/x");
+        clears(0);
+        clears(1);
+        tick = 20000;
+        for (unsigned n = 0; n < 60; n++) {
+            native_poll();
+            CHECK(!parts_at(1));
+        }
+        tick = 0;
+        CHECK(is_loaded(0) && is_loaded(1) && version_of(0) == !damaged && version_of(1) == !damaged && !from_flash(0) && !from_flash(1));
+        CHECK(c->state == (damaged ? CODEAREA_DAMAGED : CODEAREA_GOOD) && c->users == 0 && parts_users(parts_at(0)) == 2);
+        CHECK_EQ(readings(), 3);
+        flash_work();
+        CHECK_EQ(copies_in(CODEAREA_DAMAGED), 0);
+        all_over();
+    }
+}
+
+// The first of three is killed while it compares. Nobody waits twice, so both others compare; in the end they have one part.
+TEST(who_waited_compares) {
     shared_fresh();
-    codearea_copy_t *c = copied();
-    code_of(c)[in_code] ^= 1;
+    const codearea_copy_t *c = copied();
+    for (int i = 0; i < 3; i++)
+        native("native /var/bin/x");
+    for (unsigned i = 0; i < 3; i++)
+        clears(i);
+    tick = 20000;
+    polls(2);
+    CHECK(!is_loaded(0));
+    kill_first();
+    ends_at(0);
+    polls(60);
+    CHECK(is_loaded(1) && is_loaded(2) && from_flash(1) && from_flash(2) && parts_users(parts_at(0)) == 2 && !parts_at(1) && c->users == 1);
+    all_over();
+}
+
+// No memory for what belongs to a copy: refused, and the copy isn't in use.
+TEST(no_memory_beside_a_copy) {
+    shared_fresh();
+    const codearea_copy_t *c = copied();
+    void *rest[64] = { 0 };
+    unsigned n = 0;
+    for (size_t b = POOL_BYTES; b > 64; b /= 2)
+        while (n < 64 && (rest[n] = psheap_alloc(b)))
+            n++;
     native("native /var/bin/x");
+    CHECK(failed && strstr(said, "not enough memory for its code: ") && c->users == 0);
+    while (n)
+        psheap_free(rest[--n]);
     native("native /var/bin/x");
     load_all();
-    CHECK(is_loaded(0) && is_loaded(1) && version_of(0) == 0 && version_of(1) == 0 && !from_flash(0) && !from_flash(1));
-    CHECK(c->state == CODEAREA_DAMAGED && c->users == 0 && !parts_at(1));
-    CHECK(readings() <= 4);
-    flash_work();
-    CHECK_EQ(copies_in(CODEAREA_DAMAGED), 0);
+    CHECK(from_flash(0));
     all_over();
 }
 
@@ -4502,6 +4598,33 @@ TEST(a_file_changed_between_two_readings) {
         all_over();
     }
     CHECK(refused > 0);
+    // The same without a line in the list of shared code.
+    unsigned alone = 0;
+    for (unsigned k = 1; k < 16; k++) {
+        shared_fresh();
+        code_of(copied())[in_code] ^= 1;
+        static part_ref_t others[PARTS_MAX];
+        static uint8_t mem[PARTS_MAX];
+        part_file_t o = { .path = "/o" };
+        for (unsigned i = 0; i < PARTS_MAX; i++)
+            CHECK(parts_new(&others[i], 1000 + i, 1, &mem[i], 1, 1, 1, &o));
+        fs_backend_t b = fs_mem_backend;
+        b.read = read_then_change;
+        fs_init(&b);
+        change_at = k;
+        native("native /var/bin/x");
+        load_all();
+        change_at = 0;
+        if (tasks[0] && !is_loaded(0)) {
+            core1_ends(NATIVE_STOPPED, 0);
+            CHECK(!step(false) && failed && strstr(said, "changed while it was read"));
+            alone++;
+        }
+        for (unsigned i = 0; i < PARTS_MAX; i++)
+            CHECK(parts_drop(&others[i]) == &mem[i]);
+        all_over();
+    }
+    CHECK_EQ(alone, refused);
     // No hash can be had from some moment on; between the two readings is one of them: it has its own code then.
     unsigned between = 0;
     for (unsigned k = 1; k < 16; k++) {
@@ -4558,9 +4681,21 @@ TEST(a_copy_without_the_list) {
         load_all();
         CHECK(is_loaded(0) && from_flash(0) == !bad && version_of(0) == 0 && c->users == !bad);
         ends_at(0);
+        if (bad) {                              // another file of the same length: read twice once, and remembered
+            codecopy_forget();
+            code_of(c)[in_code] ^= 1;
+            put_version("/var/bin/x", 1, 0755);
+            for (int k = 0; k < 3; k++) {
+                read_bytes = 0;
+                native("native /var/bin/x");
+                load_all();
+                CHECK(version_of(0) == 1 && readings() == (k ? 1 : 2));
+                ends_at(0);
+            }
+        }
         for (unsigned i = 0; i < PARTS_MAX; i++)
             CHECK(parts_drop(&others[i]) == &mem[i]);
-        CHECK_EQ(c->users, 0);
+        CHECK_EQ(codecopy_area()->copy[0].users, 0);
     }
     nothing_held();
 }
@@ -4590,6 +4725,25 @@ TEST(what_is_remembered) {
             codecopy_unuse(got);
     }
     CHECK_EQ(known, 32);
+    fs_stat_t st = { .size = c->file_len };
+    st.id.ino = 5000;
+    st.id.gen = 1;                              // the same number, another file
+    codearea_copy_t *got = codecopy_take(&st, c->code, c->at, NULL);
+    CHECK(got == c);
+    codecopy_unuse(got);
+    // Files of users' get no line: x, which is another file than the copy's, is read once after all of them.
+    put_version("/var/bin/x", 1, 0755);
+    for (int k = 0; k < 42; k++) {
+        bool x = k < 2 || k == 41;
+        if (!x)
+            put_version("/var/bin/z", 2, 0777);
+        read_bytes = 0;
+        native(x ? "native /var/bin/x" : "native /var/bin/z");
+        load_all();
+        CHECK(version_of(0) == (x ? 1 : 2) && readings() == (k ? 1 : 2));
+        ends_at(0);
+    }
+    fs_remove(&FS_SYSTEM, "/var/bin/z");
     nothing_held();
 }
 
@@ -4629,6 +4783,39 @@ TEST(libraries_from_flash) {
     }
 }
 
+// Two copies as long as each other of one library, the newer one written later: the older library finds its own at once.
+TEST(two_versions_of_a_library) {
+    libs_fresh();
+    static uint8_t newer[3][4096];
+    memcpy(newer, of_lib_file, sizeof newer);
+    fs_backend_t seen = fs_mem_backend;
+    seen.read = read_counted;
+    fs_init(&seen);
+    uint64_t took[2];
+    for (int k = 0; k < 4; k++) {
+        bool n = k % 2;
+        if (k == 1) {
+            uint32_t at = 52, from, len;
+            while (newer[L_ONE][at] != 1)
+                at += 32;
+            memcpy(&from, newer[L_ONE] + at + 4, 4);
+            memcpy(&len, newer[L_ONE] + at + 16, 4);
+            newer[L_ONE][from + len - 1] ^= 1;  // the last byte of its code
+            hash_again(newer[L_ONE], lib_len[L_ONE]);
+        }
+        put_lib(L_ONE, n ? newer[L_ONE] : of_lib_file[L_ONE], lib_len[L_ONE]);
+        read_bytes = 0;
+        native("native /var/bin/use");
+        load_all();
+        took[k / 2] = read_bytes;
+        CHECK(libs_right(0, n ? newer : of_lib_file) && (tasks[0]->at.mem.lib[1].start < BASE) == (k > 1));
+        CHECK_EQ(copy_all(), k == 0 ? 3 : k == 1);
+        ends_at(0);
+    }
+    CHECK_EQ(took[0], took[1]);
+    nothing_held();
+}
+
 // A header that has a library's hash as it is, or a program's with the library's bit turned, is nobody's.
 TEST(a_library_is_no_program) {
     for (int turned = 0; turned < 2; turned++) {
@@ -4655,6 +4842,9 @@ TEST(a_library_is_no_program) {
 static void with_copies(void) {
     RUN(it_runs_from_flash);
     RUN(a_damaged_copy);
+    RUN(the_window_is_lost);
+    RUN(who_waited_compares);
+    RUN(no_memory_beside_a_copy);
     RUN(a_copy_of_another_file);
     RUN(two_at_a_damaged_copy);
     RUN(a_comparison_that_ends_early);
@@ -4664,6 +4854,7 @@ static void with_copies(void) {
     RUN(what_is_remembered);
 #ifdef SOS_SHARED_LIBS
     RUN(libraries_from_flash);
+    RUN(two_versions_of_a_library);
     RUN(a_library_is_no_program);
 #endif
 }

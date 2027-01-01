@@ -90,6 +90,10 @@ bool parts_new(part_ref_t *r, uint32_t id, uint64_t file_len, void *mem, uint32_
 // comes back, for the caller to free. NULL: it stays. Look at r->part->mem only after this.
 void *parts_loaded(part_ref_t *r, const uint8_t hash[PARTS_HASH]);
 
+// It is being loaded, and its code will be elsewhere than was said: other memory, for the same start. Who waits for it goes on waiting
+// for it. What it had comes back, for the caller to free. NULL: it is ready, or none (a bug), and nothing was changed.
+void *parts_move(part_ref_t *r, void *mem, uint32_t bytes, uint32_t at, const part_file_t *file);
+
 // The program is over, or its start: nothing of it runs any more, on either core. If it was the last user, the part's memory
 // comes back, for the caller to free. Right at any time, with whatever r has, and again.
 void *parts_drop(part_ref_t *r);

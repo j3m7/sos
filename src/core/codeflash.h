@@ -7,7 +7,6 @@
 #ifndef SOS_CODEFLASH_H
 #define SOS_CODEFLASH_H
 
-#include <stdbool.h>
 #include <stdint.h>
 
 #include "core/codearea.h"
@@ -16,8 +15,9 @@
 
 extern const codearea_flash_t codeflash_chip;
 
-// Before anything is read through the window. False: it wasn't as it has to be though it had been set, so what was read since may
-// have been anything. It is right again now. Core 0 only, as everybody who starts a program is.
-bool codeflash_map(void);
+// At each start of a program, and before anything is read through the window: it is right from here on. Returns how often it was
+// found lost since the boot: if that is more than before, what was read in between may have been anything. Core 0 only, as
+// everybody who starts a program is.
+uint32_t codeflash_map(void);
 
 #endif

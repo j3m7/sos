@@ -1257,6 +1257,7 @@ add_executable(test_updrun test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_updrun BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
     ${SOS_ROOT}/src)
+target_compile_definitions(test_updrun PRIVATE SOS_CODE_IN_FLASH=1)
 add_test(NAME updrun COMMAND test_updrun)
 add_executable(test_updrun_4mb test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
     ${SOS_ROOT}/src/core/updtrial.c ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/config.c
@@ -1270,6 +1271,12 @@ add_executable(test_flashop test_flashop.c ${SOS_ROOT}/src/core/flashop.c)
 target_include_directories(test_flashop BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
     ${SOS_ROOT}/src)
 add_test(NAME flashop COMMAND test_flashop)
+# src/core/codeflash.c: the window in which programs run from flash, and what may be written there.
+add_executable(test_codeflash test_codeflash.c ${SOS_ROOT}/src/core/codeflash.c)
+target_include_directories(test_codeflash BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun ${SOS_ROOT}/src)
+# The chip's own number, for the check of the window's address: nothing reads through it here.
+set_source_files_properties(${SOS_ROOT}/src/core/codeflash.c TARGET_DIRECTORY test_codeflash PROPERTIES COMPILE_DEFINITIONS "FAKE_XIP_BASE=0x10000000u")
+add_test(NAME codeflash COMMAND test_codeflash)
 add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 

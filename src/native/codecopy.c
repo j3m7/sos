@@ -34,7 +34,6 @@ void codecopy_forget(void) {
 }
 
 static bool begin(void) {
-    (void)codeflash_map();
     if (all)
         return true;
     all = heap_alloc_from(HEAP_NATIVE, HEAP_POOL_PSRAM, sizeof *all);
@@ -67,9 +66,10 @@ void codecopy_unuse(codearea_copy_t *c) { codearea_unuse(&all->area, c); }
 uint32_t codecopy_at(const codearea_copy_t *c) { return CODEFLASH_WINDOW + codearea_code(c); }
 
 void codecopy_damaged(codearea_copy_t *c) {
-    if (codeflash_map())
-        codearea_damaged(&all->area, c);
+    codearea_damaged(&all->area, c);
 }
+
+uint32_t codecopy_lost(void) { return codeflash_map(); }
 
 void codecopy_remember(const fs_stat_t *st, const uint8_t key[CODEAREA_HASH]) {
     if (!all)

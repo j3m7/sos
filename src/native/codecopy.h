@@ -32,7 +32,10 @@ codearea_copy_t *codecopy_take(const fs_stat_t *st, uint32_t code, uint32_t at, 
 void codecopy_unuse(codearea_copy_t *c);
 // Where a program finds its code.
 uint32_t codecopy_at(const codearea_copy_t *c);
-// It has its file's key and other bytes: no launch takes it any more. Unless the window was lost: then that is why.
+// At each start, and before and after a copy is compared: the window is right from here on, and how often it was lost so far. If that
+// has changed meanwhile, the comparison says nothing.
+uint32_t codecopy_lost(void);
+// It has its file's key and other bytes: no launch takes it any more.
 void codecopy_damaged(codearea_copy_t *c);
 // What this file's code goes by, for its next launch. A wrong memory costs a second reading of the file, and nothing else.
 void codecopy_remember(const fs_stat_t *st, const uint8_t key[CODEAREA_HASH]);
@@ -46,6 +49,7 @@ static inline codearea_copy_t *codecopy_take(const fs_stat_t *st, uint32_t code,
 }
 static inline void codecopy_unuse(codearea_copy_t *c) { (void)c; }
 static inline uint32_t codecopy_at(const codearea_copy_t *c) { (void)c; return 0; }
+static inline uint32_t codecopy_lost(void) { return 0; }
 static inline void codecopy_damaged(codearea_copy_t *c) { (void)c; }
 static inline void codecopy_remember(const fs_stat_t *st, const uint8_t key[CODEAREA_HASH]) { (void)st, (void)key; }
 #endif
