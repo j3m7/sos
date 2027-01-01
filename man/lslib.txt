@@ -87,9 +87,9 @@ COPIES IN FLASH
     says how many. Those that programs run from stay until the programs end; if
     the board restarts before that, run it again. Until they are erased,
     whoever has the board and a cable can read these programs' code and names,
-    on a secured board too. Nothing is switched off: a program started after
-    that is copied again. Neither 'config reset' nor 'sd format' erases the
-    copies; 'shred' does.
+    on a secured board too. Unless 'lslib flash' is off, a program started
+    after that is copied again. Neither 'config reset' nor 'sd format' erases
+    the copies; 'shred' does.
 
     'lslib flash off' switches it off, at once and after every restart: nothing
     is copied any more, and no program starts from a copy. One that runs from
@@ -97,7 +97,7 @@ COPIES IN FLASH
     can be read: the answer says how many there are. So that no code can be
     read there, run 'lslib empty' too; it works while this is off. 'lslib' and
     'config' say that it is off. If the board's settings are damaged and can't
-    be read, it is off too.
+    be read, it is off too, until 'setup' replaces them: then it is on.
 
     'lslib flash on' switches it on again, as on a new board and after 'config
     reset'. Copies that are still there are compared with their files and used.

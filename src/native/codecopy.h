@@ -51,7 +51,8 @@ void codecopy_made(void);
 // Root's switch, a setting (`lslib flash off`): nothing is copied, and no start gets a copy; what is in flash stays there. Also off: the
 // setting is stored and can't be read, as somebody may have turned it off so that no code can be read there.
 bool codecopy_off(void);
-// It was changed. Off: a copy being written is given up, and what runs from flash goes on, for itself.
+// It was changed. Off: a copy being written is given up, and what runs from flash goes on, for itself. So does a start that has its code
+// by then; one that is still comparing gets none from flash. On: what runs is looked at, without another start.
 void codecopy_switched(void);
 // Each pass of the main loop.
 void codecopy_poll(void);
@@ -80,6 +81,7 @@ static inline codearea_copy_t *codecopy_take(const fs_stat_t *st, uint32_t code,
 static inline void codecopy_unuse(codearea_copy_t *c) { (void)c; }
 static inline uint32_t codecopy_at(const codearea_copy_t *c) { (void)c; return 0; }
 static inline void codecopy_made(void) { }
+static inline bool codecopy_off(void) { return true; }
 static inline void codecopy_poll(void) { }
 static inline void codecopy_rest(bool rest) { (void)rest; }
 static inline bool codecopy_runs(const part_t *p) { (void)p; return false; }

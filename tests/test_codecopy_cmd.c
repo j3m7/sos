@@ -85,10 +85,9 @@ bool codecopy_off(void) { return unread || conf.code_flash_off; }
 void codecopy_switched(void) { switched++; }
 const char *settings_set_bytes(size_t offset, const void *from, size_t len) {
     CHECK(offset == offsetof(sos_config_t, code_flash_off) && len == sizeof conf.code_flash_off);
-    if (unsaved)
-        return unsaved;
+    if (unsaved || unread)              // what can't be read isn't written over either
+        return unsaved ? unsaved : unread;
     memcpy((uint8_t *)&conf + offset, from, len);
-    unread = NULL;
     saves++;
     return NULL;
 }
@@ -190,8 +189,8 @@ TEST(the_switch) {
     CHECK(!strstr(list(), "flash: off"));
 }
 
-// It can't be saved: nothing changes, and it says why. Nor without root. The stored one can't be read: it counts as off, the list says
-// why, and either word is written.
+// It can't be saved: nothing changes, and it says why. Nor without root. The stored one can't be read: it is off, and the list says why.
+// Neither word can be saved then; "off" says all the same what is in flash.
 TEST(the_switch_not_saved) {
     fresh();
     unsaved = "new firmware is on trial";
@@ -205,10 +204,11 @@ TEST(the_switch_not_saved) {
     me.login_uid = 0;
     for (int k = 0; k < 2; k++) {
         unread = "damaged";
-        saves = 0;
         CHECK_STR(list(), "flash: off, as the setting can't be read (dmesg says why): nothing is copied, and no program starts from a copy\n");
         begin(k ? on : off);
-        CHECK(saves == 1 && conf.code_flash_off == !k && !failed);
+        CHECK(!saves && !switched && failed == 1 && !logged[0]);
+        CHECK_STR(err, "not changed: damaged\n");
+        CHECK(k ? !out[0] : !strncmp(out, OFF, strlen(OFF)) && strstr(out, "'lslib empty'"));
     }
 }
 

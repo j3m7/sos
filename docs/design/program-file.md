@@ -225,7 +225,8 @@ flash: the code finds its data by r9.
 - **Who has the board and a cable can read the copies,** also with an encrypted card. `SOS_NOTE_PRIVATE` (§3) keeps a file out, root's
   `lslib empty` erases all, and so does `shred`. This holds for a secured board too.
 - **Root's switch:** `lslib flash off`, a saved setting, on when never set. Off, nothing is copied, a copy under way is given up, and no start gets
-  a copy or joins a program that runs from one; that program runs on. The copies stay, and `lslib empty` works. On again, they are compared and used.
+  a copy or joins a program that runs from one; that program runs on. A start that is comparing at that moment reads the file again, for PSRAM; one that
+  has its code or a library's by then keeps it. The copies stay, and `lslib empty` works. On again, they are compared and used.
   Settings that are stored and can't be read count as off: somebody may have turned it off so that no code can be read.
 
 Measured on a Plus 2 W at 218 MHz (2027-01-01), over SSH, medians of 8 starts:

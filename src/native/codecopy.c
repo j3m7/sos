@@ -208,9 +208,10 @@ void codecopy_made(void) {
 }
 
 void codecopy_switched(void) {
-    if (!all)
+    const bool off = codecopy_off();
+    if (off ? !all : !begin())
         return;
-    if (codecopy_off()) {
+    if (off) {
         give_up();
         retire_leaving();
     }

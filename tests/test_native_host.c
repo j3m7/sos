@@ -5237,32 +5237,74 @@ TEST(off_with_a_copy) {
     }
 }
 
-// Off in the middle of a start, at each step of it: it runs, and the next start doesn't get the copy, by whatever way.
+// Off in the middle of a start, at each step of it, alone or beside one that runs from the copy: it has its code in memory unless it was
+// loaded by then, and the next start doesn't get the copy, by whatever way. The copy is as good as before.
 TEST(off_during_a_start) {
     unsigned before = 0, after = 0;
-    for (unsigned k = 0; k < 14; k++) {
+    for (unsigned k = 0; k < 28; k++) {
+        const unsigned beside = k & 1, i = beside;
         writer_fresh();
         codecopy_rest(true);
         codearea_copy_t *c = copied();
         codecopy_rest(false);
+        if (beside) {
+            native("native /var/bin/x");
+            load_all();
+            CHECK(from_flash(0));
+        }
         native("native /var/bin/x");
-        clears(0);
+        clears(i);
         tick = 20000;
-        polls(k);
-        before += !is_loaded(0);
-        after += is_loaded(0);
+        polls(k / 2);
+        const bool was = is_loaded(i);
+        before += !was;
+        after += was;
         turn(false);
         native("native /var/bin/x");
         tick = 0;
         load_all();
-        CHECK(is_loaded(0) && version_of(0) == 0 && is_loaded(1) && version_of(1) == 0 && !from_flash(1));
-        CHECK(c->state == CODEAREA_GOOD && c->users <= 1);
+        CHECK(!beside || (from_flash(0) && version_of(0) == 0));
+        CHECK(is_loaded(i) && version_of(i) == 0 && from_flash(i) == was && is_loaded(i + 1) && version_of(i + 1) == 0 && !from_flash(i + 1));
+        CHECK(c->state == CODEAREA_GOOD && c->users == (beside || was));
         all_over();
         CHECK(!c->users);
     }
     printf("off during a start: %u before it was loaded, %u after\n", before, after);
     CHECK(before > 2 && after > 4);
 }
+
+#ifdef SOS_SHARED_LIBS
+// Libraries' copies with the switch off at each step of a start: the next start has none of them from flash, and all runs right.
+TEST(off_with_libraries) {
+    unsigned some = 0;
+    for (unsigned k = 0; k < 40; k++) {
+        libs_fresh();
+        conf.code_flash_off = 0;
+        native("native /var/bin/use");
+        load_all();
+        CHECK(libs_right(0, of_lib_file) && copy_all() == 3);
+        ends_at(0);
+        native("native /var/bin/use");
+        clears(0);
+        tick = 20000;
+        polls(k);
+        some += !is_loaded(0);
+        turn(false);
+        native("native /var/bin/use");
+        tick = 0;
+        load_all();
+        CHECK(libs_right(0, of_lib_file) && libs_right(1, of_lib_file) && copies_in(CODEAREA_GOOD) == 3);
+        const box_mem_t *m = &tasks[1]->at.mem;
+        CHECK(!from_flash(1) && m->lib[0].start >= BASE && m->lib[1].start >= BASE);
+        ends_at(0);
+        CHECK(libs_right(1, of_lib_file));
+        all_over();
+        conf.code_flash_off = 0;
+    }
+    printf("off during a start with libraries: %u of 40 before it was loaded\n", some);
+    CHECK(some > 4 && some < 40);
+}
+#endif
 
 // `lslib empty` works while it is off.
 TEST(emptied_while_off) {
@@ -5301,9 +5343,13 @@ TEST(off_from_the_start) {
             ends_at(0);
         }
         CHECK(!parts_at(0));
-        all_over();
+        native("native /var/bin/x");
+        load_all();
         unread = NULL;
-        conf.code_flash_off = 0;
+        turn(true);                     // what runs is copied, without another start
+        main_loop(3600);
+        CHECK(copies_in(CODEAREA_GOOD) == 1);
+        all_over();
     }
 }
 
@@ -5598,6 +5644,9 @@ static void with_copies(void) {
     RUN(off_with_a_copy);
     RUN(off_during_a_start);
     RUN(emptied_while_off);
+#ifdef SOS_SHARED_LIBS
+    RUN(off_with_libraries);
+#endif
     RUN(off_from_the_start);
     RUN(it_waits_for_the_budget);
     RUN(what_is_not_copied);

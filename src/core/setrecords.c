@@ -359,7 +359,7 @@ static const settab_field_t system_fields[] = {
     // Firmware from before this field may ignore it: it joins with WPA2 only.
     {.tag = 39 | SETREC_TAG_OPTIONAL, .kind = SETTAB_LIST, .flags = SETTAB_NO_KEY, SYS(wifi),
      .max = CONFIG_WIFI_NETS, .longest = CONFIG_SSID_MAX, .get = wifi_wpa3_get, .put = wifi_wpa3_put},
-    // Firmware from before this field may ignore it: it runs no program from flash.
+    // Releases from before this field run no program from flash and may ignore it. (Builds between #2185 and this, with the switch on, do.)
     {.tag = 40 | SETREC_TAG_OPTIONAL, ONOFF, SYS(code_flash_off)},
 };
 

@@ -143,10 +143,12 @@ void codecopy_cmd_switch(shell_t *sh, bool on) {
         return;
     // As saved: flash isn't written for nothing.
     if (settings_unread(SETREC_SYSTEM) || on != !settings()->code_flash_off) {
-        if (shell_change_failed(sh, settings_set(code_flash_off, !on)))
-            return;
-        codecopy_switched();
-        shell_log_change(sh, "lslib: flash %s", on ? "on" : "off");
+        if (!shell_change_failed(sh, settings_set(code_flash_off, !on))) {
+            codecopy_switched();
+            shell_log_change(sh, "lslib: flash %s", on ? "on" : "off");
+        } else if (on || !codecopy_off()) {
+            return;                     // else it is off already, as the settings can't be read
+        }
     }
     if (on) {
         shell_printf(sh, "flash: on: programs are copied to flash, and start from there\n");
