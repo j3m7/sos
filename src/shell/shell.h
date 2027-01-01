@@ -455,7 +455,7 @@ struct shell {
     uint16_t rec_hash;
     bool rec_more;
     // Who logged in (docs/design/users.md §6.1), set when it is bound: root on the console, the
-    // session's user over SSH (shell_set_user()), nobody for the shells of cron and Lua. It stays
+    // session's user over SSH (shell_set_user()), nobody until then. It stays
     // with the shell when it moves to another channel (shell_rebind()). Read through shell_uid() or
     // shell_login_uid(), and shell_user() or shell_login_user(), never here: they say which is meant.
     uint16_t login_uid;
@@ -499,8 +499,7 @@ static inline const char *shell_user(const shell_t *sh) {
 // and SFTP's, which has no shell). Root is uid 0 on any channel: the console's shell and an SSH
 // login as root alike (users.md §8.1, decision 6). What stays on the console only (§8.2) goes
 // through shell_is_console() and shell_require_console(). Privilege is this answer, never
-// `uid == 0` written out elsewhere: a Lua script or a cron job started by root runs with no user
-// (SHELL_UID_NOBODY), and so has none.
+// `uid == 0` written out elsewhere. What root starts, scripts and programs too, has root's (program_uid()).
 static inline bool shell_user_is_root(uint16_t uid) {
     return uid == SHELL_UID_ROOT;
 }

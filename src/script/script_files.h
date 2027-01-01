@@ -15,9 +15,9 @@
 #include "files/openfiles.h"
 
 // One call, as `who`, with `data` as openfiles_serve() has it. False: not finished, again on a later pass.
-// ans->value < 0: *why says so in words.
+// ans->value < 0: *why says so in words. `changes`, unless NULL, is told of each path before a call changes it.
 bool script_files_serve(openfiles_t **files, const fs_cred_t *who, const openfiles_req_t *req,
-                        uint8_t *data, openfiles_ans_t *ans, const char **why);
+                        uint8_t *data, openfiles_ans_t *ans, const char **why, openfiles_told_t *changes, void *of);
 
 // The script is over: close one of what it left open. False: nothing is, and the record is gone.
 // *why: the close that failed, in words; else NULL.

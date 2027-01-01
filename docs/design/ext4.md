@@ -161,7 +161,7 @@ typedef struct {
     uint8_t owner;                        // whose handles these are (§4.6, rule 4)
 } fs_cred_t;
 extern const fs_cred_t FS_ROOT;           // root's: the file commands on the console
-extern const fs_cred_t FS_USER;           // "nobody": Lua scripts, cron's runner, no shell
+extern const fs_cred_t FS_USER;           // "nobody": no shell
 // Whose credential is whose, a record per user: users.md §7 (files_cred(), files_cred_of()).
 extern const fs_cred_t FS_SYSTEM;         // the firmware writing from fixed sources
 

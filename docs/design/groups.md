@@ -175,8 +175,7 @@ lowest store in `flashlayout.h` and double `config.c`'s two slot-sized buffers.
 
 ### 5.1 Whose credential is tested
 
-The starter's, not the script's. A Lua script root starts runs as "nobody" (permissions.md §8),
-but it is root who starts it:
+The starter's, which is the script's own too (permissions.md §8):
 
 | Started by | Tested as |
 |---|---|
@@ -189,17 +188,10 @@ but it is root who starts it:
   the `lua` command, `script_host_start_bg()` (cron and `lua -b`) and the boot script. The gate is
   tested there, before anything else and for every form, `lua -e` and the prompt included; not
   beside `may_run()`, which is only for a file.
-- **Not with the script's credential.** `start_job()`'s `cred` is already the script's, root's
-  turned into "nobody"; testing the gate with it would refuse root's own boot script and Lua
-  tasks as soon as a gate is narrowed. The starter's is its own: the shell's credential
-  when there is a shell, otherwise root's for a start whose `bg_uid` is "nobody" (root's
-  schedule and the boot script, the same sign `sched_started` reads) and the user's for a
-  user's: `script_gate_uid()` ([src/script/script_rights.c](../../src/script/script_rights.c)) picks the uid
-  and `files_cred_of()` gives its credential, with its groups as they are now.
-- **A shell with no channel** (no `sh->io`) is tested as "nobody", as
-  `script_uid()` already treats it.
-- **A script never gets root's.** A runtime started from inside a script (if one ever may) is
-  tested as the script runs: "nobody" for root's.
+- **Who the starter is:** the shell's user (`program_uid()`, [src/script/script_rights.c](../../src/script/script_rights.c)), or
+  without a shell whom the caller names, the boot, root's schedule or a user's entry (`script_by_t`). `files_cred_of()`
+  gives the credential, with its groups as they are now.
+- **A shell with no channel** (no `sh->io`) is tested as "nobody".
 
 ### 5.2 Making, keeping and resetting gates
 
@@ -318,7 +310,7 @@ id [<user>]                   uid, gid and groups (the caller's, or the user's)
    first, before even "a script is already running", for every route (the `lua` command in all
    its forms, `script_host_start_bg()` for cron's tasks, the boot's autorun, and run-by-name, whose
    `#!/sys/bin/lua` line is the same path as `BYNAME_LUA_PATH = CARD_GATE_LUA` and runs as a
-   `lua <file>` line). The starter is `script_gate_uid()` (script_rights.c): the shell's user, or
+   `lua <file>` line). The starter is the shell's user, or
    "nobody" for a shell on no channel; with no shell the entry's user, or root for root's
    schedule and the boot. `modes.c`'s `change()` records every `chmod` or `chown` that succeeds
    on `/sys/bin` or below. `group leave` says `<user> still has a script running (core1 stop)`

@@ -38,16 +38,25 @@ bool script_host_at_prompt(struct script_run *r);
 unsigned script_host_in_psram(void);
 // A background script for cron (#673): `path` started as `lua -b` starts one, its log lines tagged
 // with `tag` ("cron 3") instead of the path, with the task's `-p`, `-s` and `-m` (`opts`, script_opts.h).
-// `uid` and `name` are the entry's user (docs/design/permissions.md §8.1): an ordinary user's task
-// runs with that user's credential, starts in their home, is theirs for `kill` and `ps`,
-// and may not call sos.reboot or sos.dmesg; root's (uid 0) is "nobody"'s, as the boot script.
+// `by`: whose it is, said by the caller and looked at again here: root's schedule with uid 0, or the entry of an
+// ordinary user, who must be one now (docs/design/permissions.md §8.1). Anything else is refused.
+// A task runs with its user's credential, root's too, starts in their home and is theirs for `kill` and `ps`.
 // NULL with *handle set, or why it can't start (no place, not enough memory, -p on a
 // board without PSRAM). Its state by handle until another one that took its place has ended: running,
 // then how it ended. script_host_bg_stop() asks it to stop, as `kill` does; it ends at the next
 // script_host_poll() passes.
 typedef enum { SCRIPT_BG_RUNNING, SCRIPT_BG_OK, SCRIPT_BG_FAILED, SCRIPT_BG_STOPPED } script_bg_state_t;
+typedef struct {
+    enum { SCRIPT_BY_NOBODY, SCRIPT_BY_BOOT, SCRIPT_BY_ROOTS_SCHEDULE, SCRIPT_BY_USERS_ENTRY } kind;
+    uint16_t uid;
+    const char *name;
+} script_by_t;
 const char *script_host_start_bg(const script_lang_t *l, const char *path, const char *tag,
-                                 const script_opts_t *opts, uint16_t uid, const char *name, uint32_t *handle);
+                                 const script_opts_t *opts, const script_by_t *by, uint32_t *handle);
+// Why the boot doesn't run its script (CARD_AUTORUN) as it is now: someone other than root can change it, or `at`, the
+// directory on the way to it; or, with an empty `at`, it isn't marked to run (`sd adopt` takes the mark off). NULL: nothing
+// of that, or there is none. For the log at the boot and root's `cron`.
+const char *script_host_boot_refused(char *at, size_t at_size);
 script_bg_state_t script_host_bg_state(uint32_t handle);
 void script_host_bg_stop(uint32_t handle);
 

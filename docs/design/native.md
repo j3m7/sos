@@ -366,8 +366,8 @@ host like the rest of SOS.
    is: from a root shell, with `sudo`, in root's schedule and in root's `sh` scripts. Commands such as `tar` and
    `edit` are to become programs, and as "nobody" root couldn't use them on root's files. Such a program can take over
    the board through the card, by root's schedule for one; the box keeps it from memory, the settings and the board's own keys, not from key files on
-   the card. Lua
-   and Python scripts of root's stay "nobody".
+   the card. Since the same day that goes for
+   Lua and Python scripts of root's too (permissions.md §8).
 2. **Does a secured board run native programs?** *Decided 2026-12-22:* yes, behind the gate, root
    only by default, and not before phase 2's escape tests have all passed.
 3. **The compiler:** *Decided 2026-12-22:* the TinyCC fork, pinned to one commit, without its
@@ -390,8 +390,7 @@ host like the rest of SOS.
    it may make one, and `chmod` one that is there, as the user it runs as may from the shell. That
    is what a compiler is for. It means any program can, as a Lua script can't today, so one can
    leave a runnable file among its user's own. Run later, its rights come from who runs it, as for
-   any script: a shell script or a program root runs has root's, a Lua script root starts runs as
-   "nobody".
+   any script: a script or a program root runs has root's.
 
 ## 11. Not verified
 

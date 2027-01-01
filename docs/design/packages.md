@@ -26,7 +26,7 @@ lists and removes apps that come as one signed tar file each, and checks what th
 | 8 | Unsigned packages | **Taken:** refused, but for `--unsigned` with an archive on the card, root's too; never for a download (§7) |
 | 9 | Where the trusted keys are | *Recommended:* `/var/conf/pkg/keys`, root's, for system and users' installs alike (§7) |
 | 10 | Scripts run at install or removal | *Recommended:* none, ever |
-| 11 | What `pkg` is written in | *Recommended:* C, in the firmware: root's Lua scripts run as "nobody", so a Lua `pkg` couldn't write `/var` |
+| 11 | What `pkg` is written in | *Recommended:* C, in the firmware: root's Lua scripts ran as "nobody" when this was decided, so a Lua `pkg` couldn't write `/var` |
 
 ## 3. The package
 
@@ -78,7 +78,7 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 - **`apps/<name>/PKG` is the record.** The installed packages are the directories in `apps` that have
   one; there is no database to disagree with the card.
 - **Modes are `pkg`'s, not the archive's:** directories and launchers 0755, files 0644, owned by
-  whoever installs. Root's Lua apps run as "nobody" and must be able to read them.
+  whoever installs, so that everybody may run what root installs.
 - An app keeps no data in its own directory: an update or removal deletes it.
 
 ## 5. The commands

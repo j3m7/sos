@@ -134,10 +134,9 @@ RIGHTS
     or mode changed, but not a file rewritten in place by its owner). Keep
     what root runs in root's files at 0755 or less.
 
-    Cron's scripts and the boot script run as "nobody" (man cron), so they
-    need the x and the read bit for others;
-    Lua scripts ('lua <file>') never have root's rights, wherever they
-    are.
+    Root's schedule and the boot don't run such a file ('man cron'). A
+    Lua script or a program that root starts has root's rights too ('man
+    lua', 'man native').
 
     A file that others can write can also change under a running script:
     the check at each line sees a file saved again, but not one rewritten

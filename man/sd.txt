@@ -318,28 +318,31 @@ DESCRIPTION
     until the next mount ('sd unmount', 'sd mount'); 'sd info' says so.
     If it stays so, 'sd adopt lost' takes the card without the file.
 
-    'sd adopt' (root) takes a card whose file names another configuration for
-    this one, in this order: a home (a directory of /home) is kept only if a
-    user of this configuration has both its name and its owner's number;
-    every other home directory is given to root, and stays 0700 (what is
-    inside keeps its old numbers; only root reaches it), and so is any
-    other entry of /home that isn't a directory; every scheduled entry is
-    switched off, root's too ('cron' lists them: look at each before 'cron
-    enable'; lines of the table that don't load are in the way: it refuses
-    until root has fixed or removed them); every runtime's gate (/sys/bin/lua,
-    'man group') is put back to root:root and its default mode, since a gate
-    names its group by a number that may be a new group's after 'config
-    reset'; every staging directory is emptied
-    whole, files and directories in it; and it lists what it kept and what
-    it took, and names the top-level entries of the card that aren't root's.
-    Last it writes this configuration's id to /sys/owners and mounts the
-    card as adopted, so the repair and the users' homes run as at
-    any mount. Root then hands out what was taken ('chown -R', 'rm -r'). A
-    step that fails leaves the card not adopted (what was done stays done),
-    and 'sd adopt' can be run again. It refuses a card without the file
-    (made before owners, or on a computer): on it 'root's' says nothing
-    about who wrote a file, so copy off what is to be kept and run 'sd
-    format'. 'sd adopt' is recorded in the log of changes.
+    'sd adopt' (root) takes a card whose file names another configuration
+    for this one, in this order: a home (a directory of /home) is kept only
+    if a user of this configuration has both its name and its owner's
+    number; every other home directory is given to root, and stays 0700
+    (what is inside keeps its old numbers; only root reaches it), and so is
+    any other entry of /home that isn't a directory; every scheduled entry
+    is switched off, root's too ('cron' lists them: look at each before
+    'cron enable'; lines of the table that don't load are in the way: it
+    refuses until root has fixed or removed them); the boot script,
+    /var/lua/autorun.lua, is no longer marked to run, since the boot would
+    run it as root (look at it, and at what it loads, before 'chmod +x';
+    root's 'cron' names it at the top until then); every runtime's gate
+    (/sys/bin/lua, 'man group') is put back to root:root and its default
+    mode, since a gate names its group by a number that may be a new group's
+    after 'config reset'; every staging directory is emptied whole, files
+    and directories in it; and it lists what it kept and what it took, and
+    names the top-level entries of the card that aren't root's. Last it
+    writes this configuration's id to /sys/owners and mounts the card as
+    adopted, so the repair and the users' homes run as at any mount. Root
+    then hands out what was taken ('chown -R', 'rm -r'). A step that fails
+    leaves the card not adopted (what was done stays done), and 'sd adopt'
+    can be run again. It refuses a card without the file (made before
+    owners, or on a computer): on it 'root's' says nothing about who wrote a
+    file, so copy off what is to be kept and run 'sd format'. 'sd adopt' is
+    recorded in the log of changes.
 
     'sd adopt' changes nothing when /sys/owners has gone since the mount or
     can't be read. 'sd adopt lost' (root) takes such a card: it lists the

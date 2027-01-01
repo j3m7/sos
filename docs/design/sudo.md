@@ -58,10 +58,13 @@ Console password:
   `sudo sh <file>` runs a script as root, and is the way to do several things.
 - **Refused for what is the session's own:** `sudo`, `attach`, `fg`, `bg`, `jobs`, `kill %<n>`, `cd`, `exit`,
   and `logout` without a number. `sudo logout <n>` ends another session, which is root's to do.
-- **A native program has root's rights** under `sudo`, as when root starts it (`program_uid()`; "nobody" until 2026-12-31).
-- **A Lua script runs as "nobody"** even so (`script_uid()`), and `sudo` says so first.
-  So `sudo <app>` has fewer rights than `<app>`, and may not reach `alice`'s files. It says so in one
-  line before the app starts.
+- **A native program and a script have root's rights** under `sudo`, as when root starts them (`program_uid()`; "nobody" until
+  2026-12-31). What a script loads must then be root's alone ([permissions.md](permissions.md) §8).
+- **`sudo lua` without a file opens a prompt that is root's** until Ctrl-D or the session's end, and shows `# ` (the user,
+  2026-12-31). It is the one way in which `sudo` leaves something of root's open. A root shell (`sudo -s`, §11) stays left
+  out all the same: the prompt is one program the person asked for by name, it says what it is at each line, and
+  the shell around it stays the user's. A dropped connection ends it. The console's idle lock doesn't: it goes on
+  behind the lock. The rule holds for a prompt of any language.
 - **Commands are looked up as root's:** a name that isn't built in is looked for in root's
   directories, never in `alice`'s. Built-in commands win over any file, so no file can stand in for
   `sudo`.

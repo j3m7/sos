@@ -91,7 +91,7 @@ _Static_assert(sizeof(fs_cred_t) == 24, "a credential is 24 bytes (groups.md §3
 #define FS_UID_NOBODY   65534           // the unprivileged credential's uid and gid (users.md §7)
 
 extern const fs_cred_t FS_ROOT;         // root's: the file commands on the console
-extern const fs_cred_t FS_USER;         // "nobody": no shell, cron's runner, root's Lua
+extern const fs_cred_t FS_USER;         // "nobody": no shell
 extern const fs_cred_t FS_SYSTEM;       // the firmware writing from fixed sources
 
 // Open flags. At least one of READ and WRITE. CREATE makes the file if it is missing; with EXCL

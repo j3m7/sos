@@ -97,9 +97,11 @@ script_result_t script_stat(const char *path, script_stat_t *st) {
     return st->dir || (module_text && !strcmp(path, "/home/ann/lib/m.py")) ? SCRIPT_OK : SCRIPT_NOT_FOUND;
 }
 
-script_result_t script_read_marked(const char *path, uint32_t offset, script_file_mark_t *mark,
+script_result_t script_read_module(const char *path, uint32_t offset, script_file_mark_t *mark,
                                    const uint8_t **data, uint32_t *len) {
     CHECK(!strcmp(path, "/home/ann/lib/m.py"));
+    if (!offset)
+        *mark = (script_file_mark_t){0};    // the first piece compares nothing, whatever the caller's holds
     const char *whole = file;
     file = module_text;
     script_result_t r = script_read_to_run("/home/ann/f.py", offset, mark, data, len);

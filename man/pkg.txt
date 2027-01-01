@@ -37,9 +37,8 @@ DESCRIPTION
         web (lua)
 
     The last lines are the programs that can now be typed, and what each is:
-    lua, native or sh. That matters to root: a shell script or a program
-    (native) root starts by name runs as root, a Lua app never does ('man
-    lua').
+    lua, native or sh. Each runs with the rights of whoever starts it, root's
+    too ('man lua').
 
     Everything is checked before anything is installed, and all that speaks
     against it is said at once.

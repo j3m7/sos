@@ -309,7 +309,7 @@ its own working directory (`shell_t.cwd`).
 - **`files_cred(sh)`:** the shell's user's credential (docs/design/users.md §7), which the file
   layer (`src/fs`) checks inside every call (owner and mode). `FS_ROOT` for a shell where
   `shell_user_is_root()` says (the console's root, for now); `FS_USER` ("nobody", uid 65534)
-  for the shells of Lua and for no shell (cron's runner has its entry's user's record); any other user a record of their own (uid
+  for no shell (cron's runner has its entry's user's record); any other user a record of their own (uid
   and gid, no flag). **`files_cred_of(uid, console)`** is the same without a shell (SFTP's
   session). The records beyond those two are a fixed table of 16 (`files.c`), made when a uid
   first asks and never freed or moved: a job keeps the pointer after its shell is gone, and

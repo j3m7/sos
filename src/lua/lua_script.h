@@ -27,8 +27,8 @@ int lua_script_args(lua_State *L, const char *path, const char *args, size_t len
 //     over a shared one of the same name. Left out when the directory's name holds a '?' or a
 //     ';', which a package.path template can't express, and when `path` is NULL (`lua -e`, the
 //     prompt);
-//   - a user's modules, when `home` is their home directory ("/home/<name>", NULL or "" for
-//     none: root's scripts, "nobody"'s, a home that isn't the user's): "<home>/lib/?.lua;
+//   - a user's modules, when `home` is their home directory ("/home/<name>", root's "/root", NULL or "" for
+//     none: a home that isn't the user's): "<home>/lib/?.lua;
 //     <home>/lib/?/init.lua" (docs/design/run-by-name.md §7). Left out for a '?' or ';' in it.
 // Nothing is changed when package.path isn't a string. Allocates: call it under lua_pcall.
 void lua_script_path(lua_State *L, const char *path, const char *home);
