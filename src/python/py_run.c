@@ -4,6 +4,7 @@
 // The runner's core: see py_run.h.
 
 #include "python/py_run.h"
+#include "python/py_complete.h"
 #include "python/py_files.h"
 #include "core/core1_statics.h"
 
@@ -15,6 +16,7 @@
 #include "py/mphal.h"
 #include "py/objlist.h"
 #include "py/reader.h"
+#include "py/repl.h"
 #include "py/runtime.h"
 #include "py/stackctrl.h"
 #include "shared/runtime/gchelper.h"
@@ -271,6 +273,209 @@ static MP_NOINLINE py_result_t run(const py_script_t *script) {
     return nlr.ret_val ? report(MP_OBJ_FROM_PTR(nlr.ret_val)) : PY_STOPPED;
 }
 
+// --- the prompt ---------------------------------------------------------------------------------------------
+
+// What the session has in the interpreter's heap. Held by session()'s frame, where the collector sees it.
+typedef struct {
+    char *text;                                 // the lines of an unfinished statement; NULL: none
+    size_t len, cap;
+    // Kept from the lines' code, for reading and compiling them: else a line that fills the heap would leave no room
+    // to compile the `del` that frees it. NULL: there was no room for it either.
+    byte *reserve;
+} block_t;
+
+#define RESERVE 4096u
+
+static void reserve_take(block_t *b) {
+    if (!b->reserve) {
+        b->reserve = m_new_maybe(byte, RESERVE);
+    }
+}
+
+static void reserve_give(block_t *b) {
+    byte *r = b->reserve;
+    b->reserve = NULL;
+    m_del(byte, r, RESERVE);
+}
+
+static void block_drop(block_t *b) {
+    b->text = NULL;
+    b->len = b->cap = 0;
+}
+
+static void block_add(block_t *b, const char *s, size_t n) {
+    if (b->len + n + 1 > PY_BLOCK_MAX) {
+        mp_raise_msg(&mp_type_RuntimeError, MP_ERROR_TEXT("statement too long: dropped"));
+    }
+    if (b->len + n + 1 > b->cap) {
+        size_t cap = b->len + n + 1 + 256;
+        b->text = m_renew(char, b->text, b->cap, cap);
+        b->cap = cap;
+    }
+    memcpy(b->text + b->len, s, n);
+    b->len += n;
+    b->text[b->len] = '\0';
+}
+
+// The line joins what is unfinished. True: it goes on in the next one. A line of blanks ends a statement as an
+// empty one does, but stays as it is inside a string; alone it is nothing.
+static bool goes_on(block_t *b, const char *line) {
+    bool blank = !line[strspn(line, " \t")];
+    if (!b->text && blank) {
+        return false;
+    }
+    if (b->text) {
+        block_add(b, "\n", 1);
+        if (blank && !mp_repl_continue_with_input(b->text)) {
+            return false;
+        }
+    }
+    block_add(b, line, strlen(line));
+    return mp_repl_continue_with_input(b->text);
+}
+
+static void run_text(block_t *b) {
+    mp_lexer_t *lex = mp_lexer_new_from_str_len(MP_QSTR__lt_stdin_gt_, b->text, b->len, 0);
+    mp_parse_tree_t tree = mp_parse(lex, MP_PARSE_SINGLE_INPUT);
+    mp_obj_t code = mp_compile(&tree, MP_QSTR__lt_stdin_gt_, true);
+    block_drop(b);
+    reserve_take(b);
+    mp_call_function_0(code);
+}
+
+typedef enum { LINE_OVER, LINE_MORE, LINE_LEAVES } line_end_t;
+
+// An exception's text may be the script's own code, which can raise, loop and be aborted.
+static MP_NOINLINE void print_error(mp_obj_t exc) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        nlr_set_abort(&nlr);
+        mp_obj_print_exception(&mp_plat_print, exc);
+        nlr_set_abort(NULL);
+        nlr_pop();
+        return;
+    }
+    nlr_set_abort(NULL);
+}
+
+// What ended a line early. True: it leaves the prompt (`exit()`), and *r is how.
+static bool line_raised(void *val, py_result_t *r) {
+    if (!val) {                                 // aborted: the person has seen the prompt again
+        return false;
+    }
+    if (mp_obj_is_subclass_fast(mp_obj_get_type(MP_OBJ_FROM_PTR(val)), &mp_type_SystemExit)) {
+        *r = report(MP_OBJ_FROM_PTR(val));
+        return true;
+    }
+    print_error(MP_OBJ_FROM_PTR(val));
+    return false;
+}
+
+static MP_NOINLINE line_end_t run_line(block_t *b, const char *line, py_result_t *r) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        nlr_set_abort(&nlr);
+        reserve_give(b);
+        bool more = goes_on(b, line);
+        if (!more && b->text) {
+            run_text(b);
+        }
+        nlr_set_abort(NULL);
+        nlr_pop();
+        return more ? LINE_MORE : LINE_OVER;
+    }
+    nlr_set_abort(NULL);
+    return line_raised(nlr.ret_val, r) ? LINE_LEAVES : LINE_OVER;
+}
+
+static MP_NOINLINE void line_files(void) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        nlr_set_abort(&nlr);
+        py_files_line();
+        nlr_set_abort(NULL);
+        nlr_pop();
+        return;
+    }
+    nlr_set_abort(NULL);
+    if (nlr.ret_val) {
+        print_error(MP_OBJ_FROM_PTR(nlr.ret_val));
+    }
+}
+
+// What a line may leave behind that the next one would trip over. An exception puts most of it right by itself;
+// an abort passes the frames of functions, whose module's names would stay in place of the prompt's, and
+// either may leave something asked for, or the heap locked (micropython.heap_lock()).
+static void put_right(void) {
+    mp_globals_set(&MP_STATE_VM(dict_main));
+    mp_locals_set(&MP_STATE_VM(dict_main));
+    MP_STATE_THREAD(mp_pending_exception) = MP_OBJ_NULL;
+    MP_STATE_THREAD(stop_iteration_arg) = MP_OBJ_NULL;
+    MP_STATE_THREAD(nlr_top) = NULL;
+    MP_STATE_THREAD(nlr_jump_callback_top) = NULL;
+    MP_STATE_THREAD(gc_lock_depth) = 0;
+    MP_STATE_VM(vm_abort) = false;
+    run_interrupted = false;
+}
+
+// sys's path and arguments, and `exit`, which Python has at its prompt.
+static MP_NOINLINE py_result_t prepare(const py_script_t *script) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        nlr_set_abort(&nlr);
+        set_argv(script);
+        set_path(script);
+        mp_obj_t builtins = MP_OBJ_FROM_PTR(&mp_module_builtins);
+        mp_obj_t leave = mp_load_attr(MP_OBJ_FROM_PTR(&mp_module_sys), MP_QSTR_exit);
+        mp_store_attr(builtins, MP_QSTR_exit, leave);
+        mp_store_attr(builtins, MP_QSTR_quit, leave);
+        nlr_set_abort(NULL);
+        nlr_pop();
+        return PY_DONE;
+    }
+    nlr_set_abort(NULL);
+    return nlr.ret_val ? report(MP_OBJ_FROM_PTR(nlr.ret_val)) : PY_STOPPED;
+}
+
+// Not inlined, as run() isn't: the collector has to see `block`.
+static MP_NOINLINE py_result_t session(const py_script_t *script) {
+    const py_prompt_t *p = script->prompt;
+    void *ctx = run_ops->ctx;
+    block_t block = {NULL, 0, 0, NULL};
+    py_result_t r = prepare(script);
+    while (r == PY_DONE) {
+        const char *text;
+        bool reset = false;
+        py_next_t next = p->next(ctx, &text, &reset);
+        if (next == PY_QUIT) {
+            break;
+        }
+        if (next == PY_TAB) {
+            size_t cap;
+            char *names = p->room(ctx, &cap);
+            p->names(ctx, py_complete(text, names, cap));
+            continue;
+        }
+        if (reset) {
+            block_drop(&block);
+        }
+        put_right();                    // also a stop seen while waiting
+        line_end_t end = run_line(&block, text, &r);
+        if (end != LINE_MORE) {
+            block_drop(&block);
+        }
+        put_right();
+        if (end == LINE_LEAVES) {
+            break;
+        }
+        line_files();
+        put_right();
+        reserve_take(&block);
+        p->done(ctx, end == LINE_MORE);
+    }
+    return r;
+}
+
 // However the script ended, what its files still hold is written.
 static MP_NOINLINE py_result_t end_files(py_result_t r) {
     nlr_buf_t nlr;
@@ -344,7 +549,7 @@ py_result_t py_run(const py_script_t *script, void *heap, size_t heap_len, size_
     mp_init();
     run_ops = ops;
     py_files_begin();
-    py_result_t r = end_files(run(script));
+    py_result_t r = end_files(script->prompt ? session(script) : run(script));
     run_ops = NULL;
     if (used) {
         gc_info_t info;

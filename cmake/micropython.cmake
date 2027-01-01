@@ -2,7 +2,7 @@
 # (src/python/mpconfigport.h), for the host tests and for a firmware with SOS_FEATURE_PYTHON
 # (docs/design/micropython.md §4).
 #
-#   sos_add_micropython(<target>)      a static library: the interpreter and src/python/py_run.c
+#   sos_add_micropython(<target>)      a static library: the interpreter, src/python/py_run.c and py_complete.c
 #   sos_add_python_sos(<user> <target> [<file>...])
 #                                      `import sos` (src/python/py_sos.c), open() and `os` (py_files.c), input
 #                                      and `time` (py_io.c), in what links the library: they need SOS's
@@ -21,7 +21,7 @@ function(sos_add_micropython target)
     foreach(m modbinascii modheapq modjson modrandom modre)
         list(APPEND modules ${MICROPY_DIR}/extmod/${m}.c)
     endforeach()
-    set(port ${root}/src/python/py_run.c)
+    set(port ${root}/src/python/py_run.c ${root}/src/python/py_complete.c)
     set(MICROPY_SOURCE_QSTR ${MICROPY_SOURCE_PY} ${modules} ${port} ${root}/src/python/py_sos.c
         ${root}/src/python/py_files.c ${root}/src/python/py_io.c)
     set(MICROPY_QSTRDEFS_PORT)

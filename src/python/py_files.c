@@ -97,6 +97,19 @@ static MP_NOINLINE bool reclaim(void) {
     return lost;
 }
 
+static void close_lost(void) {
+    const uint8_t *g;
+    uint32_t n;
+    int32_t value;
+    while (lost) {
+        unsigned fd = (unsigned)__builtin_ctz(lost);
+        lost &= lost - 1;
+        // Its data was written, or it was only read: an error says nothing to anybody. The payload may be
+        // the next call's own already.
+        script_call(&(script_call_t){SOS_CALL_CLOSE, {fd}}, script_job.data, 0, &value, &g, &n);
+    }
+}
+
 // `name`: what an error is about, or MP_OBJ_NULL. A stop asked meanwhile comes first.
 static int32_t call_on(mp_obj_t name, const script_call_t *c, const void *data, size_t len, const uint8_t **got,
                        uint32_t *got_len) {
@@ -104,13 +117,7 @@ static int32_t call_on(mp_obj_t name, const script_call_t *c, const void *data, 
     uint32_t n;
     int32_t value;
     py_stack_mark();
-    while (lost) {
-        unsigned fd = (unsigned)__builtin_ctz(lost);
-        lost &= lost - 1;
-        // Its data was written, or it was only read: an error says nothing to anybody. The payload may be
-        // this call's own already.
-        script_call(&(script_call_t){SOS_CALL_CLOSE, {fd}}, script_job.data, 0, &value, &g, &n);
-    }
+    close_lost();
     script_result_t r = script_call(c, data ? data : script_job.data, len, &value, &g, &n);
     if (r != SCRIPT_OK) {
         char why[sizeof(((script_ans_t *)0)->error)];
@@ -532,6 +539,19 @@ void py_files_end(void) {
     if (bad) {
         os_error(number, bad->name, why);
     }
+}
+
+// What a line wrote is on the card when the prompt is back: it may wait there for hours. And a file nobody can use
+// any more is closed, so that others can open it; only a collection can tell, so there is one while any is open.
+void py_files_line(void) {
+    write_all();
+    for (unsigned fd = 0; fd < FILES; fd++) {
+        if (where[fd]) {
+            reclaim();
+            break;
+        }
+    }
+    close_lost();
 }
 
 // --- os -----------------------------------------------------------------------------------------------------

@@ -100,6 +100,24 @@ static const char *stat_file(void *ctx, const char *path, py_kind_t *kind) {
     return NULL;
 }
 
+// The prompt's lines, if that is what runs; after each, how many files are open is printed.
+static const char *const *typed;
+
+static py_next_t next_line(void *ctx, const char **text, bool *reset) {
+    (void)ctx;
+    (void)reset;
+    *text = *typed;
+    return *typed++ ? PY_LINE : PY_QUIT;
+}
+
+static void line_done(void *ctx, bool more) {
+    (void)more;
+    char n[16];
+    write_text(ctx, n, (size_t)snprintf(n, sizeof(n), "<%d>", (int)fs_mem_open_files()), PY_OUT);
+}
+
+static const py_prompt_t prompt = {next_line, line_done, NULL, NULL};
+
 typedef struct {
     const char *src;
     size_t heap_len;
@@ -110,7 +128,8 @@ static void *job(void *arg) {
     job_t *j = arg;
     static const py_ops_t ops = {write_text, poll, NULL, stat_file, seed, NULL};
     char *heap = malloc(j->heap_len);
-    j->result = py_run(&(py_script_t){.name = "t.py", .code = j->src, .code_len = strlen(j->src)}, heap,
+    j->result = py_run(&(py_script_t){.name = "t.py", .code = j->src, .code_len = strlen(j->src),
+                                      .prompt = typed ? &prompt : NULL}, heap,
                        j->heap_len, STACK, &ops, NULL);
     free(heap);
     return NULL;
@@ -451,6 +470,21 @@ TEST(memory_runs_out) {
     CHECK(done > 20 && failed > 20);
 }
 
+// At the prompt: what a line wrote is on the card after it, and a file nobody can use any more is closed.
+TEST(at_the_prompt) {
+    setup();
+    static const char *const lines[] = {
+        "open('a', 'w').write('abc')", "import os; os.stat('a')[6]",
+        "f = open('b', 'w')", "f.write('12')", "os.stat('b')[6]", "f.write('3')", "os.stat('b')[6]",
+        "f = None", "0", "with open('a') as g: g.read()", "", "1", NULL,
+    };
+    typed = lines;
+    CHECK_EQ(run(""), PY_DONE);
+    typed = NULL;
+    CHECK_STR(err, "");
+    CHECK_STR(out, "3\n<0>3\n<0><1>2\n<1>2\n<1>1\n<1>3\n<1><0>0\n<0><0>'abc'\n<0>1\n<0>");
+}
+
 TEST_MAIN(RUN(write_and_read); RUN(modes); RUN(refusals); RUN(buffer); RUN(pieces); RUN(write_after_reading); RUN(forgotten);
           RUN(forgotten_deep); RUN(card_troubles); RUN(fsync); RUN(rights_change); RUN(all_written_at_the_end);
-          RUN(os_module); RUN(stopped); RUN(memory_runs_out);)
+          RUN(os_module); RUN(stopped); RUN(memory_runs_out); RUN(at_the_prompt);)
