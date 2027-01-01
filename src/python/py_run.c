@@ -441,7 +441,6 @@ static MP_NOINLINE py_result_t prepare(const py_script_t *script) {
     return nlr.ret_val ? report(MP_OBJ_FROM_PTR(nlr.ret_val)) : PY_STOPPED;
 }
 
-// Not inlined, as run() isn't: the collector has to see `block`.
 // py_complete() raises nothing and runs none of the script's code. If that were wrong, it would cost the Tab, not
 // the session.
 static MP_NOINLINE size_t complete(const char *token, char *out, size_t cap) {
@@ -457,6 +456,7 @@ static MP_NOINLINE size_t complete(const char *token, char *out, size_t cap) {
     return 0;
 }
 
+// Not inlined, as run() isn't: the collector has to see `block`.
 static MP_NOINLINE py_result_t session(const py_script_t *script) {
     const py_prompt_t *p = script->prompt;
     void *ctx = run_ops->ctx;
