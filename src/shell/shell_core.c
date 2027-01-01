@@ -2383,14 +2383,9 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
 // scripts, cron and `&` as for a single command that doesn't run (#879).
 static void bg_unask(shell_t *sh, shell_bg_t *e);
 
-#define TRY_HELP "try 'help'"
-// What to say of a word that is no command: of a language left out of the build, that it is.
 static const char *unknown_hint(const char *name) {
-    if (!SOS_HAVE_LUA && !strcmp(name, "lua"))
-        return NO_LUA;
-    if (!SOS_HAVE_PYTHON && !strcmp(name, "python"))
-        return "this image has no Python";
-    return TRY_HELP;
+    const char *left_out = byname_left_out(name);
+    return left_out ? left_out : "try 'help'";
 }
 
 static void no_command(shell_t *sh, const char *name) {
@@ -4787,9 +4782,8 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
     }
     if (!first)                         // a filter (grep, head, ...): pipe_open() parses it
         return NULL;
-    const char *hint = unknown_hint(name);
-    const bool left_out = strcmp(hint, TRY_HELP) != 0;
-    snprintf(why, size, "%.32s%s%s%s%s", name, UNKNOWN, left_out ? " (" : "", left_out ? hint : "", left_out ? ")" : "");
+    const char *left_out = byname_left_out(name);
+    snprintf(why, size, "%.32s%s%s%s%s", name, UNKNOWN, left_out ? " (" : "", left_out ? left_out : "", left_out ? ")" : "");
     return why;
 }
 

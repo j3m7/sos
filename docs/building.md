@@ -203,7 +203,7 @@ default (`NATIVE` on the Pico Plus 2 W with a card only, `LUA` on the Pico 2 W o
 
 **Lua and Python on the Pico Plus 2 W:** both are to become programs of their own, and until then its image has
 neither. That leaves 265 KB more of an update slot and 2.2 KB more SRAM than an image with Lua. What stops: `lua`, the
-apps in Lua (`web`, `vlm`, `foil`, `geom`, `vpnconf`), `lua` entries of `cron`, and `/var/lua/autorun.lua` after boot;
+apps in Lua (`web`, `vlm`, `foil`, `geom`, `airfoils`, `vpnconf`), `lua` entries of `cron`, and `/var/lua/autorun.lua` after boot;
 nothing on the card changes. Programs in C, `sh`, `make`, `watch` and `httpd` need neither. To have them:
 
 ```sh
@@ -265,8 +265,7 @@ from the Adalogger build, and configure refuses it. Use a fresh directory, or ad
 
 `PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or
 `pimoroni_pico_plus2_w_rp2350`, and `SOS_CARRIER` `adalogger` or `none`; any other is refused
-at configure time. The Plus 2 W builds
-with the Pico 2 W's features and has its own pin table (GPIO40-43, 45 and 47 are the board's) and
+at configure time. The Plus 2 W has programs in C in place of Lua ([above](#build-features)), and its own pin table (GPIO40-43, 45 and 47 are the board's) and
 VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just build <preset>`
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).

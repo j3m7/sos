@@ -485,7 +485,7 @@ def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False, no_lua=Fa
                                           keys=opts.get("keys")), patterns)
             run.step(f"{name}: {step_name}", lambda fn=fn: fn(ssh))
 
-    if no_lua and getattr(mod, "USES_LUA", False):
+    if no_lua and getattr(mod, "USES_LUA", False) and not getattr(mod, "WITHOUT_LUA", False):
         run.step(f"{name}: left out (the image has no Lua)", lambda: (True, ""))
         return
     if no_card:

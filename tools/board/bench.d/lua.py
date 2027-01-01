@@ -147,6 +147,9 @@ def numbers(b):
 
 
 def run(b):
+    if "this image has no Lua" in b.out("lua -e 'print(1)'"):
+        b.skip([f[0] for f in FIGURES], "no Lua in this image")
+        return
     start = timed_ms(b, "print(1)", "1", "lua start", 30)
     start()                         # core 1 may be parked: the first one wakes it (lua.start_cold
                                     # times that case, at the end)

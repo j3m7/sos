@@ -16570,6 +16570,13 @@ TEST(a_build_without_lua_says_so) {
     CHECK_HAS("bn-lua: a Lua script, and this image has no Lua\n");
     type("nosuch\r");
     CHECK_HAS("nosuch: unknown command (try 'help')\n");
+    clear_out();
+    type("echo a | lua /x.lua\r");
+    CHECK_HAS("lua: unknown command (this image has no Lua)\n");
+    type("echo a | bn-lua\r");
+    CHECK_HAS("bn-lua: a Lua script, and this image has no Lua\n");
+    type("echo a | nosuch\r");
+    CHECK_HAS("nosuch: not a filter");
     char why[120];
     const char *no = shell_sub_check(&sh, "lua /x.lua", true, why, sizeof(why));
     CHECK(no && !strcmp(no, "lua: unknown command (this image has no Lua)"));
