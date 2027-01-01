@@ -2917,6 +2917,8 @@ void shell_input_drop(shell_t *sh, uint32_t n) {
     shell_input_lost(sh, n + (uint32_t)sh->ahead.len);
     shell_ahead_drop(sh);
     sh->in.rest = true;
+    sh->in.keys = (keys_t)KEYS_INIT;    // the end of a sequence under way goes with it
+    sh->in.last_was_cr = false;
     sh->in.rest_us = (uint32_t)shell_now_us();
 }
 
@@ -6851,7 +6853,7 @@ static void rest_drop(shell_t *sh) {
         wipe(buf, sizeof(buf));
         sh->in.rest = sh->in.rest && quiet < REST_QUIET_US;
         if (sh->in.rest)
-            loop_due(shell_now_us() + REST_QUIET_US - quiet);
+            loop_due(shell_now_us() + (total < REST_PASS_MAX ? REST_QUIET_US - quiet : 0));
     }
     if (sh->in.rest || !sh->in.rest_n || (sh->job.fn && sh->job.key))
         return;

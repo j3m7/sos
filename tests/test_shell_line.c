@@ -2976,6 +2976,50 @@ TEST(the_rest_of_a_paste_is_not_for_the_prompt) {
         }
 }
 
+// The network's pauses in the rest of a paste: nothing for some passes after the program's end, then another segment.
+// How many lines of that one run.
+static int after_a_pause(uint32_t pause_us) {
+    start(&io_parts);
+    pass_left = 1000;
+    type("raw\r");
+    raw_drops = true;
+    pass_left = 1000;
+    type("\x11");                            // it ends here
+    raw_drops = false;
+    int before = n_executed;
+    for (uint32_t us = 0; us < pause_us; us += 10000) {
+        fake_now_us += 10000;
+        shell_poll(&sh);
+    }
+    pass_left = 1000;
+    feed("rest of it\rl1 of a paste\r");
+    for (int i = 0; i < 50; i++) {
+        fake_now_us += 10000;
+        pass_left = 1000;
+        shell_poll(&sh);
+    }
+    return n_executed - before;
+}
+TEST(a_paste_with_pauses) {
+    CHECK_EQ(after_a_pause(0), 0);
+    CHECK_EQ(after_a_pause(90000), 0);
+    CHECK_EQ(after_a_pause(250000), 0);
+    CHECK_EQ(after_a_pause(350000), 2);     // longer than it waits: typed, for all it knows
+    // It ends within a sequence, whose end is dropped: the next key is itself.
+    start(&io_plain);
+    type("raw\r");
+    raw_drops = true;
+    type("\x11\x1b[");
+    raw_drops = false;
+    shell_poll(&sh);
+    fake_now_us += 400000;
+    shell_poll(&sh);
+    int before = n_executed;
+    type("A2\r");
+    CHECK_EQ(n_executed, before + 1);
+    CHECK(!strcmp(executed[before], "A2"));
+}
+
 // What ends the drop: a key by itself, after a moment without one; Ctrl-C and Ctrl-Z at once. Not a few bytes of a paste.
 static void drop_then(const char *line, int steps) {
     start(&io_plain);
@@ -16500,6 +16544,7 @@ TEST_MAIN(
     RUN(a_raw_step_can_hold_the_keys_for_a_pass);
     RUN(ctrl_c_overtakes_the_keys_that_wait);
     RUN(the_rest_of_a_paste_is_not_for_the_prompt);
+    RUN(a_paste_with_pauses);
     RUN(who_types_after_the_program_is_heard);
     RUN(another_end_key_overtakes_the_keys_that_wait);
     RUN(ctrl_c_overtakes_work_that_holds_the_keys);
