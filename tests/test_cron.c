@@ -895,9 +895,9 @@ TEST(add_checks) {
         {"cron add every 1m -- 'say a | plot'", GIVE_PATH},
         {"cron add every 1m -- 'say a | ./plot x'", GIVE_PATH},
         {"cron add every 1m -- 'say a | grep a | /var/bin/plot'", GIVE_PATH},
-        // Not a name and no '/': unknown, as before.
-        {"cron add every 1m -- -x", "cron: -x: unknown command"},
-        {"cron add every 1m -- .hidden", "cron: .hidden: unknown command"},
+        // Nor is any other word that is no command.
+        {"cron add every 1m -- -x", GIVE_PATH},
+        {"cron add every 1m -- .hidden", GIVE_PATH},
         {"cron add every 1m -- \"say 'open\"", "cron: "},
         {"cron add every 1m -- lua -e 'print(1)'", LUA_USE ", nothing else"},
         {"cron add every 1m -- lua", LUA_USE ", nothing else"},
@@ -2494,6 +2494,32 @@ TEST(an_installed_program_by_its_name) {
     CHECK(says(&con, &con_chan, "cron add every 1m -- /var/bin/plot", GIVE_PATH));
     CHECK(says(&con, &con_chan, "cron add every 1m -- '\"irc\" x'", GIVE_PATH));
     CHECK(says(&con, &con_chan, "cron add every 1m -- 'irc; plot'", GIVE_PATH));
+    // Each word that stands for a command is looked at, however it is written and whatever stands before it.
+    static const char *const no[] = {
+        "say a | %%; say b | plot", "%% | plot", "say a | %%; say b | %%; ./plot", "say a | %%", "say a;plot", "say a|plot", "say a && plot", "say a || plot", "say a |  plot",
+        "  plot", "plot>f", "say a; plot > f", "pl\"o\"t", "pl\\ot", "say a | \"plot\"", "pl?t", "p*", "say a | pl?t", "say a; p*", "./p*", "/var/bin/p*", "\"p*\"",
+        "plot$?", "say a | plot$?", "say a; $?", "say a | $?", "/var/bin/plot$?", "~/bin/plot", "say a | ~/bin/plot", "say a | irc; pl?t",
+    };
+    for (unsigned i = 0; i < sizeof(no) / sizeof(*no); i++) {
+        fresh();
+        char line[200];
+        snprintf(line, sizeof(line), "cron add every 1m -- '%s'", no[i]);
+        const bool refused = says(&con, &con_chan, line, GIVE_PATH);
+        if (!refused)
+            printf("not refused: %s\n", no[i]);
+        CHECK(refused);
+        // And one that stands in a table is set aside as the table is read.
+        snprintf(tab_file, sizeof(tab_file), "1 every 1m on %s\n", no[i]);
+        tab_len = (int)strlen(tab_file);
+        cron_reset();
+        log_clear();
+        cron_poll();
+        const bool aside = strstr(logged, "give the path") != NULL;
+        if (!aside)
+            printf("not set aside: %s\n", no[i]);
+        CHECK(aside);
+    }
+    fresh();
     own_bin = "irc";
     CHECK(as_says(1000, "cron add every 1h -- irc", GIVE_PATH));
     CHECK(as_says(1001, "cron add every 1h -- irc", "entry 1 added"));
