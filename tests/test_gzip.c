@@ -1697,6 +1697,28 @@ TEST(program_gives_nothing_to_a_file_put_there_meanwhile) {
         }
 }
 
+// Somebody dates the input anew while it is read, which works though it is open: it may be another text by then, and stays.
+static bool dated;
+static void date_input(void) { dated = fs_set_times(&FS_ROOT, WORK[work].in, (fs_time_t){ 1700000000, 0 }) == FS_OK; }
+
+TEST(program_keeps_an_input_that_changed_while_it_was_read) {
+    for (work = 0; work < WORKS; work++) {
+        work_setup(work);
+        run(WORK[work].line);
+        int from = first_open + 2, all = steps;        // after the look at the open file
+        unsigned kept = 0;
+        for (int k = from; k < all - 1; k++) {
+            work_setup(work);
+            at_call = k;
+            at_call_do = date_input;
+            run(WORK[work].line);
+            CHECK(!dated || card_has(WORK[work].in));       // not: it was deleted by then
+            kept += strstr(out, "or was written to") != NULL;
+        }
+        CHECK(kept > 10);
+    }
+}
+
 // Its own user writes to the input, which works once the program has closed it: it isn't deleted then.
 static bool added;
 static void add_to_input(void) {
@@ -1811,6 +1833,7 @@ TEST_MAIN(
     RUN(program_reads_nothing_of_another_card);
     RUN(program_gives_nothing_to_a_file_put_there_meanwhile);
     RUN(program_keeps_an_input_that_was_written_to);
+    RUN(program_keeps_an_input_that_changed_while_it_was_read);
     RUN(program_by_another_name_does_nothing);
     RUN(program_says_that_its_output_is_cut);
 #endif
