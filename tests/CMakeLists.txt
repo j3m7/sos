@@ -4110,6 +4110,8 @@ add_test(NAME fs_ext4_cuts_rewrites_smallest
 # Saves over a file that is there, with room on the card and without.
 add_test(NAME fs_ext4_cuts_replaces COMMAND test_fs_ext4_cuts --replaces)
 add_test(NAME fs_ext4_cuts_replaces_full COMMAND test_fs_ext4_cuts --replaces --full 160)
+# A small group: 64 KB, and the 8 blocks of a Pico 2 W.
+add_test(NAME fs_ext4_cuts_replaces_8_blocks COMMAND test_fs_ext4_cuts --replaces --kb 64 --blocks 8)
 # The mix of calls under the 64 KB budget of a board without PSRAM, with the cache's clean and
 # checkpoint-waiting blocks given back to make room: cut at every write, so also between a
 # trim's write of a block to its place and the journal's superblock update.

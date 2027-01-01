@@ -40,14 +40,16 @@
 //
 // With --replaces: saves over a file that is there, as a program makes them: written under a .part
 // name, closed, renamed over the old one (FS_RENAME_REPLACE). Old files of one block and of several,
-// one over a truncation step (it goes to the background), one with a second name, one a reader
+// one over a truncation step (it goes to the background), one in many pieces, one with a second name, one a reader
 // that gives way has open, and one a reader holds (the save is refused). Between them other files
 // are written, in the same group and into the blocks a replaced file freed. --full KB: the card has
 // only that much room left, so that saves are refused for it. Checked at each cut:
 //   - each file is there, whole: the last save whose rename returned, or a later one whose rename
 //     was called; never neither, and never a save that was refused;
 //   - a .part file holds a prefix of a save;
-//   - the second name still has its content, and the other files a prefix of theirs.
+//   - the second name still has its content, and the other files a prefix of theirs;
+//   - what waits in /.removing is a save, whole, and the background removes it.
+// And for each save, as it returned: the same without what the card's open write could still lose.
 // (src/files/stage.c's own replace is cut in test_stage.c.)
 //
 // With --soak: the 64 KB budget of a board without PSRAM (the allocator refuses past it, the
@@ -101,9 +103,23 @@ static fs_time_t now(void) {
     return fs_time_s(STAMP);
 }
 
+// The card's driver leaves a write open behind its last block, for the next one to go on in it, and
+// until it ends the card may not have programmed any of it. A write elsewhere or the driver's sync
+// (fs_ext4_device_t.flush) ends it. A read does too, if it gets to the card: the read-ahead may
+// have the answer (files/sdcard.c), so none is counted. What a power cut could take: from here on.
+static size_t open_from;
+static uint64_t open_end;                   // the sector after it
+
+static bool flush(void) {
+    open_from = writes;
+    return true;
+}
+
 static void on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
     (void)ctx;
     if (!recording) return;
+    if (sector != open_end) open_from = writes;
+    open_end = sector + count;
     if (writes == record_cap) {
         record_cap = record_cap ? record_cap * 2 : 1024;
         record = realloc(record, record_cap * sizeof *record);
@@ -119,7 +135,8 @@ static void on_write(void *ctx, uint64_t sector, uint32_t count, const void *buf
 // is test_fs_ext4.c's.
 static void attach(void) {
     fs_ext4_device_t d = { .bd = &rd.bd, .params = &ext4_format_default, .bytes = IMAGE_BYTES,
-                           .read = ramdisk_shape_read, .read_ctx = &rd, .now = now };
+                           .read = ramdisk_shape_read, .read_ctx = &rd, .now = now,
+                           .flush = flush };
     fs_ext4_attach(&d);
     fs_init(&fs_ext4_backend);
     fs_ext4_group_set(&group);
@@ -629,8 +646,8 @@ static void soak_check(size_t k) {
 
 // --- The replaces workload -------------------------------------------------------------------
 
-enum { RP_SHORT, RP_SOME, RP_LINKED, RP_READ, RP_LONG, RP_HELD, NP };
-#define NP_SAVES 18
+enum { RP_SHORT, RP_SOME, RP_LINKED, RP_READ, RP_LONG, RP_HELD, RP_PIECES, NP };
+#define NP_SAVES (2 * NP)
 static const struct {
     const char *name;
     size_t size[2];                     // of the first file and every second save; of the others
@@ -638,18 +655,21 @@ static const struct {
     [RP_SHORT] = { "/short", { 600, 900 } },   [RP_SOME] = { "/some", { 40000, 20000 } },
     [RP_LINKED] = { "/linked", { 9000, 5000 } }, [RP_READ] = { "/read", { 3000, 12000 } },
     [RP_LONG] = { "/long", { FS_EXT4_STEP + 5000, 2000 } }, [RP_HELD] = { "/held", { 5000, 6000 } },
+    // In more pieces than an inode holds: its extent tree has a block of its own (rp_put()).
+    [RP_PIECES] = { "/pieces", { 32000, 28000 } },
 };
 // The saves, the first files among them: `called` and `back` as the staged workload's. A save is
 // the number of its content.
 static struct {
     int file;
     size_t size, called, back;
+    size_t sure;                        // so many writes the card had programmed as it returned
     bool refused;
 } saves[NP + NP_SAVES];
 static int n_saves;
 static size_t rp_ready;                 // the first files and the second name are on the card
 static size_t rp_room;                  // --full
-static unsigned seen_full, seen_busy, seen_revoked, seen_last, seen_later;
+static unsigned seen_full, seen_busy, seen_revoked, seen_last, seen_later, seen_waiting, unsure, seen_open;
 
 static void rp_side(int i, char *name, size_t len) {
     snprintf(name, len, "/side%02d", i);
@@ -662,8 +682,16 @@ static fs_err_t rp_put(const char *path, int content, size_t size) {
     for (size_t i = 0; i < size; i++) buf[i] = pat(content, (uint32_t)i);
     fs_err_t err = fs_open(&h, &FS_USER, path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
     if (err != FS_OK) return err;
-    for (size_t o = 0; err == FS_OK && o < size; o += put)
+    fs_file_t apart;                    // takes every other block
+    const bool pieces = !strncmp(path, rp[RP_PIECES].name, strlen(rp[RP_PIECES].name));
+    if (pieces) err = fs_open(&apart, &FS_USER, "/apart", FS_O_WRITE | FS_O_CREATE | FS_O_APPEND);
+    const bool opened = pieces && err == FS_OK;
+    for (size_t o = 0; err == FS_OK && o < size; o += put) {
         err = fs_write(&h, buf + o, size - o > 4096 ? 4096 : size - o, &put);
+        size_t between;
+        if (err == FS_OK && pieces) err = fs_write(&apart, buf, 4096, &between);
+    }
+    if (opened && fs_close(&apart) != FS_OK && err == FS_OK) err = FS_IO;
     fs_err_t closed = fs_close(&h);
     return err == FS_OK ? closed : err;
 }
@@ -728,6 +756,7 @@ static bool replaces_workload(void) {
             err = fs_rename(&FS_USER, part, rp[f].name, FS_RENAME_REPLACE);
             if (err == FS_OK) {
                 saves[s].back = writes;
+                saves[s].sure = open_from;
                 saves[s].refused = false;
             }
             if (f == RP_READ) {
@@ -744,7 +773,7 @@ static bool replaces_workload(void) {
         }
         const int is = rp_stands(f);
         STEP(12, content_ok(rp[f].name, is, saves[is].size));
-        if (i % 7 == 6) STEP(13, fs_background(&more) == FS_OK);
+        if (i % 5 == 4) STEP(13, fs_background(&more) == FS_OK);
     }
     STEP(14, fs_close(&holder) == FS_OK);
     for (more = true; more;) STEP(15, fs_background(&more) == FS_OK);
@@ -753,8 +782,40 @@ static bool replaces_workload(void) {
     return true;
 }
 
+// What waits in the removal directory is a save still, whole: of the long file a beginning, as its
+// steps leave it. Nobody can open it there, but its blocks are its own until its removal is on the
+// card: given out before that, they hold another file's data (or its extent tree does).
+static void rp_removing_check(size_t k) {
+    static uint8_t got[FS_EXT4_STEP + 5000];
+    ext4_dir d;
+    if (ext4_dir_open(&d, "/.removing") != EOK) return;     // not made yet
+    const ext4_direntry *e;
+    while ((e = ext4_dir_entry_next(&d))) {
+        char path[32];
+        ext4_file f;
+        size_t n = 0;
+        if (e->name[0] == '.') continue;
+        snprintf(path, sizeof path, "/.removing/%.*s", (int)e->name_length, (const char *)e->name);
+        bool is = false;
+        uint64_t size = 0;
+        if (ext4_fopen(&f, path, "rb") == EOK) {
+            size = ext4_fsize(&f);
+            if (size <= sizeof got && ext4_fread(&f, got, (size_t)size, &n) == EOK && n == size)
+                for (int s = 0; s < n_saves && !is; s++) {
+                    is = size == saves[s].size || (saves[s].file == RP_LONG && size < saves[s].size);
+                    for (size_t i = 0; i < n && is; i++) is = got[i] == pat(s, (uint32_t)i);
+                }
+            ext4_fclose(&f);
+        }
+        seen_waiting++;
+        if (!is) damage(k, "%s, %llu bytes, is no save", path, (unsigned long long)size);
+    }
+    ext4_dir_close(&d);
+}
+
 static void replaces_check(size_t k) {
     fs_stat_t st;
+    rp_removing_check(k);
     for (int f = 0; f < NP; f++) {
         int last = f, is = -1;
         for (int s = NP; s < n_saves; s++)
@@ -788,6 +849,10 @@ static void replaces_check(size_t k) {
             !content_ok(side, 100 + i, (size_t)st.size))
             damage(k, "%s has wrong content at %llu bytes", side, (unsigned long long)st.size);
     }
+    bool more = true;                   // and the removals go through
+    for (int i = 0; more && i < 1000; i++)
+        if (fs_background(&more) != FS_OK) break;
+    if (more || fs_ext4_read_only() != FS_EXT4_WRITABLE) damage(k, "the removals don't end");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -870,6 +935,28 @@ int main(int argc, char **argv) {
 
     unsigned cuts = 0;
     static char out[4096];
+    // Each save that returned, the power gone at once: without what the card hadn't programmed.
+    for (int s = NP; replaces && s < n_saves; s++) {
+        if (saves[s].refused) continue;
+        memcpy(rd.image, base, IMAGE_BYTES);
+        for (size_t i = 0; i < saves[s].sure; i++)
+            memcpy(rd.image + record[i].sector * 512, record[i].data, record[i].count * 512u);
+        attach();
+        const unsigned before = bad;
+        if (!mount_()) {
+            damage(saves[s].back, "no mount");
+            continue;
+        }
+        replaces_check(saves[s].back);
+        fs_unmount();
+        int e = ramdisk_e2fsck(&rd, out, sizeof out);
+        if (e != 0) damage(saves[s].back, "e2fsck %d\n%s", e, out);
+        unsure += bad != before;
+        seen_open += saves[s].sure < saves[s].back;
+    }
+    if (replaces)
+        printf("saves that were not on the card as they returned: %u; with a write still open: %u\n",
+               unsure, seen_open);
     // Of the replaces only from their first files on: before, it is the staged workload's ground.
     for (size_t k = rp_ready + offset; k <= writes; k += stride) {
         memcpy(rd.image, base, IMAGE_BYTES);
@@ -907,8 +994,8 @@ int main(int argc, char **argv) {
                "content)\n", cuts, bad, seen_old, seen_empty, seen_new);
     else if (replaces)
         printf("%u cuts, %u bad (files seen: %u the last save that had returned, %u a later one; "
-               "saves refused: %u no room, %u held open)\n", cuts, bad, seen_last, seen_later,
-               seen_full, seen_busy);
+               "waiting to be removed: %u; saves refused: %u no room, %u held open)\n", cuts, bad,
+               seen_last, seen_later, seen_waiting, seen_full, seen_busy);
     else
         printf("%u cuts, %u bad (file states seen: %u final name, %u .part, %u absent; %u closed "
                "with a mode)\n", cuts, bad, seen_bin, seen_part, seen_none, seen_as);

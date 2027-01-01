@@ -203,8 +203,9 @@ parameters and the shape check's reader (`fs_ext4_attach()`) before `fs_mount()`
   memory holds few (#1513). An empty directory of many scattered blocks goes to
   `/.removing` too.
 - **Replace on rename:** `fs_rename()` with `FS_RENAME_REPLACE` replaces a file in one
-  transaction (`ext4_frename_replace()`); the file it displaces goes to `/.removing`, and is
-  removed at once when it is short. `fs_mem` replaces too (there is nothing to displace
+  transaction (`ext4_frename_replace()`), with the group that is open, and commits it before it
+  returns; the file it displaces goes to `/.removing`, and is
+  removed in the same call when it is short, in the next group. `fs_mem` replaces too (there is nothing to displace
   later).
 - **Emptying a long file** (#1297): an `FS_O_TRUNC` open of a file of one name whose blocks
   take more than one step makes a new empty file with its mode, owner and time, and replaces it in one
