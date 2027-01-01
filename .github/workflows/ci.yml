@@ -81,7 +81,7 @@ jobs:
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
                 src/native/* | src/core/core1_regions.* | \
-                src/make/make.* | src/make/makefile.* | src/shell/words.* | tests/test_make.c | \
+                src/make/make.* | src/make/makefile.* | src/shell/words.* | src/shell/shell.h | src/shell/byname.h | tests/test_make.c | \
                 src/files/openfiles_abi.h | src/files/path.* | src/shell/termtext.* | src/shell/keys.* | \
                 src/files/extract* | src/files/tar* | src/files/gz.* | src/files/gzw.* | src/files/unz* | src/files/zip_parse.* | \
                 src/shell/progline.* | src/time/tzshow.* | \
