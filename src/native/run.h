@@ -77,7 +77,7 @@ bool native_use_copy(const box_mem_t *mem, uint32_t at, volatile sos_use_t *to);
 uint32_t native_stack_used(const load_t *l, uint32_t sp);
 
 typedef struct {
-    uint32_t given;                     // what it has for itself: what lslib shows isn't in it
+    uint32_t given;                     // what it has for itself: what progmem shows isn't in it
     bool known;                         // the rest is: it said what it uses
     uint32_t now, most;                 // of `given`; `most` goes by how far the heap went, which is what it needs to have
     uint32_t heap, blocks, stack;       // how far the heap went, the most in use in it at once (0: not known), the stack at its deepest

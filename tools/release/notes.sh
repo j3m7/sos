@@ -142,7 +142,7 @@ echo "| Target | Command |"
 echo "|---|---|"
 echo "| Pico 2 W, everything but mail | \`tools/release/build.sh release $tag dist --describe $tag\` |"
 echo "| Pico 2 W, everything but mail, built for size (\`-Os\`) | \`tools/release/build.sh minsize $tag dist --describe $tag\` |"
-echo "| Pimoroni Pico Plus 2 W, everything | \`tools/release/build.sh plus2w $tag dist --describe $tag\` |"
+echo "| Pimoroni Pico Plus 2 W, without Lua and Python (docs/building.md, \"Build features\") | \`tools/release/build.sh plus2w $tag dist --describe $tag\` |"
 echo
 echo "Each writes \`dist/sos-$tag-<target>.uf2\`, \`.bin\`, \`.elf\` and \`.unsealed.elf\`. Without secure"
 echo "boot, flash a Pico 2 W's \`.uf2\` as it is. **For a Pico Plus 2 W use the \`.bin\`:**"

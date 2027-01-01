@@ -120,7 +120,7 @@
 #include "files/script_fs.h"
 #if SOS_HAVE_NATIVE
 #include "native/codecopy.h"
-#include "shell/lslib_cmd.h"
+#include "shell/progmem_cmd.h"
 #include "make/make_fs.h"
 #endif
 #include "files/sdcard.h"
@@ -2081,7 +2081,7 @@ static void cmd_config(shell_t *sh, char *args) {
     format_temp_delta(tcal, sizeof(tcal), c->temp_offset);
     shell_printf(sh, "temp cal:      %s\n", c->temp_offset ? tcal : "off");
 #ifdef SOS_CODE_IN_FLASH
-    shell_printf(sh, "code in flash: %s ('lslib flash')\n", codecopy_off() ? "off" : "on");
+    shell_printf(sh, "code in flash: %s ('progmem flash')\n", codecopy_off() ? "off" : "on");
 #endif
 #if SOS_HAVE_FILES // the log files and the card detect pin are the card's
     unsigned days = c->log_rotate_days ? c->log_rotate_days : CONFIG_LOG_ROTATE_DAYS_DEFAULT;
@@ -3329,11 +3329,11 @@ static const shell_word_t log_words[] = {
 #endif
     END};
 #ifdef SOS_CODE_IN_FLASH
-static const shell_word_t lslib_flash_words[] = {W("on"), W("off"), END};
-static const shell_word_t lslib_words[] = {{"empty", NULL, SHELL_ROOT}, {"flash", lslib_flash_words, SHELL_ROOT}, END};
-#define LSLIB_WORDS lslib_words
+static const shell_word_t progmem_flash_words[] = {W("on"), W("off"), END};
+static const shell_word_t progmem_words[] = {{"empty", NULL, SHELL_ROOT}, {"flash", progmem_flash_words, SHELL_ROOT}, END};
+#define PROGMEM_WORDS progmem_words
 #else
-#define LSLIB_WORDS NULL
+#define PROGMEM_WORDS NULL
 #endif
 #ifdef SOS_PERMANENT_COMMANDS
 static const shell_word_t shred_words[] = {W("plan"), W("lock"), W("full"), END};
@@ -3551,7 +3551,7 @@ static const shell_cmd_t commands[] = {
 #endif
 #if SOS_HAVE_NATIVE
     {"native", NULL, native_command, NULL, SHELL_PATH | SHELL_STDIN},
-    {"lslib", NULL, lslib_command, LSLIB_WORDS, 0},
+    {"progmem", NULL, progmem_command, PROGMEM_WORDS, 0},
 #endif
 #if SOS_HAVE_PYTHON
     {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},

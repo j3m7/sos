@@ -22,7 +22,7 @@ DESCRIPTION
     stopped by itself. A number is never used twice before the board
     restarts, so the number of something that has ended stops nothing.
     Another copy of the same program goes on, also when they share their
-    code ('man lslib').
+    code ('man progmem').
 
     There are no signals. -9, -KILL, -15 and -TERM in front of the numbers
     are taken and change nothing; any other is refused. A program that

@@ -158,7 +158,7 @@ pasted are left out.
 | `date [-u] [+<format>]` | any | the date and time ([page](../man/date.txt)) |
 | `sleep <time>...` | any | wait a while ([page](../man/sleep.txt)) |
 | `ps` | any | what runs on the board, and whose it is ([page](../man/ps.txt)) |
-| `lslib`<br>`lslib empty` *(root)*<br>`lslib flash on\|off` *(root)* | any (marked forms: root) | what programs share in memory, and who uses it ([page](../man/lslib.txt)) |
+| `progmem`<br>`progmem empty` *(root)*<br>`progmem flash on\|off` *(root)* | any (marked forms: root) | programs' code in memory and in flash, and who uses it ([page](../man/progmem.txt)) |
 | `<command line> &`<br>`jobs`<br>`jobs -o %<n>` | any | commands running in the background, and their held output ([page](../man/jobs.txt)) |
 | `kill <id>...    (its user, root)`<br>`kill %<n>` | any | stop a program or script, or a background job ([page](../man/kill.txt)) |
 | `fg`<br>`fg %<n>` | any | bring a background or stopped job to the foreground ([page](../man/fg.txt)) |
