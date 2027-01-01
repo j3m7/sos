@@ -6219,6 +6219,91 @@ TEST(program_stopped_leaves_no_directory_wider_than_its_entry) {
     CHECK(seen > 1);
 }
 
+// Somebody takes the file away or writes it anew, and a reader without their rights gives way.
+static bool take_writes;
+static void take(void) {
+    if (!take_writes) {
+        CHECK_EQ(fs_remove(&FS_ROOT, "/t/theirs"), FS_OK);
+        return;
+    }
+    static fs_file_t f;
+    size_t put;
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/t/theirs", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_write(&f, "written anew", 12, &put), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// It is in the archive with its text, or the run has failed and says so: never as an empty one.
+TEST(program_packs_no_file_taken_meanwhile_as_an_empty_one) {
+    for (int w = 0; w < 2; w++) {
+        int all = 1, said = 0;
+        for (int k = 0; k < all; k++) {
+            setup();
+            card_mk("/t", true, "", 0);
+            card_mk("/t/theirs", false, "their text", 10);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/t/theirs", 0644), FS_OK);
+            card_mk("/mine", true, "", 0);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/mine", 0777), FS_OK);
+            sh.io = &io_ssh;
+            sh.login_uid = 1001;
+            take_writes = w;
+            at_call = k;
+            at_call_do = k ? take : NULL;
+            int failed = failed_calls;
+            run("tar cf /mine/a.tar -C / t");
+            sh.io = &io_console;
+            sh.login_uid = SHELL_UID_ROOT;
+            if (!k)
+                all = steps;
+            size_t len = 0;
+            const uint8_t *a = card_data("/mine/a.tar", &len);
+            for (size_t at = 0; a && at + 512 <= len; at += 512)
+                if (!strcmp((const char *)a + at, "t/theirs"))
+                    CHECK(strtoul((const char *)a + at + 124, NULL, 8) >= 10);
+            if (failed_calls > failed) {
+                CHECK_HAS("t/theirs: ");
+                said++;
+            }
+            check_released();
+        }
+        CHECK(said > 0);
+    }
+}
+
+// Another directory of the runner's, private, gets the name of one that the run made.
+static void swap_dirs(void) {
+    if (card_has("/out/d"))
+        CHECK_EQ(fs_rename(&FS_ROOT, "/out/d", "/out/away", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/out/mine", "/out/d", 0), FS_OK);
+}
+
+TEST(program_opens_no_directory_that_it_did_not_make) {
+    for (int wide = 0; wide < 2; wide++) {
+        static uint8_t a[16 << 10];
+        size_t n = 0;
+        put_file(a, &n, "d/key", "secret\n", T_ARC, 0644);
+        put_dir(a, &n, "d", T_ARC, wide ? 0755 : 0700);
+        put_dir(a, &n, "d", T_ARC, wide ? 0750 : 0755);
+        put_file(a, &n, "z", "z\n", T_ARC, 0644);
+        n = put_end(a, n);
+        int all = 1;
+        for (int k = 0; k < all; k++) {
+            setup();
+            card_add("/a.tar", false, a, n);
+            card_mk("/out", true, "", 0);
+            card_mk("/out/mine", true, "", 0);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/mine", 0700), FS_OK);
+            at_call = k;
+            at_call_do = k ? swap_dirs : NULL;
+            run("tar xf /a.tar -C /out");
+            if (!k)
+                all = steps;
+            CHECK_EQ(mode_of(k ? "/out/d" : "/out/mine").mode, 0700);
+            check_released();
+        }
+    }
+}
+
 // No archive named, no pipe and no terminal (a script's line with its output in a file).
 TEST(program_without_an_archive_or_a_pipe_says_so) {
     setup();
@@ -6482,6 +6567,8 @@ TEST_MAIN(
     RUN(program_stopped_leaves_no_directory_wider_than_its_entry);
     RUN(program_without_an_archive_or_a_pipe_says_so);
     RUN(program_says_names_before_it_waits);
+    RUN(program_packs_no_file_taken_meanwhile_as_an_empty_one);
+    RUN(program_opens_no_directory_that_it_did_not_make);
 #endif
     fs_mem_reset();
     free(out);

@@ -247,6 +247,15 @@ fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *to) {
     return err;
 }
 
+fs_err_t fs_fstat(const fs_file_t *f, fs_stat_t *to) {
+    sos_stat_t st;
+    fs_err_t err = status(SOS_CALL_FSTAT, (uintptr_t)number_of(f), 0, &st);
+    memset(to, 0, sizeof *to);
+    if (err == FS_OK)
+        fill(to, &st);
+    return err;
+}
+
 // --- directories ---
 
 #define DIRS 2                          // openfiles.h: a program's

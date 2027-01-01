@@ -513,8 +513,11 @@ static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e, bool b
     // One made on the way is open to all (FS_MODE_DIR), and what is in it with it. A stop makes it as narrow as its entry says
     // (stop_dirs()); where a run may end without one, it is so from here on, and opened again if a later entry is wider.
     bool open = before && (!rec || kept_mode(rec) & DIR_OPEN);
-    if (EXTRACT_ENDS_AT_ONCE && open && (!whole_mode(mode) || (rec && !whole_mode(kept_mode(rec)))))
+    if (EXTRACT_ENDS_AT_ONCE && open && (!whole_mode(mode) || (rec && !whole_mode(kept_mode(rec))))) {
+        if (rec)                            // the one this run made: what has its name by now may be another (dir_made())
+            memcpy(&x->id, rec + 12, sizeof(x->id));
         dir_set(sh, x, x->dest, NULL, (mode & FS_MODE_DIR) | 0700u);
+    }
     if (rec) {
         kept_put(rec, e, mode | (before ? kept_mode(rec) & DIR_OPEN : 0), len,
                  before ? NULL : &x->id);

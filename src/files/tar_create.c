@@ -333,6 +333,16 @@ static bool add_dir(shell_t *sh, tarc_t *j, const entry_t *e) {
 
 // The file j->abs: checked, opened, its header; its data follows in later pieces. False if the
 // job must stop.
+// The open file's size and which one it is, or why that can't be said: a file that somebody took away since the open must not go in
+// as an empty one. In a frame of its own, as read_entry().
+static __attribute__((noinline)) fs_err_t open_size(const tarc_t *j, uint64_t *size, fs_id_t *id) {
+    fs_stat_t st;
+    fs_err_t err = fs_fstat(&j->in, &st);
+    *size = st.size;
+    *id = st.id;
+    return err;
+}
+
 static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
     if (!strcmp(j->abs, j->arc) || !strcmp(j->abs, j->part)) {
         pass(sh, j, j->rel, "the archive itself, skipped");
@@ -348,14 +358,20 @@ static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
         skip(sh, j, j->rel, err == FS_BUSY ? "being written, skipped" : fs_strerror(err));
         return true;
     }
-    // The archive that is replaced, if it came here by another name since (the .part is open to write: FS_BUSY).
+    uint64_t size;
     fs_id_t is;
-    if (j->has_old && fs_file_id(&j->in, &is) == FS_OK && is.ino == j->old.ino && is.gen == j->old.gen) {
+    err = open_size(j, &size, &is);
+    if (err != FS_OK) {
+        fs_close(&j->in);
+        skip(sh, j, j->rel, fs_strerror(err));
+        return true;
+    }
+    // The archive that is replaced, if it came here by another name since (the .part is open to write: FS_BUSY).
+    if (j->has_old && is.ino == j->old.ino && is.gen == j->old.gen) {
         fs_close(&j->in);
         pass(sh, j, j->rel, "the archive itself, skipped");
         return true;
     }
-    uint64_t size = fs_size(&j->in);
     if (!header(j, e, size)) {
         fs_close(&j->in);
         return false;

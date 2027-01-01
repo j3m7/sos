@@ -177,7 +177,8 @@ void shell_eprintf(shell_t *sh, const char *fmt, ...) {
     va_start(ap, fmt);
     int n = vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    shell_ewrite(sh, buf, n < (int)sizeof buf ? (size_t)n : sizeof buf - 1);
+    if (n > 0)
+        shell_ewrite(sh, buf, n < (int)sizeof buf ? (size_t)n : sizeof buf - 1);
 }
 
 void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh, (void)fmt; }   // the firmware's help, which no program prints
