@@ -116,6 +116,8 @@ typedef struct {
     const char *stop;               // why the job stops (static text), or NULL
     fs_file_t in, out;              // the file being read, the archive's .part
     fs_id_t part_id;                // the .part made: only this one is installed or deleted
+    fs_id_t old;                    // the archive that is to be replaced, if `force` found one: it isn't packed
+    bool has_old;
     const char *arg;                // the archive as typed (a copy, in `paths`' block)
     char arc[PATH_LEN];
     char part[PATH_LEN + sizeof(PART)];
@@ -271,6 +273,7 @@ typedef struct {
     int64_t mtime;
     bool dir, other;                // other: a link or a special file, which has nothing to read
     uint16_t mode, uid, gid;
+    fs_id_t id;
 } entry_t;
 
 // The header for j->rel, with e's date, mode and owner. False (j->stop set) on an error.
@@ -345,6 +348,13 @@ static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
         skip(sh, j, j->rel, err == FS_BUSY ? "being written, skipped" : fs_strerror(err));
         return true;
     }
+    // The archive that is replaced, if it came here by another name since (the .part is open to write: FS_BUSY).
+    fs_id_t is;
+    if (j->has_old && fs_file_id(&j->in, &is) == FS_OK && is.ino == j->old.ino && is.gen == j->old.gen) {
+        fs_close(&j->in);
+        pass(sh, j, j->rel, "the archive itself, skipped");
+        return true;
+    }
     uint64_t size = fs_size(&j->in);
     if (!header(j, e, size)) {
         fs_close(&j->in);
@@ -400,6 +410,7 @@ static __attribute__((noinline)) fs_err_t stat_entry(const fs_cred_t *who, const
         e->mode = st.mode;
         e->uid = st.uid;
         e->gid = st.gid;
+        e->id = st.id;
     }
     return err;
 }
@@ -737,7 +748,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     if (!sdcard_mount(sh))
         return;
     const fs_cred_t *who = files_cred(sh);
-    entry_t e;
+    entry_t e = { 0 };
     if (strcmp(target, "/") && (stat_entry(who, target, &e) != FS_OK || !e.dir)) {
         shell_eprintf(sh, "tar: %s: no such directory\n", dir ? dir : target);
         shell_job_failed(sh);
@@ -759,7 +770,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         files_note_change(sh, arc);
         files_note_change(sh, part);
     }
-    if (!to_out && stat_entry(who, arc, &e) == FS_OK) {     // checked again at the end (install)
+    bool has_old = !to_out && stat_entry(who, arc, &e) == FS_OK;     // checked again at the end (install)
+    if (has_old) {
         if (e.dir) {
             shell_eprintf(sh, "tar: %s: is a directory\n", archive);
             shell_job_failed(sh);
@@ -822,6 +834,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         return;
     }
     j->to_out = to_out;
+    j->has_old = has_old;
+    j->old = e.id;
     j->gz = gz;
     j->force = force;
     j->verbose = verbose;

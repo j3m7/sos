@@ -849,6 +849,7 @@ void extract_entry(shell_t *sh, extract_t *x) {
     if (x->part[0])
         files_note_change(sh, x->part);
     x->placing = true;
+    x->cleared = false;
     x->stage = EXTRACT_PLACE;
     x->parent_at = 0;
     extract_entry_more(sh, x);
@@ -860,6 +861,8 @@ static void next(extract_t *x, extract_stage_t stage) {
 }
 
 // EXTRACT_PLACE: the entry's directories, then its own, or its .part opened.
+#define AGAIN "something is in the way again"
+
 static void place(shell_t *sh, extract_t *x) {
     const extract_entry_t *e = &x->entry;
     const char *name = e->name;
@@ -882,6 +885,11 @@ static void place(shell_t *sh, extract_t *x) {
         fs_err_t look, err = extract_dir_make(who, x->dest, true, &x->id, &look);
         way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
         if (way == WAY_REPLACE) {           // not a directory: gone now, ours made the next pass
+            if (x->cleared) {               // somebody puts one there each time: not for ever
+                extract_skip(sh, x, name, AGAIN);
+                return;
+            }
+            x->cleared = true;
             err = extract_file_remove(who, x->dest);
             if (err == FS_OK)
                 next(x, EXTRACT_PLACE);
@@ -1015,7 +1023,12 @@ void extract_file_end(shell_t *sh, extract_t *x) {
 // would refuse as somebody's working directory. Only asked after a failure, so that a replacement
 // costs no more lookups. In a frame of its own, as put_in_place().
 static __attribute__((noinline)) void give_way(shell_t *sh, extract_t *x, fs_err_t err) {
+    if (x->tar && err == FS_ISDIR && x->cleared) {
+        not_placed(sh, x, AGAIN);
+        return;
+    }
     if (x->tar && err == FS_ISDIR) {
+        x->cleared = true;
         const char *in_use = NULL;
         err = extract_dir_remove(sh, x->dest, &in_use);
         if (in_use) {
