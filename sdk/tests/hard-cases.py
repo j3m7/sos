@@ -43,7 +43,7 @@ GENERATOR = {"leaf": "leaf", "div": "leaf", "index": "index", "calls": "calls", 
 WHOLE = {"zero": ["thumb-zero-test.py"], "jump": ["thumb-jump-test.py"], **{f"types-{s}": ["thumb-types-test.py", str(s), "120", "3"] for s in (9, 20, 23, 35)}}
 ANY = "(open)"
 CLANG = {"minus_zero_bits"}                                                # where GCC is wrong, as the program says: what clang prints
-OURS = {"rt": None, "neg": None, "unaligned": None, "inline": "right"}      # the compiler's tests/thumb-<name>-test.c; what GCC can't compile has to say that
+OURS = {"rt": None, "neg": None, "unaligned": None, "inline": "right", "pitfalls": "a9ce37928279a0ad\n512 77\nright"}      # the compiler's tests/thumb-<name>-test.c; what GCC can't compile has to say that
 HEAP, STACK = 1 << 20, 1 << 18
 MARK = re.compile(r"^#(\d+) begins\n(.*?)\n#\1 ends, (-?\d+)$", re.M | re.S)
 # TinyCC's tests that aren't for SOS, or not for a program that holds many: arguments or more files, other processors, messages of the compiler

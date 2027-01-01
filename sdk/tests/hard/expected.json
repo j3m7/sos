@@ -334,6 +334,11 @@
 "rc": 0,
 "text": "8 8 8 -7 8 8 -61\n8 9 12 -8 8 8 -61\n9 9 12 -8 9 9 -62\n9 9 9 9 9 9 1\n112"
 },
+"183_wide_characters_in_if": {
+"by": "its file",
+"rc": 0,
+"text": "1 1 1\n1 1 1\nunsigned short unsigned int int\n2 4 1 1\n122 20ac 1f600 fffffffe\n3 4 5 6 u'a' U'\\n' u 'b' U\n1\n1 7 103\ncase"
+},
 "18_include": {
 "by": "its file, gcc, clang",
 "rc": 0,
@@ -1918,6 +1923,11 @@
 "by": "gcc, clang",
 "rc": 0,
 "text": "1: 6 8 85658 5 5 8\n2: 685\n3: 5 3 6 3\n4: 813\n5: 5558\n6: 65 5\n8: 10 8\n9: 3450 8\n10: 858 8\n11: 855 8"
+},
+"pitfalls": {
+"by": "the test itself",
+"rc": 0,
+"text": "a9ce37928279a0ad\n512 77\nright"
 },
 "registers": {
 "by": "gcc, clang",
