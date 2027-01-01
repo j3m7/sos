@@ -60,7 +60,8 @@ OPTIONS
            the old file can't be replaced, it stays, and the output stays in
            'x.gz.part', as with 'gunzip -f'.
     -1..-9 zlib's level: -1 is the fastest, -9 the smallest; 6 if none is
-           given. The level changes the speed, not the memory.
+           given. The level changes the speed, not the memory; in the
+           program it does (see PROGRAM).
     Options come before the files, alone or together (-k9); '--' ends
     them, for a file whose name starts with '-'.
 
@@ -75,6 +76,18 @@ MEMORY
     across all shells and jobs; another is refused with 'busy: gzip is
     running in another shell' (or 'in job <n>', 'in the foreground': see
     'jobs').
+
+PROGRAM
+    The package 'gzip' has gzip, gunzip and zcat as programs for a Pico
+    Plus 2 W. They do the same, but take their memory from PSRAM and none
+    of the heap, so several can run at a time and none is 'busy'. Ctrl-C
+    ends them without the line 'stopped'.
+
+    There -9 has the 32 KB window of a computer's gzip. Most files get
+    about 10% smaller than with -6, long ones with repeats much more. A
+    list of numbers can get larger than with -6, by up to a fifth. With
+    less memory than that takes ('native -m' below 272K) -9 uses the 4 KB
+    window, as the firmware's gzip does.
 
 SEE ALSO
     gunzip, zcat, mem

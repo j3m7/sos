@@ -16900,6 +16900,7 @@ TEST(a_ported_command_that_is_not_installed_names_its_package) {
     CHECK_HAS("tar is a program now: sudo pkg install tar\n");
     CHECK(!strstr(fake.out, "filter"));
     CHECK(!strcmp(checked("unzip a.zip"), "unzip is a program now: sudo pkg install tar"));
+    CHECK(!strcmp(checked("gunzip a.gz"), "gunzip is a program now: sudo pkg install gzip"));
     CHECK(!strcmp(checked("edit a"), "edit is a program now: sudo pkg install base"));
     CHECK(!strcmp(checked("http get https://a/"), "http is a program now: sudo pkg install http"));
     CHECK(!strcmp(checked("less a"), ""));              // a script may start it, as any program
