@@ -16290,16 +16290,20 @@ TEST(a_check_of_rights_alone_looks_nothing_up) {
     CHECK_EQ(bn_touched, 0);
     // What cron looks at: the first word no table knows, from the first word or after a `|`.
     char word[64];
-    CHECK(shell_line_unknown_word("bn-lua x", word, sizeof(word)) && !strcmp(word, "bn-lua"));
-    CHECK(shell_line_unknown_word("./plot", word, sizeof(word)) && !strcmp(word, "./plot"));
-    CHECK(shell_line_unknown_word("say a | bn-lua", word, sizeof(word)) && !strcmp(word, "bn-lua"));
-    CHECK(shell_line_unknown_word("say a | grep x | ./y 1", word, sizeof(word)) &&
+    CHECK(shell_line_unknown_words("bn-lua x", word, sizeof(word)) && !strcmp(word, "bn-lua"));
+    CHECK(shell_line_unknown_words("./plot", word, sizeof(word)) && !strcmp(word, "./plot"));
+    CHECK(shell_line_unknown_words("say a | bn-lua", word, sizeof(word)) && !strcmp(word, "bn-lua"));
+    CHECK(shell_line_unknown_words("say a | grep x | ./y 1", word, sizeof(word)) &&
           !strcmp(word, "./y"));
-    CHECK(!shell_line_unknown_word("say a", word, sizeof(word)));
-    CHECK(!shell_line_unknown_word("say a | grep x | wc", word, sizeof(word)));
-    CHECK(!shell_line_unknown_word("say a | rd", word, sizeof(word)));
-    CHECK(!shell_line_unknown_word("", word, sizeof(word)));
-    CHECK(!shell_line_unknown_word("say 'unclosed", word, sizeof(word)));
+    CHECK(!shell_line_unknown_words("say a", word, sizeof(word)));
+    CHECK_EQ(shell_line_unknown_words("bn-lua a; say b | ./y && bn-lua", word, sizeof(word)), 3);
+    CHECK(!strcmp(word, "bn-lua"));
+    CHECK(!shell_line_unknown_words("/var/bin/x a | /var/bin/y; /var/bin/z", word, sizeof(word)));
+    CHECK_EQ(shell_line_unknown_words("/var/bin/../x; /var/bin/a/b; /var/bin/; /var/binx; /var/bin/.x", word, sizeof(word)), 5);
+    CHECK(!shell_line_unknown_words("say a | grep x | wc", word, sizeof(word)));
+    CHECK(!shell_line_unknown_words("say a | rd", word, sizeof(word)));
+    CHECK(!shell_line_unknown_words("", word, sizeof(word)));
+    CHECK(!shell_line_unknown_words("say 'unclosed", word, sizeof(word)));
     CHECK_EQ(bn_looks, 0);
 }
 

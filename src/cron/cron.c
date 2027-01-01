@@ -1645,9 +1645,38 @@ static __attribute__((noinline)) bool others_why(const char *path, char *why, si
 // A word cut by the buffer (over 63 bytes) is taken as a path, which it most likely is.
 static __attribute__((noinline)) bool names_script(const char *what) {
     char word[64];
-    if (!shell_line_unknown_word(what, word, sizeof(word)))
+    if (!shell_line_unknown_words(what, word, sizeof(word)))
         return false;
     return strchr(word, '/') || byname_name_ok(word) || strlen(word) == sizeof(word) - 1;
+}
+
+static const char GIVE_PATH[] = "give the path (lua <file>, sh <file>, native <file>, or /var/bin/<program>)";
+
+// Each name of an installed program in `what`, where a command stands, becomes its whole path: the line means the same file for as
+// long as it is in the table, whatever is added to a `bin` or to the commands. What isn't one stays, for add_check() to refuse.
+// A name in quotes stays too. Its own frame, as names_script().
+static __attribute__((noinline)) void put_paths(char *what, size_t size, const fs_cred_t *who, uint16_t uid) {
+    char word[BYNAME_NAME_MAX + 2], longer[SHELL_LINE_MAX + 1];
+    const size_t dir = sizeof(BYNAME_SYSTEM_DIR "/") - 1;
+    unsigned left;
+    while ((left = shell_line_unknown_words(what, word, sizeof(word))) && byname_name_ok(word) && cron_port_installed(who, uid, word)) {
+        const size_t len = strlen(what), n = strlen(word);
+        const char *at = what;
+        if (len + dir >= size || len + dir >= sizeof(longer))
+            return;
+        // Which of the places that read so is the command: where the path leaves one unknown word less.
+        for (; (at = strstr(at, word)); at++) {
+            if ((at != what && !strchr(" |;&", at[-1])) || (at[n] && !strchr(" |;&<>", at[n])))
+                continue;
+            snprintf(longer, sizeof(longer), "%.*s" BYNAME_SYSTEM_DIR "/%s", (int)(at - what), what, at);
+            char other[2];
+            if (shell_line_unknown_words(longer, other, sizeof(other)) == left - 1)
+                break;
+        }
+        if (!at)
+            return;
+        memcpy(what, longer, len + dir + 1);
+    }
 }
 
 // The add check (§3.2, §4, §8.1): NULL, or why the line is refused, for the entry of `uid` (root's
@@ -1715,8 +1744,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
     // A name, or a word with a '/', where no command is: a script run by its name. A schedule
     // doesn't change meaning when a file is added to a `bin` (run-by-name.md §5, decision C).
     if (names_script(what)) {
-        snprintf(why, size, "give the path (lua <file>, sh <file> or native <file>)");
-        return why;
+        return GIVE_PATH;
     }
     // Root's line may be anything root may type over SSH: not the console's own (users.md §8.2);
     // a user's what they may.
@@ -1731,10 +1759,10 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
         for (int i = 0; i < w.n; i++) {
             if (!w.v[i] || (i && w.kind[i - 1] != WORD_PIPE))
                 continue;
-            const bool program = !strcmp(w.v[i], "native");
-            if (!program && strcmp(w.v[i], "sh"))
+            const bool program = !strcmp(w.v[i], "native"), installed = byname_is_system_path(w.v[i]);
+            if (!program && !installed && strcmp(w.v[i], "sh"))
                 continue;
-            int at = i + 1;
+            int at = installed ? i : i + 1;
             if (program && at < w.n && w.v[at] && !strcmp(w.v[at], "-m"))
                 at += 2;                // its size is looked at when it starts
             if (at >= w.n || !w.v[at]) {
@@ -1757,6 +1785,8 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                 snprintf(why, size, "%.64s: %s", w.v[at], no);
                 return why;
             }
+            if (installed && probe && !cron_port_installed(who, 0, w.v[i] + sizeof(BYNAME_SYSTEM_DIR "/") - 1))
+                return GIVE_PATH;       // a script there
             if (probe && uid)
                 chk_script_found(uid, path);
             else if (probe && others_why(path, why, size))
@@ -1865,6 +1895,9 @@ static bool add(shell_t *sh, int argc, char **argv) {
             bad = "the line has a control character";
     char home[SHELL_PATH_MAX];
     cron_port_home(uid, who, home, sizeof(home));
+    const fs_cred_t *cred = cron_port_cred(uid);
+    if (!bad && cred)
+        put_paths(what, sizeof(what), cred, uid);
     if (!bad)
         bad = add_check(what, why, sizeof(why), true, uid, home);
     if (bad) {

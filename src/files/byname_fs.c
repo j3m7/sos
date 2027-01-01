@@ -215,6 +215,16 @@ byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path
                        msize);
 }
 
+bool files_byname_installed(const fs_cred_t *who, uint16_t uid, const char *user, const char *name) {
+    if (!SOS_HAVE_NATIVE || !byname_name_ok(name) || no_card())
+        return false;
+    char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
+    lookup_t l = {.who = who};                  // no shell: a name needs no working directory
+    const char *own = uid && home_is_theirs(who, uid, user) ? user : NULL;
+    return byname_find(name, own, 0, &card, &l, path, sizeof(path), NULL, msg, sizeof(msg)) == BYNAME_NATIVE &&
+           byname_is_system_path(path);
+}
+
 // `which` (shell_core.c's weak default says "not found" for builds without the card's side).
 // Its own frame: the lookup's path and first line.
 __attribute__((noinline)) bool shell_byname_which(shell_t *sh, const char *word, char *out,

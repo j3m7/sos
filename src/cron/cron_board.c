@@ -121,6 +121,11 @@ bool cron_port_user(uint16_t uid, char *name, size_t size) {
     return true;
 }
 
+bool cron_port_installed(const fs_cred_t *who, uint16_t uid, const char *name) {
+    char user[SHELL_USER_MAX + 1];
+    return cron_port_user(uid, user, sizeof(user)) && files_byname_installed(who, uid, user, name);
+}
+
 int cron_port_uid(const char *name) {
     return config_user_find(settings(), name);
 }

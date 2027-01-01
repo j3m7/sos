@@ -8,20 +8,6 @@
 #include <stdio.h>
 #include <string.h>
 
-bool byname_name_ok(const char *word) {
-    if (!word || !*word || *word == '-' || *word == '.')
-        return false;
-    size_t n = 0;
-    for (const char *p = word; *p; p++, n++) {
-        char c = *p;
-        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-                  c == '-' || c == '_' || c == '.';
-        if (!ok)
-            return false;
-    }
-    return n <= BYNAME_NAME_MAX;
-}
-
 bool byname_prefix_ok(const char *prefix) {
     if (!prefix || !*prefix)
         return prefix != NULL;
