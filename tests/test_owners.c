@@ -1129,6 +1129,130 @@ TEST(without_an_adopted_card_the_default_holds) {
 
 // `sd adopt` puts every gate back to root's and its default: a gid it names may be a new group's
 // after `config reset`. A missing one is the mount's to make; one that isn't a file is said.
+// Whatever mode can't be set, or name changed: the card is either adopted with all of it closed, or not adopted.
+TEST(adopt_without_closing_it_is_none) {
+    static const fs_mem_op_t ops[] = { FS_MEM_SET_MODE, FS_MEM_RENAME };
+    for (unsigned i = 0; i < 2; i++) {
+        owners_adopt_report_t rep;
+        unsigned refused = 0, nth = 1;
+        for (bool reached = true; reached && nth < 100; nth++) {
+            former_card();
+            old_file("/var/bin/irc", 0);
+            old_file("/var/lib/libc.so.1", 0);
+            old_dir("/var/apps/.ready", 0, 0755);
+            old_dir("/var/apps/.old", 0, 0755);
+            CHECK_EQ(mount(), FS_OWNERS_OTHER);
+            unsigned before = fs_mem_calls(ops[i]);
+            fs_mem_fail(ops[i], nth, FS_IO);
+            said[0] = '\0';
+            bool done = owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep) == OWNERS_ADOPT_DONE;
+            reached = fs_mem_calls(ops[i]) - before >= nth;
+            fs_mem_fail(ops[i], 0, FS_OK);
+            if (strstr(said, "can't be closed") || strstr(said, "can't be renamed")) {
+                refused++;
+                CHECK(!done);
+            }
+            if (done)
+                CHECK(is_dir("/var/bin", 0700, 0) && is_dir("/var/lib", 0700, 0) && !there("/var/apps/.ready") && !there("/var/apps/.old"));
+            else
+                CHECK_EQ(mount(), FS_OWNERS_OTHER);
+        }
+        CHECK_EQ(refused, 2);
+        CHECK(nth < 100);
+    }
+}
+
+// What could run or be loaded of another board's card, each for itself: closed, or out of pkg's way; and nothing is gone.
+TEST(adopt_leaves_nothing_that_others_could_run) {
+    owners_adopt_report_t rep;
+    for (unsigned has = 0; has < 16; has++) {
+        former_card();
+        if (has & 1)
+            old_file("/var/bin/irc", 0);
+        if (has & 2)
+            old_file("/var/lib/libc.so.1", 0);
+        if (has & 4) {
+            old_dir("/var/apps/.ready", 0, 0755);
+            old_dir("/var/apps/.ready/bin", 0, 0755);
+            old_file("/var/apps/.ready/bin/late", 0);
+            old_dir("/var/apps/.ready-1", 0, 0755);         // of a card that was adopted before
+            old_file("/var/apps/.ready-1/first", 0);
+        }
+        if (has & 8) {
+            old_dir("/var/apps/.old", 0, 0755);
+            old_file("/var/apps/.old/PKG", 0);
+        }
+        CHECK_EQ(mount(), FS_OWNERS_OTHER);
+        said[0] = '\0';
+        CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
+        CHECK(rep.programs_closed == !!(has & 1) && rep.libraries_closed == !!(has & 2));
+        CHECK_EQ(rep.set_aside, !!(has & 4) + !!(has & 8));
+        for (unsigned again = 0; again < 2; again++) {
+            CHECK(is_dir("/var/bin", has & 1 ? 0700 : 0755, 0) && is_dir("/var/lib", has & 2 ? 0700 : 0755, 0));
+            CHECK_EQ(mount(), FS_OWNERS_OURS);
+        }
+        CHECK(!there("/var/apps/.ready") && !there("/var/apps/.old"));
+        CHECK(!(has & 1) || there("/var/bin/irc"));
+        CHECK(!(has & 2) || there("/var/lib/libc.so.1"));
+        CHECK(!(has & 4) || (there("/var/apps/.ready-2/bin/late") && there("/var/apps/.ready-1/first") &&
+                             strstr(said, "adopt: /var/apps/.ready is now /var/apps/.ready-2: 'pkg' doesn't finish it")));
+        CHECK(!(has & 8) || there("/var/apps/.old-1/PKG"));
+    }
+}
+
+// A mount that can't look at one of the two doesn't open it.
+TEST(a_mount_opens_nothing_it_cant_look_at) {
+    former_card();
+    old_file("/var/bin/irc", 0);
+    old_file("/var/lib/libc.so.1", 0);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    owners_adopt_report_t rep;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
+    unsigned left = 0, nth = 1;
+    for (bool reached = true; reached && nth < 400; nth++) {
+        unsigned before = fs_mem_calls(FS_MEM_STAT);
+        said[0] = '\0';
+        fs_mem_fail(FS_MEM_STAT, nth, FS_IO);
+        mount();
+        reached = fs_mem_calls(FS_MEM_STAT) - before >= nth;
+        fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+        left += strstr(said, "owners: /var/bin can't be put right") || strstr(said, "owners: /var/lib can't be put right");
+        CHECK(is_dir("/var/bin", 0700, 0) && is_dir("/var/lib", 0700, 0));
+    }
+    CHECK(left >= 2 && nth < 400);
+}
+
+TEST(adopt_closes_what_everybody_could_start) {
+    owners_adopt_report_t rep;
+    former_card();
+    old_file("/var/bin/irc", 0);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK(is_dir("/var/bin", 0755, 0));
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
+    CHECK(rep.programs_closed && is_dir("/var/bin", 0700, 0));      // the mount at its end left it so
+    CHECK(strstr(said, "adopt: /var/bin closed to all but root, 0700") != NULL);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);                  // and so does the next one
+    CHECK(is_dir("/var/bin", 0700, 0));
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin", 0755), FS_OK);     // root has looked
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/bin", 0755, 0));
+    // Too open, or someone's: put right as before.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin", 0770), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/bin", 1000, 1000), FS_OK);
+    said[0] = '\0';
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/bin", 0750, 0));
+    CHECK(strstr(said, "owners: /var/bin put right: root's, 0750\n") != NULL);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/apps", 0700), FS_OK);    // the others have one mode
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/apps", 0755, 0));
+    // Nothing in it: nothing to look at.
+    former_card();
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
+    CHECK(!rep.programs_closed && is_dir("/var/bin", 0755, 0));
+}
+
 TEST(adopt_resets_the_gates) {
     former_card();
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 2000), FS_OK);   // the old configuration's group
@@ -1233,5 +1357,9 @@ TEST_MAIN(
     RUN(a_gate_that_is_missing_or_cant_be_read);
     RUN(without_an_adopted_card_the_default_holds);
     RUN(adopt_resets_the_gates);
+    RUN(adopt_closes_what_everybody_could_start);
+    RUN(adopt_without_closing_it_is_none);
+    RUN(adopt_leaves_nothing_that_others_could_run);
+    RUN(a_mount_opens_nothing_it_cant_look_at);
     RUN(a_gate_that_cant_be_reset_leaves_the_card_not_adopted);
 )

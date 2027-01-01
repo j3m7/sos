@@ -12,6 +12,7 @@
 #include "core/heaptag.h"
 #include "files/asdir.h"
 #include "files/files.h"
+#include "files/maystart.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
@@ -119,7 +120,7 @@ static bool in_build(byname_kind_t kind) {
 static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     const lookup_t *l = ctx;
     if (!in_build(kind))
-        return false;
+        return kind == BYNAME_NATIVE;       // gate() says that of a native program, whatever its mark
     fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
     if (!f)
         return false;
@@ -130,10 +131,26 @@ static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     return ok;
 }
 
-// The gate of what runs a `kind` (docs/design/groups.md §5), as a start tests it (gate_refusal() in
-// script_host.c and native/run_host.c): the caller's credential is the starter's, a shell with no channel
+// files/maystart.h's answer for a start by name. `path` NULL, or a file that can't be opened to run: the gate's alone.
+static bool native_may(const lookup_t *l, const char *path, fs_err_t *err) {
+#if SOS_HAVE_NATIVE
+    fs_file_t *f = path ? heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f)) : NULL;
+    bool open = f && fs_open(f, l->who, path, FS_O_READ | FS_O_EXEC) == FS_OK;
+    bool ok = native_may_start(l->who, true, open ? f : NULL, path, err);
+    if (open)
+        fs_close(f);
+    heap_release(HEAP_FILES, f);
+    return ok;
+#else
+    (void)l, (void)path, (void)err;
+    return false;                               // not asked: gate() has said so
+#endif
+}
+
+// The gate of what runs a `kind` (docs/design/groups.md §5), as a start tests it (start_job() in
+// script_host.c, start_refusal() in native/run_host.c): the caller's credential is the starter's, a shell with no channel
 // being nobody. NULL if it may be started, else why, for `which`'s "not allowed: ...".
-static const char *gate(void *ctx, byname_kind_t kind) {
+static const char *gate(void *ctx, byname_kind_t kind, const char *path) {
     lookup_t *l = ctx;
     if (kind == BYNAME_NATIVE && !SOS_HAVE_NATIVE)
         return "not in this firmware";
@@ -142,7 +159,7 @@ static const char *gate(void *ctx, byname_kind_t kind) {
     const char *name = byname_runner(kind);
     const stage_gate_t *g = stage_gate_find(name);
     fs_err_t err = FS_OK;
-    if (!g || stage_gate_allows(l->who, g, &err))
+    if (!g || (kind == BYNAME_NATIVE ? native_may(l, path, &err) : stage_gate_allows(l->who, g, &err)))
         return NULL;
     if (err == FS_OK)
         snprintf(l->why, sizeof(l->why), "ls -l %s", g->path);
