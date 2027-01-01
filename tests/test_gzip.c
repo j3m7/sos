@@ -1731,7 +1731,7 @@ TEST(program_keeps_an_input_that_was_written_to) {
     }
 }
 
-TEST(program_by_another_name_or_with_an_older_sos_does_nothing) {
+TEST(program_by_another_name_does_nothing) {
     work_setup(0);
     char other[] = "/var/bin/unpack", right[] = "/var/bin/gzip", file[] = "/d/x", *argv[] = { other, file, NULL };
     out_clear();
@@ -1811,7 +1811,7 @@ TEST_MAIN(
     RUN(program_reads_nothing_of_another_card);
     RUN(program_gives_nothing_to_a_file_put_there_meanwhile);
     RUN(program_keeps_an_input_that_was_written_to);
-    RUN(program_by_another_name_or_with_an_older_sos_does_nothing);
+    RUN(program_by_another_name_does_nothing);
     RUN(program_says_that_its_output_is_cut);
 #endif
     fs_mem_reset();
