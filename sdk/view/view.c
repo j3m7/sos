@@ -226,35 +226,49 @@ static int was_interrupted(void) {
     return VIEW_FAILED;
 }
 
+// Another screen than before, or the same one started again: the first key for it is its size.
+static bool is_new(screen_t *s) {
+    if (s == shown && s->row == scratch)
+        return false;
+    shown = s;
+    screen_set_row(s, scratch, SCREEN_COLS_MAX);
+    screen_new_terminal(s);
+    return true;
+}
+
+// The keys there are behind those at `keys`, waiting for one at most `ms`. How many; below 0: errno.
+static int more_keys(unsigned ms) {
+    int n = ask(SOS_CALL_SCREEN_KEY, &got, sizeof got, ms);
+    if (n < 0)
+        return n_keys = next_key = 0, n;
+    n_rows = got.rows;
+    n_cols = got.cols;
+    memcpy(keys + n_keys, got.key, (size_t)n * sizeof keys[0]);
+    n_keys += n;
+    return n;
+}
+
 int view_key(screen_t *s, int ms) {
     if (interrupted)
         return was_interrupted();
-    if (s != shown || s->row != scratch) {      // another, or the same one started again
-        shown = s;
-        screen_set_row(s, scratch, SCREEN_COLS_MAX);
-        screen_new_terminal(s);
+    if (is_new(s))
         return KEY_RESIZED;
-    }
     if (n_rest)
         return rest[--n_rest];
     // Not after each key of a paste: once for an answer's worth, and always before it asks for more, so before it waits.
     if (next_key == n_keys || next_key % SOS_SCREEN_KEYS_MAX == 0) {
         if (show(s) < 0)
             return VIEW_FAILED;
-    } else if (!screen_drawn(s) && s->begin) {
+    } else if (!screen_drawn(s) && s->begin && !s->from) {
         s->begin(s->ctx);               // the rows follow the cursor at every key: the same ones are there in the end
     }
     if (next_key == n_keys) {
         n_keys = next_key = 0;
         int n;
         do {        // a Ctrl-C that ends the program may be behind more keys than an answer has
-            n = ask(SOS_CALL_SCREEN_KEY, &got, sizeof got, n_keys ? 0 : ms < 0 ? SOS_SCREEN_FOREVER : (unsigned)ms);
+            n = more_keys(n_keys ? 0 : ms < 0 ? SOS_SCREEN_FOREVER : (unsigned)ms);
             if (n < 0)
-                return n_keys = 0, VIEW_FAILED;
-            n_rows = got.rows;
-            n_cols = got.cols;
-            memcpy(keys + n_keys, got.key, (size_t)n * sizeof keys[0]);
-            n_keys += n;
+                return VIEW_FAILED;
         } while (n == SOS_SCREEN_KEYS_MAX && ctrl_c_ends && !in_turn && n_keys + n <= (int)(sizeof keys / sizeof keys[0]));
         if (!n_keys)
             return KEYS_NONE;
@@ -264,6 +278,37 @@ int view_key(screen_t *s, int ms) {
             if (keys[i] == 0x03)
                 return was_interrupted();
     return key_of(keys[next_key++]);
+}
+
+int view_key_stop(screen_t *s) {
+    if (interrupted)
+        return was_interrupted();
+    if (is_new(s))
+        return KEY_RESIZED;
+    if (show(s) < 0)
+        return VIEW_FAILED;
+    n_keys -= next_key;
+    memmove(keys, keys + next_key, (size_t)n_keys * sizeof keys[0]);
+    next_key = 0;
+    if (n_keys + SOS_SCREEN_KEYS_MAX <= (int)(sizeof keys / sizeof keys[0]) && more_keys(0) < 0)
+        return VIEW_FAILED;
+    for (int i = 0; i < n_keys; i++) {
+        uint32_t k = keys[i];
+        if (k == 0x03 && ctrl_c_ends)
+            return was_interrupted();
+        if (k == 0x03 || k == 0x07) {
+            next_key = i + 1;
+            n_rest = 0;
+            return (int)k;
+        }
+        if (k == SOS_KEY_RESIZE) {              // it changes no other key's place in the order
+            memmove(keys + i, keys + i + 1, (size_t)(--n_keys - i) * sizeof keys[0]);
+            return KEY_RESIZED;
+        }
+    }
+    if (!n_keys || n_rest || (keys[0] != 'q' && keys[0] != 0x11 && keys[0] != 0x18))
+        return KEYS_NONE;
+    return (int)keys[next_key++];
 }
 
 // --- what the three need of the firmware -------------------------------------------------------------------

@@ -451,3 +451,16 @@ programs are made to use it; it is on.
 - **A package says that it needs `libc`.** `apps/pack.py` refuses a program that names a library its package doesn't need.
 
 **Nothing here takes core 1 for granted,** as §5 says for programs.
+
+**The second library** is `libscreen.so.1`, in the package `libscreen` (`apps/libscreen`), made by `sdk/tools/screen-so.sh`: the full-screen list, pager and
+editor of `src/edit`, with a typed line and rows of a program's own. Programs see `sdk/view/libscreen.h` alone.
+
+- **The sources stay the firmware's,** with their names. `sdk/view/ui.c` has a small function for each that is offered, all beginning with `ui_`. Only the list
+  `sdk/view/offers.txt` is visible, so a program can have a `screen_text()` of its own, or the C library's.
+- **Nothing of the insides is promised.** A list, a pager and an editor are made by the library, in the program's heap; programs have only their address. A
+  structure that a program fills in begins with its size: one from before a field existed is read as zeros there, and zero means what was done before. One
+  with a field that the library doesn't know is refused (`ENOSYS`).
+- **It needs `libc.so.1`,** so there is one heap. `apps/pack.py` refuses a program that has the one without the other.
+- **Keys typed during a search wait for its end.** Ctrl-C and Ctrl-G stop it at once, and drop what was typed before them.
+- **Its data, 15 KB, is each program's own:** the frame being sent and one row at its widest, mostly.
+- **Not for other people's programs yet:** `cc` on a board doesn't bring the header. What is offered can't be taken back, so our own programs use it first.

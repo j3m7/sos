@@ -6,12 +6,13 @@
 // program's screen and gives them keys. A program that uses it is built with $(sdk/view/files.sh) and -I<sos>/src, and
 // doesn't use the library's screen.h, whose names are others there.
 //
-// libscreen.h has what goes around them: the loop of a list, a page of text, a typed line, a status row.
+// page.h has the loop of a list and a page of text, line.h a typed line and a status row. libscreen.h offers all of it as a
+// shared library: a new program uses that.
 //
 //     static list_t list;
 //     list_init(&list, "fruit", source, "");
 //     if (view_open() < 0) { perror("screen"); return 1; }
-//     for (int did; (did = ui_list_next(&list, false)) != VIEW_FAILED && did != LIST_QUIT;)
+//     for (int did; (did = list_next(&list, -1)) != VIEW_FAILED && did != LIST_QUIT;)
 //         if (did == LIST_OPEN) ...                   // what list_key() says; the rest is done
 //     view_close();
 //
@@ -40,6 +41,10 @@ uint64_t view_now_us(void);
 // as its bytes one after another; KEYS_NONE when the time is over; or VIEW_FAILED. While keys are there already, as in a
 // paste, it shows `s` once for 64 of them; it never waits before `s` is shown.
 int view_key(screen_t *s, int ms);
+// The same while a search runs in `s`, without waiting: only what stops that, and the other keys stay for view_key(). Ctrl-C
+// and Ctrl-G come at once, and what was typed before them is dropped; q, Ctrl-Q and Ctrl-X when they are next; KEY_RESIZED.
+// 256 keys can wait: with so many there, no more are read until the search is over.
+int view_key_stop(screen_t *s);
 
 // From now on Ctrl-C makes view_key() fail, at once and every time after, whatever keys wait before it (256): each loop leaves
 // as for a screen that is gone. view_interrupted() then says that it was that. The list, the pager and the editor then name

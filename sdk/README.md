@@ -12,7 +12,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `start/` | the startup code every program begins with; `note.c`, what a program says about itself; `memory.c`, what the compiler calls, for programs without the C library |
 | `libc/` | the C library: musl's files in `musl/`, the layer over SOS's calls in `sos.c` and `musl/sos/`, the beginning of a program in `start.c`, the heap in `heap/` |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
-| `view/` | SOS's own full-screen list, pager and editor for a program: `view.h` says how, `libscreen.h` has the loop around a list, a page of text, a typed line and a status row, `tests/views.c` is an example |
+| `view/` | SOS's own full-screen list, pager and editor for a program: with a typed line and rows of its own. `libscreen.h` is all of it as a shared library, for new programs; `tests/ui.c` is an example. `view.h`, `page.h` and `line.h` are for programs that have the sources built in, as mail and irc do |
 | `tests/` | `programs.sh` builds the examples, `hostile/`, programs that try to get out, and `net/`, a download for a board (it and `hostile/bad_net.c` need the network); `libc.sh` tests the library, `self.sh` the compiler as a program: it makes itself, and its package; `screen.sh` the screen calls, `views.sh` the full-screen views; `self-board.py` the compiler making itself on a board, by hand; `ends-board.py` how programs end on a board, by hand; `two-board.py` two programs, and four, at once on a board, by hand; `kill-board.py` `kill` for scripts and a card job on a board, by hand; `compare-board.py` the programs of two compilers or two C libraries beside each other on a board, by hand, with `compare-kit.sh`, which builds them, and `compare-standin.sh`, which tries the script without a board |
 | `tools/build-cc.sh` | downloads the pinned sources of our compiler and builds it for this PC; in `cc`'s source package it takes those there |
 | `tools/cc.sh` | compiles a program for SOS; with `--libc`, with the library `tools/libc.sh` built |
@@ -21,6 +21,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `tools/run.py` | runs a program on the PC, in an emulated processor |
 | `tools/build-self.sh` | builds the compiler itself as a program for SOS, `out/cc`, and what goes with it on a card, `out/card` |
 | `tools/libc-so.sh` | the C library as a shared one, `out/libc.so.1`, called by `tools/libc.sh`. `SOS_SHARED=1` makes `cc.sh` and `build-self.sh` use it ([design](../docs/design/shared-code.md)) |
+| `tools/screen-so.sh` | the full-screen list, pager and editor as a shared library, `out/libscreen.so.1`, after `tools/libc.sh`; the package is [`apps/libscreen`](../apps/libscreen/README.md) |
 
     cd sdk
     tools/build-cc.sh ~/sos-cc

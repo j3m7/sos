@@ -22,7 +22,7 @@
 #include "edit/prompt.h"
 #include "edit/screen.h"
 #include "irc_client.h"
-#include "libscreen.h"
+#include "line.h"
 
 #define IRC_VIEW_LINE 510       // the most bytes of a typed line
 _Static_assert(LINEEDIT_MAX >= IRC_VIEW_LINE, "irc is built with -DLINEEDIT_MAX=510 (build.sh, compile.opts)");

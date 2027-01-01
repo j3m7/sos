@@ -66,6 +66,7 @@ test-sdk cc="build-cc":
     sdk/tests/programs.sh {{ quote(cc) }}
     sdk/tests/libc.sh {{ quote(cc) }}
     SOS_SHARED= sdk/tests/libc.sh {{ quote(cc) }}
+    sdk/tools/screen-so.sh {{ quote(cc) }}
     sdk/tests/offers.py
     sdk/tests/bool.sh {{ quote(cc) }}
     sdk/tests/screen.sh {{ quote(cc) }}
