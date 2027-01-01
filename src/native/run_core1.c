@@ -249,6 +249,8 @@ static native_end_t run_program(core1_place_t *p, native_task_t *t, uint32_t r9)
             break;
         case NATIVE_HEAP_TO:
             if (w.at > l->stack_low) {
+                if (w.at > t->refused)
+                    t->refused = w.at;
                 w.value = -SOS_ENOMEM;
                 break;
             }

@@ -2662,6 +2662,10 @@ static void time_figures(shell_t *sh, meter_id_t id) {
             shell_eprintf(sh, ", %lu in use", (unsigned long)((m->blocks + 1023) / 1024));
         shell_eprintf(sh, ", stack %s%lu)", m->at_least ? "at least " : "", (unsigned long)((m->stack + 1023) / 1024));
     }
+    if (m->refused == UINT32_MAX)
+        shell_eprintf(sh, ", refused more than a program can have");
+    else if (m->refused)
+        shell_eprintf(sh, ", refused at %lu KB", (unsigned long)((m->refused + 1023) / 1024));
     shell_eprintf(sh, "\n");
 }
 

@@ -67,9 +67,12 @@ DESCRIPTION
             that went beyond its stack shows all of it. For a program that
             Ctrl-C or the end of a pipe stopped it is the state at its last
             call to SOS. Then, and for a stack over 64 KB, the stack is the
-            deepest seen at such a call: 'at least'. For a script it is what
-            Lua took for it, without Lua's own stack. The line is left out
-            for a program that doesn't say what it uses ('man ps').
+            deepest seen at such a call: 'at least'. 'refused at 950 KB': it
+            asked for memory that it didn't get, with which it would have had
+            so much in all ('man native').
+            For a script it is what Lua took for it, without Lua's own stack.
+            The line is left out for a program that doesn't say what it uses
+            ('man ps').
 
     'card' and 'net' are left out when there was none. Times are always in
     seconds with three decimals, sizes in KB (1024 bytes), rounded up. A pipe
