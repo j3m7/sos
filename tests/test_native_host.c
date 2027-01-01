@@ -714,6 +714,8 @@ static void nothing_held(void) {
 
 static sos_config_t conf;
 const sos_config_t *settings(void) { return &conf; }
+static const char *unread;             // why the settings can't be read
+const char *settings_unread(unsigned id) { CHECK_EQ(id, SETREC_SYSTEM); return unread; }
 
 static void native(const char *line) {
     static char words[8192];
@@ -5063,6 +5065,7 @@ static void main_loop(unsigned seconds) {
 }
 static void writer_fresh(void) {
     shared_fresh();
+    conf.code_flash_off = 0;
     now = 5000000000;
     tick = 0;                           // it goes on in main_loop() only
     codecopy_rest(false);
@@ -5162,6 +5165,146 @@ TEST(the_writer_rests) {
             CHECK_EQ(copies_in(CODEAREA_GOOD), 1);
             all_over();
         }
+}
+
+// --- the switch ---
+static void turn(bool on) {
+    conf.code_flash_off = !on;
+    codecopy_switched();
+}
+
+// Off while a copy is written: it is given up at once, and its memory given back. Nothing is written any more, for no start. On again:
+// what still runs is copied without another start.
+TEST(off_during_a_copy) {
+    for (int stays = 0; stays < 2; stays++) {
+        writer_fresh();
+        native("native /var/bin/x");
+        load_all();
+        main_loop(1);
+        CHECK(codearea_writing(codecopy_area()));
+        if (!stays)
+            ends_at(0);
+        turn(false);
+        CHECK(!codearea_writing(codecopy_area()) && (stays ? parts_users(parts_at(0)) == 1 : !parts_at(0)));
+        unsigned was = erases;
+        main_loop(3600);
+        native("native /var/bin/x");
+        load_all();
+        main_loop(3600);
+        CHECK(erases == was && !copies_in(CODEAREA_GOOD) && !from_flash(0) && parts_users(parts_at(0)) == 1u + (unsigned)stays);
+        turn(true);
+        main_loop(3600);
+        CHECK(erases > was && copies_in(CODEAREA_GOOD) == 1);
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(1 + (unsigned)stays) && version_of(1 + (unsigned)stays) == 0);
+        all_over();
+    }
+}
+
+// Off with a copy there: it stays as it is, and no start gets it, also none beside a program that runs from it. That one runs on. On
+// again: the copy is compared and used, also while the first still runs, whichever of the two ends first.
+TEST(off_with_a_copy) {
+    static uint8_t was[CODEAREA_BYTES];
+    for (int first = 0; first < 2; first++) {
+        writer_fresh();
+        codecopy_rest(true);
+        codearea_copy_t *c = copied();
+        codecopy_rest(false);
+        memcpy(was, flash, sizeof was);
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(0));
+        turn(false);
+        main_loop(100);
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(0) && version_of(0) == 0 && !from_flash(1) && version_of(1) == 0 && c->users == 1);
+        ends_at(1);
+        main_loop(100);
+        CHECK(!memcmp(was, flash, sizeof was) && copies_in(CODEAREA_GOOD) == 1);
+        turn(true);
+        readings();
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(1) && version_of(1) == 0 && readings() == 1 && c->users == 2);
+        ends_at((unsigned)first);
+        CHECK(c->users == 1 && from_flash(!first) && version_of(!first) == 0);
+        ends_at(!first);
+        main_loop(100);
+        CHECK(!c->users && !parts_at(0) && !memcmp(was, flash, sizeof was));
+        all_over();
+    }
+}
+
+// Off in the middle of a start, at each step of it: it runs, and the next start doesn't get the copy, by whatever way.
+TEST(off_during_a_start) {
+    unsigned before = 0, after = 0;
+    for (unsigned k = 0; k < 14; k++) {
+        writer_fresh();
+        codecopy_rest(true);
+        codearea_copy_t *c = copied();
+        codecopy_rest(false);
+        native("native /var/bin/x");
+        clears(0);
+        tick = 20000;
+        polls(k);
+        before += !is_loaded(0);
+        after += is_loaded(0);
+        turn(false);
+        native("native /var/bin/x");
+        tick = 0;
+        load_all();
+        CHECK(is_loaded(0) && version_of(0) == 0 && is_loaded(1) && version_of(1) == 0 && !from_flash(1));
+        CHECK(c->state == CODEAREA_GOOD && c->users <= 1);
+        all_over();
+        CHECK(!c->users);
+    }
+    printf("off during a start: %u before it was loaded, %u after\n", before, after);
+    CHECK(before > 2 && after > 4);
+}
+
+// `lslib empty` works while it is off.
+TEST(emptied_while_off) {
+    writer_fresh();
+    codecopy_rest(true);
+    copied();
+    codecopy_rest(false);
+    turn(false);
+    now += 1000000;
+    CHECK(!codecopy_empty());
+    main_loop(3600);
+    CHECK(!codearea_emptying(codecopy_area()) && !copies_in(CODEAREA_GOOD));
+    for (unsigned i = 0; i < CODEAREA_BYTES; i++)
+        if (flash[i] != 0xff) {
+            CHECK(!"blank");
+            break;
+        }
+    all_over();
+}
+
+// Off since the board started, or its settings can't be read: nothing is looked for in flash, no memory taken, nothing written.
+TEST(off_from_the_start) {
+    for (int how = 0; how < 2; how++) {
+        writer_fresh();
+        codecopy_forget();
+        conf.code_flash_off = !how;
+        unread = how ? "damaged" : NULL;
+        CHECK(codecopy_off());
+        codecopy_switched();
+        unsigned was = erases;
+        for (unsigned i = 0; i < 2; i++) {
+            native("native /var/bin/x");
+            load_all();
+            main_loop(100);
+            CHECK(!from_flash(0) && version_of(0) == 0 && !codecopy_area() && erases == was);
+            ends_at(0);
+        }
+        CHECK(!parts_at(0));
+        all_over();
+        unread = NULL;
+        conf.code_flash_off = 0;
+    }
 }
 
 // The budget doesn't cover the copy: nothing is erased for it, nothing held, and it is written once the budget does.
@@ -5451,6 +5594,11 @@ static void with_copies(void) {
     RUN(it_writes_a_copy);
     RUN(the_writer_gives_way);
     RUN(the_writer_rests);
+    RUN(off_during_a_copy);
+    RUN(off_with_a_copy);
+    RUN(off_during_a_start);
+    RUN(emptied_while_off);
+    RUN(off_from_the_start);
     RUN(it_waits_for_the_budget);
     RUN(what_is_not_copied);
     RUN(it_rested_at_the_start);

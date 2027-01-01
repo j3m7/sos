@@ -7,6 +7,7 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/settings.h"
 #include "native/codecopy.h"
 #include "shell/lslib_text.h"
 #include "shell/progline.h"
@@ -39,6 +40,9 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
             lslib_copies_sum(j->n, j->bytes, line);
             shell_printf(sh, "%s\n", line);
         }
+        if (codecopy_off())
+            shell_printf(sh, "flash: off%s: nothing is copied, and no program starts from a copy\n",
+                         settings_unread(SETREC_SYSTEM) ? ", as the setting can't be read (dmesg says why)" : "");
         return over(j);
     }
     if (!j->n++)
@@ -132,4 +136,32 @@ void codecopy_cmd_empty(shell_t *sh) {
         refused(sh, no);
     else
         run(sh, empty_step, n, bytes);
+}
+
+void codecopy_cmd_switch(shell_t *sh, bool on) {
+    if (!shell_require_root(sh))
+        return;
+    // As saved: flash isn't written for nothing.
+    if (settings_unread(SETREC_SYSTEM) || on != !settings()->code_flash_off) {
+        if (shell_change_failed(sh, settings_set(code_flash_off, !on)))
+            return;
+        codecopy_switched();
+        shell_log_change(sh, "lslib: flash %s", on ? "on" : "off");
+    }
+    if (on) {
+        shell_printf(sh, "flash: on: programs are copied to flash, and start from there\n");
+        return;
+    }
+    shell_printf(sh, "flash: off: nothing is copied any more, and no program starts from a copy\n");
+    unsigned waiting;
+    uint32_t bytes;
+    const codearea_t *a = codecopy_look();
+    const unsigned n = count(a, &bytes, &waiting);
+    if (!a)                             // the setting holds all the same
+        shell_printf(sh, "what is in flash already stays there, where whoever has the board can read it: 'lslib empty' erases it\n");
+    else if (n)
+        shell_printf(sh, "%u %s still in flash, %lu KB, where whoever has the board can read %s: 'lslib empty' erases %s\n", n,
+                     n == 1 ? "copy is" : "copies are", (unsigned long)(bytes / 1024), n == 1 ? "it" : "them", n == 1 ? "it" : "them");
+    else                                // one that was given up has no header, and isn't in the list
+        shell_printf(sh, "no copy is in flash, but parts of one may be, where whoever has the board can read them: 'lslib empty' erases those\n");
 }

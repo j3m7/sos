@@ -12,6 +12,7 @@
 #include "core/heaptag.h"
 #include "core/loopwake.h"
 #include "core/psheap.h"
+#include "core/settings.h"
 #include "native/codeload.h"
 #include "pico/time.h"
 
@@ -40,6 +41,8 @@ typedef struct {
 } copies_t;
 static copies_t *all;
 static bool rests;
+
+bool codecopy_off(void) { return settings_unread(SETREC_SYSTEM) || settings()->code_flash_off; }
 
 codearea_t *codecopy_area(void) { return all ? &all->area : NULL; }
 
@@ -70,7 +73,7 @@ static seen_t *seen(const fs_stat_t *st) {
 }
 
 codearea_copy_t *codecopy_take(const fs_stat_t *st, uint32_t code, uint32_t at, const uint8_t *key) {
-    if (!begin())
+    if (codecopy_off() || !begin())
         return NULL;
     const seen_t *s = key ? NULL : seen(st);
     codearea_copy_t *c = codearea_find(&all->area, st->size, at, code, s ? s->key : key);
@@ -182,15 +185,16 @@ bool codecopy_give_way(size_t n) {
     return true;
 }
 
-// Code that runs from a copy that is to go: no other start gets it.
+// Code that runs from a copy that is to go, or from any with the switch off: no other start gets it.
 static void retire_leaving(void) {
+    const bool off = codecopy_off();
     const codearea_copy_t *c;
     part_t *p;
     for (unsigned i = 0; (p = parts_at(i)); i++) {
         if (!codecopy_runs(p))
             continue;
         for (unsigned k = 0; (c = codearea_list(&all->area, k)); k++)
-            if (codecopy_at(c) == p->at && c->state == CODEAREA_LEAVING)
+            if (codecopy_at(c) == p->at && (off || c->state == CODEAREA_LEAVING))
                 parts_retire(p);
     }
 }
@@ -200,7 +204,19 @@ void codecopy_made(void) {
         return;
     all->look = true;
     all->begin_ms = 0;
-    retire_leaving();                   // one that was being compared when root emptied the area
+    retire_leaving();                   // one that was being compared when root emptied the area, or turned the switch off
+}
+
+void codecopy_switched(void) {
+    if (!all)
+        return;
+    if (codecopy_off()) {
+        give_up();
+        retire_leaving();
+    }
+    all->look = true;                   // on again: what was started meanwhile
+    all->begin_ms = 0;
+    loop_due_now();
 }
 
 codearea_t *codecopy_look(void) { return begin() ? &all->area : NULL; }
@@ -236,7 +252,10 @@ void codecopy_poll(void) {
         return;
     }
     const uint64_t now = time_us_64() / 1000;
-    if (all->look && now >= all->begin_ms && !all->holds.part.part && !codearea_emptying(&all->area))
+    const bool off = codecopy_off();    // what root wants gone goes all the same
+    if (off && all->holds.part.part)
+        give_up();
+    if (!off && all->look && now >= all->begin_ms && !all->holds.part.part && !codearea_emptying(&all->area))
         begin_one(now);
     if (all->holds.part.part && now >= all->look_ms) {
         all->look_ms = now + LOOK_MS;
@@ -259,7 +278,7 @@ void codecopy_poll(void) {
     if (left && !all->said)             // also of a copy that went long after root asked for it
         printf("flash: a part of a program's copy can't be erased, and may still be readable\n");
     all->said = left;
-    if (all->look && !all->holds.part.part)
+    if (!off && all->look && !all->holds.part.part)
         loop_due(all->begin_ms * 1000);
     if (all->due_ms != NEVER)
         loop_due(all->due_ms * 1000);

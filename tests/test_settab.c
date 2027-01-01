@@ -218,6 +218,7 @@ static void fill_system(sos_config_t *c) {
     c->psram_clock = 109;
     c->wifi_clock = 50;
     c->glitch_detector = 9;
+    c->code_flash_off = 1;
     c->temp_offset = -150;
 }
 
@@ -601,6 +602,7 @@ TEST(the_wifi_retries_and_older_firmware) {
     fill_system(&a.system);
     no_keys(&a.system);
     memset(a.system.wifi_mac, 0, sizeof(a.system.wifi_mac));
+    a.system.code_flash_off = 0;
     CHECK(encode(sys, true));
     CHECK_EQ(settab_decode(&older, list, len, true, &b, &tag), SETTAB_OK);
     CHECK_EQ(b.system.wifi_retries, 0);
@@ -803,13 +805,36 @@ TEST(the_wifi_mac_and_older_firmware) {
     CHECK_EQ(one(sys, mac_tag, "\2\0\0\0\0", 5, true), SETTAB_DAMAGED);
 }
 
+// Code in flash, off: one byte more, and none if it is on. Older firmware may ignore it, and keeps it.
+TEST(the_code_switch_and_older_firmware) {
+    const settab_t *sys = &settings_system_table;
+    settab_t older = *sys;
+    CHECK_EQ(sys->fields[--older.count].tag, 40 | SETREC_TAG_OPTIONAL);
+    uint16_t tag;
+    memset(&a, 0, sizeof(a));
+    CHECK(encode(sys, true) && !len);
+    a.system.code_flash_off = 1;
+    CHECK(encode(sys, true));
+    static const uint8_t want[] = {40, 0x80, 1, 0, 1};
+    CHECK(len == sizeof(want) && !memcmp(list, want, len));
+    CHECK(comes_back(sys, true));
+    CHECK_EQ(settab_decode(&older, list, len, true, &b, &tag), SETTAB_OK);
+    CHECK(!b.system.code_flash_off);
+    b.system.wifi_powersave = 1;
+    size_t n = len;
+    CHECK(settab_replace(&older, &b, list, sizeof(list), &n));
+    CHECK_EQ(settab_decode(sys, list, n, true, &b, &tag), SETTAB_OK);
+    CHECK(b.system.code_flash_off == 1 && b.system.wifi_powersave == 1);
+    CHECK_EQ(one(sys, 40 | SETREC_TAG_OPTIONAL, "\2", 1, true), SETTAB_NEWER);
+}
+
 // The networks joined with WPA3, by name; older firmware may ignore them.
 TEST(the_wpa3_marks_and_older_firmware) {
     const settab_t *sys = &settings_system_table;
     const uint16_t t = 39 | SETREC_TAG_OPTIONAL;
-    CHECK_EQ(sys->fields[sys->count - 1].tag, t);
+    CHECK_EQ(sys->fields[sys->count - 2].tag, t);
     settab_t older = *sys;
-    older.count--;
+    older.count -= 2;
     uint16_t tag;
 
     memset(&a, 0, sizeof(a));
@@ -876,4 +901,5 @@ TEST_MAIN(RUN(the_tables_are_well_formed); RUN(defaults_are_an_empty_list);
           RUN(the_own_network_and_older_firmware); RUN(a_known_optional_field);
           RUN(the_wifi_retries_and_older_firmware); RUN(the_wifi_keys_and_older_firmware);
           RUN(the_wifi_mac_and_older_firmware); RUN(the_wpa3_marks_and_older_firmware);
+          RUN(the_code_switch_and_older_firmware);
           RUN(the_format_is_fixed);)
