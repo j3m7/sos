@@ -1341,6 +1341,8 @@ if (BASH_EXE)
     add_test(NAME man_bundle_date COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/man-bundle-test.sh)
     # cmake/deps.cmake and tools/deps.sh: each library's tree at the commit the checkout pins.
     add_test(NAME deps COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/deps-test.sh)
+    # tools/build-dir.sh and `just clean-all`: a build directory's symlink to a place that isn't there. And the SDK's check.
+    add_test(NAME build_setup COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/build-setup-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
     # tools/clean-tmp.sh: which leftovers in a temporary directory go, and which stay.

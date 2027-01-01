@@ -39,6 +39,8 @@ if ((PICO_SDK_FETCH_FROM_GIT OR "$ENV{PICO_SDK_FETCH_FROM_GIT}") AND NOT PICO_SD
     set(PICO_SDK_FETCH_FROM_GIT_TAG "${SOS_PICO_SDK_TESTED}")
     message(STATUS "SOS: downloading Pico SDK ${SOS_PICO_SDK_TESTED} (PICO_SDK_FETCH_FROM_GIT_TAG)")
 endif()
+include(cmake/pico-sdk-version.cmake)
+sos_pico_sdk_home()
 include(pico_sdk_import.cmake)
 
 include(cmake/ccache.cmake)           # before project(): every target compiles through ccache
@@ -59,7 +61,6 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-include(cmake/pico-sdk-version.cmake)
 sos_check_pico_sdk_version("${PICO_SDK_VERSION_STRING}" "${SOS_PICO_SDK_TESTED}")
 
 pico_sdk_init()

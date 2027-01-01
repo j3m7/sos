@@ -49,7 +49,7 @@ is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals 
 3. **Pico SDK:** point `PICO_SDK_PATH` at a Pico SDK 2.3.1 checkout (with its submodules), or
    let the build download it by configuring with `-DPICO_SDK_FETCH_FROM_GIT=ON` (2.3.1 unless
    `PICO_SDK_FETCH_FROM_GIT_TAG` names another). Another version builds with a warning; older
-   than 2.1.0 doesn't build. CI checks out the SDK and picotool 2.3.1 by tag and checks the
+   than 2.3.0 is refused, with the commands to update it. CI checks out the SDK and picotool 2.3.1 by tag and checks the
    commit each gives against the pins in
    [`.github/actions/setup/action.yml`](../.github/actions/setup/action.yml) (SDK `079c6f39`,
    picotool `20419364`): the source of truth for the exact versions.
@@ -334,7 +334,8 @@ and the others symlinks to `~/.cache/sos-build/<checkout>/<name>` the first time
 `tools/features.sh` or `tools/tidy.sh` needs them. Every path stays the same (`build/sos.bin`,
 `just flash`, `cmake --build build`); only the objects, the dependency files and Ninja's logs
 move. Each worktree gets its own set; `just clean-all` deletes both the symlinks and what they
-point to (a symlink it didn't make, only the link). `git worktree remove` leaves the worktree's
+point to (a symlink it didn't make, or one whose target is gone, only the link). On another computer that shares the
+folder the symlinks lead nowhere: a build there stops and says which one to remove. `git worktree remove` leaves the worktree's
 set behind: `just prune-builds` deletes every set whose checkout no longer exists.
 
 `SOS_BUILD_ROOT=<dir>` puts them under `<dir>` instead, on any filesystem; `SOS_BUILD_ROOT=` (set
