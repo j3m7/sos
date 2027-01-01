@@ -33,6 +33,7 @@
 #include "files/sdcard.h"
 #include "files/sha256hw.h"
 #include "fs/fs.h"
+#include "native/codecopy.h"
 #include "shell/progline.h"
 
 #define RECORD_MARK "SOS-UPDATE="
@@ -216,6 +217,7 @@ static bool job_end(job_t *j) {
     put_away(j);
     heap_release(HEAP_FILES, j);
     installing = false;
+    codecopy_rest(false);
     return false;
 }
 
@@ -341,12 +343,14 @@ static const char *not_now(shell_t *sh) {
     return at != SLOT_A && at != SLOT_B ? "this firmware doesn't run from an update slot"
          : updrun_on_trial() ? "the running firmware is on trial: 'update keep' or 'update back' first"
          : installing ? "another update is being installed"
+         : codecopy_area() && codearea_emptying(codecopy_area()) ? "the copies of programs in flash are being erased: wait for that"
          : cron_reboot_refused(sh, &up_s) ? "a scheduled task can't restart the board this soon "
                                             "after its start" : NULL;
 }
 
 static void run(shell_t *sh, job_t *j) {
     installing = true;
+    codecopy_rest(true);
     progline_start(&j->line, sh, true);
     shell_run_job(sh, install_step, j);
 }

@@ -9,6 +9,7 @@
 #ifndef SOS_LSLIB_TEXT_H
 #define SOS_LSLIB_TEXT_H
 
+#include "core/codearea.h"
 #include "core/parts.h"
 
 #define LSLIB_LINE 192                  // the longest line, with its end
@@ -21,14 +22,23 @@ typedef struct {
 
 typedef enum { LSLIB_SAME, LSLIB_REPLACED, LSLIB_GONE, LSLIB_UNKNOWN } lslib_file_t;
 
+// What the writer of copies has instead of a program's number (native/codecopy.c).
+#define LSLIB_WRITER 0u
+
 // None of these may let the main loop run: a part could be gone after it, and its users too.
 typedef struct {
     bool (*who)(void *arg, uint32_t id, lslib_who_t *w);        // false: no such program
     lslib_file_t (*file)(void *arg, const part_file_t *f);      // what its path has now
     void (*line)(void *arg, const char *line);                  // without a newline
     void *arg;
+    bool (*in_flash)(const part_t *p);  // it runs from a copy in flash; NULL: nothing does
 } lslib_ask_t;
 
 void lslib_text(const lslib_ask_t *ask);
+
+// The copies in flash, a line for each (shell/codecopy_cmd.c). `name` is anybody's text.
+#define LSLIB_COPIES "  SIZE  HASH      USED  COPY IN FLASH"
+void lslib_copy(const codearea_copy_t *c, const char *name, char line[LSLIB_LINE]);
+void lslib_copies_sum(unsigned n, uint32_t bytes, char line[LSLIB_LINE]);
 
 #endif

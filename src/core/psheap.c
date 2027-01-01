@@ -187,6 +187,39 @@ size_t psheap_largest_block(void) {
     return best;
 }
 
+typedef struct {
+    const void *p;
+    size_t run, found;
+    bool has;
+} stretch_t;
+static void stretch_walker(void *ptr, size_t size, int is_used, void *user) {
+    stretch_t *s = user;
+    if (is_used && ptr != s->p) {
+        s->run = 0;
+        s->has = false;
+        return;
+    }
+    s->run += size + tlsf_alloc_overhead();
+    s->has |= ptr == s->p;
+    if (s->has)
+        s->found = s->run;
+}
+
+size_t psheap_stretch_with(const void *p) {
+    stretch_t s = { .p = p };
+    if (!ctl || !p)
+        return 0;
+    psheap_lock_enter();
+    tlsf_walk_pool(pool, stretch_walker, &s);
+    psheap_lock_exit();
+    return s.found;
+}
+
+bool psheap_fits_with(const void *p, size_t n) {
+    size_t have = psheap_stretch_with(p), slack = 2 * psheap_align() + tlsf_block_size_min() + 2 * tlsf_alloc_overhead();
+    return have > slack && n <= have - slack;
+}
+
 bool psheap_check(void) {
     if (!ctl)
         return true;

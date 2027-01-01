@@ -15,6 +15,16 @@ static bool erase(const shredrun_ops_t *ops, shred_area_t area) {
     return ops->erase(ops->ctx, area) || ops->erase(ops->ctx, area);    // once more, if it didn't take
 }
 
+bool shredrun_sectors(const shredrun_sectors_t *ops, uint32_t from, uint32_t end, uint32_t sector) {
+    bool all = true;
+    for (uint32_t at = from; at < end; at += sector) {
+        ops->alive();
+        if (!ops->blank(at) && !ops->erase(at))
+            all = false;
+    }
+    return all;
+}
+
 static bool shred_allowed(unsigned row, uint32_t old, uint32_t bits) {
     (void)old;
     return shredotp_allowed(row, bits, SECURE_LOCK1_ROW(0));

@@ -14,6 +14,7 @@
 #define ELF_CALLS    SOS_ABI_VERSION    // the version of the calls it names
 
 bool elf_is(const uint8_t *head);
+bool elf_private(const uint8_t *more);
 uint32_t elf_note_at(const uint8_t *head, uint64_t file, const char **why);
 uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t args, uint32_t most);
 uint32_t elf_code(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t *align);

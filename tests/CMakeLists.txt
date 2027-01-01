@@ -669,6 +669,18 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
+# src/core/codearea.c: the copies of programs' code in flash, with the power cut at every step (#2153).
+add_executable(test_codearea test_codearea.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_codearea PRIVATE ${SOS_ROOT}/src)
+add_test(NAME codearea COMMAND test_codearea)
+# src/shell/codecopy_cmd.c: what `lslib` says of the copies, and `lslib empty`.
+add_executable(test_codecopy_cmd test_codecopy_cmd.c ${SOS_ROOT}/src/shell/codecopy_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/lslib_text.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_codecopy_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_codecopy_cmd PRIVATE SOS_CODE_IN_FLASH=1)
+add_test(NAME codecopy_cmd COMMAND test_codecopy_cmd)
+
 # src/core/parts.c, which the test includes: what programs share, in every order of starts and ends
 # (docs/design/shared-code.md §5). And src/shell/lslib_text.c.
 add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/lslib_text.c ${SOS_ROOT}/src/shell/termtext.c)
@@ -756,7 +768,10 @@ add_executable(test_native_host_timed ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/core/po
 target_compile_definitions(test_native_host_timed PRIVATE SOS_TEST_COMMANDS=1)
 # And without shared libraries, as the switch has it.
 add_executable(test_native_host_one ${NATIVE_HOST_SRC})
-foreach(t native_host native_host_timed native_host_one)
+# And with code that runs from flash (#2153): all of it once more, and what only that has.
+add_executable(test_native_host_flash ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/native/codecopy.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+target_compile_definitions(test_native_host_flash PRIVATE SOS_SHARED_LIBS=1 SOS_CODE_IN_FLASH=1)
+foreach(t native_host native_host_timed native_host_one native_host_flash)
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_${t} PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
     target_link_libraries(test_${t} PRIVATE wolfcrypt_host)
@@ -1243,6 +1258,7 @@ add_executable(test_updrun test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_updrun BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
     ${SOS_ROOT}/src)
+target_compile_definitions(test_updrun PRIVATE SOS_CODE_IN_FLASH=1)
 add_test(NAME updrun COMMAND test_updrun)
 add_executable(test_updrun_4mb test_updrun.c ${SOS_ROOT}/src/core/flashslot.c
     ${SOS_ROOT}/src/core/updtrial.c ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/config.c
@@ -1256,6 +1272,12 @@ add_executable(test_flashop test_flashop.c ${SOS_ROOT}/src/core/flashop.c)
 target_include_directories(test_flashop BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun
     ${SOS_ROOT}/src)
 add_test(NAME flashop COMMAND test_flashop)
+# src/core/codeflash.c: the window in which programs run from flash, and what may be written there.
+add_executable(test_codeflash test_codeflash.c ${SOS_ROOT}/src/core/codeflash.c)
+target_include_directories(test_codeflash BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/updrun ${SOS_ROOT}/src)
+# The chip's own number, for the check of the window's address: nothing reads through it here.
+set_source_files_properties(${SOS_ROOT}/src/core/codeflash.c TARGET_DIRECTORY test_codeflash PROPERTIES COMPILE_DEFINITIONS "FAKE_XIP_BASE=0x10000000u")
+add_test(NAME codeflash COMMAND test_codeflash)
 add_test(NAME slots_agree COMMAND ${CMAKE_COMMAND} -DROOT=${SOS_ROOT}
          -P ${CMAKE_CURRENT_SOURCE_DIR}/slots_test.cmake)
 

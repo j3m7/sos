@@ -298,6 +298,48 @@ TEST(top_blocks_find_their_own_hole) {
     CHECK(!psheap_top_fits(0) && !psheap_top_fits(SIZE_MAX) && !psheap_top_fits(POOL));
 }
 
+// What would fit if a block were freed: said before, and true after.
+TEST(what_would_fit_without_a_block) {
+    fresh(48 * 1024);
+    uint32_t seed = 1;
+    unsigned yes = 0, no = 0;
+    for (int round = 0; round < 3000; round++) {
+        void *b[40] = { 0 };
+        for (unsigned i = 0; i < 40; i++) {
+            seed = seed * 1103515245u + 12345u;
+            b[i] = psheap_alloc(seed / 65536 % 3000 + 1);
+        }
+        for (unsigned i = 0; i < 40; i++) {
+            seed = seed * 1103515245u + 12345u;
+            if (b[i] && seed >> 30 == 0 && i != 20) {
+                psheap_free(b[i]);
+                b[i] = NULL;
+            }
+        }
+        seed = seed * 1103515245u + 12345u;
+        size_t n = seed / 65536 % 9000 + 1;
+        CHECK(!psheap_stretch_with(&seed) && !psheap_fits_with(NULL, 1));
+        bool had = psheap_top_fits(n), fits = psheap_fits_with(b[20], n);
+        if (b[20]) {
+            size_t stretch = psheap_stretch_with(b[20]);
+            CHECK(stretch >= psheap_usable(b[20]));
+            psheap_free(b[20]);
+            b[20] = NULL;
+            if (fits)
+                CHECK(psheap_top_fits(n));
+            else if (!had)
+                CHECK(n + 200 >= stretch);
+            yes += fits && !had;
+            no += !fits && !had;
+        }
+        for (unsigned i = 0; i < 40; i++)
+            psheap_free(b[i]);
+    }
+    if (yes <= 50 || no <= 50)
+        printf("%u fitted without it, %u did not\n", yes, no);
+    CHECK(yes > 50 && no > 50);
+}
+
 TEST(foreign_pointers_are_ignored) {
     fresh(POOL);
     void *m = malloc(32);
@@ -374,6 +416,7 @@ TEST_MAIN(
     RUN(resize_in_place);
     RUN(top_blocks_leave_the_pool_whole);
     RUN(top_blocks_find_their_own_hole);
+    RUN(what_would_fit_without_a_block);
     RUN(foreign_pointers_are_ignored);
     RUN(random_use_keeps_contents_and_figures);
 )

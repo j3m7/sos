@@ -14,7 +14,11 @@
 #endif
 extern uint8_t fake_flash[PICO_FLASH_SIZE_BYTES];
 // Not XIP_BASE: nothing here may read through it.
+#ifdef FAKE_XIP_BASE
+#define XIP_BASE FAKE_XIP_BASE
+#else
 #define XIP_BASE ((uintptr_t)1 << 40)
+#endif
 #define XIP_NOCACHE_NOALLOC_BASE ((uintptr_t)1 << 41)
 #define XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE ((uintptr_t)fake_flash)
 void flash_start_xip(void);

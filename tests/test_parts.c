@@ -268,11 +268,70 @@ static lslib_file_t file_is(void *arg, const part_file_t *f) {
     return strcmp(f->path, "/var/bin/mail") ? LSLIB_SAME : file_now;
 }
 
+static const part_t *flash_has;
+static bool in_flash(const part_t *p) { return p == flash_has; }
 static const char *lslib(void) {
-    static const lslib_ask_t ask = { .who = who, .file = file_is, .line = say };
+    static const lslib_ask_t ask = { .who = who, .file = file_is, .line = say, .in_flash = in_flash };
     said[0] = '\0';
     lslib_text(&ask);
     return said;
+}
+
+// Its memory is exchanged while it is loaded: who waits for it goes on waiting for the same one.
+TEST(a_part_that_moves) {
+    model_reset();
+    static uint8_t a[8], b[8];
+    static const part_file_t f = { .path = "/var/bin/x" }, g = { .path = "/var/bin/y" };
+    part_ref_t one = { 0 }, two = { 0 };
+    CHECK(!parts_move(&one, b, 9, 5, &g));
+    CHECK(parts_new(&one, 1, 1000, a, 8, 4, 3, &f));
+    CHECK_EQ(parts_next(&two, 1000), PARTS_WAIT);
+    CHECK(!parts_move(&one, NULL, 9, 5, &g) && !parts_move(&one, b, 9, 5, NULL) && one.part->mem == a);
+    CHECK(parts_move(&one, b, 9, 5, &g) == a);
+    const part_t *p = one.part;
+    CHECK(p->mem == b && p->bytes == 9 && p->at == 5 && p->code == 3 && p->file == &g && p->file_len == 1000 && !p->ready);
+    CHECK_EQ(parts_next(&two, 1000), PARTS_WAIT);
+    CHECK(!parts_loaded(&one, hash_of(0)) && !parts_move(&one, a, 8, 4, &f) && p->mem == b);
+    CHECK_EQ(parts_next(&two, 1000), PARTS_COMPARE);
+    CHECK(parts_join(&two, 2, 1000, 3, hash_of(0)) && !parts_drop(&one) && parts_drop(&two) == b);
+}
+
+// It is retired: who has it keeps it, who was comparing with it gets it, and all others don't see it.
+TEST(a_retired_part) {
+    model_reset();
+    static uint8_t a[8], b[8];
+    static const part_file_t f = { .path = "/var/bin/x" };
+    part_ref_t one = { 0 }, two = { 0 }, three = { 0 };
+    CHECK(parts_new(&one, 1, 1000, a, 8, 4, 3, &f));
+    parts_retire(one.part);
+    CHECK(!one.part->retired);          // not while it is loaded
+    CHECK(!parts_loaded(&one, hash_of(0)));
+    CHECK_EQ(parts_next(&two, 1000), PARTS_COMPARE);
+    parts_retire(one.part);
+    CHECK_EQ(parts_next(&three, 1000), PARTS_LOAD);
+    CHECK(!parts_join_file(&three, 3, one.part));
+    CHECK(parts_join(&two, 2, 1000, 3, hash_of(0)) && two.part == one.part);
+    CHECK(parts_new(&three, 3, 1000, b, 8, 4, 3, &f) && !parts_loaded(&three, hash_of(0)) && three.part != one.part);
+    CHECK(!parts_drop(&one) && parts_drop(&two) == a && parts_drop(&three) == b);
+}
+
+// Code that the writer of copies holds, alone or not, and code that runs from a copy.
+TEST(what_lslib_says_of_copies) {
+    static const part_file_t mail = { .path = "/var/bin/mail" };
+    static const uint8_t h[PARTS_HASH] = { 0xb8, 0x1e, 0x44, 0xd7 };
+    static uint8_t mem;
+    part_ref_t m = { 0 }, w = { 0 };
+    model_reset();
+    file_now = LSLIB_SAME;
+    CHECK(parts_new(&m, 104, 8, &mem, 4096, 0, 4096, &mail) && !parts_loaded(&m, h) && parts_join_file(&w, LSLIB_WRITER, m.part));
+    const char *is = lslib();
+    CHECK(strstr(is, "  4 KB  b81e44d7     1  /var/bin/mail\n") && strstr(is, "\n                        being copied to flash\n") && !strchr(is, '?'));
+    CHECK(!parts_drop(&m));
+    CHECK(strstr(lslib(), "  4 KB  b81e44d7     0  /var/bin/mail\n                        being copied to flash\n1 shared"));
+    flash_has = w.part;
+    CHECK(strstr(lslib(), "  /var/bin/mail (in flash)\n"));
+    flash_has = NULL;
+    CHECK(parts_drop(&w) == &mem);
 }
 
 TEST(what_lslib_says) {
@@ -336,5 +395,8 @@ TEST_MAIN(
     RUN(a_reference_that_is_not_its_own);
     RUN(one_that_is_ready_is_found_first);
     RUN(who_waits_stays_with_that_one);
+    RUN(a_part_that_moves);
+    RUN(a_retired_part);
+    RUN(what_lslib_says_of_copies);
     RUN(what_lslib_says);
 )

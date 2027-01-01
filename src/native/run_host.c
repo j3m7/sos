@@ -39,6 +39,7 @@
 #include "files/path.h"
 #include "files/stage.h"
 #include "fs/fs.h"
+#include "native/codecopy.h"
 #include "native/codeload.h"
 #include "native/run.h"
 #include "net/progconn.h"
@@ -130,7 +131,7 @@ typedef struct {
 #endif
 } prog_t;
 
-_Static_assert(CORE1_PLACES * MODULES <= PARTS_USERS, "the references there can be at once (core/parts.h)");
+_Static_assert(CORE1_PLACES * MODULES + CODECOPY <= PARTS_USERS, "the references there can be at once (core/parts.h)");
 #define PROGS CORE1_PLACES              // docs/design/two-programs.md
 static prog_t progs[PROGS];
 
@@ -1128,6 +1129,7 @@ void native_poll(void) {
         poll_task(p);
         meter_leave(was, time_us_64());
     }
+    codecopy_poll();
 }
 
 static void note_tail(prog_t *p, const char *s, uint32_t n) {

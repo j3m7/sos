@@ -20,6 +20,9 @@
 // In the third word of a program file's note (docs/design/program-file.md §3): this program's code is to be its own, never shared
 // with other copies of it. Kept for that: no loader takes such a file yet.
 #define SOS_NOTE_OWN_CODE 0x80000000u
+// In the same word, also of a library's note: no copy of this file's code is ever written to the board's flash, where anybody who has
+// the board could read it (docs/design/program-file.md §3). Each file's mark is for its own code only.
+#define SOS_NOTE_PRIVATE 0x40000000u
 
 #define SOS_HAS_DOUBLES 1u              // the double-precision coprocessor, number 4
 
