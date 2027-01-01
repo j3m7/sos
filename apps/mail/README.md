@@ -51,7 +51,7 @@ whose cron starts programs (`man cron`): `cron add every 15m -- native bin/mail 
 
 ## Building it on the board
 
-With the package `cc`, 1.0.1 or later. On a PC, `just packages` makes `apps/out/mail-<version>-source.tgz`;
+With the packages `cc`, 1.2.0 or later, and `libscreen`. On a PC, `just packages` makes `apps/out/mail-<version>-source.tgz`;
 copy it to the board, and there:
 
 ```

@@ -15,11 +15,10 @@
 #include "account.h"
 #include "box.h"
 #include "compose.h"
+#include "conn.h"
 #include "drafts.h"
-#include "edit/list.h"
-#include "edit/pager.h"
 #include "folders.h"
-#include "page.h"
+#include "libscreen.h"
 #include "render.h"
 #include "send.h"
 #include "proto/imap.h"
@@ -27,12 +26,13 @@
 #include "proto/mime_text.h"
 #include "time/timeconv.h"
 #include "time/tzrule.h"
-#include "view.h"
 
+#define PAGER_ROOM (20u << 10)          // what the pager takes, kept free while the text is made
+#define SAID_MAX  128                   // the longest message that the last row takes
 #define LEAVE     (-100)                // a view's answer: the screen can't be used any more
 
 static box_t *box;
-static list_t list;
+static ui_list *list;
 static folders_t folders;
 static folder_place_t here;             // the open folder
 static char target[STORE_NAME_MAX + 1]; // the last move's
@@ -81,7 +81,7 @@ static size_t row_count(void *ctx) { return (void)ctx, rows; }
 static unsigned row_attr(void *ctx, size_t i) {
     (void)ctx;
     const box_row_t *r = row_at(i);
-    return (r->flags & IMAP_FLAG_SEEN ? 0 : LIST_BOLD) | (r->flags & IMAP_FLAG_DELETED || r->is & BOX_MOVED ? LIST_DIM : 0);
+    return (r->flags & IMAP_FLAG_SEEN ? 0 : UI_BOLD) | (r->flags & IMAP_FLAG_DELETED || r->is & BOX_MOVED ? UI_DIM : 0);
 }
 
 // The summaries of the rows on the screen: with a limit each may be in another block of the index, and all are drawn at every key.
@@ -110,7 +110,7 @@ static void date_text(int64_t t, char *out, size_t cap) {
 }
 
 static size_t cell(char *out, size_t cap, size_t n, const char *text, size_t width) {
-    n = list_cell(out, cap, n, text, width);
+    n = ui_cell(out, cap, n, text, width);
     if (n + 1 < cap) {
         out[n++] = ' ';
         out[n] = '\0';
@@ -140,7 +140,7 @@ static void row_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
     }
     n = cell(out, cap, n, rec ? rec->s.from : "", sender);
     used += sender + 1;
-    list_cell(out, cap, n, rec ? rec->s.subject : "(no summary: $ makes it)", cols > used ? cols - used : 0);
+    ui_cell(out, cap, n, rec ? rec->s.subject : "(no summary: $ makes it)", cols > used ? cols - used : 0);
 }
 
 static char unread_for[96];             // why the folder couldn't be read, as the list says it
@@ -151,7 +151,7 @@ static void read_box(void) {
     unread_for[0] = '\0';
     if (box->status == BOX_ERROR)
         snprintf(unread_for, sizeof unread_for, "the folder can't be read: %s", strerror(e));
-    list_set_empty(&list, box->status == BOX_NOT_SYNCED ? "not synced yet: $ syncs"
+    ui_list_empty(list, box->status == BOX_NOT_SYNCED ? "not synced yet: $ syncs"
                         : box->status == BOX_OTHER      ? "synced by another version of SOS, which this one leaves alone"
                         : box->status == BOX_ERROR      ? unread_for
                                                         : "no messages");
@@ -192,8 +192,8 @@ static void rows_changed(uint32_t uid) {
     rows = 0;
     if (box->status == BOX_ERROR) {                     // not read: nothing is known to be gone
         if (!unread_for[0])
-            list_set_empty(&list, "the folder can't be read: $ tries again");
-        list_changed(&list, 0);
+            ui_list_empty(list, "the folder can't be read: $ tries again");
+        ui_list_changed(list, 0);
         return;
     }
     left.n = 0;
@@ -206,13 +206,13 @@ static void rows_changed(uint32_t uid) {
     memcpy(tags.uid, left.uid, left.n * sizeof *left.uid);
     tags.n = left.n;
     if (box->n && !rows)
-        list_set_empty(&list, "no message matches the limit");
-    list_changed(&list, uid ? row_near(uid) : 0);
+        ui_list_empty(list, "no message matches the limit");
+    ui_list_changed(list, uid ? row_near(uid) : 0);
 }
 
 static uint32_t uid_here(void) {
-    size_t i = list_cursor(&list);
-    return i == LIST_NO_ROW ? 0 : row_at(i)->uid;
+    size_t i = ui_list_cursor(list);
+    return i == UI_NO_ROW ? 0 : row_at(i)->uid;
 }
 
 // --- a message ------------------------------------------------------------------------------------------
@@ -230,7 +230,6 @@ static int show_keys(void);
 
 // Row i in the pager. The key that ended it and isn't the pager's own, 0 to go back to the list, or LEAVE.
 static int show_message(unsigned i) {
-    static pager_t pager;
     char path[STORE_PATH + 64], name[48];
     const char *note = NULL;
     uint32_t uid = box->row[i].uid;
@@ -242,7 +241,7 @@ static int show_message(unsigned i) {
     i = box_find(box, uid);                             // read again if it wasn't where it was
     rows_changed(uid);
     if (i == box->n) {
-        list_message(&list, "that message is gone");
+        ui_list_message(list, "that message is gone");
         return 0;
     }
     int fd = box_path(box, i, path, sizeof path) ? open(path, O_RDONLY) : -1;
@@ -250,58 +249,56 @@ static int show_message(unsigned i) {
         int e = errno;
         read_box();                                     // another program has renamed it: it is found at the next key
         rows_changed(uid);
-        list_message(&list, e == ENOENT ? "it was changed by another program: try again" : strerror(e));
+        ui_list_message(list, e == ENOENT ? "it was changed by another program: try again" : strerror(e));
         return 0;
     }
     free_text();
     index_let_go(&box->index);
-    for_pager = malloc(PAGER_WINDOW + 1024);
+    for_pager = malloc(PAGER_ROOM);
     const char *why = for_pager ? render_message(fd, header_only ? MIME_TEXT_HEADER_ONLY : 0, 0, &text) : "not enough memory";
     close(fd);
     snprintf(name, sizeof name, "message %u of %u", row_near(uid) + 1, rows);
-    pager_source_t src = { .read = pager_read_mem, .ctx = text.b, .size = text.n };
+    ui_text src = { .size = sizeof src, .ctx = text.b, .length = text.n };
+    static const int codes[] = { UI_KEY_LEFT, 0 };
+    ui_pager *pager = NULL;
     free(for_pager);
     for_pager = NULL;
-    if (!why && !pager_init(&pager, name, src, 0))
+    if (!why && !(pager = ui_pager_new(name, &src, "dsNFJKrgfmh?", codes)))
         why = "not enough memory";
     if (why) {
         free_text();
-        list_message(&list, why);
+        ui_list_message(list, why);
         return 0;
     }
     if (text.cut)
-        pager_message(&pager, "only its start: there isn't enough memory for all of it");
+        ui_pager_message(pager, "only its start: there isn't enough memory for all of it");
     else if (note) {
         static char said[128];
         snprintf(said, sizeof said, "not marked as read: %s", note);
-        pager_message(&pager, said);
+        ui_pager_message(pager, said);
     }
-    int key;
+    int key = 0;
     for (;;) {
-        key = view_key(pager_screen(&pager), pager_busy(&pager) ? 0 : -1);
-        if (key == KEY_RESIZED) {
-            pager_resize(&pager, view_rows(), view_cols());
-        } else if (key == VIEW_FAILED) {
+        int did = ui_pager_next(pager, -1);
+        if (did == UI_FAILED) {
             trouble = strerror(errno);
             key = LEAVE;
             break;
-        } else if (key == KEYS_NONE) {
-            pager_step(&pager, view_now_us());
-        } else if (!pager_asking(&pager) && !pager_busy(&pager) && (key == 'h' || key == '?')) {
-            if (show_keys() == LEAVE) {
-                key = LEAVE;
-                break;
-            }
-        } else if (!pager_asking(&pager) && !pager_busy(&pager) && (key == KEY_LEFT || (key > 0 && key < 0x80 && strchr("dsNFJKrgfm", key)))) {
-            break;
-        } else if (pager_key(&pager, key) == PAGER_QUIT) {
-            key = 0;
-            break;
         }
+        if (did == UI_QUIT)
+            break;
+        if (did != UI_KEY)
+            continue;
+        key = ui_pager_last_key(pager);
+        if (key != 'h' && key != '?')
+            break;
+        key = show_keys();
+        if (key == LEAVE)
+            break;
     }
-    pager_free(&pager);
+    ui_pager_free(pager);
     free_text();
-    return key == KEY_LEFT ? 0 : key;
+    return key == UI_KEY_LEFT ? 0 : key;
 }
 
 // --- the keys ------------------------------------------------------------------------------------------
@@ -339,7 +336,7 @@ static const char *const key_lines[] = {
 };
 
 static int show_page(const char *title, const char *const *line, size_t n) {
-    return ui_page(title, line, n) == VIEW_FAILED ? (trouble = strerror(errno), LEAVE) : 0;
+    return ui_page(title, line, n) == UI_FAILED ? (trouble = strerror(errno), LEAVE) : 0;
 }
 
 static int show_keys(void) { return show_page("keys (q goes back)", key_lines, sizeof key_lines / sizeof *key_lines); }
@@ -369,24 +366,22 @@ static bool sync_waits(void *arg, bool key_there) {
     n = strlen(words);
     if (n + 13 < sizeof words)
         strcpy(words + n, ", q stops it");
-    uint64_t now = view_now_us();
+    uint64_t now = conn_now_us();
     if (!key_there && (now - job.shown < PROGRESS_US || !strcmp(words, job.words)))
         return job.quit || trouble;             // nothing to show or to ask core 0 for
     job.shown = now;
     strcpy(job.words, words);
-    list_set_status(&list, words);
+    ui_list_status(list, words);
     for (;;) {
-        int key = view_key(list_screen(&list), 0);
-        if (key == VIEW_FAILED)
+        int key = ui_key(ui_list_screen(list), 0);
+        if (key == UI_FAILED)
             trouble = strerror(errno);
-        if (key == VIEW_FAILED || key == KEYS_NONE)
+        if (key == UI_FAILED || key == UI_IDLE)
             return trouble || job.quit;
-        if (key == KEY_RESIZED)
-            list_resize(&list, view_rows(), view_cols());
-        else if (key == 'q' || key == '$' || key == 7)
+        if (key == 'q' || key == '$' || key == 7)
             job.quit = true;
-        else if (key == 'j' || key == 'k' || key == KEY_UP || key == KEY_DOWN || key == KEY_PGUP || key == KEY_PGDN || key == ' ')
-            (void)list_key(&list, key);         // moving about; other keys do nothing meanwhile
+        else if (key == 'j' || key == 'k' || key == UI_KEY_UP || key == UI_KEY_DOWN || key == UI_KEY_PGUP || key == UI_KEY_PGDN || key == ' ')
+            (void)ui_list_key(list, key);      // moving about; other keys do nothing meanwhile
     }
 }
 
@@ -414,7 +409,7 @@ static int sync_now(void) {
     if (trouble)
         return LEAVE;
     look_again();
-    list_message(&list, ok ? job.last : account_error());
+    ui_list_message(list, ok ? job.last : account_error());
     return 0;
 }
 
@@ -431,8 +426,8 @@ static void act(int key, uint32_t uid, bool sure) {
         why = box->row[i].flags & IMAP_FLAG_DELETED ? "deleted: u undeletes" : "moved: u takes it back";
     } else if (key == 'd' && box->at.trash && !sure) {
         ask_uid = uid;
-        if (!list_choose(&list, ASK_DELETE, "delete it for good? (y/N)", "yn"))
-            list_message(&list, "answer the question first");
+        if (!ui_list_choose(list, ASK_DELETE, "delete it for good? (y/N)", "yn"))
+            ui_list_message(list, "answer the question first");
         return;
     } else if (key == 'd') {
         why = box_delete(box, uid);
@@ -442,9 +437,9 @@ static void act(int key, uint32_t uid, bool sure) {
     }
     rows_changed(uid);
     if (why)
-        list_message(&list, why);
+        ui_list_message(list, why);
     else if (key == 'd')
-        list_goto(&list, row_near(uid) + 1);            // on to the next; the last stays
+        ui_list_goto(list, row_near(uid) + 1);         // on to the next; the last stays
 }
 
 // --- the folders ----------------------------------------------------------------------------------------
@@ -456,57 +451,64 @@ static void folder_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) 
 }
 static unsigned folder_attr(void *ctx, size_t i) {
     (void)ctx;
-    return folders.row[i].unread ? LIST_BOLD : 0;
+    return folders.row[i].unread ? UI_BOLD : 0;
 }
 
 // The row that is chosen, the cursor first on `at`'s. folders.n: none. LEAVE.
 static int choose_folder(const char *title, const char *at) {
-    static list_t page;
-    static const int codes[] = { KEY_RIGHT, KEY_LEFT, 0 };
+    static const int codes[] = { UI_KEY_RIGHT, UI_KEY_LEFT, 0 };
     bool loaded = folders_load(&folders, home, account), counting = true;
     int e = errno;
-    list_init(&page, title, (list_source_t){ .count = folder_count, .row = folder_row, .attr = folder_attr }, "");
-    list_bind(&page, codes);
+    ui_rows from = { .size = sizeof from, .count = folder_count, .row = folder_row, .attr = folder_attr };
+    ui_list *page = ui_list_new(title, &from, NULL, codes);
+    if (!page)
+        return ui_list_message(list, "not enough memory"), (int)folders.n;
     unsigned first = folders_find(&folders, at);
-    list_goto(&page, first < folders.n ? first : 0);
+    ui_list_goto(page, first < folders.n ? first : 0);
     if (!loaded)
-        list_message(&page, strerror(e));
+        ui_list_message(page, strerror(e));
     else if (!folders.have_list)
-        list_message(&page, "a sync brings the list of the server's folders");
+        ui_list_message(page, "a sync brings the list of the server's folders");
     else if (folders.more)
-        list_message(&page, "not all of them: the server has more than fit");
-    for (;;) {
-        int a = list_next(&page, counting ? 0 : -1);
-        if (a == VIEW_FAILED)
-            return trouble = strerror(errno), LEAVE;
-        if (a == LIST_IDLE && counting) {
+        ui_list_message(page, "not all of them: the server has more than fit");
+    int chosen = -1;
+    while (chosen < 0) {
+        int a = ui_list_next(page, counting ? 0 : -1);
+        if (a == UI_FAILED) {
+            trouble = strerror(errno);
+            chosen = LEAVE;
+            break;
+        }
+        if (a == UI_IDLE && counting && !ui_screen_busy(ui_list_screen(page))) {     // not between the steps of a search
             counting = folders_count(&folders);
-            list_redraw(&page);
-        } else if (a == LIST_OPEN || (a == LIST_KEY && list_last_key(&page) == KEY_RIGHT)) {
-            return (int)list_cursor(&page);
-        } else if (a == LIST_QUIT || a == LIST_KEY) {
-            return (int)folders.n;
+            ui_list_redraw(page);
+        } else if (a == UI_OPEN || (a == UI_KEY && ui_list_last_key(page) == UI_KEY_RIGHT)) {
+            chosen = (int)ui_list_cursor(page);
+        } else if (a == UI_QUIT || a == UI_KEY) {
+            chosen = (int)folders.n;
         }
     }
+    ui_list_free(page);
+    return chosen;
 }
 
 static void open_row(unsigned i) {
-    static char title[LIST_TITLE_MAX], name[3 * STORE_NAME_MAX + 1];
+    static char title[48], name[3 * STORE_NAME_MAX + 1];
     static folder_place_t trial;
     const char *why = folders_place(&folders, i, &trial);       // `here` stays whole if it can't be
     if (why) {
-        list_message(&list, why);
+        ui_list_message(list, why);
         return;
     }
     folders_place(&folders, i, &here);
     folders_shown(&folders, i, name, sizeof name);
     snprintf(title, sizeof title, "%s %s", account, name);
-    list_set_title(&list, title);
+    ui_list_title(list, title);
     tags.n = 0;
     limit[0] = '\0';
     read_box();
     rows_changed(0);
-    list_goto(&list, 0);
+    ui_list_goto(list, 0);
 }
 
 static int open_folder(void) {
@@ -525,7 +527,7 @@ static int choose_target(folder_place_t *to) {
     if (!why && !strcmp(to->folder, here.folder))
         why = "that's the open folder";
     if (why)
-        return list_message(&list, why), 0;
+        return ui_list_message(list, why), 0;
     strcpy(target, to->folder);
     return 1;
 }
@@ -541,9 +543,9 @@ static int move_message(uint32_t uid) {
     const char *why = box_move(box, uid, target);
     rows_changed(uid);
     if (why)
-        list_message(&list, why);
+        ui_list_message(list, why);
     else
-        list_goto(&list, row_near(uid) + 1);
+        ui_list_goto(list, row_near(uid) + 1);
     return 0;
 }
 
@@ -560,8 +562,8 @@ static void tag_one(void) {
         memmove(tags.uid + i + 1, tags.uid + i, (tags.n++ - i) * sizeof *tags.uid);
         tags.uid[i] = uid;
     }
-    list_redraw(&list);
-    list_goto(&list, list_cursor(&list) + 1);
+    ui_list_redraw(list);
+    ui_list_goto(list, ui_list_cursor(list) + 1);
 }
 
 // All that are shown, or none of them if all are. What the limit hides stays as it is.
@@ -578,7 +580,7 @@ static void tag_all(void) {
     }
     memcpy(tags.uid, now.uid, now.n * sizeof *now.uid);
     tags.n = now.n;
-    list_redraw(&list);
+    ui_list_redraw(list);
 }
 
 // `key` for every tagged message it applies to. Each is done by itself, and one that is done stays so. LEAVE, or 0.
@@ -591,13 +593,13 @@ static int act_tagged(int key, bool sure) {
     uint32_t at = uid_here();
     bool clear = true, stop = false;
     if (!tags.n)
-        return list_message(&list, "nothing is tagged: t tags"), 0;
+        return ui_list_message(list, "nothing is tagged: t tags"), 0;
     if (key <= 0 || key >= 0x80 || !strchr("dusNF", key))
-        return list_message(&list, "; works with d u s N F"), 0;
+        return ui_list_message(list, "; works with d u s N F"), 0;
     if (key == 'd' && box->at.trash && !sure) {
         snprintf(said, sizeof said, "delete %u messages for good? (y/N)", tags.n);
-        if (!list_choose(&list, ASK_DELETE_TAGGED, said, "yn"))
-            list_message(&list, "answer the question first");
+        if (!ui_list_choose(list, ASK_DELETE_TAGGED, said, "yn"))
+            ui_list_message(list, "answer the question first");
         return 0;
     }
     if (key == 's') {
@@ -612,7 +614,7 @@ static int act_tagged(int key, bool sure) {
         unsigned k = box_find(box, all.uid[i]);
         clear = k == box->n || away(&box->row[k]) || box->row[k].is & BOX_TWICE || box->row[k].flags & flag;
     }
-    uint64_t shown_at = view_now_us();
+    uint64_t shown_at = conn_now_us();
     for (unsigned i = 0; i < all.n && !why && !stop; i++) {
         uint32_t uid = all.uid[i];
         unsigned k = box_find(box, uid);
@@ -639,19 +641,17 @@ static int act_tagged(int key, bool sure) {
             gone++;                                     // another program had it meanwhile
             why = NULL;
         }
-        if (view_now_us() - shown_at < PROGRESS_US)
+        if (conn_now_us() - shown_at < PROGRESS_US)
             continue;
         snprintf(said, 48, "%u of %u, q stops", i + 1, all.n);
         rows_changed(at);
-        list_set_status(&list, said);
-        for (int k2; (k2 = view_key(list_screen(&list), 0)) != KEYS_NONE && !stop;) {
-            if (k2 == VIEW_FAILED)
+        ui_list_status(list, said);
+        for (int k2; (k2 = ui_key(ui_list_screen(list), 0)) != UI_IDLE && !stop;) {
+            if (k2 == UI_FAILED)
                 return trouble = strerror(errno), LEAVE;
-            if (k2 == KEY_RESIZED)
-                list_resize(&list, view_rows(), view_cols());
             stop = k2 == 'q' || k2 == 7;
         }
-        shown_at = view_now_us();
+        shown_at = conn_now_us();
     }
     rows_changed(at);
     static const char *const did[] = { "deleted", "undeleted", "to be moved", "marked", "unmarked" };
@@ -665,7 +665,7 @@ static int act_tagged(int key, bool sure) {
         n += (size_t)snprintf(said + n, sizeof said - n, ", %u gone", gone);
     if (why || stop)
         snprintf(said + n, sizeof said - n, ", then %s", why ? why : "stopped");
-    list_message(&list, said);
+    ui_list_message(list, said);
     return 0;
 }
 
@@ -675,7 +675,7 @@ static void set_limit(const char *words) {
     bool summaries;
     const char *why = mail_limit_check(words, &summaries);
     if (why) {
-        list_message(&list, why);
+        ui_list_message(list, why);
         return;
     }
     char before[sizeof limit];
@@ -701,19 +701,19 @@ static void set_limit(const char *words) {
     }
     rows_changed(uid);
     if (said[0])
-        list_message(&list, said);
+        ui_list_message(list, said);
 }
 
 static void next_unread(void) {
-    size_t at = list_cursor(&list);
+    size_t at = ui_list_cursor(list);
     for (size_t k = 1; k <= rows; k++) {
         size_t i = (at + k) % rows;
-        if (row_attr(NULL, i) == LIST_BOLD) {
-            list_goto(&list, i);
+        if (row_attr(NULL, i) == UI_BOLD) {
+            ui_list_goto(list, i);
             return;
         }
     }
-    list_message(&list, "no unread messages");
+    ui_list_message(list, "no unread messages");
 }
 
 // --- writing -------------------------------------------------------------------------------------------
@@ -721,14 +721,14 @@ static void next_unread(void) {
 static char draft[DRAFTS_NAME];         // the one that is written, or asked about
 
 static void draft_kept(const char *what) {
-    static char said[PROMPT_MSG_MAX];
+    static char said[SAID_MAX];
     snprintf(said, sizeof said, "%s kept, not sent (m shows it)%s%.60s", draft, what[0] ? ": " : "", what);
-    list_message(&list, said);
+    ui_list_message(list, said);
 }
 
 // What becomes of the draft: the message is made, so that the answer is about what goes out.
 static void ask_send(void) {
-    static char question[PROMPT_MSG_MAX], to[DRAFT_ADDR_MAX + DRAFT_SUBJECT_MAX + 32];
+    static char question[SAID_MAX], to[DRAFT_ADDR_MAX + DRAFT_SUBJECT_MAX + 32];
     bool can = send_make(home, account, draft);
     if (can)
         send_to(to, sizeof to);
@@ -736,7 +736,7 @@ static void ask_send(void) {
         snprintf(question, sizeof question, "e edit, l later, d discard | not to be sent: %.70s", send_error());
     else                                                // first what a narrow screen mustn't cut
         snprintf(question, sizeof question, "%s y yes, e edit, l later, d discard | %.60s", send_maybe_sent() ? "MAYBE SENT ALREADY. Again?" : "Send?", to);
-    if (!list_choose(&list, ASK_SEND, question, can ? "yeld" : "eld")) {
+    if (!ui_list_choose(list, ASK_SEND, question, can ? "yeld" : "eld")) {
         send_drop();
         draft_kept("");
     }
@@ -763,7 +763,7 @@ static int write_draft(const char *note, bool fresh) {
     case COMPOSE_UNTOUCHED:
         if (fresh) {
             drafts_remove(path);
-            list_message(&list, "nothing was written: there is no draft");
+            ui_list_message(list, "nothing was written: there is no draft");
             return 0;
         }
         // fall through
@@ -776,7 +776,7 @@ static int write_draft(const char *note, bool fresh) {
 // `key`: m r g f, for the message uid. LEAVE, or 0.
 static int start_writing(int key, uint32_t uid) {
     static settings_t s;
-    static char note[PROMPT_MSG_MAX];
+    static char note[SAID_MAX];
     char path[STORE_PATH + 64] = "";
     bool header_only = false;
     if (key == 'm') {
@@ -794,7 +794,7 @@ static int start_writing(int key, uint32_t uid) {
         box_path(box, i, path, sizeof path);
     }
     if (!account_settings(home, account, &s)) {
-        list_message(&list, account_error());
+        ui_list_message(list, account_error());
         return 0;
     }
     index_let_go(&box->index);
@@ -803,14 +803,14 @@ static int start_writing(int key, uint32_t uid) {
                                   path, header_only, self, draft, note, sizeof note);
     if (why) {
         look_again();                                   // it may have another name now
-        list_message(&list, why);
+        ui_list_message(list, why);
         return 0;
     }
     return write_draft(note, true);
 }
 
 static int send_now(void) {
-    static char said[PROMPT_MSG_MAX];
+    static char said[SAID_MAX];
     send_result_t r = send_go(start_job("sending"));
     if (trouble)
         return LEAVE;
@@ -819,7 +819,7 @@ static int send_now(void) {
         snprintf(said, sizeof said, "%s", job.line[0]);
     else
         snprintf(said, sizeof said, r == SEND_MAYBE ? "MAYBE SENT, look into Sent first; %s kept: %.60s" : "not sent, %s kept: %.80s", draft, send_error());
-    list_message(&list, said);
+    ui_list_message(list, said);
     if (r != SEND_DONE || job.lines < 2)
         return 0;
     // It went, but not all is as it should be: none of that may be missed.
@@ -833,12 +833,12 @@ static void discard(bool sure) {
     char path[STORE_PATH];
     drafts_path(home, account, draft, path, sizeof path);
     if (sure)
-        list_message(&list, drafts_remove(path) ? "the draft is gone" : strerror(errno));
+        ui_list_message(list, drafts_remove(path) ? "the draft is gone" : strerror(errno));
     else
         draft_kept("");
 }
 
-static int answer_send(const list_answer_t *said) {
+static int answer_send(const ui_answer *said) {
     if (said->choice == 'y' && !said->cancelled)
         return send_now();
     send_drop();
@@ -848,7 +848,7 @@ static int answer_send(const list_answer_t *said) {
         draft_kept("");
         return 0;
     }
-    if (!list_choose(&list, ASK_DISCARD, "throw the draft away for good? (y/N)", "yn"))
+    if (!ui_list_choose(list, ASK_DISCARD, "throw the draft away for good? (y/N)", "yn"))
         draft_kept("");
     return 0;
 }
@@ -874,19 +874,19 @@ static int read_messages(void) {
             while (k > 0 && (row_at(k - 1)->uid <= uid || away(row_at(k - 1))))
                 k--;
         if (k == (key == 'J' ? rows : 0)) {
-            list_message(&list, key == 'J' ? "no more messages" : "no earlier messages");
+            ui_list_message(list, key == 'J' ? "no more messages" : "no earlier messages");
             return 0;
         }
         k -= key == 'K';
-        list_goto(&list, k);
+        ui_list_goto(list, k);
     }
 }
 
 static void show_status(void) {
     char words[48] = "";
-    size_t i = list_cursor(&list);
+    size_t i = ui_list_cursor(list);
     unsigned unread = box_unread(box);
-    if (i != LIST_NO_ROW && away(row_at(i)))
+    if (i != UI_NO_ROW && away(row_at(i)))
         strcpy(words, row_at(i)->flags & IMAP_FLAG_DELETED ? "deleted: u undeletes" : "moved: u takes it back");
     else if (tags.n && limit[0])
         snprintf(words, sizeof words, "%u tagged, limit: %s", tags.n, limit);
@@ -896,11 +896,11 @@ static void show_status(void) {
         snprintf(words, sizeof words, "limit: %s", limit);
     else if (unread)
         snprintf(words, sizeof words, "%u unread", unread);
-    list_set_status(&list, words);
+    ui_list_status(list, words);
 }
 
 const char *reader_run(const char *mail, const char *name) {
-    static const int codes[] = { '\t', KEY_RIGHT, 0 };
+    static const int codes[] = { '\t', UI_KEY_RIGHT, 0 };
     const char *why;
     home = mail;
     account = name;
@@ -911,31 +911,33 @@ const char *reader_run(const char *mail, const char *name) {
     if (!box)
         return "not enough memory";
     box->hold = true;
-    list_init(&list, "", (list_source_t){ .count = row_count, .row = row_text, .attr = row_attr }, "dusNFtTlch?$mrgf");
-    list_bind(&list, codes);
+    ui_rows from = { .size = sizeof from, .count = row_count, .row = row_text, .attr = row_attr };
+    list = ui_list_new("", &from, "dusNFtTlch?$mrgf", codes);
+    if (!list)
+        return free(box), "not enough memory";
     folders_none(&folders, home, account);
     why = folders_place(&folders, 0, &here);
     if (why)
-        return free(box), why;
+        return ui_list_free(list), free(box), why;
     open_row(0);
-    if (view_open() < 0)
+    if (ui_open() < 0)
         return errno == ENOTTY ? "it needs a terminal" : strerror(errno);
-    view_ctrl_c_ends();
+    ui_ctrl_c_ends();
     for (int go_on = 0; go_on != LEAVE;) {
         show_status();
-        int a = list_next(&list, -1);
-        if (a == VIEW_FAILED) {
+        int a = ui_list_next(list, -1);
+        if (a == UI_FAILED) {
             trouble = strerror(errno);
             break;
         }
-        if (a == LIST_QUIT)
+        if (a == UI_QUIT)
             break;
-        if (a == LIST_ANSWER && list_answer(&list)->id == ASK_SEND) {
-            go_on = answer_send(list_answer(&list));
-        } else if (a == LIST_ANSWER && list_answer(&list)->id == ASK_DISCARD) {
-            discard(!list_answer(&list)->cancelled && list_answer(&list)->choice == 'y');
-        } else if (a == LIST_ANSWER && !list_answer(&list)->cancelled) {
-            const list_answer_t *said = list_answer(&list);
+        if (a == UI_ANSWER && ui_list_answer(list)->id == ASK_SEND) {
+            go_on = answer_send(ui_list_answer(list));
+        } else if (a == UI_ANSWER && ui_list_answer(list)->id == ASK_DISCARD) {
+            discard(!ui_list_answer(list)->cancelled && ui_list_answer(list)->choice == 'y');
+        } else if (a == UI_ANSWER && !ui_list_answer(list)->cancelled) {
+            const ui_answer *said = ui_list_answer(list);
             if (said->id == ASK_LIMIT)
                 set_limit(said->text);
             else if (said->choice == 'y' && said->id == ASK_DELETE)
@@ -943,12 +945,12 @@ const char *reader_run(const char *mail, const char *name) {
             else if (said->choice == 'y')
                 go_on = act_tagged('d', true);
         }
-        int key = a == LIST_OPEN ? KEY_RIGHT : a == LIST_KEY ? list_last_key(&list) : 0;
-        if (a == LIST_KEY && list_for_tagged(&list)) {
+        int key = a == UI_OPEN ? UI_KEY_RIGHT : a == UI_KEY ? ui_list_last_key(list) : 0;
+        if (a == UI_KEY && ui_list_for_tagged(list)) {
             go_on = act_tagged(key, false);
         } else if (key == 'l') {
-            if (!list_ask(&list, ASK_LIMIT, "Limit: ", limit, MAIL_LIMIT_MAX))
-                list_message(&list, "answer the question first");
+            if (!ui_list_ask(list, ASK_LIMIT, "Limit: ", limit, MAIL_LIMIT_MAX))
+                ui_list_message(list, "answer the question first");
         } else if (key == 'T') {
             tag_all();
         } else if (key == 't' && uid_here()) {
@@ -959,7 +961,7 @@ const char *reader_run(const char *mail, const char *name) {
             go_on = show_keys();
         } else if (key == '\t') {
             next_unread();
-        } else if (key == KEY_RIGHT) {
+        } else if (key == UI_KEY_RIGHT) {
             go_on = read_messages();
         } else if (key == 'c') {
             go_on = open_folder();
@@ -971,7 +973,8 @@ const char *reader_run(const char *mail, const char *name) {
             act(key, uid_here(), false);
         }
     }
-    view_close();
+    ui_close();
+    ui_list_free(list);
     index_let_go(&box->index);
     free(box);
     return trouble;

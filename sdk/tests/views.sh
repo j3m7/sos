@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# views.sh <compiler's directory>: the firmware's list, pager and editor in a program (view/view.h, tests/views.c),
+# views.sh <compiler's directory>: libscreen (view/libscreen.h), the firmware's list, pager and editor for programs, with ui.c,
 # in the emulator ($PYTHON has the `unicorn` package). What each of them does is tested in tests/ of SOS; here it
-# is what they show and the keys they get. Three programs have to show the same, side by side: views.c with the sources in it
-# ("views"), ui.c with libscreen.so.1 ("shared"), and ui.c with the library's sources in it ("static"). ui-calls.c, at the
-# end, has its other calls.
+# is what they show and the keys they get. Two programs have to show the same, side by side: with libscreen.so.1
+# ("shared") and with the library built in ("static"). ui-calls.c, at the end, has its other calls.
 set -euo pipefail
 trap 'echo "views.sh: line $LINENO"' ERR
 export LC_ALL=C.UTF-8
@@ -18,7 +17,7 @@ if [[ ! $level ]]; then
     tools/screen-so.sh "$tcc"
     logs=$(mktemp -d)
     trap 'rm -rf "$logs"' EXIT
-    pids=() forms=(views shared static)
+    pids=() forms=(shared static)
     for form in "${forms[@]}"; do
         "tests/${BASH_SOURCE[0]##*/}" "$tcc" "$form" > "$logs/$form" 2>&1 &
         pids+=($!)
@@ -37,9 +36,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
 case $level in
-views)  mapfile -t files < <(view/files.sh; echo tests/views.c) ;;
-shared) files=(-Iview tests/ui.c out/libscreen.so.1) ;;
-static) mapfile -t files < <(view/files.sh --library; echo tests/ui.c) ;;
+shared) mapfile -t files < <(echo tests/ui.c; view/files.sh) ;;
+static) mapfile -t files < <(echo tests/ui.c; SOS_SHARED='' view/files.sh) ;;
 esac
 
 # keys <words> <file> [end]: what is shown. Then `is` has the whole of it, `has` a line.
@@ -127,13 +125,11 @@ has "searching: 64 of 5000 rows (Ctrl-G stops)"                 # the last that 
 keys "60x6 [ / 4 0 0 0 enter j q ] .500" n          # the pause: keys that haven't come yet, not the end of all
 [ $status = 0 ]
 grep -qx 4000 "$work/out"                            # the search had ended, and j q came together: not drawn between
-if [ "$level" != views ]; then                         # its pager's loop isn't the library's
-    seq 20000 > "$work/root/l"
-    keys "60x6 enter [ / 1 5 0 0 0 enter j j ] show q q" l
-    has 15002
-    keys "60x6 enter [ end k k ] show q q" l
-    has 19994
-fi
+seq 20000 > "$work/root/l"
+keys "60x6 enter [ / 1 5 0 0 0 enter j j ] show q q" l
+has 15002
+keys "60x6 enter [ end k k ] show q q" l
+has 19994
 # In a program that Ctrl-C ends it is Ctrl-G.
 keys "60x6 / n o enter !show !ctrl-g show q" n end
 has "searching: 64 of 5000 rows (Ctrl-G stops)"
@@ -191,7 +187,6 @@ env -u KEYS "${PYTHON:-python3}" tools/run.py .. "$work/root" "out/views$level" 
 [ $status = 1 ]
 grep -q '^screen: ' "$work/out"
 echo "$level: the list, the pager and the editor show and take keys as in the firmware"
-[ "$level" != views ] || exit 0
 
 # The other calls: a screen of its own with a typed line, the questions, structures of other sizes, what is refused.
 tools/cc.sh "$tcc" --libc -O2 -heap-size=262144 "${files[@]/%tests\/ui.c/tests/ui-calls.c}" -o "out/calls$level"

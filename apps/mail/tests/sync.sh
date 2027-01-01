@@ -12,6 +12,7 @@ app=$sos/apps/mail
 cd "$sos/sdk"
 mem=$((1376 << 10))            # what a board gives it for the heap it states (build.sh)
 tools/libc.sh "$tcc" > /dev/null
+tools/screen-so.sh "$tcc"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

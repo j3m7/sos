@@ -5,17 +5,10 @@
 #
 # The options are in files because a line of SOS's shell has 256 bytes; a new source file goes into OBJS and link.opts.
 
+# The shared library: the package libscreen.
+SCREEN = /var/lib/libscreen.so.1
+
 OBJS = \
-  ../../sdk/view/view.o \
-  ../../sdk/view/page.o \
-  ../../src/edit/screen.o \
-  ../../src/edit/prompt.o \
-  ../../src/edit/list.o \
-  ../../src/edit/pager.o \
-  ../../src/edit/editor.o \
-  ../../src/shell/charwidth.o \
-  ../../src/shell/termtext.o \
-  ../../src/shell/keys.o \
   mail.o \
   conn.o \
   account.o \
@@ -58,10 +51,11 @@ OBJS = \
   proto/mime_html.o \
   ../../src/time/timeconv.o \
   ../../src/time/tzrule.o \
-  ../../src/files/path.o
+  ../../src/files/path.o \
+  ../../src/shell/termtext.o
 
 mail: $(OBJS) link.opts
-	$(CC) @link.opts -o $@
+	$(CC) @link.opts $(SCREEN) -o $@
 
 %.o: %.c compile.opts
 	$(CC) @compile.opts -c $< -o $@
@@ -69,8 +63,6 @@ mail: $(OBJS) link.opts
 .PHONY: clean
 clean:
 	-rm *.o *.d
-	-rm ../../sdk/view/*.o ../../sdk/view/*.d
-	-rm ../../src/edit/*.o ../../src/edit/*.d
 	-rm ../../src/shell/*.o ../../src/shell/*.d
 	-rm proto/*.o proto/*.d
 	-rm ../../src/time/*.o ../../src/time/*.d

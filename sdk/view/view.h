@@ -1,22 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// SOS's own full-screen list, pager and editor in a program: src/edit/list.h, pager.h and editor.h say what each
-// does and which keys it has. They are the firmware's source, compiled into the program; this shows them on the
-// program's screen and gives them keys. A program that uses it is built with $(sdk/view/files.sh) and -I<sos>/src, and
-// doesn't use the library's screen.h, whose names are others there.
+// Inside libscreen (ui.c): SOS's own full-screen list, pager and editor in a program. src/edit/list.h, pager.h and editor.h say
+// what each does and which keys it has. They are the firmware's source; this shows them on the program's screen and gives
+// them keys. A program uses libscreen.h and not this.
 //
-// page.h has the loop of a list and a page of text, line.h a typed line and a status row. libscreen.h offers all of it as a
-// shared library: a new program uses that.
-//
-//     static list_t list;
-//     list_init(&list, "fruit", source, "");
-//     if (view_open() < 0) { perror("screen"); return 1; }
-//     for (int did; (did = list_next(&list, -1)) != VIEW_FAILED && did != LIST_QUIT;)
-//         if (did == LIST_OPEN) ...                   // what list_key() says; the rest is done
-//     view_close();
-//
-// The pager and the editor have their keys from view_key(): tests/views.c shows it. One over another (a message over the
+// One over another (a message over the
 // list) is another screen given to view_key(): it is drawn whole when it changes. The first key for each is KEY_RESIZED,
 // and again after a new size. A row of more than 4,087 bytes (some 400 columns of characters with marks) is cut. Ctrl-C is
 // a key (0x03): in the three it stops a search or copies, and leaves the pager. The program decides what else it does, or

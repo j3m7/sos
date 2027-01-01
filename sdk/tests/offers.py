@@ -15,7 +15,7 @@ sdk = Path(__file__).resolve().parent.parent
 LIBRARIES = {
     "libc": ("libc/offers.txt", "out/so/library.a", ("libc/include", "libc/musl/include"), {"__sos_start"}),
     "libcompress": ("compress/offers.txt", "out/libz.a", ("out/compress/include/zlib.h",), set()),
-    "libscreen": ("view/offers.txt", "out/screen/library.a", ("view/libscreen.h",), set()),
+    "libscreen": ("view/offers.txt", "out/libscreen.a", ("view/libscreen.h",), set()),
 }
 
 

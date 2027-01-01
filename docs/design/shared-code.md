@@ -471,6 +471,6 @@ firmware has, unchanged.
 - **It needs `libc.so.1`,** so there is one heap. `apps/pack.py` refuses a program that has one of these libraries without `libc.so.1`.
 - **Keys typed during a search wait for its end.** Ctrl-C and Ctrl-G stop it at once, and drop what was typed before them.
 - **Its data, 15 KB, is each program's own:** the frame being sent and one row at its widest, mostly.
-- **Not for other people's programs yet:** `cc` on a board doesn't bring the header. What is offered can't be taken back, so our own programs use it first.
+- **Not for other people's programs yet:** `cc` on a board doesn't bring the header. What is offered can't be taken back, so our own programs use it first: `mail` and `irc`.
 
 **Nothing here takes core 1 for granted,** as §5 says for programs.
