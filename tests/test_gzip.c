@@ -352,8 +352,14 @@ static int at_call;                 // before this one, once:
 static void (*at_call_do)(void);    // NULL: nothing
 static bool (*each_call)(int number, const char *path);     // NULL: before_call()
 
+static int first_look, first_open;  // the call that says which card it is, and the one that opens the input
+
 static bool before_call(int number, const char *path) {
-    (void)number, (void)path;
+    (void)path;
+    if (number == SOS_CALL_STAT && !first_look)
+        first_look = steps;
+    if (number == SOS_CALL_OPEN && !first_open)
+        first_open = steps;
     if (at_call_do && steps == at_call) {
         void (*it)(void) = at_call_do;
         at_call_do = NULL;
@@ -374,7 +380,7 @@ static void run(const char *line) {
     argv[argc] = NULL;
     out_clear();
 #ifdef SOS_TAR_PROGRAM
-    steps = 0;
+    steps = first_look = first_open = 0;
     tar_program_before = each_call ? each_call : before_call;
     if (tar_program_run(SOS_TAR_PROGRAM, &sh, argc, argv))
         shell_job_failed(&sh);
@@ -1560,43 +1566,58 @@ TEST(program_stopped_at_each_call_leaves_the_input_or_the_output) {
     }
 }
 
-static unsigned changes(void) {
-    return fs_mem_calls(FS_MEM_WRITE) + fs_mem_calls(FS_MEM_REMOVE) + fs_mem_calls(FS_MEM_RENAME) + fs_mem_calls(FS_MEM_SET_MODE) +
-           fs_mem_calls(FS_MEM_SET_OWNER);
-}
-static unsigned changes_then;
+static size_t work;                 // the one under way
+static bool bare;                   // the new card has none of its names
 static void new_card(void) {
-    fs_mem_card_change(true);               // with files of the same names
-    changes_then = changes();
+    fs_mem_card_change(false);
+    card_add("/d", true, NULL, 0);
+    for (int i = 0; !bare && i < 3; i++) {
+        const char *path = i == 0 ? WORK[work].in : i == 1 ? WORK[work].out : WORK[work].part;
+        card_add(path, false, "theirs", 6);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, path, THEIRS, THEIRS), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, path, 0606), FS_OK);
+    }
 }
 
 TEST(program_changes_nothing_on_another_card) {
-    for (size_t w = 0; w < WORKS; w++) {
-        work_setup(w);
-        run(WORK[w].line);
-        int all = steps;
-        for (int k = 1; k < all; k++) {
-            work_setup(w);
-            at_call = k;
-            at_call_do = new_card;
-            run(WORK[w].line);
-            CHECK(!at_call_do);
-            if (changes() != changes_then)
-                fprintf(stderr, "  %s, call %d of %d: %s\n", WORK[w].line, k, all, out);
-            CHECK_EQ(changes(), changes_then);
-            check_released();
+    for (work = 0; work < WORKS; work++)
+        for (int none = 0; none < 2; none++) {
+            bare = none;
+            work_setup(work);
+            run(WORK[work].line);
+            int all = steps, from = first_look + 1;
+            CHECK(first_look > 0 && from < all);
+            for (int k = from; k < all; k++) {
+                work_setup(work);
+                at_call = k;
+                at_call_do = new_card;
+                run(WORK[work].line);
+                CHECK(!at_call_do);
+                for (int i = 0; i < 3; i++) {
+                    const char *path = i == 0 ? WORK[work].in : i == 1 ? WORK[work].out : WORK[work].part;
+                    fs_stat_t st;
+                    bool as_it_was = bare ? !card_has(path) : card_text(path, "theirs") && fs_stat(&FS_ROOT, path, &st) == FS_OK &&
+                                                                  st.uid == THEIRS && (st.mode & 07777) == 0606;
+                    if (!as_it_was)
+                        fprintf(stderr, "  %s, call %d of %d, %s: %s\n", WORK[work].line, k, all, path, out);
+                    CHECK(as_it_was);
+                }
+                check_released();
+            }
         }
-    }
 }
 
 // Somebody who may change names there puts a file of their own at one of the three, the one that was there away.
 static const char *seized;
+static bool placed;
 static void seize(void) {
-    if (card_has(seized) && fs_rename(&FS_ROOT, seized, "/d/away", 0) != FS_OK)
+    placed = false;
+    if (card_has(seized) && fs_rename(&FS_ROOT, seized, "/d/away.gz", 0) != FS_OK)
         return;                             // it is being written
     card_add(seized, false, "theirs", 6);
     CHECK_EQ(fs_set_owner(&FS_ROOT, seized, THEIRS, THEIRS), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_ROOT, seized, 0606), FS_OK);
+    placed = true;
 }
 
 // Each file is theirs as they made it, or not theirs at all and no wider than the input.
@@ -1623,12 +1644,12 @@ TEST(program_gives_nothing_to_a_file_put_there_meanwhile) {
         for (int which = 0; which < 3; which++) {
             work_setup(w);
             run(WORK[w].line);
-            int all = steps;
+            int all = steps, from = which ? 1 : first_open + 1;      // before that, theirs is the input
             unsigned put_there = 0;
-            for (int k = 1; k < all; k++) {
+            for (int k = from; k < all; k++) {
                 work_setup(w);
                 seized = which == 0 ? WORK[w].in : which == 1 ? WORK[w].part : WORK[w].out;
-                watched[0] = WORK[w].in, watched[1] = WORK[w].part, watched[2] = WORK[w].out, watched[3] = "/d/away";
+                watched[0] = WORK[w].in, watched[1] = WORK[w].part, watched[2] = WORK[w].out, watched[3] = "/d/away.gz";
                 at_call = k;
                 at_call_do = seize;
                 each_call = watch;
@@ -1640,11 +1661,15 @@ TEST(program_gives_nothing_to_a_file_put_there_meanwhile) {
                 bool stays = card_has(seized) && card_text(seized, "theirs");
                 put_there += stays;
                 // Theirs is replaced at the output's name with -f alone, and never deleted.
-                if (!(which == 2 && WORK[w].force) && !stays && !card_has("/d/away"))
+                if (placed && !stays && !(which == 2 && WORK[w].force)) {
+                    fprintf(stderr, "  %s, call %d of %d: %s\n", WORK[w].line, k, all, out);
                     CHECK(!"theirs is gone");
+                }
                 // What was read is still somewhere, or the result is.
-                CHECK(card_is(WORK[w].in, WORK[w].text) || card_is("/d/away", WORK[w].text) || is_result(w, WORK[w].out) ||
-                      is_result(w, "/d/away"));
+                if (which == 0 && stays)            // in the way of the look into the result
+                    CHECK_EQ(fs_remove(&FS_ROOT, WORK[w].in), FS_OK);
+                CHECK(card_is(WORK[w].in, WORK[w].text) || card_is("/d/away.gz", WORK[w].text) || is_result(w, WORK[w].out) ||
+                      is_result(w, "/d/away.gz"));
                 check_released();
             }
             CHECK(put_there > 0);
@@ -1653,12 +1678,12 @@ TEST(program_gives_nothing_to_a_file_put_there_meanwhile) {
 
 TEST(program_by_another_name_or_with_an_older_sos_does_nothing) {
     work_setup(0);
-    char *argv[] = { "/var/bin/unpack", "/d/x", NULL };
+    char other[] = "/var/bin/unpack", right[] = "/var/bin/gzip", file[] = "/d/x", *argv[] = { other, file, NULL };
     out_clear();
     tar_program_before = NULL;
     CHECK_EQ(tar_program_run(SOS_TAR_PROGRAM, &sh, 2, argv), 2);
     CHECK_HAS("gzip, gunzip or zcat");
-    argv[0] = "/var/bin/gzip";
+    argv[0] = right;
     CHECK_EQ(tar_program_run(SOS_TAR_PROGRAM, &sh, 2, argv), 0);
     CHECK(is_result(0, "/d/x.gz"));
 }
