@@ -4,6 +4,7 @@
 // The C library's system layer over the firmware's calls (src/native/abi.h), and what begins and ends a
 // program that uses the library, for its own start.c. What SOS has none of (processes, links, owners) fails with ENOSYS.
 
+#define _GNU_SOURCE                     // renameat2()
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -11,6 +12,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -523,13 +525,28 @@ char *realpath(const char *path, char *to) {
     return out;
 }
 
-int rename(const char *old, const char *new) {
+static int rename_as(int number, const char *old, const char *new, unsigned flags) {
     if (open_again(new) < 0)
         return -1;
-    int r = result(call(SOS_CALL_RENAME, (int)old, (int)strlen(old), (int)new, (int)strlen(new)));
+    int r = result(call(number, (int)old, (int)strlen(old), (int)new, (int)(strlen(new) | flags)));
     if (r >= 0)
         has_name(new);
     return r;
+}
+
+int rename(const char *old, const char *new) { return rename_as(SOS_CALL_RENAME, old, new, 0); }
+
+// Only from the working directory: no program has a directory as a file.
+int renameat2(int from, const char *old, int to, const char *new, unsigned flags) {
+    if (from != AT_FDCWD || to != AT_FDCWD || (flags & ~(unsigned)RENAME_NOREPLACE)) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (strlen(new) > SOS_PATH_LONG) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    return flags ? rename_as(SOS_CALL_RENAME_AS, old, new, SOS_RENAME_NEW) : rename(old, new);
 }
 
 // --- directories ---
