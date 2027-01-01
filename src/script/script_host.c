@@ -1400,13 +1400,13 @@ static const char *no_fast_stack(const script_lang_t *l, uint32_t limit, bool ps
     return script_mem_no_fast_stack(want);
 }
 
-// Before the runner frees it: nothing left to drain from a buffer that is going.
 // What it says it uses, or used at most (1), of its limit: the script can write anything there.
 static uint32_t mem_used(const job_t *j, unsigned which) {
     uint32_t n = j->left->mem_used[which];
     return n < j->job->mem_limit ? n : j->job->mem_limit;
 }
 
+// Before the runner frees it: nothing left to drain from a buffer that is going.
 static void drop_memory(job_t *j) {
     if (!j->told)
         return;

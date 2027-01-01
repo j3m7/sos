@@ -616,6 +616,11 @@ way to a DMA channel, so what was checked stays as it was.
   stopped. A program can print what looks like a prompt of the board's own, as a script can; what is typed
   at it is shown on the screen, which a password never is.
 - **Its free memory** is what `SOS_CALL_HEAP` says, for the library's allocator.
+- **How much it uses** (#2152): in the same call the library says where it keeps three words, what malloc() has given out now
+  and at most, and how far `sbrk()` went. The core that runs the program checks the address and copies them at each call and at
+  the end; core 0 reads only the copies, and cuts them to the program's own memory. How deep the stack went shows in its zeros:
+  it is all 0 at the start. A stack over 64 KB isn't searched: there it is the lowest stack pointer at a call. `ps` and `time`
+  show it, and nothing is decided by it. A program that keeps no such words is shown with what it was given.
 - **Sleeping** is the wait scripts have (`core1_wait_until()`), which needs core 1's tick. The tick is on
   only while the program sleeps: while its own code runs, the pause a flash write asks for is the only
   interrupt.

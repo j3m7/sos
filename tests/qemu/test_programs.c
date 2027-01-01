@@ -45,6 +45,7 @@ static const struct {
     { "bad_calls", "held\n", NATIVE_EXITED, 0, 0 },
     { "bad_spans", "", NATIVE_EXITED, 0, 0 },
     { "bad_shared", "held\n", NATIVE_EXITED, 0, 0 },
+    { "false_use", "held\n", NATIVE_EXITED, 0, 0 },
     { "stack_in_code", "", NATIVE_FAULTED, 0, ANY },
     { "dirty", "clean\n", NATIVE_EXITED, 0, 0 },
     { "forged_return", "held\n", NATIVE_EXITED, 0, 0 },
@@ -310,6 +311,9 @@ int tests(void) {
             CHECK(task.fault.addr == WANT[w].fault);
         CHECK(!WANT[w].says || !strcmp(said, WANT[w].says));
         CHECK(!m33_hw->cfsr && !m33_hw->hfsr);
+        CHECK(!task.use_at == !is(g->name, "false_use"));   // none of the others says what it uses
+        if (is(g->name, "false_use"))
+            CHECK(task.use.now == 0xffffffff && task.use.most == 0xffffffff && task.use.to == 0xffffffff && task.stack_used > 32 && task.stack_used < 4096);
         if (task.at.elf.two && !is(g->name, "dirty"))       // (its memory takes seconds to clear)
             shared += copies(g, w);
         // The same with its tables spoiled: found in the box, and the program never starts.
