@@ -59,7 +59,8 @@ typedef struct {
 #define SOS_USE_BYTES 12u
 
 // Reading file 0: a pipe's bytes, or a line the person typed, its end included, which a program may take
-// in parts. 0 is the end: Ctrl-D, the pipe's, or nothing to read from. -SOS_EIO: what was piped in failed.
+// in parts. 0 is the end: Ctrl-D, the pipe's, or nothing to read from. -SOS_EIO: what was piped in failed. While the
+// program's full screen is open only a pipe can be read, else -SOS_EBUSY (SOS_POLL_INPUT waits for it, and for keys).
 
 enum {                                  // errors of these calls; the others are the files'
     SOS_EAGAIN = 11,
