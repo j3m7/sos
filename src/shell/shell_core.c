@@ -354,6 +354,12 @@ typedef struct chain {
     bool starting;              // shell_run_job() attaches to cmd[cur]
     bool muted;                 // a command stopped silently: what it says goes nowhere
     bool failed, broken;        // a command failed; and its output was cut
+    // The last command has the whole screen: its host is the shell's job, and steps the others (shell_line_feed()).
+    bool screen;
+    bool aside;                 // one of those, or a file stage, works now: what it says is held until the screen has gone
+    char *held;                 // ... here, HELD_MAX bytes; NULL: no memory for it
+    size_t held_len;
+    bool held_lost;             // ... and there was more
     chain_cmd_t cmd[PIPE_CMDS_MAX];
     pipeline_t seg[PIPE_CMDS_MAX - 1];
     pipe_ring_t ring[PIPE_CMDS_MAX - 1];
@@ -673,6 +679,27 @@ static void write_out(shell_t *sh, const char *buf, size_t len) {
 // As shell_eprintf(), for what the shell says itself while a line's command is in place: past its `2>`.
 static void __attribute__((format(printf, 2, 3))) own_word(shell_t *sh, const char *fmt, ...);
 
+// What the commands before one that has the screen say: the first of it, in whole lines.
+#define HELD_MAX 1024u
+static bool holds_words(const shell_t *sh) {
+    const chain_t *c = sh->job.chain;
+    return c && c->screen && c->aside;
+}
+
+static void hold_words(chain_t *c, const char *buf, size_t len) {
+    if (!c->held || c->held_lost || len > HELD_MAX - c->held_len) {
+        size_t fits = c->held && !c->held_lost ? HELD_MAX - c->held_len : 0;
+        while (fits && buf[fits - 1] != '\n')
+            fits--;
+        len = fits;
+        c->held_lost = true;
+    }
+    if (!len)
+        return;
+    memcpy(c->held + c->held_len, buf, len);
+    c->held_len += len;
+}
+
 // The sink of a chain's inner segment: ring[cur]. A ring that can't take it (past
 // SHELL_PIPE_MAX) ends the command as failed (binary-pipes.md §2), and the reader sees
 // PIPE_IN_FAILED.
@@ -770,6 +797,8 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
         pipe_append(sh, buf, len);          // under `| more`: part of what the pager shows
     else if (p->sink == PIPE_SINK_CAPTURE && p->buf && p->capturing)
         p->out(sh, buf, len);               // watch's line: part of its frame (capture_append())
+    else if (holds_words(sh))
+        hold_words(sh->job.chain, buf, len);
     else if (sh->io->write_err && !bg_holds(sh))
         sh->io->write_err(sh->ctx, buf, (int)len);
     else
@@ -2091,6 +2120,7 @@ static void chain_free(shell_t *sh) {
         pipe_close(&c->seg[k]);             // already ended, or closed here
         pipe_ring_free(&c->ring[k]);
     }
+    heap_release(HEAP_EDIT, c->held);
     heap_release(HEAP_EDIT, c);
     sh->job.chain = NULL;
 }
@@ -2249,6 +2279,16 @@ static bool ticks(const shell_job_t *j) {
     return false;
 }
 
+static void chain_tick(shell_t *sh) {
+    chain_t *c = sh->job.chain;
+    if (!c)
+        return;
+    c->aside = true;
+    for (int k = 0; k + 1 < chain_n(c); k++)
+        pipe_tick(&c->seg[k]);
+    c->aside = false;
+}
+
 // After a step that goes on, outside the foreground's own ticks: a line with a ticking stage
 // waits TICK_WAIT_US at most.
 static void wait_tick_cap(shell_t *sh) {
@@ -2288,7 +2328,60 @@ void shell_job_due(shell_t *sh) {
     job_due(&sh->job);
 }
 
-// The line's job: one step of each command still running, in order.
+// One step of each command that still runs, in order, but for the last `but` ones. What they wait for goes into *line; false:
+// not all of them wait.
+static bool chain_pass(shell_t *sh, chain_t *c, int but, shell_wait_t *line) {
+    memset(c->ring_short, 0, sizeof(c->ring_short));
+    // The line waits only while every running command waits (§3.4): with its own wait, or on the
+    // command before it, which waits, when it asked its ring for input, found none and wrote
+    // nothing. One that does other work (Lua, serving core 1) isn't held by its writer's wait.
+    bool all_wait = true;
+    bool waited[PIPE_CMDS_MAX] = {false};
+    for (int k = 0; k + but < chain_n(c); k++) {
+        chain_cmd_t *m = &c->cmd[k];
+        if (!m->running)
+            continue;
+        size_t was = k > 0 ? c->ring[k - 1].len : 0;   // what it found to read (§3.1's hurry)
+        c->cur = k;
+        sh->job.wait = (shell_wait_t){0};
+        m->read_empty = m->wrote = m->short_room = false;
+        bool more = m->step(sh, m->arg, false);
+        c->cur = -1;
+        // It took bytes from a ring whose writer, earlier in this step, was offered under half
+        // of it: that writer has room again, so the next pass comes at once, not after the
+        // loop's sleep (wake-on-event.md §3.1). Only when at least an eighth of the ring moved,
+        // so a reader that takes a few bytes a step can't keep the loop awake.
+        if (k > 0 && c->ring_short[k - 1] && was >= c->ring[k - 1].len + PIPE_RING / 8 &&
+            c->cmd[k - 1].running)
+            shell_job_ready(sh);
+        shell_wait_t w = sh->job.wait;
+        if (w.ready) {
+            line->ready = true;
+            all_wait = false;
+        } else if (w.at && more) {
+            waited[k] = true;
+            wait_merge(line, &w);
+        } else if (more && k > 0 && m->read_empty && !m->wrote && !m->short_room &&
+                   c->ring[k - 1].len == 0 && waited[k - 1] && c->cmd[k - 1].running) {
+            waited[k] = true;               // nothing came, nor will before its writer's wait
+        } else {
+            all_wait = false;               // stepped every pass, as before; or it ended
+        }
+        if (!more) {
+            m->running = false;
+            cmd_ended(sh, c, k);
+        } else if (k < c->n - 1 && k < PIPE_CMDS_MAX - 1 && c->seg[k].done) {
+            // head in its filters, a file that can't be written, or its ring is over
+            file_failed(c, k, true);
+            stop_quietly(sh, c, k, !m->broken);
+            cmd_ended(sh, c, k);
+            all_wait = false;
+        }
+    }
+    return all_wait;
+}
+
+// The line's job.
 static bool chain_step(shell_t *sh, void *arg, bool cancel) {
     chain_t *c = arg;
     if (cancel) {
@@ -2311,54 +2404,10 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     bool any = false;
-    memset(c->ring_short, 0, sizeof(c->ring_short));
-    // The line waits only while every running command waits (§3.4): with its own wait, or on the
-    // command before it, which waits, when it asked its ring for input, found none and wrote
-    // nothing. One that does other work (Lua, serving core 1) isn't held by its writer's wait.
     shell_wait_t line = {0};
-    bool all_wait = true;
-    bool waited[PIPE_CMDS_MAX] = {false};
-    for (int k = 0; k < chain_n(c); k++) {
-        chain_cmd_t *m = &c->cmd[k];
-        if (!m->running)
-            continue;
-        size_t was = k > 0 ? c->ring[k - 1].len : 0;   // what it found to read (§3.1's hurry)
-        c->cur = k;
-        sh->job.wait = (shell_wait_t){0};
-        m->read_empty = m->wrote = m->short_room = false;
-        bool more = m->step(sh, m->arg, false);
-        c->cur = -1;
-        // It took bytes from a ring whose writer, earlier in this step, was offered under half
-        // of it: that writer has room again, so the next pass comes at once, not after the
-        // loop's sleep (wake-on-event.md §3.1). Only when at least an eighth of the ring moved,
-        // so a reader that takes a few bytes a step can't keep the loop awake.
-        if (k > 0 && c->ring_short[k - 1] && was >= c->ring[k - 1].len + PIPE_RING / 8 &&
-            c->cmd[k - 1].running)
-            shell_job_ready(sh);
-        shell_wait_t w = sh->job.wait;
-        if (w.ready) {
-            line.ready = true;
-            all_wait = false;
-        } else if (w.at && more) {
-            waited[k] = true;
-            wait_merge(&line, &w);
-        } else if (more && k > 0 && m->read_empty && !m->wrote && !m->short_room &&
-                   c->ring[k - 1].len == 0 && waited[k - 1] && c->cmd[k - 1].running) {
-            waited[k] = true;               // nothing came, nor will before its writer's wait
-        } else {
-            all_wait = false;               // stepped every pass, as before; or it ended
-        }
-        if (!more) {
-            m->running = false;
-            cmd_ended(sh, c, k);
-        } else if (k < c->n - 1 && k < PIPE_CMDS_MAX - 1 && c->seg[k].done) {
-            // head in its filters, a file that can't be written, or its ring is over
-            file_failed(c, k, true);
-            stop_quietly(sh, c, k, !m->broken);
-            cmd_ended(sh, c, k);
-            all_wait = false;
-        }
-    }
+    bool all_wait = chain_pass(sh, c, 0, &line);
+    if (c->screen)
+        return true;                        // the last one's host is the shell's job from here on
     sh->job.wait = all_wait ? line : (shell_wait_t){.ready = line.ready};
     for (int k = 0; k < chain_n(c); k++)
         any |= c->cmd[k].running;
@@ -2369,6 +2418,61 @@ static bool chain_step(shell_t *sh, void *arg, bool cancel) {
     sh->job.pipe.broken |= c->broken;           // the last stage's file says it is incomplete
     chain_free(sh);
     return false;
+}
+
+// --- the last command of a line with the whole screen (shell.h) -----------------------------
+
+void shell_line_screen(shell_t *sh, bool on) {
+    chain_t *c = sh->job.chain;
+    if (!c)
+        return;
+    c->screen = on;
+    if (on && !c->held)
+        c->held = heap_alloc_in(HEAP_EDIT, HEAP_BULK, HELD_MAX);
+}
+
+bool shell_line_has_screen(const shell_t *sh) {
+    return sh->job.chain && sh->job.chain->screen;
+}
+
+uint64_t shell_line_feed(shell_t *sh, uint32_t *wake_on) {
+    chain_t *c = sh->job.chain;
+    if (!c || !c->screen)
+        return UINT64_MAX;
+    const shell_wait_t keep = sh->job.wait;
+    shell_wait_t line = {0};
+    c->aside = true;
+    bool all_wait = chain_pass(sh, c, 1, &line);
+    c->aside = false;
+    sh->job.wait = keep;                    // theirs isn't the screen's
+    bool any = false;
+    for (int k = 0; k + 1 < chain_n(c); k++)
+        any |= c->cmd[k].running;
+    if (!any)
+        return UINT64_MAX;
+    if (line.ready)
+        return 0;
+    *wake_on |= all_wait ? line.on : UINT32_MAX;
+    return all_wait ? line.at : shell_now_us() + SHELL_STEP_AGAIN_US;
+}
+
+bool shell_line_goes_on(shell_t *sh, bool cancel) {
+    chain_t *c = sh->job.chain;
+    if (!c)
+        return false;
+    c->screen = false;
+    if (c->held_len)
+        shell_ewrite(sh, c->held, c->held_len);
+    if (c->held_lost && c->held_len && c->held[c->held_len - 1] != '\n')
+        shell_ewrite(sh, "\n", 1);        // a message said in parts
+    if (c->held_lost)
+        shell_eprintf(sh, "(there were more messages than are kept while a screen is open)\n");
+    c->held_len = 0;
+    c->held_lost = false;
+    if (cancel)
+        return chain_step(sh, c, true);
+    shell_run_job(sh, chain_step, c);
+    return true;
 }
 
 // Start a line of `n` commands: the first is w->v[0 .. argc), the others start after the '|'s at
@@ -3205,14 +3309,29 @@ bool shell_output_piped(const shell_t *sh) {
     return to_ring(sh) || to_pipe(sh) || sh->job.route || sh->io->plain;    // a script's line: no screen of its own
 }
 
+// The command that reads now: the one that is stepped, or the last one, with its screen open. 0: none has a pipe to read.
+static int chain_reader(const chain_t *c) {
+    if (!c)
+        return 0;
+    int k = c->cur < 0 && c->screen ? chain_n(c) - 1 : c->cur;
+    return k > 0 ? k : 0;
+}
+
 int shell_read_in(shell_t *sh, void *buf, size_t len) {
     chain_t *c = sh->job.chain;
-    if (!c || c->cur <= 0)
+    int k = chain_reader(c);
+    if (!k)
         return SHELL_IN_END;
-    int n = pipe_ring_get(&c->ring[c->cur - 1], buf, len);
+    int n = pipe_ring_get(&c->ring[k - 1], buf, len);
     if (!n)
-        c->cmd[c->cur].read_empty = true;   // it asked, and nothing has come yet
+        c->cmd[k].read_empty = true;        // it asked, and nothing has come yet
     return n;
+}
+
+bool shell_input_ready(const shell_t *sh) {
+    const chain_t *c = sh->job.chain;
+    int k = chain_reader(c);
+    return k && (c->ring[k - 1].len || c->ring[k - 1].end);
 }
 
 bool shell_errors_kept(shell_t *sh) {
@@ -3328,6 +3447,8 @@ static int ewrite_space(shell_t *sh) {
     const pipeline_t *p = &sh->job.pipe;
     if (p->buf && ((p->sink == PIPE_SINK_PAGER && (!p->paging || p->capturing)) ||
                    (p->sink == PIPE_SINK_CAPTURE && p->capturing)))
+        return SHELL_ROOM_MAX;
+    if (holds_words(sh))
         return SHELL_ROOM_MAX;
     if (bg_holds(sh))
         return bg_space(sh);
@@ -3914,8 +4035,7 @@ static void bg_step_in(shell_t *sh, shell_bg_t *e, bool cancel) {
     e->low_room = e->wrote = false;
     if (!cancel) {                      // tee and `>` sync a stalled stream
         pipe_tick(&sh->job.pipe);
-        for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
-            pipe_tick(&sh->job.chain->seg[k]);
+        chain_tick(sh);
     }
     bool more = false;
     sh->job.wait = (shell_wait_t){0};
@@ -5143,8 +5263,7 @@ shell_sub_result_t shell_sub_step(shell_t *sh, shell_sub_t *s, bool cancel) {
         r = SHELL_SUB_FAILED;
     } else {
         pipe_tick(&sh->job.pipe);           // tee and `>` sync a stalled stream
-        for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
-            pipe_tick(&sh->job.chain->seg[k]);
+        chain_tick(sh);
         bool more = false;
         sh->job.wait = (shell_wait_t){0};
         if (sh->job.fn) {
@@ -6901,8 +7020,7 @@ static void poll_fg(shell_t *sh) {
     if (takes_no_line(sh))
         return;
     pipe_tick(&sh->job.pipe);       // a line runs: tee and `>` sync a stalled stream
-    for (int k = 0; sh->job.chain && k < sh->job.chain->n - 1; k++)
-        pipe_tick(&sh->job.chain->seg[k]);
+    chain_tick(sh);
     if (sh->job.fn) {
         bool stuck = sh->io->out_backlog && sh->io->out_backlog(sh->ctx);
         if (stuck && sh->job.key) {     // the keys are the program's: it reads them once it is stepped

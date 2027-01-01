@@ -958,6 +958,20 @@ int shell_read_in(shell_t *sh, void *buf, size_t len);
 // Is a pipe coming into the command that runs now? The counterpart of shell_output_piped(). The
 // keyboard is never an input: a command reading stdin without a pipe says its usage.
 bool shell_input_piped(const shell_t *sh);
+// Would shell_read_in() give something now: bytes, the end or the failure? Once it has ended, always.
+bool shell_input_ready(const shell_t *sh);
+
+// The last command of a line may take the whole screen (a program's, edit/taskscreen.h) while those before it go on. In its
+// step, before it starts the screen's job with shell_run_raw(): shell_line_screen(true), or false again if that came to
+// nothing. From then on that job is the shell's, and steps the others: each of its steps calls shell_line_feed(), which gives
+// the time of the next one (0: at once) and adds to *wake_on what may bring it earlier. shell_read_in() and
+// shell_input_ready() are the last command's there. What the others say is held until the screen has gone. Then
+// shell_line_goes_on(): the line is the shell's job again, or, with `cancel`, all of it ends. Its result is what the
+// screen's last step returns.
+void shell_line_screen(shell_t *sh, bool on);
+bool shell_line_has_screen(const shell_t *sh);
+uint64_t shell_line_feed(shell_t *sh, uint32_t *wake_on);
+bool shell_line_goes_on(shell_t *sh, bool cancel);
 
 // Messages, not output (a stderr, binary-pipes.md §5): to the terminal (filtered, as all
 // terminal output), or into the pager's text under `| more`, but never down the line's pipe or

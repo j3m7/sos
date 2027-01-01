@@ -323,6 +323,12 @@ static bool do_poll(progconn_t *p, uint32_t ms, uint8_t *data, uint32_t len, uin
             ans->value = l[i].want == SOS_POLL_READ ? -SOS_EBADF : -SOS_EINVAL;
             return true;
         }
+        if (l[i].handle == SOS_POLL_INPUT && p->input != PROGCONN_NO_PIPE) {
+            if (l[i].want == SOS_POLL_READ)
+                continue;
+            ans->value = -SOS_EINVAL;
+            return true;
+        }
         if (!one_of(p, (uint32_t)l[i].handle)) {
             ans->value = -SOS_EBADF;
             return true;
@@ -332,6 +338,8 @@ static bool do_poll(progconn_t *p, uint32_t ms, uint8_t *data, uint32_t len, uin
     for (uint32_t i = 0; i < n; i++) {
         if (l[i].handle == SOS_POLL_KEYS)
             l[i].got = p->keys == PROGCONN_KEYS ? SOS_POLL_READ : 0;
+        else if (l[i].handle == SOS_POLL_INPUT)
+            l[i].got = p->input == PROGCONN_INPUT ? SOS_POLL_READ : 0;
         else
             l[i].got = ready(one_of(p, (uint32_t)l[i].handle), l[i].want);
         count += l[i].got != 0;
