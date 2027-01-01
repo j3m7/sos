@@ -16,19 +16,25 @@
 static const char gone[] = "that message is gone", twice[] = "that message has two files: a sync settles it";
 
 // Its files and requests as they are now.
-static bool list(box_t *b) {
+static bool list(box_t *b, bool *older) {
     index_let_go(&b->index);            // many requests may need the memory
     b->n = 0;
-    if (!store_list(b->at.maildir, b->uidvalidity, &b->files))
-        return false;
-    for (unsigned i = b->files.n; i-- > 0;) {           // by uid, so from the end: the newest first
-        const store_file_t *f = &b->files.f[i];
+    store_files_t *files = malloc(sizeof *files);       // not for longer than this: a large draft needs the room
+    if (!files || !store_list(b->at.maildir, b->uidvalidity, files)) {
+        int e = errno;
+        free(files);
+        return errno = e, false;
+    }
+    *older = files->older;
+    for (unsigned i = files->n; i-- > 0;) {             // by uid, so from the end: the newest first
+        const store_file_t *f = &files->f[i];
         if (b->n && b->row[b->n - 1].uid == f->uid) {
             b->row[b->n - 1].is |= BOX_TWICE;
             continue;
         }
         b->row[b->n++] = (box_row_t){ .uid = f->uid, .flags = f->flags };
     }
+    free(files);
     store_req_t *r;
     unsigned n, bad;
     if (!store_requests(b->at.requests, b->at.folder, b->uidvalidity, &r, &n, NULL, &bad))
@@ -47,17 +53,26 @@ box_status_t box_load(box_t *b, const box_place_t *at) {
     b->n = 0;
     index_let_go(&b->index);
     index_none(&b->index);
-    b->uidvalidity = 0;
-    switch (store_state_load(at->state, &b->st, b->buf)) {
+    struct {
+        store_state_t st;
+        uint8_t buf[STATE_FILE_MAX];
+    } *s = malloc(sizeof *s);
+    if (!s)
+        return b->status = BOX_ERROR;
+    int is = store_state_load(at->state, &s->st, s->buf), e = errno;
+    b->uidvalidity = is == STATE_OK ? s->st.uidvalidity : 0;
+    free(s);
+    errno = e;
+    switch (is) {
     case STATE_OK:     break;
     case STATE_OTHER:  return b->status = BOX_OTHER;
     case STATE_ERROR:  return b->status = BOX_ERROR;
     default:           return b->status = BOX_NOT_SYNCED;
     }
-    b->uidvalidity = b->st.uidvalidity;
-    if (!list(b))
+    bool older;
+    if (!list(b, &older))
         return b->status = BOX_ERROR;
-    if (b->files.older)
+    if (older)
         return b->n = 0, b->status = BOX_OTHER;
     char path[STORE_PATH];
     if (mail_index_path(at->state, false, path, sizeof path))
@@ -112,7 +127,8 @@ const char *box_flag(box_t *b, uint32_t uid, unsigned set, unsigned clear) {
         }
         if (errno != ENOENT)
             return strerror(errno);
-        if (!list(b)) {
+        bool older;
+        if (!list(b, &older)) {
             b->status = BOX_ERROR;      // no rows, but the messages aren't gone
             return strerror(errno);
         }

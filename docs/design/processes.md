@@ -127,7 +127,7 @@ make. The kernel sets it at the start and the process can only shorten it.
 
 ### 3.3 Limits
 
-- **Memory** goes first. A native program gets 2 MB today unless it asks for more, so three fill the PSRAM. Every file has to say what it
+- **Memory** goes first. A native program gets a heap of 1 MB unless it asks for another (2 MB in all until 2027-01-01, so that three filled the PSRAM). Every file has to say what it
   needs, and small ones have to get little.
 - **Files:** 16 for the whole board, 12 of them for ordinary users (`fs/fs.h`), and a compiler alone needs 10. The table has to grow, or be shared out.
 - **A share for each user,** of processes, memory and turns, so that one can't take them all.

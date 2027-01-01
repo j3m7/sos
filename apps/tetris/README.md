@@ -32,7 +32,7 @@ says (its first two steps), from the top of the repository or of cc's source pac
 sdk/tools/cc.sh ../sos-cc --libc -O2 -heap-size=16384 apps/tetris/rules.c apps/tetris/tetris.c -o sdk/out/tetris
 ```
 
-`-heap-size` says how much heap the game needs, so that the board gives it 112 KB in all and not the 2 MB of a program
+`-heap-size` says how much heap the game needs, so that the board gives it 112 KB in all and not the 1 MB and more of a program
 that doesn't say (`man native`).
 
 Tetris's source package has only this directory: move it to `apps/tetris` in cc's, `cc-<version>-source`. The C library and

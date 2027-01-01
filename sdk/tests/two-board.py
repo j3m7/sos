@@ -357,7 +357,7 @@ def turns():
 def four():
     """As many as there are places: none disturbs another, a fifth is refused, and an end makes room.
 
-    Each says that it needs 256 KB: of those that say nothing, 2 MB each, only three fit."""
+    Each gets 256 KB, so that it goes beside other things in PSRAM too."""
     with Beside("native -m 256K keeps 20"):
         for i in range(3):
             p.run(f"native -m 256K keeps 12 > kept{i} &")
@@ -436,8 +436,8 @@ def compile_():
     say(exact("kept", beside.out) == 1, f"keeps: {beside.out!r}")
     with Beside("cc hello.c -o made2", 0.5) as beside:
         out = p.run("cc hello.c -o made3", 60)
-    say("not enough memory: " in out and "in one piece" in out, f"two compilers don't fit: {out!r}")
-    say(exact("hello", p.run("native made2", 60)) == 1, "the first one finished")
+    say("not enough memory" not in out, f"two compilers at once: {out!r}")
+    say(all(exact("hello", p.run(f"native made{i}", 60)) == 1 for i in (2, 3)), "both finished")
 
 
 have = [n for n in PROGRAMS if os.path.exists(f"{OUT}/{n}-O2")]

@@ -16,7 +16,7 @@
 bool elf_is(const uint8_t *head);
 bool elf_private(const uint8_t *more);
 uint32_t elf_note_at(const uint8_t *head, uint64_t file, const char **why);
-uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t args, uint32_t most);
+uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t unsaid, uint32_t args, uint32_t most);
 uint32_t elf_code(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t *align);
 // `code`: where a file in two parts has its code, outside of the arena; 0: at the arena's start.
 const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t code, core1_span_t arena,
