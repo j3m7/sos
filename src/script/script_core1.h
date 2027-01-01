@@ -108,9 +108,9 @@ script_result_t script_read(const char *path, uint32_t offset, const uint8_t **d
 // replaced, given away or unmarked between two pieces stops the load (permissions.md §4).
 script_result_t script_read_to_run(const char *path, uint32_t offset, script_file_mark_t *mark,
                                    const uint8_t **data, uint32_t *len);
-// A piece compared with *mark (script_held_read_id()), which then is this piece's. Nothing is compared if
-// it is all 0, for the first piece.
-script_result_t script_read_marked(const char *path, uint32_t offset, script_file_mark_t *mark,
+// The next piece of a module's file (SCRIPT_READ_MODULE), *mark as above: one that is replaced, or for root's
+// script becomes someone else's to change, between two pieces is refused.
+script_result_t script_read_module(const char *path, uint32_t offset, script_file_mark_t *mark,
                                    const uint8_t **data, uint32_t *len);
 
 // *size bytes copied, both paths in buffers. SCRIPT_STOPPED: what was copied stays. A failure after part

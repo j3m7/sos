@@ -156,7 +156,7 @@ static const char *start(const box_prog_t *p) {
     uint32_t at = (uint32_t)(uintptr_t)mem->arena, code = (len + 31) & ~31u;
     box = (box_t *)(void *)mem->block;
     memset(box, 0, sizeof(*box));
-    box->mem = (box_mem_t){{at, at + code}, {at + code, at + (uint32_t)mem->arena_len}};
+    box->mem = (box_mem_t){.code = {at, at + code}, .data = {at + code, at + (uint32_t)mem->arena_len}};
     memset(mem->arena, 0, code);
     memcpy(mem->arena, __start_box_programs, len);
     box->entry = at + (uint32_t)(p->entry - __start_box_programs);

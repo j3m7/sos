@@ -163,8 +163,8 @@ static bool model_step(unsigned u, unsigned c) {
         while (in[i] != NOTHING)
             i++;
         in[i] = (uint8_t)file;
-        MODEL_MUST(parts_new(r, u + 100, length_of(file), pool[i], 4096, &a_file));     // never full
-        MODEL_MUST(!parts_new(r, u + 100, length_of(file), pool[i], 4096, &a_file));    // nor twice
+        MODEL_MUST(parts_new(r, u + 100, length_of(file), pool[i], 4096, 0, 4096, &a_file));     // never full
+        MODEL_MUST(!parts_new(r, u + 100, length_of(file), pool[i], 4096, 0, 4096, &a_file));    // nor twice
         MODEL_MUST(!parts_join(&(part_ref_t){ 0 }, 1, 555, 4096, hash_of(file)));
         s->file = (uint8_t)file;
         s->state = LOADS;

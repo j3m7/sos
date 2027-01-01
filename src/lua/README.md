@@ -64,8 +64,8 @@ meant: `--show` prints the runs, `--write` makes the file again.
   `/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua`, set in `lua_port.h` from
   `core/cardpaths.h`; for a script started from a file, `lua_script.c` puts
   `<its directory>/?.lua;<its directory>/?/init.lua` in front, #1141, then a user's
-  `<home>/lib/?.lua;<home>/lib/?/init.lua`: `script_job.home`, `/home/<name>` of the user the script
-  runs as when that home is theirs, empty for root's scripts and "nobody"'s, set by `job_home()` in
+  `<home>/lib/?.lua;<home>/lib/?/init.lua`: `script_job.home`, the home of the user the script
+  runs as when that is theirs, `/root` for root's, empty for "nobody"'s, set by `job_home()` in
   `script_host.c`; `lua -e` and the prompt get the lib alone) by reading the file
   through core 0 (`LR_READ`). Only "no such file" (`SCRIPT_REQ_NOT_FOUND`), or a template whose
   path would be over `SCRIPT_REQ_PATH_MAX` (a deep script's directory), moves on to the next
@@ -129,10 +129,10 @@ meant: `--show` prints the runs, `--write` makes the file again.
   "until it's empty" would never end with a script printing in a loop. At most 10 lines a second
   are logged; the rest are counted and reported. `ps` and `kill` work on whatever runs, and `kill` and the path and arguments `ps`
   shows are for the script's starter and root (`script_may_control()`, script_rights.c: `start_job()`
-  records the starter's uid and name, `starter_uid` and `starter_name`; a script of cron's or
-  the boot is "nobody"'s). `start_job()` also keeps the script's file credential, `cred`
-  (permissions.md §8): `files_cred_own(script_uid(sh))`, the starter's record with root's,
-  a root entry's runner's and no shell's turned into "nobody" (a user's entry's runner is that user), and the start refused when the table has
+  records the starter's uid and name, `starter_uid` and `starter_name`; one of root's schedule or
+  the boot's is root's). `start_job()` also keeps the script's file credential, `cred`
+  (permissions.md §8): `files_cred_own()` of `starter()`, the shell's user or, without a shell, whom the caller names
+  (`script_by_t`), and the start refused when the table has
   no record for the user. It stays with the job, since a `lua -b` script outlives its shell, and
   is taken back in `finish()`, after which `cred_of()` says "nobody"; `user del` stops a script of the removed user's
   (`script_host_stop_user()`) and turns its record into "nobody"'s (`files_cred_removed()`);
@@ -141,8 +141,7 @@ meant: `--show` prints the runs, `--write` makes the file again.
 - **The gate** (docs/design/groups.md §5): `start_job()` first asks `gate_refusal()`, for every
   start (`lua <file>`, `-e`, the prompt, `-b`, cron's tasks through `script_host_start_bg()`, the
   boot's autorun, and a script run by name, which is a `lua <file>` line): the starter's
-  credential, `files_cred_of(script_gate_uid(sh, bg_uid))` (script_rights.c; never the script's, which
-  is "nobody" for root's), must execute `/sys/bin/lua` (`stage_gate_allows()`, files/stage.c):
+  credential must execute `/sys/bin/lua` (`stage_gate_allows()`, files/stage.c):
   `lua: not allowed (ls -l /sys/bin/lua)`. No card, not adopted, no file or one that can't be
   read: root only, the refusal saying why.
   `script_host_user_running()` is `group leave`'s word about a script that runs on.
@@ -159,13 +158,10 @@ meant: `--show` prints the runs, `--write` makes the file again.
   It refuses in the first `SCRIPT_REBOOT_MIN_S` (10 minutes) after boot, logging the refusal: a
   normal restart doesn't count as a crash, so `/var/lua/autorun.lua` runs again, and without the wait a
   script that reboots at once would loop. It, like `sos.dmesg` (`serve_info()`), is for a
-  script "started by root's schedule or the boot" only: `start_job()` sets `sched_started` from
-  `script_started_by_schedule_or_boot()` (a start with no shell, cron's Lua task or autorun, or
-  from cron's runner), and any other script gets an error (permissions.md §8, §10; step 8
-  will ask the entry's owner instead).
+  script with root's rights only (`is_roots()`), and any other gets an error (permissions.md §8, §10).
 - **The prompt** (`lua` alone) is a question (`shell_ask_eof`) whose answers are lines of Lua.
   Each line runs as a short shell job (`repl_step`): it hands the line to core 1
-  (`script_job.repl_line`, then one more on `repl_seq`), shows the output, and asks again (`>` or `>>`).
+  (`script_job.repl_line`, then one more on `repl_seq`), shows the output, and asks again (`>`, in root's `#`, or `>>`).
   Ctrl-C while a line runs sets `cancel` and goes back to the prompt at once; the next line waits
   until core 1 has stopped the old one, and its leftover output is dropped. Ctrl-D (`SHELL_EOF`)
   or `exit` sets `repl_quit`. If the owner's shell is neither answering the prompt nor running
@@ -204,13 +200,14 @@ meant: `--show` prints the runs, `--write` makes the file again.
   ends, or when the script ends. The whole body goes into one Lua string, limited by `max_body` (default 32 KB),
   so a script stays within its memory limit.
 - **File rights:** every file call of a script passes the layer's test of owner and mode with
-  the script's credential (`cred` in its record), so a script has its starter's rights, an ordinary
-  user's, and "nobody"'s when root or the console started it. Root's extra rights are for what
-  root types, not for code it runs. A script file is run only if its credential may run it
+  the script's credential (`cred` in its record), so a script has its starter's rights, root's too. A
+  script file is run only if its credential may run it
   (read and execute: `FS_O_EXEC`): `may_run()` in `script_host.c` tests it at the command or the
-  task, and each read of the load (`script_held_read_id()` with `run` set, and the mark carrying
+  task, and each read of the load (`script_held_read_id()` with `SCRIPT_READ_TO_RUN`, and the mark carrying
   the owner and mode) tests it again, so a file unmarked or given away while it loads is
-  refused. The boot script and a root entry's Lua script are tested as "nobody"; a user's entry's script as that user. Once the script's shell is gone,
+  refused. The boot script's and root's schedule's must also be root's alone (`held.alone`), and so must each module a root
+  script loads (`SCRIPT_READ_MODULE`): `files_untrusted_why()` asks at each open. What a root script changes in `/sys` and `/var/conf`
+  is logged (`notes_change()`). Once the script's shell is gone,
   its requests change nothing.
 
 ## Files

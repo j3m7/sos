@@ -16,7 +16,8 @@ With NET=<port> too, the calls on connections work: each goes to that port of th
 their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the user's (one with a port is for no other),
 NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for,
-and `?some_words` among the keys waits until the screen shows "some words"."""
+and `?some_words` among the keys waits until the screen shows "some words".
+A program's shared libraries come from <directory>/lib, or from LIBS, and lie behind its arena."""
 import fcntl
 import base64
 import ctypes as C
@@ -47,10 +48,88 @@ class Span(C.Structure):
 SHIM = r"""
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "native/load.h"
+#if __has_include("native/load_lib.h")
+#include "native/load_lib.h"
+static uint8_t *file_of(const char *dir, const char *name, size_t *len) {
+    char path[4096];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    uint8_t *b = f ? calloc(1, 4 << 20) : NULL;         // zeros behind it
+    *len = b ? fread(b, 1, (4 << 20) - 4096, f) : 0;
+    if (f) fclose(f);
+    return b;
+}
+// The libraries that the program and its libraries name, each once: their code from `at` + `size` on, their data at its heap. As on a board
+// (native/run_host.c), but for the search for shared ones.
+static const char *libraries(load_t *l, const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at, uint32_t size, uint32_t room,
+                             const char *dir, uint32_t *r9) {
+    static char said[256], names[LOAD_LIBS][LOAD_LIB_NAME];
+    static uint8_t *files[LOAD_MODULES];
+    const char *why;
+    size_t lens[LOAD_MODULES] = { len };
+    load_libs_t libs = { 0 };
+    uint32_t code = at + size;
+    files[0] = (uint8_t *)file;
+    for (uint32_t m = 0; m <= libs.n; m++) {
+        uint8_t head[LOAD_HEAD] = { 0 }, more[LOAD_LIB_MORE];
+        memcpy(head, files[m], lens[m] < sizeof head ? lens[m] : sizeof head);
+        const char *name = m ? names[m - 1] : "the program";
+        uint32_t n, from = load_dynamic_at(head, lens[m], m, &n, &why);
+        load_names_t need = { 0 };
+        if (!why && from) why = load_names(&need, head, lens[m], m, files[m] + from, n);
+        if (why) { snprintf(said, sizeof said, "%s: %s", name, why); return said; }
+        if (m && strncmp((const char *)files[m] + need.own, name, LOAD_LIB_NAME)) { snprintf(said, sizeof said, "%s has another name inside", name); return said; }
+        for (unsigned i = 0; i < need.needs; i++) {
+            const char *want = (const char *)files[m] + need.need[i];
+            if (!load_name_ok(want, LOAD_LIB_NAME)) return "a library's name isn't one";
+            uint32_t k = 0;
+            while (k < libs.n && strcmp(names[k], want)) k++;
+            libs.uses[m][i] = (uint8_t)(k + 1);
+            if (k < libs.n) continue;
+            if (k == LOAD_LIBS) return "it needs more than four libraries";
+            strcpy(names[k], want);
+            if (!(files[k + 1] = file_of(dir, want, &lens[k + 1]))) { snprintf(said, sizeof said, "needs %s/%s, which isn't there", dir, want); return said; }
+            libs.n++;
+        }
+        if (!m) continue;
+        uint32_t align, more_at = load_lib_more_at(head, lens[m], &why), bytes;
+        load_t lib;
+        if (more_at) memcpy(more, files[m] + more_at, sizeof more);
+        if (more_at && !(bytes = load_lib_code(head, more, lens[m], &align))) why = "can't be loaded";
+        if (!why) {
+            code = (code + 4096 + 32 * m + align - 1) & -align;
+            why = code + bytes > at + size + room ? "the emulator has no room" : load_lib_layout(&lib, head, more, lens[m], code, (core1_span_t){ l->heap, l->stack_low });
+        }
+        if (why) { snprintf(said, sizeof said, "%s: %s", name, why); return said; }
+        for (int i = 0; i < LOAD_PIECES; i++)
+            memcpy(arena + (lib.piece[i].to - at), files[m] + lib.piece[i].from, lib.piece[i].len);
+        l->mem.lib[m - 1] = lib.mem.code;
+        libs.elf[m - 1] = lib.elf;
+        l->heap = lib.heap;
+        code += bytes;
+    }
+    if (!libs.n) return NULL;
+    static link_fix_t f;
+    link_fixes(&f, l, &libs);
+    f.host = arena, f.host_at = at;
+    switch (link_fix(&f)) {
+    case LINK_DONE: break;
+    case LINK_MISSING: snprintf(said, sizeof said, "%s wants '%s', and no library has it", f.at ? names[f.at - 1] : "the program", (char *)arena + (f.name - at)); return said;
+    case LINK_NO_ROOM: return "the program needs more memory";
+    default: snprintf(said, sizeof said, "%s is damaged", f.at ? names[f.at - 1] : "the program"); return said;
+    }
+    l->heap = f.heap;
+    *r9 = f.module[0].r9;
+    return NULL;
+}
+#else
+#define libraries(...) NULL
+#endif
 // The arena's image, and what the start needs: entry, r9, heap, stack_low, stack_top. NULL, or why not.
 const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at, uint32_t size, uint32_t args,
-                 uint32_t out[6]) {
+                 uint32_t out[6], uint32_t room, const char *dir) {
     const char *why;
     uint8_t head[LOAD_HEAD] = { 0 }, more[LOAD_MORE] = { 0 };
     memcpy(head, file, len < sizeof head ? len : sizeof head);
@@ -60,11 +139,15 @@ const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at,
     load_t l;
     why = load_layout(&l, head, more, len, (core1_span_t){ at, at + size }, args);
     if (why) return why;
-    memset(arena, 0, size);
+    memset(arena, 0, size + room);
     for (int i = 0; i < LOAD_PIECES; i++)
         memcpy(arena + (l.piece[i].to - at), file + l.piece[i].from, l.piece[i].len);
-    load_fix_t f = load_fixes(&l, arena);
-    if (load_fix(&f)) return "damaged";
+    load_fix_t f = { 0 };
+    if ((why = libraries(&l, file, len, arena, at, size, room, dir, &f.r9))) return why;
+    if (!f.r9) {
+        f = load_fixes(&l, arena);
+        if (load_fix(&f)) return "damaged";
+    }
     uint32_t v[6] = { l.entry, f.r9, l.heap, l.stack_low, l.stack_top, l.mem.data.start };
     memcpy(out, v, sizeof v);
     return NULL;
@@ -73,7 +156,7 @@ const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at,
 
 
 def loader(sos):
-    src = [f"{sos}/src/{x}" for x in ("native/load.c", "native/load_elf.c", "native/load_fix.c", "native/box_check.c", "core/core1_regions.c")]
+    src = [f"{sos}/src/{x}" for x in ("native/load.c", "native/load_elf.c", "native/load_fix.c", "native/link_fix.c", "native/box_check.c", "core/core1_regions.c")]
     with tempfile.TemporaryDirectory(prefix="sos-run-") as d:       # a library stays loaded without its file
         with open(f"{d}/shim.c", "w") as f:
             f.write(SHIM)
@@ -92,20 +175,22 @@ class Program:
             image = f.read()
         self.apart = APART if image[:4] == b"\x7fELF" and image[7] == 65 else 0
         self.arena_size = SIZE + self.apart
+        self.room = room = 1 << 20 if self.apart else 0       # behind the arena, for the code of libraries: to be read only
         strings = [os.environ.get("NAME", os.path.basename(argv[0]))] + argv[1:]
         env = ["USER=ann", "HOME=/"] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
         block = b"".join(s.encode() + b"\0" for s in strings + env)
         words = len(strings) + len(env) + 2
         args = (4 * words + len(block) + 7) & ~7
-        arena, out = (C.c_uint8 * self.arena_size)(), (C.c_uint32 * 6)()
-        why = loader(sos).shim(image, len(image), arena, C.c_uint32(BASE), self.arena_size, args, out)
+        arena, out = (C.c_uint8 * (self.arena_size + room))(), (C.c_uint32 * 6)()
+        why = loader(sos).shim(image, len(image), arena, C.c_uint32(BASE), self.arena_size, args, out, room,
+                               os.environ.get("LIBS", os.path.join(root, "lib")).encode())
         if why:
             sys.exit(f"refused: {why.decode()}")
         entry, r9, self.heap, self.low, self.top, self.data = out
         top = self.top
         uc = self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         uc.ctl_set_cpu_model(A.UC_CPU_ARM_CORTEX_M33)
-        uc.mem_map(BASE, self.arena_size)
+        uc.mem_map(BASE, self.arena_size + room)
         uc.mem_write(BASE, bytes(arena))
         at, table_words = top + 4 * words, []
         for group in (strings, env):
@@ -162,7 +247,7 @@ class Program:
 
     # Whether the program may hand over these bytes; for an answer, not in its code.
     def inside(self, at, n, answer):
-        return (self.data if answer else BASE) <= at and at + n <= BASE + self.arena_size
+        return (self.data if answer else BASE) <= at and at + n <= BASE + self.arena_size + (0 if answer else self.room)
 
     def screen(self, n, a):
         if n in (37, 38, 39) and not self.inside(a[0], min(a[1], 4) if n == 37 else a[1], n != 38):

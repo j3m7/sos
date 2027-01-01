@@ -163,7 +163,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | Path | Holds |
 |---|---|
 | `/home/<name>` | a user's own files: only that user (and root) may enter it (0700). The user's SSH shell and SFTP session start there |
-| `/root` | root's home (0700): root's SSH shell, SFTP session and cron tasks start there. The console starts at `/`; `cd` goes to `/root`. Root's shell scripts run from there; so do its native programs. Its Lua scripts don't, since they run as "nobody", who can't enter it: keep those in `/var/bin` |
+| `/root` | root's home (0700): root's SSH shell, SFTP session and cron tasks start there. The console starts at `/`; `cd` goes to `/root`. Root's scripts and programs run from there |
 | `/sys/bin/` | the runtimes' gates: `/sys/bin/lua` is an empty file whose owner, group and mode say who may start [Lua](lua.md#who-may-start-lua) (root's, 0755 when made; root narrows it) |
 | `/sys/log/` | the log files ([System](system.md)) |
 | `/sys/man/` | the manual pages (`man install`) |
@@ -176,6 +176,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
 | `/var/python/lib/` | Python modules, root's; only an image built with Python makes it ([design](design/micropython.md)) |
 | `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |
+| `/var/lib/` | shared libraries for native programs, root's ([design](design/shared-code.md#11-shared-libraries)); empty until there is a package of one |
 | `/var/apps/` | apps of several files, one directory each, with a launcher in a `bin` (root's; a user's own go in `~/apps`): [Lua](lua.md#apps-of-several-files) |
 | `/var/www/` | root's pages for the web server; a user's own go in `~/public_html` (`man httpd`) |
 | `/var/conf/httpd.conf` | the web server's rules, if you want any: types, headers, names, `.gz` copies (`man httpd`) |
@@ -200,8 +201,7 @@ has no execute bit". So:
 - `/var/inbox` is the shared place.
 
 Root is the console and `ssh root@<host>`, in the shell and in SFTP (an SFTP session has the
-rights of the user who logged in). A Lua script and a cron task never have root's rights, even
-when started by root. A refused change says `<command>: <path>: permission denied`. New files
+rights of the user who logged in), and the scripts, programs and scheduled lines that root starts. A refused change says `<command>: <path>: permission denied`. New files
 are 0644 and new directories 0755: a file in a home is private because the home is. SOS's own commands still
 write `/sys` for any shell, but only from sources the caller can't choose: the logger, and
 `man install` and `timectl zone install`, which download from fixed URLs.

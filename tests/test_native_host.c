@@ -473,7 +473,6 @@ void shell_log_change_as(const shell_t *s, uint16_t uid, const char *fmt, ...) {
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
 bool script_may_control(const shell_t *s, uint16_t starter) { return !s->login_uid || s->login_uid == starter; }
 uint16_t program_uid(const shell_t *s) { return s->login_uid; }
-uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->login_uid; }
 static fs_cred_t own;                   // the record of who started the last one
 const fs_cred_t *files_cred_own(uint16_t uid) {
     own = uid ? FS_USER : FS_ROOT;
@@ -3515,9 +3514,38 @@ TEST(no_place_for_it) {
     nothing_held();
     // The record still has code of a program that couldn't be given back: not used again, and not lost.
     codeload_has_t has = { .own = &has };
+    codeload_heads_t is = { 0 };
     codeload_t *c;
     fs_file_t f;
-    CHECK(strstr(codeload_begin(&c, &has, &f, "/x", file, file, 32, 32), "isn't free") && !c && has.own == &has);
+    CHECK(strstr(codeload_begin(&c, &has, &f, "/x", &is, 32, 32, false, &FS_SYSTEM), "isn't free") && !c && has.own == &has);
+}
+
+// The code's size has an upper limit, 16 MB: in root's own file, also beside one of the same length, and in one that others can change.
+// A size up to it is only a matter of free memory.
+TEST(how_large_a_code_can_be) {
+    enum { MOST_CODE = 16 * 1024 * 1024 };
+    for (int way = 0; way < 3; way++)
+        for (unsigned i = 0; i < 512; i++) {
+            uint32_t far = i < 2 ? MOST_CODE - 0x20 + 0x20 * i : 0xffffc000 + 0x20 * (i - 2);
+            if (way == 1 && !i)
+                continue;               // (it is compared first, and then there is no memory: no_memory_for_the_code)
+            shared_fresh();
+            if (way == 1) {
+                native("native /var/bin/x");
+                load_all();
+            }
+            uint8_t f[sizeof file];
+            memcpy(f, file, file_len);
+            const uint32_t constants[8] = { 1, 0x7c0, far, far, 0x20, 0x20, 4, 4 };
+            memcpy(f + 52 + 32, constants, sizeof constants);       // in place of its data
+            CHECK_EQ(fs_mem_put("/var/bin/y", f, file_len), FS_OK);
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/y", way == 2 ? 0777 : 0755), FS_OK);
+            native("native /var/bin/y");
+            CHECK(failed && strstr(said, i ? "its code is too large" : "not enough memory for its code: "));
+            if (way == 1)
+                CHECK_EQ(version_of(0), 0);
+            all_over();
+        }
 }
 
 TEST(no_memory_for_the_code) {
@@ -3582,6 +3610,610 @@ TEST(a_shared_start_that_fails) {
             }
     CHECK(bad > 10);
 }
+
+#ifdef SOS_SHARED_LIBS
+// --- shared libraries: tests/data/native/libs, `use` needs libtwo.so.1 and libone.so.1, and libtwo needs libone -------------------------
+
+enum { L_USE, L_TWO, L_ONE };
+static const char *const lib_files[] = { "use", "libtwo.so.1", "libone.so.1" };
+static uint8_t of_lib_file[3][4096];
+static size_t lib_len[3];
+
+static const char *lib_path(int i) {
+    static char path[3][64];
+    snprintf(path[i], sizeof path[i], "%s/%s", i == L_USE ? "/var/bin" : "/var/lib", lib_files[i]);
+    return path[i];
+}
+
+// As an update does it: another file, renamed over the old one.
+static void put_lib(int i, const void *data, size_t n) {
+    CHECK_EQ(fs_mem_put("/var/new", data, n), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/new", i == L_USE ? 0755 : 0644), FS_OK);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/var/new", lib_path(i), true), FS_OK);
+}
+
+static void libs_fresh(void) {
+    shared_fresh();
+    fs_mkdir(&FS_SYSTEM, "/var/lib");
+    for (int i = 0; i < 3; i++) {
+        char path[512];
+        snprintf(path, sizeof path, "%s/libs/%s", NATIVE_DATA, lib_files[i]);
+        FILE *f = fopen(path, "rb");
+        if (!f)
+            abort();
+        lib_len[i] = fread(of_lib_file[i], 1, sizeof of_lib_file[i], f);
+        fclose(f);
+        put_lib(i, of_lib_file[i], lib_len[i]);
+    }
+}
+
+// The library's hash, put in as sdk/tools/lib-hash.py does.
+static void hash_again(uint8_t *f, size_t n) {
+    for (uint32_t at = 52; at < 52 + 32u * f[44]; at += 32) {
+        uint32_t from;
+        memcpy(&from, f + at + 4, 4);
+        if (f[at] == 4 && f[at + 16] == 60) {       // a library's note
+            wc_Sha256 h;
+            uint8_t is[32];
+            memset(f + from + LOAD_LIB_HASH, 0, 32);
+            CHECK(!wc_InitSha256(&h) && !wc_Sha256Update(&h, f, (word32)n) && !wc_Sha256Final(&h, is));
+            memcpy(f + from + LOAD_LIB_HASH, is, 32);
+        }
+    }
+}
+
+// The program in place i has all of itself and its libraries, and each library's code is where the box may read and run it.
+static bool libs_right(unsigned i, uint8_t files[3][4096]) {
+    if (!is_loaded(i))
+        return false;
+    const load_t *l = &tasks[i]->at;
+    const load_libs_t *libs = &tasks[i]->aside->libs;
+    if ( libs->n != 2 || libs->uses[0][0] != 1 || libs->uses[0][1] != 2 || libs->uses[1][0] != 2 || libs->uses[2][0])
+        return false;
+    uint32_t last = l->piece[LOAD_PIECES - 1].to;
+    for (int k = 0; k < 3; k++) {
+        load_t at;
+        const char *why;
+        const uint8_t *f = files[k];
+        uint32_t len, more = k ? load_lib_more_at(f, lib_len[k], &why) : load_more_at(f, lib_len[k], &len, &why);
+        if (!k) {
+            at = *l;
+        } else {
+            uint32_t data = libs->elf[k - 1].data_base + (libs->elf[k - 1].data & ~31u);      // where it begins
+            if (data < last || l->mem.lib[k - 1].start % 32 || l->mem.lib[k - 1].start == l->mem.code.start)
+                return false;
+            last = data;
+            if (load_lib_layout(&at, f, f + more, lib_len[k], l->mem.lib[k - 1].start, (core1_span_t){ data, l->stack_low }) || at.heap > l->heap)
+                return false;
+        }
+        for (int p = 0; p < LOAD_PIECES; p++)
+            if (at.piece[p].len && memcmp(bytes(at.piece[p].to), f + at.piece[p].from, at.piece[p].len))
+                return false;
+    }
+    return l->heap % 8 == 0 && l->heap < l->stack_low && !l->mem.lib[2].end;
+}
+
+static uint64_t read_bytes;
+static fs_err_t read_counted(fs_file_store_t *f, void *buf, size_t n, size_t *got) {
+    fs_err_t err = fs_mem_backend.read(f, buf, n, got);
+    read_bytes += *got;
+    return err;
+}
+
+TEST(a_program_with_libraries) {
+    for (int soft = 0; soft < 2; soft++) {
+        libs_fresh();
+        chip_busy = soft;
+        native("native /var/bin/use");
+        CHECK(!failed && tasks[0]);
+        if (failed)
+            fprintf(stderr, "%s", said);
+        load_all();
+        CHECK(libs_right(0, of_lib_file));
+        CHECK(parts_at(2) && !parts_at(3));
+        CHECK_EQ(fs_mem_open_files(), 2);       // the libraries', as long as their code is in memory
+        native("native /var/bin/use");
+        load_all();
+        CHECK(libs_right(1, of_lib_file) && !parts_at(3));
+        for (unsigned k = 0; k < 3; k++)
+            CHECK_EQ(parts_users(parts_at(k)), 2);
+        const load_t *a = &tasks[0]->at, *b = &tasks[1]->at;
+        CHECK(a->mem.lib[0].start == b->mem.lib[0].start && a->mem.lib[1].start == b->mem.lib[1].start);
+        CHECK(tasks[0]->aside->libs.elf[0].data_base != tasks[1]->aside->libs.elf[0].data_base);
+        // Nothing of it counts for a program.
+        core1_row_t r;
+        CHECK(row(0, &r) && r.mem_bytes < (uint32_t)asked + 1024);
+        ends_at(0);
+        CHECK(libs_right(1, of_lib_file));
+        ends_at(1);
+        nothing_held();
+    }
+}
+
+// What the second start reads of a library: its heads, as they can't be had elsewhere, and nothing more.
+TEST(a_library_is_read_once) {
+    uint64_t took[3], again = 0;
+    for (int kept = 0; kept < 2; kept++) {
+        libs_fresh();
+        fs_backend_t seen = fs_mem_backend;
+        seen.read = read_counted;
+        fs_init(&seen);
+        native("native /var/bin/use");
+        load_all();
+        if (!kept) {                            // SOS's reader is gone: somebody wrote to each and changed nothing
+            for (int i = L_TWO; i <= L_ONE; i++)
+                put_lib(i, of_lib_file[i], lib_len[i]);
+        }
+        read_bytes = 0;
+        native("native /var/bin/use");
+        load_all();
+        took[kept] = read_bytes;
+        CHECK(libs_right(1, of_lib_file) && !parts_at(3));      // the same content: shared in both cases
+        // A third one has the reader again, in both.
+        read_bytes = 0;
+        native("native /var/bin/use");
+        load_all();
+        CHECK(libs_right(2, of_lib_file));
+        took[2] = read_bytes;
+        if (!kept)
+            again = took[2];
+        all_over();
+    }
+    CHECK_EQ(took[0] - took[1], lib_len[L_TWO] + lib_len[L_ONE]);
+    CHECK(again == took[1] && took[2] == took[1]);
+}
+
+// The card was away, and came back with other bytes in the same file: the same numbers, length and time. Nobody gets the old code.
+TEST(a_library_changed_in_a_pc) {
+    for (int changed = 0; changed < 2; changed++) {
+        libs_fresh();
+        native("native /var/bin/use");
+        load_all();
+        uint8_t now_there[3][4096];
+        memcpy(now_there, of_lib_file, sizeof now_there);
+        load_t at;
+        const char *why;
+        uint32_t more = load_lib_more_at(of_lib_file[L_ONE], lib_len[L_ONE], &why);
+        CHECK(!load_lib_layout(&at, of_lib_file[L_ONE], of_lib_file[L_ONE] + more, lib_len[L_ONE], 4096, (core1_span_t){ BASE, BASE + 65536 }));
+        const load_piece_t *text = &at.piece[0];
+        if (changed)
+            now_there[L_ONE][text->from + text->len - 1] ^= 1;
+        hash_again(now_there[L_ONE], lib_len[L_ONE]);
+        fs_stat_t before, after;
+        CHECK_EQ(fs_stat(&FS_SYSTEM, lib_path(L_ONE), &before), FS_OK);
+        fs_mem_card_change(true);
+        CHECK_EQ(fs_mem_put(lib_path(L_ONE), now_there[L_ONE], lib_len[L_ONE]), FS_OK);
+        CHECK_EQ(fs_stat(&FS_SYSTEM, lib_path(L_ONE), &after), FS_OK);
+        CHECK(before.id.ino == after.id.ino && before.id.gen == after.id.gen && before.size == after.size);
+        native("native /var/bin/use");
+        load_all();
+        CHECK(libs_right(1, now_there) && libs_right(0, of_lib_file));
+        CHECK_EQ(parts_at(3) != NULL, changed);         // read, and found to be the same or not
+        all_over();
+    }
+}
+
+// Replaced by an update while programs use it, written over in its place, and removed.
+TEST(a_library_replaced) {
+    for (int how = 0; how < 2; how++) {
+        libs_fresh();
+        native("native /var/bin/use");
+        load_all();
+        uint8_t newer[3][4096];
+        memcpy(newer, of_lib_file, sizeof newer);
+        for (size_t i = 0; i + 4 < lib_len[L_ONE]; i++)
+            if (!memcmp(newer[L_ONE] + i, "the first", 9))
+                newer[L_ONE][i] = 'T';
+        hash_again(newer[L_ONE], lib_len[L_ONE]);
+        if (how) {
+            fs_file_t f;
+            size_t put;
+            CHECK_EQ(fs_open(&f, &FS_SYSTEM, lib_path(L_ONE), FS_O_WRITE), FS_OK);       // its reader gives way
+            native("native /var/bin/use");
+            CHECK(failed && strstr(said, "/var/lib/libone.so.1: "));
+            CHECK_EQ(fs_write(&f, newer[L_ONE], lib_len[L_ONE], &put), FS_OK);
+            CHECK_EQ(fs_close(&f), FS_OK);
+        } else {
+            put_lib(L_ONE, newer[L_ONE], lib_len[L_ONE]);
+        }
+        native("native /var/bin/use");
+        load_all();
+        CHECK(libs_right(0, of_lib_file) && libs_right(1, newer) && parts_at(3) && !parts_at(4));
+        CHECK_EQ(fs_remove(&FS_SYSTEM, lib_path(L_ONE)), FS_OK);
+        native("native /var/bin/use");
+        CHECK(failed && strstr(said, "needs /var/lib/libone.so.1, which isn't there ('pkg install libone')"));
+        CHECK(libs_right(0, of_lib_file) && libs_right(1, newer));
+        all_over();
+    }
+}
+
+// One that others than root can change, or put another in the place of, is for nobody.
+TEST(a_library_that_others_can_change) {
+    static const struct { const char *path; unsigned mode; uint16_t uid; } S[] = {
+        { "/var/lib/libone.so.1", 0664, 0 }, { "/var/lib/libone.so.1", 0646, 0 }, { "/var/lib/libone.so.1", 0644, 1000 },
+        { "/var/lib", 0775, 0 }, { "/var/lib", 01777, 0 }, { "/var/lib", 0755, 1000 }, { "/var", 0757, 0 }, { "/var", 0755, 1000 },
+    };
+    for (unsigned i = 0; i < 2 * sizeof S / sizeof *S; i++) {
+        unsigned k = i / 2;
+        libs_fresh();
+        if (i % 2) {                            // also when its code is in memory
+            native("native /var/bin/use");
+            load_all();
+        }
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, S[k].path, S[k].mode), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, S[k].path, S[k].uid, S[k].uid), FS_OK);
+        native("native /var/bin/use");
+        CHECK(failed && strstr(said, "others than root can change it: not used") && strstr(said, "/var/lib/lib"));
+        all_over();
+    }
+}
+
+// Each byte of a library changed, one at a time: never loaded. And cut short.
+TEST(a_damaged_library) {
+    unsigned at_start = 0, later = 0;
+    for (size_t i = 0; i < lib_len[L_ONE] + 40; i++) {
+        uint8_t hurt[4096];
+        libs_fresh();
+        size_t n = lib_len[L_ONE];
+        memcpy(hurt, of_lib_file[L_ONE], n);
+        if (i < n)
+            hurt[i] ^= 1;
+        else
+            n -= 1 + (i - n) * 40;
+        put_lib(L_ONE, hurt, n);
+        native("native /var/bin/use");
+        if (failed) {
+            at_start++;
+        } else {
+            load_all();
+            CHECK(!is_loaded(0) && place.stop);
+            core1_ends(NATIVE_STOPPED, 0);
+            CHECK(!step(false) && failed && strstr(said, "/var/lib/libone.so.1: damaged: install its package again"));
+            later++;
+        }
+        nothing_held();
+        if (!parts_at(0) && i % 64)
+            i += 2;                             // (each third is enough, and the run short)
+    }
+    printf("a damaged library: %u refused by its heads, %u by its hash\n", at_start, later);
+    CHECK(later > 100 && at_start > 20);
+}
+
+TEST(what_is_no_library) {
+    libs_fresh();
+    put_lib(L_TWO, of_lib_file[L_ONE], lib_len[L_ONE]);         // another one under its name
+    native("native /var/bin/use");
+    CHECK(failed && strstr(said, "/var/lib/libtwo.so.1: it says that it is libone.so.1"));
+    nothing_held();
+    libs_fresh();
+    put_lib(L_TWO, of_lib_file[L_USE], lib_len[L_USE]);         // a program
+    native("native /var/bin/use");
+    CHECK(failed && strstr(said, "/var/lib/libtwo.so.1: "));
+    nothing_held();
+    libs_fresh();
+    put_version("/var/lib/libtwo.so.1", 0, 0644);
+    native("native /var/bin/use");
+    CHECK(failed && strstr(said, "/var/lib/libtwo.so.1: "));
+    nothing_held();
+    // A name in the program's file that would lead out of the directory, or to the terminal.
+    static const char *const names[] = { "../x.so.1\0\0", "..\0\0\0\0\0\0\0\0\0", "/etc/x.so.1", "\033[2J.so.1\0\0", "\0\0\0\0\0\0\0\0\0\0\0" };
+    for (unsigned k = 0; k < sizeof names / sizeof *names; k++) {
+        libs_fresh();
+        uint8_t other_one[4096];
+        memcpy(other_one, of_lib_file[L_USE], lib_len[L_USE]);
+        unsigned found = 0;
+        for (size_t i = 0; i + 11 < lib_len[L_USE]; i++)
+            if (!memcmp(other_one + i, "libtwo.so.1", 11) && ++found)
+                memcpy(other_one + i, names[k], 11);
+        CHECK(found == 1);
+        put_lib(L_USE, other_one, lib_len[L_USE]);
+        native("native /var/bin/use");
+        CHECK(failed && strstr(said, "a library's name in it isn't one") && !strchr(said, '\033'));
+        nothing_held();
+    }
+}
+
+// What core 1 found when it put the addresses in, in words. The name is the file's, and can be anything.
+TEST(a_library_without_a_name) {
+    static const struct { native_end_t end; uint32_t module; const char *name, *says; } S[] = {
+        { NATIVE_MISSING, 0, "fmemopen", "native: /var/bin/use: it needs 'fmemopen', which the installed libraries don't have: update them\n" },
+        { NATIVE_MISSING, 1, "fmemopen", "native: /var/bin/use: a library of it needs 'fmemopen', which the installed libraries don't have: update them\n" },
+        { NATIVE_NO_ROOM, 0, "", "native: /var/bin/use: the program needs more memory\n" },
+        { NATIVE_DAMAGED, 2, "", "native: /var/bin/use: a library of it is damaged\n" },
+        { NATIVE_DAMAGED, 0, "", "native: /var/bin/use: the program file is damaged\n" },
+        { NATIVE_MISSING, 0, "\033[2J", NULL },
+    };
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        libs_fresh();
+        native("native /var/bin/use");
+        load_all();
+        CHECK(libs_right(0, of_lib_file));
+        strcpy((char *)tasks[0]->aside->data, S[i].name);
+        tasks[0]->module = S[i].module;
+        core1_ends(S[i].end, 0);
+        CHECK(!step(false) && failed && !strchr(said, '\033'));
+        if (S[i].says)
+            CHECK(!strcmp(said, S[i].says));
+        nothing_held();
+    }
+}
+
+// libone with other names: what it is called, and what it needs. The names go into its code, which doesn't run here.
+static void put_named(const char *called, const char *const *needs, unsigned n) {
+    enum { NAMES = 0x120, ROOM = 0x100 };
+    uint8_t f[4096];
+    size_t len = lib_len[L_ONE];
+    memcpy(f, of_lib_file[L_ONE], len);
+    uint32_t s[8] = { 0 }, used = 1;
+    for (uint32_t at = 52; at < 52 + 32u * f[44] && s[0] != 2; at += 32)
+        memcpy(s, f + at, sizeof s);
+    CHECK(s[0] == 2 && s[1] >= NAMES + ROOM && of_lib_file[L_ONE][52 + 4] == 0);
+    memset(f + NAMES, 0, ROOM);
+    for (uint32_t at = s[1]; at < s[1] + s[4]; at += 8) {
+        uint32_t w[2];
+        memcpy(w, f + at, sizeof w);
+        const char *name = NULL;
+        if (w[0] == 14)                 // DT_SONAME
+            name = called;
+        else if (w[0] == 5)             // DT_STRTAB
+            w[1] = NAMES;
+        else if (w[0] == 10)            // DT_STRSZ
+            w[1] = ROOM;
+        else if (w[0] && n) {
+            w[0] = 1;                   // DT_NEEDED
+            name = needs[--n];
+        }
+        if (name) {
+            strcpy((char *)f + NAMES + used, name);
+            w[1] = used;
+            used += (uint32_t)strlen(name) + 1;
+        }
+        memcpy(f + at, w, sizeof w);
+    }
+    CHECK(!n && used < ROOM);
+    hash_again(f, len);
+    char path[64];
+    snprintf(path, sizeof path, "/var/lib/%s", called);
+    CHECK_EQ(fs_mem_put("/var/new", f, len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/new", 0644), FS_OK);
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/var/new", path, true), FS_OK);
+}
+
+// libtwo needs libone, and that needs libtwo, or itself: each is loaded once.
+TEST(libraries_that_need_each_other) {
+    for (int itself = 0; itself < 2; itself++) {
+        libs_fresh();
+        put_named("libone.so.1", &(const char *const){ itself ? "libone.so.1" : "libtwo.so.1" }, 1);
+        native("native /var/bin/use");
+        load_all();
+        CHECK(!failed && is_loaded(0) && parts_at(2) && !parts_at(3));
+        const load_libs_t *libs = &tasks[0]->aside->libs;
+        CHECK(libs->n == 2 && libs->uses[1][0] == 2 && libs->uses[2][0] == (itself ? 2 : 1) && !libs->uses[2][1]);
+        ends_at(0);
+        nothing_held();
+    }
+}
+
+TEST(as_many_libraries_as_there_may_be) {
+    static const char *const more[] = { "libc3.so.1", "libd4.so.1", "libe5.so.1" };
+    for (unsigned n = 2; n <= 3; n++) {
+        libs_fresh();
+        for (unsigned i = 0; i < 3; i++)
+            put_named(more[i], NULL, 0);
+        put_named("libone.so.1", more, n);
+        native("native /var/bin/use");
+        if (n == 2) {
+            load_all();
+            CHECK(!failed && is_loaded(0) && tasks[0]->aside->libs.n == 4 && parts_at(4) && !parts_at(5));
+            CHECK(tasks[0]->at.mem.lib[3].end);
+            ends_at(0);
+        } else {
+            CHECK(failed && strstr(said, "it needs more than four libraries"));
+        }
+        nothing_held();
+    }
+}
+
+static void segment(uint8_t *f, unsigned i, uint32_t type, uint32_t from, uint32_t at, uint32_t len, uint32_t flags, uint32_t align) {
+    const uint32_t s[8] = { type, from, at, at, len, len, flags, align };
+    memcpy(f + 52 + 32 * i, s, sizeof s);
+}
+
+// A file whose code ends 4 GB further on, by its numbers: refused before anything is taken for it, alone or beside one of the same
+// length, when it would be compared first.
+TEST(a_library_as_large_as_all_memory) {
+    for (int i = 0; i < 3; i += 2)              // the program, and a library
+        for (int beside = 0; beside < 2; beside++)
+            for (uint32_t far = 0xffffd800; far < 0xffffe000; far += 0x40) {
+                libs_fresh();
+                if (beside) {
+                    native("native /var/bin/use");
+                    load_all();
+                }
+                uint8_t f[4096];
+                memcpy(f, of_lib_file[i], lib_len[i]);
+                uint32_t dynamic[8], note[8], stack_at = 52 + 32 * 4;
+                memcpy(dynamic, f + 52 + 32 * 2, 32);
+                memcpy(note, f + 52 + 32 * 3, 32);
+                CHECK(f[44] == 5 && dynamic[0] == 2 && note[0] == 4 && f[stack_at] == 0x51);
+                uint32_t code = (uint32_t)lib_len[i] / 2;
+                segment(f, 1, 1, 0x200, far, 0x20, 4, 4);                       // constants, far away, then data
+                segment(f, 2, 1, 0x220, 0xffffe000, 0x40, 6, 4);
+                memcpy(f + 52 + 32 * 3, dynamic, 32);
+                memcpy(f + 52 + 32 * 4, note, 32);
+                CHECK(code > 0x220);
+                put_lib(i, f, lib_len[i]);
+                native("native /var/bin/use");
+                CHECK(failed && strstr(said, "its code is too large"));
+                if (beside) {
+                    CHECK(libs_right(0, of_lib_file));
+                    ends_at(0);
+                }
+                nothing_held();
+            }
+}
+
+// A program and a library of the same hash, length and code size: each has a part of its own, whichever starts first. The library's
+// note lies right before its dynamic section, so its hash is that section's first entries.
+TEST(a_library_and_a_program_of_the_same_bytes) {
+    enum { NAMES = 0x120, NOTE = 0x180, DYNAMIC = NOTE + 28, PROGRAMS_NOTE = 0x240 };
+    for (int first = 0; first < 2; first++) {       // the program first, or the library
+        libs_fresh();
+        uint8_t files[3][4096], both[4096];
+        memcpy(files, of_lib_file, sizeof files);
+        uint8_t *f = files[L_ONE];
+        uint32_t code[8], dynamic[8], note[8], old[64], is[64] = { 0 }, n = 8;       // the first eight words: the hash
+        memcpy(code, f + 52, 32);
+        memcpy(dynamic, f + 52 + 32 * 2, 32);
+        memcpy(note, f + 52 + 32 * 3, 32);
+        CHECK(f[44] == 5 && dynamic[0] == 2 && note[0] == 4 && code[4] >= PROGRAMS_NOTE + 28 && dynamic[4] <= sizeof old - 48);
+        memcpy(old, f + dynamic[1], dynamic[4]);
+        memcpy(f + NOTE, f + note[1], 28);
+        memcpy(f + PROGRAMS_NOTE, f + note[1], 28);
+        const uint32_t twelve = 12, entry = 0x201;
+        memcpy(f + PROGRAMS_NOTE + 4, &twelve, 4);
+        memset(f + NAMES, 0, NOTE - NAMES);
+        strcpy((char *)f + NAMES + 1, "libone.so.1");
+        for (uint32_t i = 0; i < dynamic[4] / 4 && old[i]; i += 2) {
+            is[n++] = old[i];
+            is[n++] = old[i] == 14 ? 1 : old[i] == 5 ? NAMES : old[i] == 10 ? NOTE - NAMES : old[i + 1];
+        }
+        n += 2;
+        memcpy(f + DYNAMIC, is, n * 4);
+        segment(f, 2, 2, DYNAMIC, DYNAMIC, n * 4, 4, 4);
+        segment(f, 3, 4, NOTE, NOTE, 60, 4, 4);
+        segment(f, 4, 4, PROGRAMS_NOTE, PROGRAMS_NOTE, 28, 4, 4);
+        memcpy(f + 24, &entry, 4);
+        hash_again(f, lib_len[L_ONE]);
+        memcpy(both, f, sizeof both);
+        memset(both + NOTE + LOAD_LIB_HASH, 0, 32);
+        put_lib(L_ONE, f, lib_len[L_ONE]);
+        CHECK_EQ(fs_mem_put("/var/bin/both", both, lib_len[L_ONE]), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/both", 0755), FS_OK);
+        for (int i = 0; i < 3; i++) {
+            bool program = first ? i == 2 : i == 0;
+            native(program ? "native /var/bin/both" : "native /var/bin/use");
+            load_all();
+            CHECK(!failed && is_loaded((unsigned)i));
+            if (!program)
+                CHECK(libs_right((unsigned)i, files));
+        }
+        CHECK(parts_at(3) && !parts_at(4));         // the program's code, `use`'s, and each library's
+        for (unsigned i = 0; i < 3; i++)
+            ends_at(i);
+        nothing_held();
+    }
+}
+
+// Killed after any number of steps; the other start goes on. Both begin at once, so each waits for parts that the other loads.
+TEST(killed_while_its_libraries_load) {
+    for (unsigned steps = 0; steps < 60; steps++)
+        for (unsigned victim = 0; victim < 2; victim++) {
+            libs_fresh();
+            native("native /var/bin/use");
+            native("native /var/bin/use");
+            tick = 0;
+            clears(0);
+            clears(1);
+            polls(steps);
+            cur = victim;
+            kill_it(job_of_place.id);
+            core1_ends(NATIVE_STOPPED, 0);
+            step(false);
+            CHECK(!tasks[victim]);
+            load_all();
+            CHECK(libs_right(!victim, of_lib_file));
+            all_over();
+        }
+}
+
+// Each read and each look at a file fails once, in the first start or in one that finds all in memory.
+TEST(a_start_with_libraries_that_fails) {
+    static const fs_mem_op_t op[] = { FS_MEM_OPEN, FS_MEM_READ, FS_MEM_SEEK, FS_MEM_STAT, FS_MEM_FSTAT };
+    unsigned bad = 0, good = 0;
+    for (unsigned o = 0; o < sizeof op / sizeof *op; o++)
+        for (unsigned second = 0; second < 2; second++)
+            for (unsigned nth = 1; nth < 40; nth++) {
+                libs_fresh();
+                if (second) {
+                    native("native /var/bin/use");
+                    load_all();
+                }
+                fs_mem_fail(op[o], nth, FS_IO);
+                native("native /var/bin/use");
+                bool begun = tasks[second] != NULL;
+                load_all();
+                fs_mem_fail(op[o], 0, FS_OK);
+                if (begun && !is_loaded(second)) {
+                    cur = second;
+                    CHECK(place.stop);
+                    core1_ends(NATIVE_STOPPED, 0);
+                    CHECK(!step(false) && failed);
+                    bad++;
+                } else if (begun) {
+                    CHECK(libs_right(second, of_lib_file));
+                    good++;
+                } else {
+                    CHECK(failed);
+                    bad++;
+                }
+                if (second)
+                    CHECK(libs_right(0, of_lib_file));
+                all_over();
+            }
+    printf("starts with a failing card: %u refused, %u right\n", bad, good);
+    CHECK(bad > 40 && good > 40);
+}
+
+// Memory is short: for the code of one of them, or for what is noted while they load.
+TEST(no_memory_for_a_library) {
+    unsigned refused = 0;
+    for (unsigned free_kb = 1; free_kb < 24; free_kb++) {
+        libs_fresh();
+        void *rest[64] = { 0 };
+        unsigned n = 0;
+        for (size_t b = POOL_BYTES; b >= 512; b /= 2)
+            while (n < 64 && (rest[n] = psheap_alloc(b)))
+                n++;
+        for (unsigned got = 0, k = n; k && got < free_kb * 1024; )
+            got += 512u << (n - k), psheap_free(rest[--k]), rest[k] = NULL;
+        native("native /var/bin/use");
+        if (failed) {
+            refused++;
+            CHECK(!tasks[0]);
+        } else {
+            load_all();
+            CHECK(libs_right(0, of_lib_file));
+            ends_at(0);
+        }
+        for (unsigned k = 0; k < n; k++)
+            if (rest[k])
+                psheap_free(rest[k]);
+        nothing_held();
+    }
+    printf("short of memory: %u of 23 starts refused\n", refused);
+    CHECK(refused > 1);
+}
+static void with_libraries(void) {
+    RUN(a_program_with_libraries);
+    RUN(a_library_is_read_once);
+    RUN(a_library_changed_in_a_pc);
+    RUN(a_library_replaced);
+    RUN(a_library_that_others_can_change);
+    RUN(a_damaged_library);
+    RUN(what_is_no_library);
+    RUN(a_library_without_a_name);
+    RUN(libraries_that_need_each_other);
+    RUN(as_many_libraries_as_there_may_be);
+    RUN(a_library_as_large_as_all_memory);
+    RUN(a_library_and_a_program_of_the_same_bytes);
+    RUN(killed_while_its_libraries_load);
+    RUN(a_start_with_libraries_that_fails);
+    RUN(no_memory_for_a_library);
+}
+#else
+static void with_libraries(void) { }
+#endif
 
 // Anything at any time: starts, ends, kills, files replaced, a chip whose hash is taken, long waits. Whoever is loaded has one version
 // of the file, whole, and keeps it.
@@ -3708,7 +4340,9 @@ TEST_MAIN(
     RUN(before_its_memory_is_clear);
     RUN(without_a_hash);
     RUN(no_place_for_it);
+    RUN(how_large_a_code_can_be);
     RUN(no_memory_for_the_code);
     RUN(a_shared_start_that_fails);
+    with_libraries();
     RUN(in_any_order);
 )

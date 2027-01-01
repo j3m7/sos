@@ -48,7 +48,7 @@ The user's, 2026-12-17.
 |---|---|---|
 | 1 | Where a user's files live, and what is private | A home directory per user, `/home/<name>`, that only its user may enter (0700). New files stay 0644 and new directories 0755: what is in a home is private by where it is. The top of the card becomes root's; `/var/inbox` is the one shared place (§5) |
 | 2 | The path rule for `/sys` and `/var/conf` | It goes. Unix's model is the whole protection: owners, modes and the execute flag. A file runs if whoever runs it may execute it, wherever it is; users.md decision 8's rule about where root's scripts must be is dropped (§7) |
-| 3 | Who a Lua script is | The user who started it, with that user's rights and never root's. A script root or the console starts, and the boot script, stay "nobody" (§8) |
+| 3 | Who a script is | The user who started it, with that user's rights. *Changed 2026-12-31 (the user, #1906):* root's scripts have root's, as on Linux: started by hand, with `sudo`, by root's schedule and at the boot; in return they load no module that someone else can change. Until then they were "nobody" (§8) |
 | 4 | Scheduled tasks | A table per user: each user schedules tasks of their own, which run as that user, root's as root (§8.1) |
 | 5 | Whose a mail account is | One user's. Users add accounts of their own, as many as they like, each with names of their own (§9) |
 | 6 | `reboot` and `poweroff` | Root's. A task in root's own schedule runs as root, so it may |
@@ -81,7 +81,7 @@ On decision 2:
 | 3 | Scheduled entries | At most 4 for an ordinary user, and 12 of the table's 16 for the ordinary users together, so root always has 4 |
 | 4 | How long a user's task runs | 10 minutes at most, today's default; root's up to a day, as today |
 | 5 | A user's task's output | `cron.log` in the user's home; the board's log gets one line per run |
-| 6 | Whose rights root's entries run with | Root's, as in Unix. A Lua task stays "nobody" (decision 3). This reverses users.md §8.3 ("cron's runner is unprivileged") |
+| 6 | Whose rights root's entries run with | Root's, as in Unix; a Lua task's too since 2026-12-31 (decision 3). This reverses users.md §8.3 ("cron's runner is unprivileged") |
 | 7 | Mail account names | Each user's own: the accounts and their mail are in a directory per user under `/var/mail`, so two users can both have `work` (§9) |
 | 8 | How many accounts | No limit: the count of accounts is a matter of card space, which decision 10 covers. The listing's cap of 16 goes; `mail accounts` becomes a job |
 | 9 | Root and a user's account | Root can use any account, as root can do anything on the board |
@@ -161,12 +161,7 @@ Unix's, cut down to what the board has.
   uid 0 (users.md §7). The firmware's own credential (`FS_CRED_SYSTEM`) passes too. As in
   Unix, root runs a file only if at least one of its three execute flags is set.
 - **A script needs read and execute for whoever it runs as** (§8's table): the user, for a
-  user's shell, script or task; root, for `sh <file>` in a root shell or in root's
-  schedule; and "nobody" for a Lua script root starts, a Lua task of root's schedule and
-  the boot script. Those three therefore need read and execute for others, and so does
-  every directory on the way to them: root's `lua /home/alice/x.lua` fails, since "nobody"
-  can't enter alice's home, where root's `sh` of the same file works. What runs as "nobody"
-  is readable by everyone and holds no secret.
+  user's shell, script or task; root, for what root starts, its schedule's and the boot script.
 - **This is stricter than Unix in one place**: Unix's `sh file` needs read only, and the
   flag is for running a file by its name. SOS asks the flag where the file is named to `sh`
   and `lua` (`lua -b` and `lua -p` are `lua <file>`), and of a file found by its name
@@ -285,6 +280,7 @@ Unix's, cut down to what the board has.
 | `/var/mail/<uid>` | the user | 0700 | New: a user's accounts and all their mail, in today's shape one level down (§9) |
 | `/var/bin` | root | 0755 | New: the scripts run by their name for everyone, root's to put there (run-by-name.md §3); a user's own `/home/<name>/bin` is the user's to make |
 | `/var/apps` | root | 0755 | New: the apps of several files, one directory each, with a launcher in a `bin` (run-by-name.md §7); a user's own `/home/<name>/apps` is the user's to make |
+| `/var/lib` | root | 0755 | New: shared libraries, looked for here alone ([shared-code.md](shared-code.md)) |
 | `/var/www` | root | 0755 | New: the web server's own pages ([httpd.md](httpd.md) §5); a user's are in `/home/<name>/public_html`, theirs to make |
 | `/var/lua`, `/var/lua/lib`, `/var/man` | root | 0755 | Root alone changes the boot script, the shared modules and the added manual pages |
 | `/var/inbox` | root | 1777 | Stays the shared place: anyone leaves a file there, only its owner removes it |
@@ -409,6 +405,8 @@ recovery key.
     passwords' seals don't open under another configuration in any case, §9);
   - every scheduled entry is switched off, root's too, and those that aren't root's are
     removed (§8.1): root's now run as root, so root looks before it switches them on;
+  - the boot script, `/var/lua/autorun.lua`, loses its execute flag for the same reason (since 2026-12-31, when it got root's
+    rights): a card written elsewhere can have it as root's, and the next boot would run it unseen;
   - every staging directory is emptied;
   - every runtime's gate (`/sys/bin/lua`, groups.md §5.2) is put back to root's owner and group
     and its default mode, since a gate names its group by gid and a new group may have that
@@ -429,8 +427,9 @@ recovery key.
 - **Nothing runs from a card that isn't adopted**: no scheduled entry, root's or anyone's,
   and no boot script, which would start three seconds after the board does. A card from a
   computer or from another board can carry files marked to run, and entries that would run
-  as root. "Nobody" is an ordinary credential and is refused like the rest, so a Lua script
-  reads nothing from such a card either.
+  as root. An ordinary user's script
+  reads nothing from such a card. Root's may read its files, but loads no module from it, also when the card was changed
+  while it runs (§8).
 - The first mount after the upgrade therefore finds a card without the file, which waits for
   root to copy it off and format it (§2.2).
 
@@ -452,10 +451,9 @@ mount).
   | The boot script and the modules in `/var/lua/lib`: no protection | `/var/lua` is root's (§5); the boot script needs its execute flag |
 
 - **Root looks at what root runs.** Nothing stops root from running a script that a user
-  wrote and marked executable, in that user's home or anywhere. That is Unix's rule. It
-  matters in two places, where a file's lines get root's rights: `sh <file>` in a root
-  shell, and a command line or `sh` script in root's schedule (§8.1). A Lua script root
-  starts or schedules runs as "nobody" (decision 3).
+  wrote and marked executable, in that user's home or anywhere. That is Unix's rule. The
+  file gets root's rights, whatever language it is in. Where nobody is there to read a warning, in root's
+  schedule and at the boot, such a file is refused (§8.1).
 - **No `PATH`, a fixed search.** There is no variable to set: a first word no command table
   knows is looked for in the user's `bin`, then `/var/bin`, and in root's shell in `/var/bin`
   alone ([run-by-name.md](run-by-name.md) §3), so root doesn't run what a user can put in a
@@ -485,15 +483,14 @@ mount).
 | A shell, and every job it starts | Its user's (as built: `files_cred()`) |
 | An SFTP session | Its user's (as built) |
 | A native program | Its starter's, root's too, as in Unix (native.md §10, question 1); "nobody" until 2026-12-31 |
-| A Lua script a user starts | That user's, without root's flag (decision 3) |
-| A Lua script root or the console starts; the boot script | "Nobody" (uid 65534), as today |
+| A script in Lua or Python | Its starter's, root's too (decision 3); root's were "nobody"'s until 2026-12-31 |
+| The boot script | Root's |
 | A user's scheduled task, a command line or a Lua task | That user's (§8.1) |
-| A command line or `sh` script in root's schedule | Root's (§2.1, point 6) |
-| A Lua task in root's schedule | "Nobody" |
+| A command line, an `sh` script or a Lua task in root's schedule | Root's (§2.1, point 6) |
 | The firmware (the log, the layout, mail's account files, the manual and zone installs' fixed paths) | The system's |
 
-- **One mapping, used everywhere a script starts:** a Lua script gets the credential of the
-  shell that starts it, with root's turned into "nobody". That covers `lua <file>` typed in
+- **One mapping, used everywhere a script starts:** a script gets the credential of the
+  shell that starts it. That covers `lua <file>` typed in
   a shell, a `lua` line inside a script that `sh` runs, and both inside a scheduled entry,
   whose runner shell is the entry's user.
 - **The credential is kept in the job**, not looked up from the shell when it is needed: a
@@ -508,7 +505,7 @@ mount).
   the call (ext4.md §4.6, rule 9); the script's replaces the fixed one.
 - **Who may start Lua at all** is the gate's (groups.md §5): `/sys/bin/lua` is tested with the
   *starter's* credential, in the one place every start goes through, before the script's
-  own credential above is taken. Root starts a script that runs as "nobody" and passes.
+  own credential above is taken.
 - **`kill <id>`** (`core1 stop` before) is for who started it, and root. **`ps`** (`core1` before) tells everyone
   that something runs, its name, whose it is and how busy it is; its path and arguments are for its starter and root
   ([ps-kill.md](ps-kill.md) §4).
@@ -521,15 +518,26 @@ mount).
   board started and gives out "nobody"'s when it is full (`files_cred_of()`): harmless
   today, but with owners that user would lose their own files and gain "nobody"'s. The
   login is refused, saying the board needs a restart; 16 is 7 users and 9 removals.
-- **"Nobody" is one owner.** What a Lua script of root's, the boot script and a Lua task of
-  root's schedule write, they write as uid 65534, and each can change what the others
-  wrote.
-- **One named exception for Lua.** A script that root's schedule or the boot starts (a Lua
-  task, or a `lua` line that root's runner comes to) may call `sos.reboot` and
-  `sos.dmesg`, which `reboot` and the log being root's would
-  otherwise take from every script: a nightly restart and a health script are written in
-  Lua today. The two calls ask "started by root's schedule or the boot" by name; the
-  script is "nobody" in everything else. A user's script gets neither.
+- **A start without a shell says whose it is:** the boot, root's schedule or a user's entry (`script_by_t`). The start
+  looks at it again: a uid that isn't what the kind says, "nobody", or one that is no user now is refused. So a
+  value that was never set starts nothing, and never as root.
+- **`sos.reboot` and `sos.dmesg` are for a script with root's rights,** as `reboot` and `dmesg` are root's.
+- **A root script loads only code that is root's alone** (the user, 2026-12-31: no exceptions, in every language). `require`
+  and `import` ask core 0 for a file as a module (`SCRIPT_READ_MODULE`), and core 0 asks the question of §8.1 about it
+  right after the open, in one pass, so nothing can be put in its place between the two. It is asked again each
+  time the file is opened again, and the file is compared with the one the first piece came from. Why: the directory where root
+  stands is on the module path, and in a shared one anybody could put a module that is then run as root.
+  - It is core 1 that says "this is a module". That is enough: the rule is there for an honest script of root's. A
+    hostile one has root's rights already.
+  - What a script reads and then runs itself (`load`) is data to core 0. So an app's launcher isn't covered for its
+    main program. The manual says so.
+  - Anybody can stop a root script with a file that has the name of a module it looks for and doesn't have elsewhere, where
+    root stands. That is the price of refusing instead of passing over it: who passes it over would never
+    learn that it is there.
+- **What a root script changes in `/sys` and `/var/conf` is in the log,** as what a root shell's commands and a program of root's
+  change is.
+- **Root's files are the whole board.** A root script can write root's schedule, so the box (script-box.md) keeps it from
+  memory, and not from the board.
 
 ### 8.1 Scheduled tasks
 
@@ -576,8 +584,7 @@ the table and stops the running task ([cron.md](cron.md)).
   read ask as root for root's lines (they ask with no rights today, and would set such a
   line aside). What it costs: a script in root's schedule that someone else can change is
   a way to root, kept shut by its owner and mode alone, and by those of the directories
-  above it. `cron add` says so when it sees one, and each run of a root entry whose script
-  is writable by someone else logs it (below).
+  above it. So a file that someone else can change is refused, at `cron add`, at each run and in the list (below).
 - **A table from before is never read where it lies** (§2.2): it is on a card that isn't
   adopted, from which nothing runs (§6). After `sd adopt` root's entries are loaded off and
   the others removed (§6). A table root copies back onto a formatted card is read: its
@@ -598,7 +605,9 @@ the table and stops the running task ([cron.md](cron.md)).
   counts is the one at the run. Whoever schedules a script that someone else can change
   has given that someone their rights at every run: Unix says the same of a crontab.
   `cron add` warns when the script, or a directory on the way to it, is writable by anyone
-  but the entry's user and root; it doesn't refuse.
+  but the entry's user and root. For a user's entry it doesn't refuse. For root's it does, and so does each run, for
+  `sh` scripts, programs, Lua tasks and a `lua` line in an `sh` script; the list says which file and what to do. The boot script is refused the
+  same way: in the log at the boot, and at the top of root's `cron`.
 - **Output.** A user's task appends its output to `cron.log` in the user's home, as the
   user; past 64 KB the file becomes `cron.log.1` and a new one starts. For a Lua task the
   output is what the script prints and logs, which the host sends to the board's log today
@@ -750,7 +759,7 @@ Gates that move (decisions 4 to 7):
 | `mail add`, `mail remove`, `mail sent` | root | the account's owner; root |
 | every other `mail` command | anyone, every account | the account's owner; root |
 | `dmesg` | anyone | root |
-| Lua's `sos.reboot`, `sos.dmesg` | any script | a script root's schedule or the boot starts (§8) |
+| Lua's `sos.reboot`, `sos.dmesg` | any script | a script of root's (§8) |
 
 What stays open to every user: `who`, `ssh`, `user`, `key list`, `config`, `wall`, `chat`,
 `logger` (rate limited, and named), `sd info`, `load`, `mem`, `uptime`, `temp`, `power`,
@@ -816,9 +825,9 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   user's included (§7); a root shell says so in one warning line before it runs (`sh`,
   `lua`, `native`) or installs (`man install --from`, `timectl zone install --from`) a file that isn't
   root's or that group or others can write, and goes on (`files_warn_untrusted()`). Root's schedule doesn't: there nobody reads the line, so a program or
-  `sh` script that someone else can change is refused at each run (§8.1). Nor does root's `make`
+  script that someone else can change is refused at each run (§8.1), and the boot script at the boot. Nor does root's `make`
   read a Makefile, or a file it includes, that someone else can change (the user, 2026-12-31): its lines would run as root.
-- **A script in a shared directory** loads the modules someone else puts beside it (§5).
+- **A user's script in a shared directory** loads the modules someone else puts beside it (§5). Root's refuses them (§8).
 - **A user's own mistakes.** `chmod 777` on a home, a script run from another user's
   directory, a key shared between two people.
 
@@ -859,8 +868,7 @@ To be measured in step 3, before the test is switched on, and again after:
   and carries files marked to run and entries of root's: nothing runs, and root alone reads
   it.
 - **Host, running:** the execute flag as a table of who runs what (a user, root with no
-  flag set and with one, a script that runs as nobody, "nobody" and the directories on the
-  way) for `sh`, `lua`, `lua -b`, a scheduled script and the boot script, and a module that
+  flag set and with one) for `sh`, `lua`, `lua -b`, a scheduled script and the boot script, and a module that
   needs read only; `FS_NOEXEC` only where the read right is there; a script swapped, given
   away or unmarked between two lines of `sh`, and between two pieces of Lua's read with the
   handle dropped; `lua -b` after its shell has gone; a `lua` line inside an `sh` script
@@ -959,8 +967,8 @@ Then:
    files are in the user's staging directory; `cron.tab` is written private.
 4. **Who runs what** (§8): a Lua script's credential, the fixed credentials checked one by
    one with their lint, `user del`.
-   *Built:* `script_uid()` (`script_rights.c`) maps the starting shell to a uid, root's, cron's
-   runner's and no shell's to "nobody"; `start_job()` (`script_host.c`) keeps
+   *Built:* `program_uid()` (`script_rights.c`) maps the starting shell to a uid (root's scripts to "nobody" until
+   2026-12-31); `start_job()` (`script_host.c`) keeps
    `files_cred_own()` of it as the job's `cred`, refusing the start without a record,
    and every file call core 0 serves for the script is made with it (`script_held_t.who`,
    `script_hash_file()`, `samepath_move()`, `fs_may_change()` for writes). `samepath_move()` and
@@ -1098,7 +1106,7 @@ Then:
    message), built in `build-release` with no warning; the board tools; the second measurements
    and the board run of §14 are not made.
    *After the review:* a root shell prints one warning line (`files_warn_untrusted()`,
-   `src/files/untrusted.c`) before `sh`, `lua` and `lua -b`, `man install --from` and
+   `src/files/untrusted_warn.c`) before `sh`, `lua` and `lua -b`, `man install --from` and
    `timectl zone install --from` take a file that isn't root's or that group or others can
    write, and goes on (§12); a mail command from a uid with no credential record is refused
    (`mail_ref_resolve()`); `..` read as text leaves its directory untested (§4).
@@ -1110,8 +1118,8 @@ Then:
    entry's user after the bind (`shell_set_user()`, the user's home as its directory, the
    credential from `files_cred()`; a user with no record is refused, a user who is none is
    dropped, at the read and at the start); a Lua task passes the uid and name to
-   `script_host_start_bg()`, whose script is the user's (a root entry's stays "nobody"'s and
-   the schedule's for `sos.reboot`). `cron_is_runner()` implies nobody nowhere any more: mail's
+   `script_host_start_bg()`, whose script is the user's (a root entry's was "nobody"'s
+   until 2026-12-31). `cron_is_runner()` implies nobody nowhere any more: mail's
    caller, `cron_restart_allowed()` (plain root) and the question rule (`io->unattended`: an
    unattended shell never takes another's idle question) use the shell's own user, and a change
    a task makes is recorded "by root (scheduled entry 3)". `cron add`, `del`, `run`, `enable`,
@@ -1166,7 +1174,7 @@ Each is changed in the step that builds it, not before.
 - **users.md decision 8, and §8.1, §8.3**: "only a file in `/sys` or `/var/conf`", for a
   root shell's `sh`, a scheduled script and the `--from` installs, is dropped (§7). (Marked
   in step 7 in users.md, cron.md and fs-layout.md; ext4.md §4.1 and the "nothing checks owners" line the same.) The
-  rest of decision 8 stands: Lua never has root's rights, with the one exception of §8.
+  rest of decision 8, that Lua never has root's rights, went on 2026-12-31 (§8).
 - **users.md §7, §8.3 and §13** ("cron's runner keeps the unprivileged credential", "cron
   is unchanged", "`cron add` refuses a line that needs root, and a script outside
   `/var/conf` and `/sys`"): root's entries run as root, a user's as the user (§8.1).

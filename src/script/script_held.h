@@ -22,9 +22,8 @@
 // SCRIPT_HELD_IDLE_US after the script's last request.
 //
 // Files and directories are read through the file layer (src/fs, docs/design/ext4.md §8 phase 2)
-// as the script (`who`, docs/design/permissions.md §8): its starter's credential, with root's
-// turned into "nobody" (script_host.c, script_uid()). Results are the layer's (fs_strerror() words them), or one of script_held's own
-// two below.
+// as the script (`who`, docs/design/permissions.md §8): its starter's credential. Results are the layer's (fs_strerror() words them), or one of script_held's own
+// three below.
 //
 // No SDK, so the host tests run it over the layer's card in memory (src/fs/fs_mem.c) and over
 // ext4 (tests/test_script_held.c).
@@ -55,10 +54,13 @@ typedef struct {
     uint32_t id;            // DIR: its identity when opened (fs_dir_id(), script_held_list()):
                             // its inode number
     script_file_mark_t mark;   // FILE: the file as it was when opened (script_held_read_id())
-    bool run;               // set by the caller for the next read: it is the script's own, opened
-                            // to run (read and execute); a handle opened to read only is opened
-                            // again for it
-    bool opened_run;        // FILE: the handle was opened to run
+    uint8_t what_for;       // SCRIPT_READ_*, set by the caller for the next read. One to run is opened so (read and
+                            // execute), and code for root is looked at below; a handle opened for something
+                            // else is opened again for it
+    uint8_t opened_for;     // FILE: what the handle was opened for
+    bool alone;             // set by script_host.c at the start: the script's own file, too, must be one that
+                            // only root can change (the boot script, root's schedule)
+    const char *why;        // SCRIPT_HELD_UNTRUSTED: how others can change the file (files_untrusted_why())
     fs_file_t f;            // FILE
     fs_dir_t d;             // DIR
     fs_stat_t carry;        // DIR: an entry read that didn't fit in the last page
@@ -71,12 +73,15 @@ typedef struct {
 } script_held_t;
 
 // The results of a read or a list: an fs_err_t (FS_OK, or the layer's failure), or one of these
-// two, below every fs_err_t, which no call of the layer gives.
+// three, below every fs_err_t, which no call of the layer gives.
 // The card changed under a held path: neither read nor list touches it then.
 #define SCRIPT_HELD_CARD_CHANGED (-1)
 // The file isn't the one an earlier chunk came from (script_held_read_id()): replaced, cut below
 // the place reached, or rewritten in place.
 #define SCRIPT_HELD_FILE_CHANGED (-2)
+// Code for a script of root's that someone else can change (`why`): a module, or with `alone` the script itself. On
+// a card that isn't adopted that is any. Asked at each open, in the same pass: nothing else of core 0 runs between the two.
+#define SCRIPT_HELD_UNTRUSTED (-3)
 
 // Close whatever is held (no-op if nothing).
 void script_held_release(script_held_t *h);

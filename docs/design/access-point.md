@@ -172,6 +172,26 @@ With SOS as the access point (dev-3):
   again. It is let in without a key exchange, as in §3.2, and sending it away with reason 2 works here
   too, protected management frames or not. The client's own rule from §3.2 wasn't enough for WPA3 in this
   program: no data after 24 s, 2 of 2.
+- **A client refused with an old key is sent away once more, 3 s after its login** (`ap_refused.c`, #1908).
+  Without that the access point's chip forgets it at its next clean-up, which comes every 60.3 s by the
+  chip's own clock, and tells nobody: the client's packets are answered with reason 7, and it is back after
+  some 11 s. Seen when the network starts anew without a reset of the chip, as from `wpa2` to `wpa3`. After
+  a restart of the board it didn't happen, 4 of 4: a client that was on the network is refused there as it
+  associates again (event 10, not 8), and this leaves it alone. One that comes with a new association is sent
+  away here too. Tried 2026-12-31, two Pico 2 W:
+
+  | the client is sent away | dropped at a clean-up |
+  |---|---|
+  | as before, only when it associates again | 23 of 23 |
+  | before the network stops, too | 1 of 1: it comes with its old key all the same |
+  | at the refusal | 2 of 2, after a clean login |
+  | as soon as it associates after the refusal | 1 of 1 |
+  | 2 s after its login | 0 of 4, each watched past two clean-ups |
+  | 3 s after its login, as it is now | 0 of 3, likewise |
+
+  It costs such a client one more login, some 6 s. Once a minute at most, so that none goes round in circles.
+  3 s and not 2, as an SOS client's first login after the refusal has no keys and ends within 2 s.
+  Not tried: clients other than SOS boards.
 - **A client that comes back in transition mode** finds the access point holding its old, protected
   association, and is told to try later (status 30). The chip doesn't notice there that a client leaves,
   not even one that says so (nothing seen, 8 of 8); with WPA3 only it does, and the client is back after
@@ -412,7 +432,7 @@ Wi-Fi starts. Its longest is 848 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 | network name | up to 32 bytes; default `sos-` and the board's hostname, cut to 32 |
 | passphrase | 20 random characters, made at the first `wifi ap on`; **secret**, sealed with the record |
 | security | `wpa2`, the default; `wpa3`; `wpa3-wpa2` (§3.3). One that was chosen is told from the default, which may change then |
-| channel | 1 to 13, as the country allows; default 6 |
+| channel | 1 to 13, as the country allows; default `auto` (below). Stored as 0, which firmware from before takes for 6 |
 | address and length | the board's address in a private subnet, `/24` to `/28`; default `192.168.4.1/24`, on every board (or the next free one: [ap-and-station.md](ap-and-station.md) §6): it must be changed before a board forwards (§13, stage 3) |
 | `join`, `domain`, `forward` | the joined network beside it, the names' ending, forwarding: [ap-and-station.md](ap-and-station.md) §3, §8 above, [forwarding.md](forwarding.md) §8 |
 
@@ -431,13 +451,28 @@ Wi-Fi starts. Its longest is 848 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
   filter, routes and tunnel, until `config reset` or newer firmware. Accepted while only development
   boards run SOS.
 
+**Channel `auto`** (#2149): before the start one scan, then 1, 6 or 11, the three that don't overlap
+(`src/net/ap_channel.c`). Each access point heard counts by its strength and by how near its channel is, one
+40 MHz wide with both of its channels; the smallest sum wins, and 6 if there is no difference.
+
+- **A scan hears beacons, not traffic,** so this is the channel with the fewest and weakest neighbours, which
+  need not be the quietest. Measuring how busy each one is would take longer, on a radio that waits.
+- **The network isn't on the air yet,** so no client loses anything. It starts 0.7 s later, at boot too. The
+  scan has 8 s: if it doesn't end, doesn't start or hears nothing, the channel is 6 and the network starts.
+- **At the start only.** A move later would interrupt the clients for 1 to 1.5 s. A restart by itself, for an
+  address that collides, keeps the channel it was on, and a start that fails and is tried again the one chosen.
+- With another network joined its channel is used, and nothing is scanned for it.
+- A channel that root set stays, 6 included.
+- **On a board** (Pico 2 W, 2026-12-31), with strong neighbours on 1 to 8: 11 in all five starts. At boot the
+  network was up 4.3 s after power-on, and 3.5 s with a channel set. With a network joined: its channel, no scan.
+
 **Commands, under `wifi ap`** (root):
 
 | | |
 |---|---|
 | `wifi ap` | on or off, name, channel, security, address, clients with address and name |
 | `wifi ap on` / `off` | start or stop, and save; **console only** (§6) |
-| `wifi ap set name NAME`, `channel N`, `address A/LEN`, `security wpa2`, `wpa3`, `wpa3-wpa2` | saved; applied at the next start |
+| `wifi ap set name NAME`, `channel N` or `auto`, `address A/LEN`, `security wpa2`, `wpa3`, `wpa3-wpa2` | saved; applied at the next start |
 | `wifi ap set join on`, `domain DOMAIN`, `forward on` | the same |
 | `wifi ap key` | show the passphrase; console only |
 | `wifi ap key new` | a new passphrase: every client must be told it; with WPA3 after a restart of the board (§3.3) |

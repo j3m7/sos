@@ -20,7 +20,7 @@ static void size_text(uint32_t bytes, char *to, size_t cap) {
 
 // What lies here is for everyone, and its path no secret. By the path alone: no line needs the card for it.
 static bool of_the_system(const char *path) {
-    static const char *const places[] = { "/var/bin/", "/var/lib/", "/var/apps/", "/lib/" };
+    static const char *const places[] = { "/var/bin/", "/var/lib/", "/var/apps/" };
     for (unsigned i = 0; i < sizeof places / sizeof *places; i++)
         if (!strncmp(path, places[i], strlen(places[i])))
             return true;

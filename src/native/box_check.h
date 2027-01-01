@@ -13,14 +13,19 @@
 
 #include "core/core1_regions.h"
 
+// A region for each library's code, beside the program's two and the start's one: core 1 has eight.
+#define BOX_LIBS 4u
+_Static_assert(3 + BOX_LIBS <= CORE1_REGIONS_MAX, "a region for each");
+
 // A program's memory: code and constants, then data, heap and stack. Side by side in its arena, or the code apart, where
 // other copies of the program read it too.
 typedef struct {
     core1_span_t code;                  // read and run
     core1_span_t data;                  // read and write, not run
+    core1_span_t lib[BOX_LIBS];         // the code and constants of its libraries: as `code`; empty ones behind the others
 } box_mem_t;
 
-// The table: these two and nothing else, so that unprivileged code reaches nothing else. During a start `routine` too, code
+// The table: these and nothing else, so that unprivileged code reaches nothing else. During a start `routine` too, code
 // that it may read and run; else it is empty. False when it can't be made: the program must not start.
 bool box_regions(core1_regions_t *t, const box_mem_t *m, core1_span_t routine);
 // While it is loaded, and nothing of it runs: its data alone. Where its code will be may not be known yet.

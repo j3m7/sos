@@ -78,15 +78,13 @@ static void write_text(void *ctx, const char *s, size_t len, py_text_t what) {
 static const char *read_file(void *ctx, const char *path, uint32_t offset, const unsigned char **data,
                              size_t *len) {
     (void)ctx;
-    if (!offset)
-        memset(&file_mark, 0, sizeof(file_mark));
     uint32_t n;
     script_result_t r;
     if (path) {
         const char *whole = script_path(path);
         if (!whole)
             return "path too long";
-        r = script_read_marked(whole, offset, &file_mark, data, &n);
+        r = script_read_module(whole, offset, &file_mark, data, &n);
     } else {
         r = script_read_to_run(script_job.path, offset, &file_mark, data, &n);
     }

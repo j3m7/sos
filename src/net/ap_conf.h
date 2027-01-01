@@ -16,7 +16,7 @@
 
 #define AP_NAME_MAX         32u             // 802.11's
 #define AP_PASSWORD_LEN     20u             // of one the board makes: 100 bits
-#define AP_CHANNEL_DEFAULT  6u
+#define AP_CHANNEL_DEFAULT  6u              // where the board can't choose one
 #define AP_ADDRESS_DEFAULT  0xc0a80401u     // 192.168.4.1
 #define AP_PREFIX_DEFAULT   24u
 #define AP_PREFIX_MIN       24u
@@ -31,7 +31,8 @@ enum { AP_WPA2 = 1, AP_WPA3 = 2, AP_WPA3_WPA2 = 3 };
 void ap_conf_name(const settings_network_t *net, const char *hostname, char out[AP_NAME_MAX + 1]);
 // May a network be on this channel in the country?
 bool ap_conf_allowed(unsigned channel, const char *country);
-// The default too when the country (two letters, or "" for none) doesn't have the one set.
+// 0: the board chooses one at the start (net/ap_channel.h). The default when the country (two letters, or ""
+// for none) doesn't have the one set.
 unsigned ap_conf_channel(const settings_network_t *net, const char *country);
 unsigned ap_conf_security(const settings_network_t *net);
 // "WPA2", "WPA3", "WPA3 and WPA2"; NULL: not one of this firmware's.
@@ -64,7 +65,8 @@ const char *ap_conf_clash(const settings_network_t *net, const ap_joined_t *join
 // chose: the default is the same on every board, and no router can have a route to it.
 bool ap_conf_forward(const settings_network_t *net);
 
-// Take a setting from the words of a command: NULL, or why not. "default" goes back to the default.
+// Take a setting from the words of a command: NULL, or why not. "default" goes back to the default, which for
+// the channel is "auto".
 const char *ap_conf_set_name(settings_network_t *net, const char *text);
 const char *ap_conf_set_channel(settings_network_t *net, const char *text, const char *country);
 const char *ap_conf_set_address(settings_network_t *net, const char *text);

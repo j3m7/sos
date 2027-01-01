@@ -502,6 +502,11 @@ add_executable(test_ap_order test_ap_order.c)
 target_include_directories(test_ap_order PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ap_order COMMAND test_ap_order)
 
+# src/net/ap_refused.c: WPA3 clients of the board's own network that were refused with an old key.
+add_executable(test_ap_refused test_ap_refused.c ${SOS_ROOT}/src/net/ap_refused.c)
+target_include_directories(test_ap_refused PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ap_refused COMMAND test_ap_refused)
+
 # src/net/wifi_events.h: which of the chip's events the driver gets.
 add_executable(test_wifi_events test_wifi_events.c)
 target_include_directories(test_wifi_events PRIVATE ${SOS_ROOT}/src)
@@ -511,6 +516,11 @@ add_test(NAME wifi_events COMMAND test_wifi_events)
 add_executable(test_wifi_sec test_wifi_sec.c ${SOS_ROOT}/src/net/wifi_sec.c)
 target_include_directories(test_wifi_sec PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_sec COMMAND test_wifi_sec)
+
+# src/net/ap_channel.c: the channel for the board's own network, from what a scan heard.
+add_executable(test_ap_channel test_ap_channel.c ${SOS_ROOT}/src/net/ap_channel.c)
+target_include_directories(test_ap_channel PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ap_channel COMMAND test_ap_channel)
 
 # src/net/wifi_names.c: the network names a scan saw, for Tab at an SSID question.
 add_executable(test_wifi_names test_wifi_names.c ${SOS_ROOT}/src/net/wifi_names.c ${SOS_ROOT}/src/shell/termtext.c)
@@ -681,17 +691,17 @@ add_test(NAME openfiles COMMAND test_openfiles)
 
 # src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
 # §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
-add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 target_include_directories(test_native_load PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_load PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_load COMMAND test_native_load)
 # ... and an ELF file's (src/native/load_elf.c, docs/design/program-file.md).
-add_executable(test_native_elf test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+add_executable(test_native_elf test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 target_include_directories(test_native_elf PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_elf PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_elf COMMAND test_native_elf)
 # The same with the two parts of a file that has two further from each other than they are in it.
-add_executable(test_native_elf_apart test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+add_executable(test_native_elf_apart test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 target_include_directories(test_native_elf_apart PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_elf_apart PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native" LOAD_APART=36864u)
 add_test(NAME native_elf_apart COMMAND test_native_elf_apart)
@@ -718,12 +728,21 @@ add_executable(test_core1_clear test_core1_clear.c ${SOS_ROOT}/src/core/core1_cl
 target_include_directories(test_core1_clear PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/clear ${SOS_ROOT}/src)
 add_test(NAME core1_clear COMMAND test_core1_clear)
 add_executable(test_native_core1 test_native_core1.c stub_core1_clear.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c ${SOS_ROOT}/src/native/box_check.c
     ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
     ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_core1 COMMAND test_native_core1)
+# The same with shared libraries built in: a program without one goes the same way.
+add_executable(test_native_core1_libs test_native_core1.c stub_core1_clear.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
+    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
+    ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_native_core1_libs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
+target_compile_definitions(test_native_core1_libs PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
+target_compile_definitions(test_native_core1_libs PRIVATE SOS_SHARED_LIBS=1)
+add_test(NAME native_core1_libs COMMAND test_native_core1_libs)
 # src/net/progconn.c: a program's connections (program-net.md), over a TLS that does what the test says.
 add_executable(test_progconn test_progconn.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c
     ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -741,13 +760,17 @@ add_executable(test_native_host ${NATIVE_HOST_SRC})
 # And as a test build, which times the program's calls (`load polls`).
 add_executable(test_native_host_timed ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/core/polltime.c)
 target_compile_definitions(test_native_host_timed PRIVATE SOS_TEST_COMMANDS=1)
-foreach(t native_host native_host_timed)
+# And without shared libraries, as the switch has it.
+add_executable(test_native_host_one ${NATIVE_HOST_SRC})
+foreach(t native_host native_host_timed native_host_one)
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_${t} PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
     target_link_libraries(test_${t} PRIVATE wolfcrypt_host)
     target_link_options(test_${t} PRIVATE -Wl,--wrap=filehash_begin)
     add_test(NAME ${t} COMMAND test_${t})
 endforeach()
+target_compile_definitions(test_native_host PRIVATE SOS_SHARED_LIBS=1)
+target_compile_definitions(test_native_host_timed PRIVATE SOS_SHARED_LIBS=1)
 
 # src/files/rootalone.c: is an open file root's alone, so that others may have what is in it?
 add_executable(test_rootalone test_rootalone.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC} ${SOS_ROOT}/src/core/heaptag.c)
@@ -765,6 +788,7 @@ sos_split_test(make test_make projects=projects random=random_projects patterns=
 # ... and the card's side of it, through the file layer over its card in memory (over ext4 as its twin).
 add_executable(test_make_fs test_make_fs.c ${SOS_ROOT}/src/make/make_fs.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/files/untrusted.c
+    ${SOS_ROOT}/src/files/untrusted_warn.c
     ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_make_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME make_fs COMMAND test_make_fs)
@@ -2701,7 +2725,7 @@ add_test(NAME vendor_read COMMAND test_vendor_read)
 # src/script/script_held.c: the file or directory a script reads, held open between requests (#517),
 # through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
 # as its twin).
-add_executable(test_script_held test_script_held.c layer_files.c ${SOS_ROOT}/src/script/script_held.c
+add_executable(test_script_held test_script_held.c layer_files.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_script_held PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_script_held PRIVATE FS_MEM_ENTRIES=4096)
@@ -2711,7 +2735,7 @@ add_test(NAME script_held COMMAND test_script_held)
 # a full or failing card, a stop at each call, memory running out, and chance work as Lua's own io does it.
 # And src/lua/lua_os.c, Lua's os, and src/lua/lua_lfs.c, lfs, over the same.
 add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/lua/lua_os.c
-    ${SOS_ROOT}/src/lua/lua_lfs.c ${SOS_ROOT}/src/script/script_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/lua/lua_lfs.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/datefmt.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC}
     ${LUA_ROOT}/liolib.c)                       # Lua's own, to compare with
@@ -2788,7 +2812,7 @@ add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logread
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c
     ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
-    ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/tail.c
+    ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c ${SOS_ROOT}/src/files/tail.c
     ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
@@ -2802,6 +2826,7 @@ if (TARGET wolfcrypt_host)
     # against the firmware's (#991). wolfCrypt hashes the download.
     add_executable(test_man_install ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
         ${SOS_ROOT}/src/files/untrusted.c
+        ${SOS_ROOT}/src/files/untrusted_warn.c
         ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
         ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
@@ -2822,6 +2847,7 @@ endif()
 if (TARGET wolfcrypt_host)
     add_executable(test_tz_install ${SOS_ROOT}/src/core/loopwake.c test_tz_install.c
         ${SOS_ROOT}/src/files/untrusted.c
+        ${SOS_ROOT}/src/files/untrusted_warn.c
         ${SOS_ROOT}/src/time/tzzone.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/time/tzbundle.c
         ${SOS_ROOT}/src/time/tzrule.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
@@ -2904,6 +2930,7 @@ add_test(NAME glob_fs COMMAND test_glob_fs)
 # compares (decision 23), the results its failures are worded from, the shell's cred.
 add_executable(test_script_fs test_script_fs.c ${SOS_ROOT}/src/files/script_fs.c
         ${SOS_ROOT}/src/files/untrusted.c
+        ${SOS_ROOT}/src/files/untrusted_warn.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
 target_include_directories(test_script_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -3287,7 +3314,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     sos_fuzz_use(lua_la LINK lua_host)
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
-        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_run.c ${SOS_ROOT}/src/script/script_held.c
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_run.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c
             ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
@@ -3315,7 +3342,14 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         target_compile_definitions(test_script_requests_statics PRIVATE SCRIPT_IN_PIECE=0)
         target_link_libraries(test_script_requests_statics PRIVATE lua_host wolfcrypt_host)
         add_test(NAME script_requests_statics COMMAND test_script_requests_statics)
-        foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests test_script_requests_statics)
+        # The boot after `sd adopt`, with the real adopt (owners.c) and gates (stage.c).
+        add_executable(test_boot_adopted test_boot_adopted.c ${LUA_SERVICE_SRC} ${SOS_ROOT}/src/core/psheap.c
+            ${SOS_ROOT}/src/files/owners.c ${SOS_ROOT}/src/files/stage.c)
+        target_include_directories(test_boot_adopted PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
+            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf ${SOS_ROOT}/src)
+        target_link_libraries(test_boot_adopted PRIVATE lua_host wolfcrypt_host)
+        add_test(NAME boot_adopted COMMAND test_boot_adopted)
+        foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests test_script_requests_statics test_boot_adopted)
             if (TARGET ${t})
                 target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1 SOS_UPDATE_INSTALL=1 SOS_PSHEAP_RESET=1)
             endif()
@@ -3427,10 +3461,11 @@ sos_fuzz(openfiles ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.
 sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A native program's file, and its tables alone.
-sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 sos_fuzz(parts)                                                  # what programs share, step by step
-sos_fuzz(native_elf ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
-sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_elf ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
+sos_fuzz(native_lib ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
+sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
 # result (ext4, tests/fuzz/ext4_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)

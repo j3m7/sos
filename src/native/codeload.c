@@ -14,21 +14,34 @@
 #include "files/rootalone.h"
 
 #define CLEAR_STEP (16 * 1024u)
+#define CODE_MAX (16 * 1024 * 1024u)    // with a library's data: more than any PSRAM has; a file can name up to 4 GB
 #define PATH_ROOM 256u                  // files_root_alone() takes no longer one
 
-// What a piece of code's memory begins with. No program can read or write it: the code's region starts behind it.
+// A library's file, open as long as its code is in memory. It gives way to everybody who changes the file, and says so then: as
+// long as it doesn't, the file has the bytes that were read.
+typedef struct {
+    fs_file_t file;                     // the file layer knows it by its address
+} kept_t;
+
+// What a piece of code's memory begins with. No program can read or write it: the code's region starts behind it. Behind the code,
+// out of that region too, a library has its data as the file has it, for starts that don't read the file.
 typedef struct {
     part_file_t file;
+    kept_t *kept;                       // a library's; NULL: none, and each start reads the file
     char path[];
 } label_t;
 
 struct codeload {
     codeload_has_t *has;
     fs_file_t *f;
-    uint8_t head[LOAD_HEAD], more[LOAD_MORE];   // the layout was made from these: what is read must have the same
+    codeload_heads_t is;                // the layout was made from these: what is read must have the same
     uint32_t more_at, more_len;
     uint32_t code, align, id;
-    enum { LOADS, COMPARES, WAITS } what;
+    enum { LOADS, COMPARES, WAITS, SAME } what;     // SAME: nothing of the file is read, its data comes from the part
+    bool lib;
+    const fs_cred_t *who;               // a library's
+    kept_t *kept;                       // what it is read through, until its code has it
+    uint32_t data, data_bytes;          // a library's data: from where in the file, how many bytes
     bool shares;                        // it is root's file alone, so others may have its code
     uint64_t until;                     // WAITS: not longer; 0: it hasn't begun
     uint32_t cleared, at;               // of the code's memory; of the file, read
@@ -46,27 +59,24 @@ static uint32_t label_bytes(const char *path) {
     return (uint32_t)((sizeof(label_t) + (n < PATH_ROOM ? PATH_ROOM : n) + CORE1_MEM_ALIGN - 1) & ~(size_t)(CORE1_MEM_ALIGN - 1));
 }
 
-// The place in each CORE1_ARENA_WAY bytes, as near to the arenas' as its boundary allows: flash and PSRAM share a cache.
+// The place in each CORE1_ARENA_WAY bytes, as near to the arenas' as its boundary allows: flash and PSRAM share a cache. A library
+// has another one: if it began where the programs do, the beginnings of both would push each other out. At least 256 bytes into
+// the way, as a copy in flash will have something before it (#2153).
+#define LIB_AT 1984u
+_Static_assert(LIB_AT % CORE1_MEM_ALIGN == 0 && LIB_AT >= 256 && LIB_AT < CORE1_ARENA_WAY, "a region's start, in the way");
+
 static uint32_t place_in(const codeload_t *c, uint32_t from) {
-    uint32_t want = CORE1_ARENA_AT & ~(c->align - 1);
+    uint32_t want = (c->lib ? LIB_AT : CORE1_ARENA_AT) & ~(c->align - 1);
     return from + ((want - from) & (CORE1_ARENA_WAY - 1));
 }
 
-static uint32_t memory_bytes(const codeload_t *c) {
-    return label_bytes(c->path) + CORE1_ARENA_WAY + c->code;
-}
-
-static void *memory(const codeload_t *c) {
-    return c->has->part.part ? c->has->part.part->mem : c->has->own;
-}
-
-static uint32_t code_in(const codeload_t *c, const void *mem) {
-    return place_in(c, (uint32_t)(uintptr_t)mem + label_bytes(((const label_t *)mem)->path));
+static uint32_t memory_bytes(const codeload_t *c) {     // no sum can wrap: codeload_begin() has looked at both
+    return label_bytes(c->path) + CORE1_ARENA_WAY + c->code + c->data_bytes;
 }
 
 uint32_t codeload_at(const codeload_t *c) {
-    const void *mem = memory(c);
-    return mem ? code_in(c, mem) : place_in(c, CORE1_ARENA_WAY);
+    const codeload_has_t *has = c->has;
+    return has->part.part ? has->part.part->at : has->own ? has->at : place_in(c, CORE1_ARENA_WAY);
 }
 
 const char *native_size_said(size_t n, char *to, size_t cap) {
@@ -88,18 +98,32 @@ static const char *take(codeload_t *c) {
         return why;
     }
     strcpy(m->path, c->path);
+    m->kept = NULL;
     m->file = (part_file_t){ .ino = c->st.id.ino, .gen = c->st.id.gen, .size = c->st.size, .mtime = c->st.mtime.sec, .path = m->path };
     c->has->own = m;
     c->has->bytes = n;
+    c->has->at = place_in(c, (uint32_t)(uintptr_t)m + label_bytes(c->path));
     c->cleared = c->at = 0;
     return NULL;
 }
 
+static void close_kept(kept_t *k) {
+    if (k)
+        fs_close(&k->file);
+    heap_release(HEAP_NATIVE, k);
+}
+
+// A piece of code's memory that nobody uses any more; NULL: nothing.
+static void give_memory(void *mem) {
+    if (mem)
+        close_kept(((label_t *)mem)->kept);
+    heap_release(HEAP_NATIVE, mem);
+}
+
 void codeload_give(void *of) {
     codeload_has_t *has = of;
-    void *mem = parts_drop(&has->part);
-    heap_release(HEAP_NATIVE, mem);
-    heap_release(HEAP_NATIVE, has->own);
+    give_memory(parts_drop(&has->part));
+    give_memory(has->own);
     *has = (codeload_has_t){ 0 };
     loop_due_now();                     // for who waits for it
 }
@@ -112,7 +136,7 @@ static void announce(codeload_t *c) {
     if (!c->shares || !has->own)
         return;
     const label_t *m = has->own;
-    if (parts_new(&has->part, c->id, c->st.size, has->own, has->bytes, &m->file)) {
+    if (parts_new(&has->part, c->id, c->st.size, has->own, has->bytes, has->at, c->code, &m->file)) {
         has->own = NULL;
         has->bytes = 0;
     } else {
@@ -120,14 +144,71 @@ static void announce(codeload_t *c) {
     }
 }
 
+// Whether `k`, kept open since the code in memory was read, is of the file that is open now, which then has the same bytes. The
+// question is for fs_fstat() and nothing else: it says no when the file was changed, renamed over or removed, and when the card was
+// away. Numbers remembered from before would not: a card that was changed in a PC comes back with the same ones.
+static bool unchanged(const kept_t *k, const codeload_t *c) {
+    fs_stat_t st;
+    return k && fs_fstat(&k->file, &st) == FS_OK && st.id.ino == c->st.id.ino && st.id.gen == c->st.id.gen && st.size == c->st.size;
+}
+
+// By what a library's code is found in the list: its file's hash with one bit turned. So a program and a library never share a part,
+// whatever their files have; only a library's part has data behind its code.
+static void library_key(uint8_t key[PARTS_HASH], const uint8_t hash[PARTS_HASH]) {
+    memcpy(key, hash, PARTS_HASH);
+    key[PARTS_HASH - 1] ^= 1;
+}
+
+static bool same_file(codeload_t *c) {
+    part_t *p;
+    uint8_t key[PARTS_HASH];
+    library_key(key, c->is.more + LOAD_LIB_HASH);   // as the note says now: once more than unchanged() needs, and no test can tell
+    for (unsigned i = 0; (p = parts_at(i)); i++) {
+        const label_t *m = p->mem;
+        if (p->ready && p->file_len == c->st.size && p->code == c->code && !memcmp(p->hash, key, sizeof key) &&
+            unchanged(m->kept, c) && parts_join_file(&c->has->part, c->id, p))
+            return true;
+    }
+    return false;
+}
+
+// The one place that decides where the code comes from, for programs and libraries: from memory, without reading the file or after
+// it; from the file; or that isn't known before another start is done.
 static void next(codeload_t *c) {
     static const uint8_t what[] = { [PARTS_LOAD] = LOADS, [PARTS_COMPARE] = COMPARES, [PARTS_WAIT] = WAITS };
-    c->what = c->shares ? what[parts_next(&c->has->part, c->st.size)] : LOADS;
+    c->what = c->lib && same_file(c) ? SAME : c->shares ? what[parts_next(&c->has->part, c->st.size)] : LOADS;
     c->at = 0;
 }
 
-const char *codeload_begin(codeload_t **out, codeload_has_t *has, fs_file_t *f, const char *path, const uint8_t head[LOAD_HEAD],
-                           const uint8_t more[LOAD_MORE], uint32_t code, uint32_t align) {
+// A library is read through what will be kept: if somebody changes the file meanwhile, the read says so. Without one (the file is
+// being written, or too many are open) it is read as it was opened, and the next start reads it too.
+static void keep(codeload_t *c) {
+    if (!c->lib || c->kept || (c->what != LOADS && c->what != COMPARES))
+        return;
+    kept_t *k = heap_zalloc(HEAP_NATIVE, sizeof *k);
+    if (k && fs_open(&k->file, c->who, c->path, FS_O_READ | FS_O_YIELD) == FS_OK && unchanged(k, c)) {
+        c->kept = k;
+        c->f = &k->file;
+    } else if (k) {
+        close_kept(k);
+    }
+}
+
+// The part has its content: what was kept for reading it stays with it, in the place of one that has been revoked.
+static void keep_with_part(codeload_t *c) {
+    part_t *p = c->has->part.part;
+    if (!c->kept || !p)
+        return;
+    label_t *m = p->mem;
+    if (!unchanged(m->kept, c)) {
+        close_kept(m->kept);
+        m->kept = c->kept;
+        c->kept = NULL;
+    }
+}
+
+const char *codeload_begin(codeload_t **out, codeload_has_t *has, fs_file_t *f, const char *path, const codeload_heads_t *heads,
+                           uint32_t code, uint32_t align, bool lib, const fs_cred_t *who) {
     const char *why;
     *out = NULL;
     if (codeload_has(has))
@@ -140,14 +221,26 @@ const char *codeload_begin(codeload_t **out, codeload_has_t *has, fs_file_t *f, 
     c->code = code;
     c->align = align;
     strcpy(c->path, path);
-    memcpy(c->head, head, sizeof c->head);
-    memcpy(c->more, more, sizeof c->more);
+    c->is = *heads;
+    c->lib = lib;
+    c->who = who;
     *has = (codeload_has_t){ 0 };
     c->shares = files_root_alone(f, path, &c->st);
     c->st.size = fs_size(f);
-    c->more_at = load_more_at(head, c->st.size, &c->more_len, &why);
-    next(c);
-    why = c->what == LOADS ? take(c) : NULL;
+    c->more_at = lib ? load_lib_more_at(heads->head, c->st.size, &why) : load_more_at(heads->head, c->st.size, &c->more_len, &why);
+    if (lib) {
+        c->more_len = LOAD_LIB_MORE;
+        c->data_bytes = load_lib_image(heads->head, c->st.size, &c->data);
+    }
+    if (code > CODE_MAX || c->data_bytes > CODE_MAX - code) {
+        why = "its code is too large";
+    } else if (lib && !c->shares) {
+        why = "others than root can change it: not used";
+    } else {
+        next(c);
+        keep(c);
+        why = c->what == LOADS ? take(c) : NULL;
+    }
     if (why)
         codeload_end(c);
     else
@@ -155,13 +248,12 @@ const char *codeload_begin(codeload_t **out, codeload_has_t *has, fs_file_t *f, 
     return why;
 }
 
-void codeload_heads(const codeload_t *c, uint8_t head[LOAD_HEAD], uint8_t more[LOAD_MORE]) {
-    memcpy(head, c->head, sizeof c->head);
-    memcpy(more, c->more, sizeof c->more);
-}
+const codeload_heads_t *codeload_heads(const codeload_t *c) { return &c->is; }
 
 void codeload_go(codeload_t *c, uint32_t id) {
     c->id = id;
+    if (c->what == SAME)
+        c->has->part.id = id;
     announce(c);
 }
 
@@ -169,12 +261,13 @@ void codeload_end(codeload_t *c) {
     if (!c)
         return;
     filehash_drop(&c->hash);
+    close_kept(c->kept);
     heap_release(HEAP_NATIVE, c);
 }
 
 // Whether the bytes at c->at are those that the layout was made from, as far as they are of those.
 static bool same_head(const codeload_t *c, const uint8_t *buf, uint32_t n) {
-    const struct { const uint8_t *is; uint32_t at, len; } part[] = { { c->head, 0, LOAD_HEAD }, { c->more, c->more_at, c->more_len } };
+    const struct { const uint8_t *is; uint32_t at, len; } part[] = { { c->is.head, 0, LOAD_HEAD }, { c->is.more, c->more_at, c->more_len } };
     for (unsigned i = 0; i < 2; i++) {
         uint32_t from = part[i].at > c->at ? part[i].at : c->at, end = c->at + n;
         if (end > part[i].at + part[i].len)
@@ -208,23 +301,63 @@ static void put(const codeload_t *c, const load_t *l, const uint8_t *buf, uint32
     }
 }
 
+// The bytes [from, from + len) of the file, as far as they are in buf: where they are there, and *n of them.
+static uint32_t of_buf(const codeload_t *c, uint32_t n, uint32_t from, uint32_t len, uint32_t *there) {
+    uint32_t start = from > c->at ? from : c->at, end = c->at + n < from + len ? c->at + n : from + len;
+    *there = start < end ? end - start : 0;
+    return start - c->at;
+}
+
+static uint8_t *image(const codeload_t *c) { return (uint8_t *)(uintptr_t)(codeload_at(c) + c->code); }
+
+// A library's data, as the file has it, for the starts after this one.
+static void put_image(const codeload_t *c, const uint8_t *buf, uint32_t n) {
+    uint32_t there, i = of_buf(c, n, c->data, c->data_bytes, &there);
+    if (c->lib && c->what == LOADS && there)
+        memcpy(image(c) + (c->at + i - c->data), buf + i, there);
+}
+
+// Its data, and nothing of the file: for SAME.
+static void put_data(const codeload_t *c, const load_t *l) {
+    for (const load_piece_t *p = l->piece; p < l->piece + LOAD_PIECES; p++)
+        if (p->len && !is_code(l, p))
+            memcpy((void *)(uintptr_t)p->to, image(c) + (p->from - c->data), p->len);
+}
+
+// A library has its file's hash in its note, made with zeros there: so it is hashed here as well.
+static bool hash(codeload_t *c, uint8_t *buf, uint32_t n) {
+    uint32_t there, i = of_buf(c, n, c->more_at + LOAD_LIB_HASH, PARTS_HASH, &there);
+    if (c->lib)
+        memset(buf + i, 0, there);
+    return filehash_add(&c->hash, buf, n);
+}
+
 // All of the file has been read. CODELOAD_MORE: it is read once more, for code of its own and the data that belongs to it.
 static codeload_step_t ends(codeload_t *c, const char **why) {
     codeload_has_t *has = c->has;
     uint8_t hash[PARTS_HASH];
-    if (!c->shares)
+    if (!c->shares && !c->lib)
         return CODELOAD_DONE;
     if (!filehash_end(&c->hash, hash)) {
         *why = "the hash failed";
         return CODELOAD_FAILED;
     }
+    if (c->lib && memcmp(hash, c->is.more + LOAD_LIB_HASH, PARTS_HASH)) {
+        *why = "damaged: install its package again";
+        return CODELOAD_FAILED;
+    }
+    if (c->lib)
+        library_key(hash, c->is.more + LOAD_LIB_HASH);
     loop_due_now();                     // for who waits for it
     if (c->what == LOADS) {
-        heap_release(HEAP_NATIVE, parts_loaded(&has->part, hash));
+        give_memory(parts_loaded(&has->part, hash));
+        keep_with_part(c);
         return CODELOAD_DONE;
     }
-    if (parts_join(&has->part, c->id, c->st.size, memory_bytes(c), hash))
+    if (parts_join(&has->part, c->id, c->st.size, c->code, hash)) {
+        keep_with_part(c);
         return CODELOAD_DONE;
+    }
     c->what = LOADS;
     *why = take(c);
     if (*why)
@@ -243,6 +376,7 @@ static const char *alone(codeload_t *c) {
         return has->own ? NULL : take(c);
     }
     has->bytes = has->part.part->bytes;
+    has->at = has->part.part->at;
     has->own = parts_drop(&has->part);  // it is being loaded: nobody else has it
     return has->own ? NULL : "its code has another user already (a bug)";
 }
@@ -267,6 +401,13 @@ codeload_step_t codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint
                 return CODELOAD_FAILED;
             announce(c);
         }
+        keep(c);
+    }
+    if (c->what == SAME) {
+        if (!cleared)
+            return CODELOAD_LATER;
+        put_data(c, l);
+        return CODELOAD_DONE;
     }
     if (c->what == LOADS && c->cleared < c->code) {
         uint32_t n = c->code - c->cleared < CLEAR_STEP ? c->code - c->cleared : CLEAR_STEP;
@@ -281,7 +422,11 @@ codeload_step_t codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint
         return CODELOAD_LATER;
     if (!n)
         return ends(c, why);
-    if (!c->at && c->shares && !filehash_begin(&c->hash)) {     // not before it reads: the chip has one, for all
+    if (!c->at && c->lib && !filehash_begin(&c->hash)) {
+        *why = "the hash failed";
+        return CODELOAD_FAILED;
+    }
+    if (!c->at && c->shares && !c->lib && !filehash_begin(&c->hash)) {  // not before it reads: the chip has one, for all
         *why = alone(c);
         return *why ? CODELOAD_FAILED : CODELOAD_MORE;
     }
@@ -294,11 +439,12 @@ codeload_step_t codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint
         *why = "the file was changed while it was read";
         return CODELOAD_FAILED;
     }
-    if (c->shares && !filehash_add(&c->hash, buf, n)) {
+    put(c, l, buf, n);
+    put_image(c, buf, n);
+    if ((c->shares || c->lib) && !hash(c, buf, n)) {
         *why = "the hash failed";
         return CODELOAD_FAILED;
     }
-    put(c, l, buf, n);
     c->at += n;
     return CODELOAD_MORE;
 }

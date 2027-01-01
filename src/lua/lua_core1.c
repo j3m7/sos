@@ -467,15 +467,15 @@ static int l_fault(lua_State *L) {
 #endif
 
 // Read the whole file at `path`: pushes its contents, or pushes nothing when the result isn't SCRIPT_OK
-// (script_error() says why). With `run` the file is the script's own, opened to run.
-static script_result_t read_file(lua_State *L, const char *path, bool run) {
+// (script_error() says why). `read`: script_read_to_run() for the script's own file, script_read_module() for a module.
+typedef script_result_t read_fn(const char *, uint32_t, script_file_mark_t *, const uint8_t **, uint32_t *);
+static script_result_t read_file(lua_State *L, const char *path, read_fn *read) {
     luaL_Buffer b;
     luaL_buffinit(L, &b);
     script_file_mark_t mark;
     for (uint32_t off = 0, n;; off += n) {
         const uint8_t *data;
-        script_result_t r = run ? script_read_to_run(path, off, &mark, &data, &n)
-                                : script_read(path, off, &data, &n);
+        script_result_t r = read(path, off, &mark, &data, &n);
         if (r != SCRIPT_OK) {
             luaL_pushresult(&b);
             lua_pop(L, 1);
@@ -491,7 +491,7 @@ static script_result_t read_file(lua_State *L, const char *path, bool run) {
 
 // load_script()'s read of the script's own file, opened to run.
 static int l_read_script(lua_State *L) {
-    return read_file(L, path_arg(L, 1), true) == SCRIPT_OK ? 1 : fail(L);
+    return read_file(L, path_arg(L, 1), script_read_to_run) == SCRIPT_OK ? 1 : fail(L);
 }
 
 // sos.copy(from, to): the file's bytes copied, 4 KB a request each way; returns the size. to is
@@ -1464,7 +1464,7 @@ static bool search(lua_State *L, const char *name, const char *path, const char 
             lua_remove(L, -2);                          // the template
             script_result_t r = SCRIPT_NOT_FOUND;       // too long to be a file's path (a deep
             if (script_path_fits(file))                 // script's directory, #1141): the next
-                r = read_file(L, path_of(L, file), false);
+                r = read_file(L, path_of(L, file), script_read_module);
             if (r == SCRIPT_OK) {                               // stack: ..., file, contents
                 lua_insert(L, -2);
                 return true;                            // (the "no file" strings stay below)

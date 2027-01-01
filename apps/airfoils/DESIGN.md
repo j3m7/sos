@@ -26,7 +26,7 @@ syncs them. An airfoil wanted on both is imported on both.
 
 | Where | Database | Reader module |
 |---|---|---|
-| board | the user's `~/airfoils/<name>.dat` (`/var/airfoils` for a script with no user: root's, the boot's) | `~/apps/airfoils/airfoil.lua`, which each program puts on its `package.path` |
+| board | the user's `~/airfoils/<name>.dat` (`/var/airfoils` for a script whose home isn't in `/home`: root's, the boot's) | `~/apps/airfoils/airfoil.lua`, which each program puts on its `package.path` |
 | workstation | a directory given by `SOS_AIRFOILS`, else `~/.local/share/airfoils`, outside the repository (settled 2026-12-19); the tests use their own airfoils in `tests/` | `airfoils/airfoil.lua` |
 
 ## 3. The files

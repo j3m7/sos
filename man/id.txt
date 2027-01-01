@@ -12,8 +12,8 @@ DESCRIPTION
 
     A user's own gid is their uid, and their own group comes first in the
     list, then the groups they were added to, in the order the groups were
-    made. Root is 0 and is in no other group. A shell that has no user (a
-    script's) is shown as 65534 'nobody'. Any user may ask about any user.
+    made. Root is 0 and is in no other group. A shell that has no user is
+    shown as 65534 'nobody'. Any user may ask about any user.
 
 SEE ALSO
     group, user, chown, ls

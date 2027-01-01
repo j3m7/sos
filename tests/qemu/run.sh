@@ -28,10 +28,16 @@ make_programs() {      # <what the names of all it makes begin with>
         done
     done
     cp "$root/tests/data/native/tables-two.elf" "$dir/tables.kept"
+    for name in use lib_write_code lib_write_constant lib_run_data lib_calls; do    # with shared libraries
+        cp "$root/tests/data/native/libs/$name" "$dir/$name.libs"
+    done
     {
         echo '.section .rodata.programs,"a"'
         for f in "$dir"/*; do
             printf '.balign 4\n0: .incbin "%s"\n1:\n2: .asciz "%s"\n.pushsection .rodata.list,"a"\n.word 2b, 0b, 1b\n.popsection\n' "$f" "$(basename "$f")"
+        done
+        for f in two one; do
+            printf '.balign 4\n.global lib_%s\nlib_%s: .incbin "%s"\n.global lib_%s_end\nlib_%s_end:\n' $f $f "$root/tests/data/native/libs/lib$f.so.1" $f $f
         done
         echo '.section .rodata.list,"a"'
         echo '.balign 4'
@@ -68,7 +74,7 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         file=nmi
     elif [ "$3" = programs ]; then
         make_programs "${elf%.elf}"
-        more=("${elf%.elf}.S" "$native"/{run_core1,box_check,load_fix}.c "$src"/native/{run_call,load,load_elf}.c ../stub_core1_clear.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1 -DLOAD_APART=36864u)
+        more=("${elf%.elf}.S" "$native"/{run_core1,box_check,load_fix,link_fix}.c "$src"/native/{run_call,load,load_elf}.c ../stub_core1_clear.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1 -DLOAD_APART=36864u -DSOS_SHARED_LIBS=1)
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
         -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST \
@@ -99,7 +105,7 @@ fp_heap() {             # <the directory of lua_fp_heap.c>
 without() {             # <name> then, once or more: <file> <this> <what to put in its place>
     local dir=$out/$1
     mkdir -p "$dir"
-    cp "$root"/src/core/{core1_box,fault,core1_user,core1_turns}.c "$root"/src/native/{run_core1,box_check,load_fix}.c "$dir/"
+    cp "$root"/src/core/{core1_box,fault,core1_user,core1_turns}.c "$root"/src/native/{run_core1,box_check,load_fix,link_fix}.c "$dir/"
     python3 - "$dir" "${@:2}" <<'PY'
 import sys
 dir, *rest = sys.argv[1:]
@@ -139,10 +145,11 @@ case "${1:-}" in
     exit $bad
     ;;
 repairs)
+    chosen=${2:-.}              # repairs <a pattern>: only the names that fit it
     limit=300
     # As many at a time as there are cores: one that only came too late would count as noticed.
     room() { while [ "$(jobs -rp | wc -l)" -ge "$(nproc)" ]; do wait -n || true; done; }
-    w() { room; without "$@" & jobs+=($!); }
+    w() { [[ $1 =~ $chosen ]] || return 0; room; without "$@" & jobs+=($!); }
     # First each image as it is, so that what follows says something.
     for t in program_end script_end script_beside several_scripts two_programs several_programs one_that_stays slots; do
         room
@@ -233,9 +240,15 @@ repairs)
     w the-mpu-told-of-the-code run_core1.c $'native_fix_at()))\n        return NATIVE_BAD_CHIP;         // never: the loader laid it out for this\n    core1_place_table(p);' $'native_fix_at()))\n        return NATIVE_BAD_CHIP;'
     w the-mpu-told-of-it run_core1.c $'one had one more\n    core1_place_table(p);' ''
     w the-code-not-for-writing box_check.c 'm->code, CORE1_MAY_USER | CORE1_MAY_RUN' 'm->code, CORE1_MAY_USER | CORE1_MAY_WRITE'
-    w no-answer-into-the-code box_check.c '(!write && within' '((write || !write) && within'
-    w the-routines-answer run_core1.c 'if (bad)' 'if (0)'
+    w no-answer-into-the-code box_check.c 'return !write && there;' 'return (write || !write) && there;'
+    w the-routines-answer run_core1.c $'if (bad)\n        return bad == 2' $'if (0)\n        return bad == 2'
+    w the-answer-about-libraries run_core1.c 'if (bad == LINK_MISSING)' 'if (0)' run_core1.c $'if (bad)\n        return bad == LINK' $'if (0)\n        return bad == LINK'
+    w the-heap-it-reports run_core1.c 'l->heap = heap;' ''
     w the-routines-r9 run_core1.c 'uint32_t r9 = f->r9;' 'uint32_t r9 = l->table_at;'
+    w a-librarys-code-not-for-writing box_check.c 'm->lib[i], CORE1_MAY_USER | CORE1_MAY_RUN' 'm->lib[i], CORE1_MAY_USER | CORE1_MAY_WRITE'
+    w a-librarys-region box_check.c 'core1_regions_add(t, m->lib[i], CORE1_MAY_USER | CORE1_MAY_RUN);' '(void)i;'
+    w a-missing-functions-name run_core1.c 'name + n, 1, false)' 'name + n, 1, true)'
+    w a-librarys-data link_fix.c 'written ? of->elf.data_base : of->elf.base' 'of->elf.base'
     w no-23-in-two-parts load_fix.c 'e.two ? R_ARM_WITH_CODE : R_ARM_RELATIVE' 'e.two && again(kind) != R_ARM_RELATIVE ? R_ARM_WITH_CODE : R_ARM_RELATIVE'
     w the-datas-base load_fix.c 'to->v += e.data_base;' 'to->v += e.base;'
     [ -z "${SOS_TCC_TWO:-}" ] || w a-descriptors-r9 load_fix.c 'to[1].v = f->r9;' ''

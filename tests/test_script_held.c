@@ -15,6 +15,7 @@
 
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
+#include "fs/fs_vol.h"
 #include "layer_files.h"
 #include "script/script_held.h"
 #include "test.h"
@@ -884,7 +885,7 @@ TEST(a_child_of_the_held_directory) {
     memset(&h, 0, sizeof(h));
 }
 
-// A read to run (h.run: the script's own file, permissions.md §4) is opened to run: the file needs
+// A read to run (SCRIPT_READ_TO_RUN: the script's own file, permissions.md §4) is opened to run: the file needs
 // x for the script's user, root too needs an x bit; an unmarked one is FS_NOEXEC and nothing is
 // held. Marked, then unmarked, given away or re-marked while closed between two chunks: the mark
 // (owner, mode) differs, and the next chunk is refused. A plain read has no such test.
@@ -899,15 +900,15 @@ TEST(a_read_to_run_needs_the_file_marked_and_sees_it_change) {
     script_file_mark_t id, id2;
     uint64_t t = 1000000;
     // Read to run, not marked: refused with the layer's word, nothing held; read as data, fine.
-    h.run = true;
+    h.what_for = SCRIPT_READ_TO_RUN;
     CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_NOEXEC);
     CHECK(h.kind == SCRIPT_HELD_NONE);
-    h.run = false;
+    h.what_for = SCRIPT_READ_DATA;
     CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     script_held_release(&h);
     // Marked for others, and nobody (the default) runs it; the mark carries its owner and mode.
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0755), FS_OK);
-    h.run = true;
+    h.what_for = SCRIPT_READ_TO_RUN;
     CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
     CHECK_EQ(got, (size_t)CHUNK);
     CHECK_EQ(id.mode, SCRIPT_MARK_MODE | 0755u);
@@ -936,15 +937,147 @@ TEST(a_read_to_run_needs_the_file_marked_and_sees_it_change) {
     // A handle opened for data is opened again to run: a read that runs is never served from it.
     script_held_release(&h);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0644), FS_OK);
-    h.run = false;
+    h.what_for = SCRIPT_READ_DATA;
     CHECK_EQ(script_held_read_id(&h, "/r.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
-    h.run = true;
+    h.what_for = SCRIPT_READ_TO_RUN;
     CHECK_EQ(script_held_read_id(&h, "/r.lua", CHUNK, 1, t, NULL, buf, CHUNK, &got, &id), FS_NOEXEC);
     script_held_release(&h);
     card_end();
 }
 
+// A module for a script of root's (SCRIPT_READ_MODULE, permissions.md §8): one that someone else can change isn't read, by its own
+// owner and mode or a directory's above it. Another user's script reads what it may, as ever, and so does root's as data.
+static void roots_card(void) {
+    card_new();
+    memset(&h, 0, sizeof(h));
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/", 0, 0), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+}
+
+static int module_read(const fs_cred_t *who, const char *path, uint8_t what_for) {
+    uint8_t buf[64];
+    size_t got;
+    script_file_mark_t id;
+    script_held_release(&h);
+    h.who = who;
+    h.what_for = what_for;
+    int r = script_held_read_id(&h, path, 0, 1, 0, NULL, buf, sizeof(buf), &got, &id);
+    if (r == SCRIPT_HELD_UNTRUSTED)
+        CHECK(h.why && h.kind == SCRIPT_HELD_NONE && !h.open && !got);
+    return r;
+}
+
+TEST(roots_script_reads_no_module_that_others_can_change) {
+    static const fs_cred_t ann = {.uid = 1000, .gid = 1000, .owner = FS_OWNER_CORE0};
+    static const struct {
+        uint16_t dir_uid, dir_mode, uid, mode;
+        bool ok;
+    } t[] = {
+        {0, 0755, 0, 0644, true},       {0, 0755, 0, 0600, true},       {0, 0755, 1000, 0644, false},
+        {0, 0755, 0, 0664, false},      {0, 0755, 0, 0646, false},      {0, 0755, FS_UID_NOBODY, 0644, false},
+        {1000, 0755, 0, 0644, false},   {0, 0775, 0, 0644, false},      {0, 0777, 0, 0644, false},
+        {0, 01777, 0, 0644, true},      {0, 01777, 1000, 0644, false},  // only root takes root's file out of a sticky one
+    };
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        roots_card();
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/a"), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/a/b"), FS_OK);
+        CHECK(layer_put_file("/a/b/m.lua", 40, 5, 0));
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/a/b/m.lua", t[i].uid, t[i].uid), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/a/b/m.lua", t[i].mode), FS_OK);
+        for (int above = 0; above < 2; above++) {       // the directory it is in, then the one above
+            const char *dir = above ? "/a" : "/a/b", *other = above ? "/a/b" : "/a";
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, other, 0, 0), FS_OK);
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, other, 0755), FS_OK);
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, dir, t[i].dir_uid, t[i].dir_uid), FS_OK);
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, dir, t[i].dir_mode), FS_OK);
+            CHECK_EQ(module_read(&FS_ROOT, "/a/b/m.lua", SCRIPT_READ_MODULE), t[i].ok ? FS_OK : SCRIPT_HELD_UNTRUSTED);
+            CHECK_EQ(module_read(&FS_ROOT, "/a/b/m.lua", SCRIPT_READ_DATA), FS_OK);
+            if (t[i].mode & 4)
+                CHECK_EQ(module_read(&ann, "/a/b/m.lua", SCRIPT_READ_MODULE), FS_OK);
+            CHECK_EQ(module_read(&FS_ROOT, "/a/b/none.lua", SCRIPT_READ_MODULE), FS_NOENT);  // not there: the next place
+        }
+        script_held_release(&h);
+        card_end();
+    }
+}
+
+// Root's alone on a card that isn't adopted says nothing: it may have been put in while the script runs.
+TEST(roots_script_loads_no_code_from_a_card_not_adopted) {
+    static const fs_owners_t t[] = {FS_OWNERS_NONE, FS_OWNERS_OTHER, FS_OWNERS_OURS};
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        const bool ours = t[i] == FS_OWNERS_OURS;
+        roots_card();
+        CHECK(layer_put_file("/m.lua", 40, 5, 0));
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/m.lua", 0, 0), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/m.lua", 0755), FS_OK);
+        fs_set_card_owners(t[i]);
+        CHECK_EQ(fs_card_not_adopted(), !ours);
+        CHECK_EQ(module_read(&FS_ROOT, "/m.lua", SCRIPT_READ_MODULE), ours ? FS_OK : SCRIPT_HELD_UNTRUSTED);
+        CHECK_EQ(module_read(&FS_ROOT, "/m.lua", SCRIPT_READ_TO_RUN), FS_OK);       // what root types
+        h.alone = true;
+        CHECK_EQ(module_read(&FS_ROOT, "/m.lua", SCRIPT_READ_TO_RUN), ours ? FS_OK : SCRIPT_HELD_UNTRUSTED);
+        CHECK_EQ(module_read(&FS_ROOT, "/m.lua", SCRIPT_READ_DATA), FS_OK);
+        script_held_release(&h);
+        card_end();
+    }
+}
+
+// The script's own file is asked the same only with `alone`: the boot script's and root's schedule's.
+TEST(a_script_nobody_looks_at_must_be_roots_alone) {
+    roots_card();
+    CHECK(layer_put_file("/r.lua", 40, 5, 0));
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r.lua", 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/r.lua", 0755), FS_OK);
+    CHECK_EQ(module_read(&FS_ROOT, "/r.lua", SCRIPT_READ_TO_RUN), FS_OK);
+    h.alone = true;
+    CHECK_EQ(module_read(&FS_ROOT, "/r.lua", SCRIPT_READ_TO_RUN), SCRIPT_HELD_UNTRUSTED);
+    CHECK_EQ(module_read(&FS_ROOT, "/r.lua", SCRIPT_READ_DATA), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/r.lua", 0, 0), FS_OK);
+    CHECK_EQ(module_read(&FS_ROOT, "/r.lua", SCRIPT_READ_TO_RUN), FS_OK);
+    script_held_release(&h);
+    card_end();
+}
+
+// Opened again after it was idle, a module is asked both again: is it root's alone, and is it the file the first piece came from?
+// And one that is open as data is opened again as a module.
+TEST(a_module_is_asked_again_at_each_open) {
+    roots_card();
+    h.who = &FS_ROOT;
+    CHECK(layer_put_file("/m.lua", 3 * CHUNK, 5, 0));
+    uint8_t buf[CHUNK];
+    size_t got;
+    script_file_mark_t id, id2;
+    uint64_t t = 1000000;
+    for (int how = 0; how < 4; how++) {
+        script_held_release(&h);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/m.lua", 0, 0), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/m.lua", 0644), FS_OK);
+        h.what_for = how == 3 ? SCRIPT_READ_DATA : SCRIPT_READ_MODULE;
+        CHECK_EQ(script_held_read_id(&h, "/m.lua", 0, 1, t, NULL, buf, CHUNK, &got, &id), FS_OK);
+        h.what_for = SCRIPT_READ_MODULE;
+        if (how < 3)
+            script_held_idle(&h, t + SCRIPT_HELD_IDLE_US);
+        if (how == 0) {                         // nothing happened: it goes on
+            CHECK_EQ(script_held_read_id(&h, "/m.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), FS_OK);
+        } else if (how == 2) {                  // still root's alone, but another file
+            CHECK_EQ(fs_remove(&FS_SYSTEM, "/m.lua"), FS_OK);
+            CHECK(layer_put_file("/m.lua", 3 * CHUNK, 6, 0));
+            CHECK_EQ(script_held_read_id(&h, "/m.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), SCRIPT_HELD_FILE_CHANGED);
+        } else {                                // the same file, now open to others
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/m.lua", 0666), FS_OK);
+            CHECK_EQ(script_held_read_id(&h, "/m.lua", CHUNK, 1, t, &id, buf, CHUNK, &got, &id2), SCRIPT_HELD_UNTRUSTED);
+        }
+    }
+    script_held_release(&h);
+    card_end();
+}
+
 TEST_MAIN(
+    RUN(roots_script_reads_no_module_that_others_can_change);
+    RUN(roots_script_loads_no_code_from_a_card_not_adopted);
+    RUN(a_script_nobody_looks_at_must_be_roots_alone);
+    RUN(a_module_is_asked_again_at_each_open);
     RUN(a_read_to_run_needs_the_file_marked_and_sees_it_change);
     RUN(an_open_handle_holds_the_files);
     RUN(identity_refuses_a_replaced_or_cut_file);

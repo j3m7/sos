@@ -20,7 +20,6 @@
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "fs/fs_vol.h"
-#include "script/script_rights.h"
 #include "shell/shell.h"
 #include "test.h"
 
@@ -49,10 +48,6 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
 const fs_cred_t *files_cred(const shell_t *s) {
     const fs_cred_t *c = files_cred_own(s->login_uid);
     return c ? c : &FS_USER;
-}
-// script_rights.c's rule: a script runs as its starter's user, root's as "nobody".
-uint16_t script_uid(const shell_t *s) {
-    return s->login_uid == SHELL_UID_ROOT ? SHELL_UID_NOBODY : s->login_uid;
 }
 
 // Lua's gate (files/stage.c, groups.md §5), stood in for: the one gate, and the answer for the
@@ -620,9 +615,10 @@ TEST(help_says_nothing_with_no_card_or_no_apps) {
     CHECK(!strcmp(said, ""));
 }
 
-TEST(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody) {
+TEST(a_lua_app_runs_as_root_for_root_so_which_and_tab_ask_for_root) {
     bins();
-    put("/var/bin/closed", 0750, 0, LUA);               // root's group only: nobody can't run it
+    put("/var/bin/closed", 0644, 0, LUA);               // no mark to run: root can't either
+    put("/var/bin/roots", 0750, 0, LUA);                // root's group only
     put("/var/bin/open", 0755, 0, LUA);
     put("/var/bin/shell", 0750, 0, "echo\n");           // `sh` runs as root's shell does
     as(SHELL_UID_ROOT, "root");
@@ -630,11 +626,14 @@ TEST(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody) {
     CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\nopen: /var/bin/open (lua)\n"));
     which_("shell", NULL);
     CHECK(!strcmp(said, "shell: /var/bin/shell (sh)\n"));
-    CHECK_EQ(names(""), 2);
-    CHECK(has("open") && has("shell") && !has("closed"));
+    CHECK_EQ(names(""), 3);
+    CHECK(has("open") && has("roots") && has("shell") && !has("closed"));
     said[0] = '\0';
     shell_apps_help(&sh);
-    CHECK(!strcmp(said, "apps:\n  open  shell\n"));
+    CHECK(!strcmp(said, "apps:\n  open  roots  shell\n"));
+    as(1000, "alice");
+    CHECK_EQ(names(""), 1);
+    CHECK(has("open"));
 }
 
 // With root's rights nothing from a user's own bin may run: `sudo tar` is /var/bin's, whatever ~/bin/tar is.
@@ -748,7 +747,7 @@ TEST_MAIN(
     RUN(names_never_mount_a_card_and_need_one_adopted);
     RUN(a_big_directory_gives_64_names_and_says_more);
     RUN(only_the_entries_with_the_prefix_cost_a_read);
-    RUN(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody);
+    RUN(a_lua_app_runs_as_root_for_root_so_which_and_tab_ask_for_root);
     RUN(sudo_looks_where_root_does); RUN(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate);
     RUN(which_gives_the_gate_before_the_mark_as_a_run_does);
     RUN(which_shows_a_long_path_whole);

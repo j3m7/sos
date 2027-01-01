@@ -289,7 +289,7 @@ endforeach()
 # one, with no $<...>: the flags below are set by file name.
 set(SOS_SOURCES_AP)
 if (SOS_FEATURE_AP)
-    list(APPEND SOS_SOURCES_AP src/net/ap_conf.c src/net/ap_dhcp.c src/net/ap_dns.c src/net/dhcpd.c
+    list(APPEND SOS_SOURCES_AP src/net/ap_channel.c src/net/ap_conf.c src/net/ap_dhcp.c src/net/ap_dns.c src/net/ap_refused.c src/net/dhcpd.c
         src/net/dns_local.c src/net/dnsd.c src/net/wifi_ap.c src/net/wifi_ap_cmd.c)
 endif()
 if (SOS_FEATURE_FORWARD)
@@ -552,6 +552,7 @@ set(SOS_SOURCES_FILES
     src/files/walk.c
     src/files/stage.c
     src/files/untrusted.c
+    src/files/untrusted_warn.c
     src/files/owners.c              # whose the card is, the repair, the homes (permissions.md §6)
     src/files/samepath.c
     src/files/path.c                # path resolution: only the card's commands call it (#1097)
@@ -694,6 +695,7 @@ set(SOS_SOURCES_NATIVE
     src/native/load.c
     src/native/load_elf.c
     src/native/load_fix.c
+    src/native/link_fix.c
     src/native/run_call.c
     src/native/run_core1.c
     src/native/run_host.c
@@ -1166,6 +1168,13 @@ option(SOS_FORCE_CONSOLE_ONLY "Treat every board as console-only (testing)" OFF)
 if (SOS_FORCE_CONSOLE_ONLY)
     target_compile_definitions(sos PRIVATE SOS_FORCE_CONSOLE_ONLY=1)
     message(STATUS "SOS: this image treats every board as console-only (SOS_FORCE_CONSOLE_ONLY)")
+endif()
+
+# Programs whose code is partly in shared libraries, in /var/lib (docs/design/shared-code.md). Off until a package with the C library
+# exists: without it such a program is refused, as it has always been.
+option(SOS_SHARED_LIBS "Programs can use the shared libraries in /var/lib" OFF)
+if (SOS_SHARED_LIBS)
+    target_compile_definitions(sos PRIVATE SOS_SHARED_LIBS=1)
 endif()
 
 # Test builds on the Plus 2 W only: -DSOS_PSRAM_TEST=ON adds `psram`, the
