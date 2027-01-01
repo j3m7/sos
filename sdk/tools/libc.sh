@@ -17,7 +17,7 @@ for name in $(grep -ohE '\b(tzrule|timeconv)_[a-z_]+\(' ../src/time/tzrule.h ../
     flags+=("-D$name=__libc_$name")
 done
 objects=()
-for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/setjmp.S libc/sqrt.S libc/sqrtf.S libc/aeabi.S; do
+for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/*.S; do
     [ "$c" = libc/start.c ] && continue             # out/start.o, in every program
     o=out/libc/$(basename "$(dirname "$c")")_$(basename "${c%.*}").o
     text=()
@@ -26,8 +26,8 @@ for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc
     objects+=("$o")
 done
 # musl's functions, one object each: a program gets those it uses. Its sqrt() has another name, as libc/sqrt.S
-# calls it, and its sqrtf() has libc/sqrtf.S in its place.
-printf '%s\n' libc/musl/*.c libc/musl/*/*.c | grep -vx libc/musl/sqrtf.c | xargs -P "${JOBS:-6}" -I{} sh -c 'o=out/libc/musl_$(basename "$1" .c).o
+# calls it, and libc/*.S has a file in the place of its sqrtf(), memcpy(), memmove(), memset(), memcmp(), strcmp() and strncmp().
+printf '%s\n' libc/musl/*.c libc/musl/*/*.c | grep -vxE 'libc/musl/(sqrtf|string/(mem(cpy|move|set|cmp)|strn?cmp))\.c' | xargs -P "${JOBS:-6}" -I{} sh -c 'o=out/libc/musl_$(basename "$1" .c).o
     [ "$1" = libc/musl/sqrt.c ] && set -- "$@" -Dsqrt=__sqrt_soft; shift; "$@" -o "$o"' - {} \
     "${cc[@]}" -Ilibc/musl/private -Ilibc/musl/src/internal -Ilibc/musl/src/include "${flags[@]}" -c {}
 objects+=(out/libc/musl_*.o)
