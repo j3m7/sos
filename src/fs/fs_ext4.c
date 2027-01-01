@@ -2067,6 +2067,12 @@ static fs_err_t replace_file(uint32_t displaced) {
         if (r == EOK)
             r = group_commit();
     }
+    // On the card, though the driver may hold a write open (sdcard.c, card_sync()): it isn't the
+    // commit's. lwext4 writes the commit's blocks to their places right after it, which ends that
+    // write, and the driver asks the card how it went. The open one is the end of those or the
+    // journal's superblock: lost, the next mount replays the commit. Whoever lets those
+    // writes wait or leaves them out owes a dev.flush() here.
+    // Tests: a_commit_outlives_the_open_write, fs_ext4_cuts_replaces.
     err = call_end(r, true);
     if (err != FS_OK)
         return err;

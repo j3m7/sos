@@ -3150,6 +3150,113 @@ TEST(close_as_on_a_card_that_fails_leaves_the_mode) {
 
 static void heap_leaves(size_t left);
 
+// --- the card's open write -------------------------------------------------------------------
+//
+// The card's driver leaves a write open behind its last block, until a write elsewhere or its sync
+// ends it (a read does not always get to the card). What is in it may be lost with the power.
+static struct { uint64_t sector; uint32_t count; uint8_t *was; } open_w[256];
+static unsigned open_n;
+static uint64_t open_end;
+static unsigned commit_blocks;              // of the journal, seen
+
+static void open_write_ends(void) {
+    while (open_n)
+        free(open_w[--open_n].was);
+}
+
+static void watch_open_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
+    (void)ctx;
+    static const uint8_t commit[8] = { 0xc0, 0x3b, 0x39, 0x98, 0, 0, 0, 2 };
+    commit_blocks += !memcmp(buf, commit, sizeof commit);
+    if (sector != open_end || open_n == sizeof open_w / sizeof open_w[0])
+        open_write_ends();
+    open_end = sector + count;
+    open_w[open_n].sector = sector;
+    open_w[open_n].count = count;
+    CHECK((open_w[open_n].was = malloc(count * 512u)) != NULL);
+    memcpy(open_w[open_n++].was, rd.image + sector * 512, count * 512u);    // before it lands
+}
+
+static void power_cut_in_the_open_write(void) {
+    rd.on_write = NULL;
+    CHECK(open_n > 0);
+    for (unsigned i = open_n; i--;)
+        memcpy(rd.image + open_w[i].sector * 512, open_w[i].was, open_w[i].count * 512u);
+    open_write_ends();
+    power_cut();
+}
+
+static fs_err_t by_age(void) {
+    bool more;
+    ticks_now += 5000;
+    return fs_background(&more);
+}
+static fs_err_t by_close(void) { return write_file("/closed", big, 100); }
+static fs_err_t by_replace(void) { return fs_rename(&FS_USER, "/new", "/old", FS_RENAME_REPLACE); }
+static fs_err_t by_a_call_that_doesnt_join(void) {
+    fs_err_t err = cut_to("/keep", 50);
+    cut_close();
+    return err;
+}
+
+// Whatever commits a group, the group outlives the open write, without the driver's sync: what
+// lwext4 writes after each commit, elsewhere, has ended the commit's own. With little in the group
+// and with much; the log is empty before the first commit and not before the next.
+TEST(a_commit_outlives_the_open_write) {
+    static const struct {
+        const char *name;
+        fs_err_t (*run)(void);
+        fs_ext4_group_mode_t mode;
+    } ways[] = {
+        { "its age", by_age, FS_EXT4_GROUP_SYNC },
+        { "a close", by_close, FS_EXT4_GROUP_CLOSE },
+        { "a replace", by_replace, FS_EXT4_GROUP_SYNC },
+        { "a call that doesn't join", by_a_call_that_doesnt_join, FS_EXT4_GROUP_SYNC },
+    };
+    fill_big();
+    for (size_t w = 0; w < sizeof ways / sizeof ways[0]; w++)
+        for (int much = 0; much < 2; much++)
+            for (int again = 0; again < 2; again++) {
+                setup_grouped(FS_EXT4_GROUP_SYNC, 256, 64);
+                CHECK_EQ(write_file("/keep", big, 100), FS_OK);
+                CHECK_EQ(write_file("/old", big, 5000), FS_OK);
+                CHECK_EQ(write_file("/new", big, 7000), FS_OK);
+                CHECK_EQ(fs_sync_all(), FS_OK);
+                if (!again) {                   // a new mount: the log is empty
+                    fs_unmount();
+                    mount_or_die();
+                }
+                CHECK_EQ(fs_set_mode(&FS_USER, "/keep", 0600), FS_OK);
+                for (int i = 0; much && i < 10; i++) {
+                    char name[16];
+                    snprintf(name, sizeof name, "/d%d", i);
+                    CHECK_EQ(fs_mkdir(&FS_USER, name), FS_OK);
+                }
+                CHECK(ext4_trans_group_blocks("/") > 0);
+                fs_ext4_group_set(&(fs_ext4_group_t){ ways[w].mode, 256, FS_EXT4_GROUP_MS, 64 });
+                unsigned f = flushes;
+                open_end = commit_blocks = 0;
+                rd.on_write = watch_open_write;
+                CHECK_EQ(ways[w].run(), FS_OK);
+                CHECK(commit_blocks > 0);
+                CHECK_EQ(flushes, f);
+                power_cut_in_the_open_write();
+                fs_stat_t st;
+                CHECK_EQ(fs_stat(&FS_USER, "/keep", &st), FS_OK);
+                bool kept = st.mode == 0600 && (!much || (exists("/d0") && exists("/d9")));
+                if (ways[w].run == by_close)
+                    kept = kept && holds("/closed", 100);
+                if (ways[w].run == by_replace)
+                    kept = kept && holds("/old", 7000);
+                if (!kept)
+                    printf("  committed by %s, %s, %s: lost\n", ways[w].name,
+                           much ? "much" : "little", again ? "again" : "the first");
+                CHECK(kept);
+                fs_unmount();
+                CHECK_EQ(fsck(), 0);
+            }
+}
+
 // --- a replace in the open group -------------------------------------------------------------
 
 static fs_err_t over(const char *from, const char *to) {
@@ -7233,6 +7340,7 @@ TEST_MAIN(
     RUN(close_as_is_lost_or_kept_with_the_files_group);
     RUN(close_as_on_a_card_that_fails_leaves_the_mode);
     RUN(freed_blocks_wait_for_their_commit);
+    RUN(a_commit_outlives_the_open_write);
     RUN(a_replace_is_one_commit);
     RUN(a_replaced_file_that_cant_be_removed);
     RUN(a_replace_that_fails_partway_takes_the_open_group);
