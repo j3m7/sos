@@ -35,7 +35,6 @@ goto 60 0 ok
 literals 60 0 ok
 math 60 0 ok
 memerr 60 0 ok
-nextvar 60 0 ok
 pm 60 0 ok
 sort 60 0 ok
 strings 60 0 ok
@@ -43,6 +42,7 @@ tpack 60 0 ok
 tracegc 60 0 ok
 utf8 60 0 ok
 vararg 60 0 ok
+nextvar 60 3 ok needs 1,080 KB of heap
 coroutine 60 128 ok fills the stack of Lua, a million places, 16 MB
 cstack 60 128 ok the same
 gc 60 128 ok makes more than 2 MB
@@ -71,7 +71,7 @@ one() {
         before='local f = coroutine.wrap(assert(loadfile("big.lua"))) assert(f() == "b") assert(f() == "a") os.exit(0)' run= ;;
     verybig | heavy) before= ;;         # with _soft they do nothing
     esac
-    MEM=$((mb ? mb << 20 : 2621440 + (limit > 60 ? 786432 : 0))) timeout 900 "$PYTHON" "$sos/sdk/tools/run.py" "$sos" "$at" "$work/$limit/lua" -e "$before" ${run:+"$run"} > "$at.out" 2>&1 || status=$?
+    MEM=$((mb ? mb << 20 : 1568768 + (limit > 60 ? 786432 : 0))) timeout 900 "$PYTHON" "$sos/sdk/tools/run.py" "$sos" "$at" "$work/$limit/lua" -e "$before" ${run:+"$run"} > "$at.out" 2>&1 || status=$?
     said=$(tail -c 500 "$at.out" | tr '\n\t' '  ')
     if [[ $want == ok ]]; then [[ $status == 0 ]] && result="passed" || result="FAILED ($status): $said"
     elif [[ $status == 0 ]]; then result="FAILED: it passes, and was to fail"

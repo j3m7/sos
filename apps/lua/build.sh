@@ -32,8 +32,8 @@ rm -rf "$used"
 mkdir -p "$used"
 cp "$from"/l*.h "${files[@]/#/$from/}" "$used/"
 rm -f "$used/ltests.h"                  # only for upstream's own test build
-# The heap: what the firmware's Lua gives a script. The stack: for LUAI_MAXCCALLS nested calls, with what README.md says to spare.
+# The heap: 1 MB holds what scripts commonly need, measured in README.md, "Memory". The stack: for LUAI_MAXCCALLS nested calls, with what README.md says to spare.
 read -ra defines <<< "${LUA_DEFINES-}"
-"$sos/sdk/tools/cc.sh" "$tcc" --libc "$level" -heap-size=2097152 "-stack-size=${STACK:-262144}" "${defines[@]}" -include "$here/settings.h" "-I$here" \
+"$sos/sdk/tools/cc.sh" "$tcc" --libc "$level" -heap-size=1048576 "-stack-size=${STACK:-262144}" "${defines[@]}" -include "$here/settings.h" "-I$here" \
     "${files[@]/#/$used/}" -o "$out/lua"
 python3 -I "$sos/sdk/tools/apart.py" "$out/lua" > /dev/null
