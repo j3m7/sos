@@ -5325,7 +5325,7 @@ TEST(emptied_while_off) {
     all_over();
 }
 
-// Off since the board started, or its settings can't be read: nothing is looked for in flash, no memory taken, nothing written.
+// Off since the board started, or its settings can't be read: no start looks for anything in flash or takes memory for it, nothing is written.
 TEST(off_from_the_start) {
     for (int how = 0; how < 2; how++) {
         writer_fresh();
