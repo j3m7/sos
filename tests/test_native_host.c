@@ -26,6 +26,7 @@
 #include "files/files.h"
 #include "files/stage.h"
 #include "fs/fs_mem.h"
+#include "fs/fs_vol.h"
 #include "hardware/sync.h"
 #include "core/parts.h"
 #include "core/psheap.h"
@@ -6600,6 +6601,228 @@ TEST(replaced_while_it_is_copied) {
     all_over();
 }
 
+#ifdef SOS_SHARED_LIBS
+// --- the card goes, or another one comes, while copies are written ---
+
+// What is on the card, and what another one has in its place: as long, and with one byte of each file's code changed.
+static struct { const char *path; const uint8_t *is[2]; size_t len; unsigned mode; } on_card[3];
+static unsigned on_card_n;
+static uint8_t other_card[3][LIB_MAX];
+static void put_card(int version) {
+    for (unsigned i = 0; i < on_card_n; i++) {
+        CHECK_EQ(fs_mem_put(on_card[i].path, on_card[i].is[version], on_card[i].len), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, on_card[i].path, on_card[i].mode), FS_OK);
+    }
+}
+
+// A program and its two libraries: three copies of a sector each.
+static void three_files(void) {
+    libs_fresh();
+    memcpy(other_card, of_lib_file, sizeof other_card);
+    for (int i = 0; i < 3; i++) {
+        uint8_t *f = other_card[i];
+        uint32_t at = 52, from, len;
+        while (at < 52 + 32u * f[44] && !(f[at] == 1 && (f[at + 24] & 1)))      // what is loaded and can run
+            at += 32;
+        memcpy(&from, f + at + 4, 4);
+        memcpy(&len, f + at + 16, 4);
+        f[from + len - 1] ^= 1;
+        if (i != L_USE)
+            hash_again(f, lib_len[i]);
+        on_card[i].path = lib_path(i);
+        on_card[i].is[0] = of_lib_file[i];
+        on_card[i].is[1] = f;
+        on_card[i].len = lib_len[i];
+        on_card[i].mode = i == L_USE ? 0755 : 0644;
+    }
+    on_card_n = 3;
+}
+
+// A program with 10 KB of constants behind its code: one copy of several sectors, so it can be cut off within.
+static void a_large_file(void) {
+    enum { CONSTANTS = 10 * 1024, AT = 0x800 };
+    shared_fresh();
+    const uint32_t from = (uint32_t)(file_len + 31) & ~31u, constants[8] = { 1, from, AT, AT, CONSTANTS, CONSTANTS, 4, 4 };
+    CHECK(from + CONSTANTS <= sizeof versions[0]);
+    for (unsigned v = 0; v < 2; v++) {
+        put_version("/var/bin/x", v, 0755);
+        memset(versions[v] + file_len, 0, from - file_len);
+        memcpy(versions[v] + 52 + 32, constants, sizeof constants);             // in place of its data
+        for (uint32_t i = 0; i < CONSTANTS; i++)
+            versions[v][from + i] = (uint8_t)(i * 7 + i / 251 + 1);
+        on_card[0].is[v] = versions[v];
+    }
+    on_card[0].path = "/var/bin/x";
+    on_card[0].len = from + CONSTANTS;
+    on_card[0].mode = 0755;
+    on_card_n = 1;
+    put_card(0);
+}
+
+// One pass of the main loop, when the last one asked for it. False: nothing more is asked for.
+static bool one_pass(void) {
+    due_at = UINT64_MAX;
+    in_loop = true;
+    native_poll();
+    in_loop = false;
+    now = due_at != UINT64_MAX && due_at > now ? due_at : now;
+    return due_at != UINT64_MAX;
+}
+
+// The code of each part that was loaded, by its key: what a copy with that key has to have.
+static struct { uint8_t key[PARTS_HASH], code[32768]; uint32_t len; } code_seen[6];
+static unsigned codes_seen;
+static void note_loaded(void) {
+    part_t *p;
+    for (unsigned i = 0; (p = parts_at(i)); i++) {
+        bool known = false;
+        for (unsigned k = 0; k < codes_seen; k++)
+            known = known || !memcmp(code_seen[k].key, p->hash, PARTS_HASH);
+        if (known || !p->ready)
+            continue;
+        CHECK(codes_seen < 6 && p->code <= sizeof code_seen[0].code);
+        memcpy(code_seen[codes_seen].key, p->hash, PARTS_HASH);
+        memcpy(code_seen[codes_seen].code, bytes(p->at), p->code);
+        code_seen[codes_seen++].len = p->code;
+    }
+}
+// How many copies are marked as whole. Each has all its bytes.
+static unsigned whole_copies(void) {
+    unsigned n = 0;
+    const codearea_copy_t *c;
+    for (unsigned i = 0; codecopy_area() && (c = codearea_list(codecopy_area(), i)); i++) {
+        bool right = false;
+        if (c->state != CODEAREA_GOOD)
+            continue;
+        for (unsigned k = 0; k < codes_seen; k++)
+            right = right || (!memcmp(code_seen[k].key, c->hash, PARTS_HASH) && !memcmp(code_seen[k].code, code_of(c), code_seen[k].len));
+        CHECK(right);
+        n++;
+    }
+    return n;
+}
+
+static void mount_card(void) {
+    fs_why_t why;
+    const char *is, *no;
+    CHECK_EQ(fs_mount(&why, &is, &no), FS_MOUNTED);
+}
+
+typedef enum { PULLED, FORMATTED, ANOTHER, SAME_NUMBERS, PUT_BACK, CARD_EVENTS } card_event_t;
+static void card_event(card_event_t e) {
+    static uint8_t work[FS_MEM_FORMAT_WORK];
+    fs_why_t why;
+    fs_id_t was[3] = { 0 };
+    if (e == PULLED || e == FORMATTED) {
+        fs_unmount();
+        (void)one_pass();               // the loop goes on between the steps of `sd format`
+        if (e == FORMATTED) {
+            CHECK_EQ(fs_format(work, sizeof work, &why), FS_OK);
+            (void)one_pass();
+            mount_card();
+        }
+    } else if (e == ANOTHER) {
+        fs_mem_card_change(false);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+        put_card(1);
+    } else {                            // the same card, as it was or changed in a PC: every file has its number, size and time
+        fs_stat_t st;
+        for (unsigned i = 0; i < on_card_n; i++) {
+            CHECK_EQ(fs_stat(&FS_SYSTEM, on_card[i].path, &st), FS_OK);
+            was[i] = st.id;
+        }
+        fs_mem_card_change(true);
+        if (e == SAME_NUMBERS)
+            put_card(1);
+        for (unsigned i = 0; i < on_card_n; i++) {
+            CHECK_EQ(fs_stat(&FS_SYSTEM, on_card[i].path, &st), FS_OK);
+            CHECK(st.id.ino == was[i].ino && st.id.gen == was[i].gen && st.size == on_card[i].len);
+        }
+    }
+}
+
+// The writer copies from memory and reads nothing of the card. So a copy is right in all its bytes or isn't marked as whole, whenever
+// the card goes; and what is started from the next card has that card's code, also if its files have the same numbers as the old ones.
+static bool card_right(unsigned i, bool large, int version) {
+    return large ? is_loaded(i) && version_of(i) == version : libs_right(i, version ? other_card : of_lib_file);
+}
+static void card_changes(bool large) {
+    const char *const line = large ? "native /var/bin/x" : "native /var/bin/use";
+    unsigned cut[CARD_EVENTS] = { 0 }, done[CARD_EVENTS] = { 0 }, within = 0;
+    for (int e = 0; e < CARD_EVENTS; e++)
+        for (int stays = 0; stays < 2; stays++)
+            for (unsigned at = 0;; at++) {
+                writer_fresh();
+                if (large)
+                    a_large_file();
+                else
+                    three_files();
+                now = 5000000000;
+                tick = 0;
+                fs_backend_t counted = fs_mem_backend;
+                counted.read = read_counted;
+                fs_init(&counted);
+                codes_seen = 0;
+                native(line);
+                load_all();
+                CHECK(card_right(0, large, 0));
+                note_loaded();
+                CHECK_EQ(codes_seen, on_card_n);
+                if (!stays)
+                    ends_at(0);
+                codecopy_rest(false);
+                read_bytes = 0;
+                bool more = true;
+                for (unsigned i = 0; i < at && more; i++)
+                    more = one_pass();
+                const bool writes = codecopy_area() && codearea_writing(codecopy_area());
+                const unsigned before = whole_copies();
+                within += writes && codecopy_area()->sector > 0 && e <= ANOTHER;
+                card_event((card_event_t)e);
+                main_loop(200);
+                const unsigned after = whole_copies();
+                CHECK_EQ(read_bytes, 0);                            // not of the old card, and not of the new one
+                CHECK(codecopy_area() == NULL || !codearea_writing(codecopy_area()));
+                if (e == PULLED || e == FORMATTED || e == ANOTHER)  // for nobody: at most the one is finished that was nearly done
+                    CHECK(after <= before + writes);
+                cut[e] += writes && after == before;
+                done[e] += after > before;
+                CHECK(!stays || card_right(0, large, 0));        // who runs goes on with what it has
+
+                // The next card, and starts from it. Each gives one file its copy, so the fourth can run from flash.
+                if (e == PULLED)
+                    mount_card();
+                if (e == PULLED || e == FORMATTED) {
+                    fs_mem_card_change(false);
+                    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+                    put_card(1);
+                }
+                for (int k = 0; k < 4; k++) {
+                    const unsigned i = (unsigned)stays;
+                    native(line);
+                    load_all();
+                    CHECK(card_right(i, large, e != PUT_BACK));
+                    if (k == 3)
+                        CHECK(from_flash(i) || stays);      // a file as long as that of who runs is compared with that one alone
+                    note_loaded();
+                    ends_at(i);
+                    main_loop(200);
+                    (void)whole_copies();
+                }
+                all_over();
+                if (!more)
+                    break;
+                CHECK(at < 200);
+                if (at >= 200)
+                    return;
+            }
+    CHECK(cut[PULLED] && cut[FORMATTED] && cut[ANOTHER] && done[SAME_NUMBERS] && done[PUT_BACK]);
+    CHECK(!large || within > 10);       // with some sectors written and others not
+}
+TEST(the_card_changes_during_a_copy) { card_changes(false); }
+TEST(the_card_changes_within_a_copy) { card_changes(true); }
+#endif
+
 // What was loaded right before that gets its copy afterwards, without another start.
 TEST(loaded_before_it_is_emptied) {
     writer_fresh();
@@ -6736,6 +6959,8 @@ static void with_copies(void) {
     RUN(replaced_while_it_is_copied);
     RUN(it_cannot_be_written);
 #ifdef SOS_SHARED_LIBS
+    RUN(the_card_changes_during_a_copy);
+    RUN(the_card_changes_within_a_copy);
     RUN(copies_of_a_program_and_its_libraries);
 #endif
     RUN(it_runs_from_flash);
