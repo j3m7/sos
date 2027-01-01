@@ -1051,6 +1051,7 @@ static char bn_word[64];                // the word it was last asked about
 static int bn_nwords;                   // and the words after it
 static char bn_ran[8][512];             // the `lua` and `sh` lines run, words joined by '|'
 static int bn_ran_n;
+static bool bn_named[8];                // was the command told that the line was made of a name?
 
 static const bn_file_t *bn_at(const char *path) {
     for (const bn_file_t *f = bn_files; f->path; f++)
@@ -1115,7 +1116,8 @@ static bool bn_may_exec(void *ctx, const char *path, byname_kind_t kind) {
     return bn_at(path) && !strstr(path, "-flat");
 }
 
-static const char *bn_gate(void *ctx, byname_kind_t kind) {
+static const char *bn_gate(void *ctx, byname_kind_t kind, const char *path) {
+    (void)path;
     (void)ctx;
     return kind == BYNAME_LUA && bn_no_lua ? "ls -l /sys/bin/lua" : NULL;
 }
@@ -1292,6 +1294,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     bool app = !strcmp(argv[0], "lua") || !strcmp(argv[0], "native");
     if ((app || !strcmp(argv[0], "sh")) && argc > file && bn_at(argv[file])) {
         char *to = bn_ran[bn_ran_n < 8 ? bn_ran_n : 7];
+        bn_named[bn_ran_n < 8 ? bn_ran_n : 7] = sh->by_name;
         to[0] = '\0';
         for (int i = 0; i < argc; i++)       // each word as it reached the command
             snprintf(to + strlen(to), 512 - strlen(to), i ? "|%s" : "%s", argv[i]);
@@ -15813,6 +15816,14 @@ TEST(a_native_program_runs_by_its_name_as_native_with_the_words) {
     CHECK_LACKS("unknown command");
     CHECK_EQ(bn_ran_n, 1);
     CHECK(!strcmp(bn_ran[0], "native|/var/bin/pn-prog|-c|b c||x.c"));
+    CHECK(bn_named[0] && !sh.by_name);                  // files/maystart.h: for this one call
+    type("native /var/bin/pn-prog\r");
+    CHECK(bn_ran_n == 2 && !bn_named[1]);
+    type("/var/bin/pn-prog\r");                         // its path as the first word is a name, too
+    CHECK(bn_ran_n == 3 && bn_named[2] && !sh.by_name);
+    type("bn-lua\r");
+    CHECK(bn_ran_n == 4 && !bn_named[3]);
+    bn_ran_n = 1;
     clear_out();
     type("say hi | pn-prog | grep rd\r");               // reads a pipe, with a filter after it
     idle(8);

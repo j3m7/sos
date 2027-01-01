@@ -150,6 +150,12 @@ static void repair_gates(stage_say_fn fn, void *arg) {
     }
 }
 
+// The mode of a directory, or `none`. Its own frame: the fs_stat_t is 296 bytes.
+static __attribute__((noinline)) unsigned mode_now(const char *path, unsigned none) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, path, &st) == FS_OK && st.kind == FS_KIND_DIR ? st.mode : none;
+}
+
 // Each directory of the layout, root's at its mode: made if missing (the top and lost+found
 // aren't), put right where it differs. Said for each change.
 static void repair_layout(stage_say_fn fn, void *arg) {
@@ -157,7 +163,10 @@ static void repair_layout(stage_say_fn fn, void *arg) {
     const stage_layout_t *l = stage_layout(&n);
     for (size_t i = 0; i < n; i++) {
         bool changed = false;
-        fs_err_t err = stage_put_right(&FS_SYSTEM, l[i].path, l[i].mode, 0, &changed);
+        unsigned mode = l[i].mode;
+        if (!strcmp(l[i].path, CARD_BIN))       // root may have closed it, as `sd adopt` does: not opened again
+            mode &= mode_now(l[i].path, mode);
+        fs_err_t err = stage_put_right(&FS_SYSTEM, l[i].path, mode, 0, &changed);
         if (missing(err) && l[i].made) {
             err = fs_mkdir(&FS_SYSTEM, l[i].path);
             if (err == FS_OK)
@@ -165,7 +174,7 @@ static void repair_layout(stage_say_fn fn, void *arg) {
             if (err == FS_OK)
                 say(fn, arg, "owners: %s was missing: made, root's, %04o", l[i].path, l[i].mode);
         } else if (changed) {
-            say(fn, arg, "owners: %s put right: root's, %04o", l[i].path, l[i].mode);
+            say(fn, arg, "owners: %s put right: root's, %04o", l[i].path, mode);
         }
         if (err == FS_EXIST)
             say(fn, arg, "owners: %s is a file where the layout has a directory: left", l[i].path);
@@ -615,6 +624,26 @@ static fs_err_t adopt_gates(stage_say_fn fn, void *arg, owners_adopt_report_t *r
     return FS_OK;
 }
 
+// Everybody may start what root installed in /var/bin (files/maystart.h), and the card's root was another one: closed until
+// root has looked. The mount leaves it so (repair_layout()). An empty one stays open.
+static fs_err_t adopt_programs(adopt_t *a, stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
+    uint64_t pos = 0;
+    fs_err_t err = next_entry(a, CARD_BIN, &pos);
+    if (err == FS_OK && !a->ent.name[0])
+        return FS_OK;
+    if (err == FS_OK || err == FS_INVAL)        // a name that is none is something in it, too
+        err = stage_put_right(&FS_SYSTEM, CARD_BIN, FS_MODE_DIR_PRIVATE, 0, NULL);
+    if (err != FS_OK) {
+        say(fn, arg, "adopt: %s can't be closed: %s; the id is not written, so the card stays not adopted: "
+                     "root looks at it and runs 'sd adopt' again", CARD_BIN, fs_strerror(err));
+        return err;
+    }
+    rep->programs_closed = true;
+    say(fn, arg, "adopt: %s closed to all but root, 0700: everybody may start the programs in it. Root looks at them before "
+                 "'chmod 755 %s'", CARD_BIN, CARD_BIN);
+    return FS_OK;
+}
+
 // The boot script: not marked to run any more, as root's entries are switched off. It runs as root with nobody there,
 // and a card written elsewhere can have it as root's. What isn't a file never starts.
 static fs_err_t adopt_boot(stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
@@ -793,6 +822,8 @@ static owners_adopt_result_t adopt(const fs_cred_t *who, const uint8_t *ours, bo
         err = adopt_boot(fn, arg, rep);
     if (err == FS_OK)
         err = adopt_gates(fn, arg, rep);
+    if (err == FS_OK)
+        err = adopt_programs(a, fn, arg, rep);
     if (err == FS_OK)
         err = adopt_staging(a, fn, arg, rep);
     if (err == FS_OK) {

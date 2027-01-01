@@ -1129,6 +1129,37 @@ TEST(without_an_adopted_card_the_default_holds) {
 
 // `sd adopt` puts every gate back to root's and its default: a gid it names may be a new group's
 // after `config reset`. A missing one is the mount's to make; one that isn't a file is said.
+TEST(adopt_closes_what_everybody_could_start) {
+    owners_adopt_report_t rep;
+    former_card();
+    old_file("/var/bin/irc", 0);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK(is_dir("/var/bin", 0755, 0));
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
+    CHECK(rep.programs_closed && is_dir("/var/bin", 0700, 0));      // the mount at its end left it so
+    CHECK(strstr(said, "adopt: /var/bin closed to all but root, 0700") != NULL);
+    CHECK_EQ(mount(), FS_OWNERS_OURS);                  // and so does the next one
+    CHECK(is_dir("/var/bin", 0700, 0));
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin", 0755), FS_OK);     // root has looked
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/bin", 0755, 0));
+    // Too open, or someone's: put right as before.
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin", 0770), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/bin", 1000, 1000), FS_OK);
+    said[0] = '\0';
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/bin", 0750, 0));
+    CHECK(strstr(said, "owners: /var/bin put right: root's, 0750\n") != NULL);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/apps", 0700), FS_OK);    // the others have one mode
+    CHECK_EQ(mount(), FS_OWNERS_OURS);
+    CHECK(is_dir("/var/apps", 0755, 0));
+    // Nothing in it: nothing to look at.
+    former_card();
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
+    CHECK(!rep.programs_closed && is_dir("/var/bin", 0755, 0));
+}
+
 TEST(adopt_resets_the_gates) {
     former_card();
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, GATE, 0, 2000), FS_OK);   // the old configuration's group
@@ -1233,5 +1264,6 @@ TEST_MAIN(
     RUN(a_gate_that_is_missing_or_cant_be_read);
     RUN(without_an_adopted_card_the_default_holds);
     RUN(adopt_resets_the_gates);
+    RUN(adopt_closes_what_everybody_could_start);
     RUN(a_gate_that_cant_be_reset_leaves_the_card_not_adopted);
 )

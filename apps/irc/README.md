@@ -22,7 +22,7 @@ password, the program never has it, and it goes over TLS only.
 
 It is the package `irc` ([SOS's files.md](../../docs/files.md#packages)): once it is published, `pkg install irc`, as root
 for everyone. It needs a firmware with the command `secret` and without the built-in `irc` (with it, `pkg`
-refuses the package), and root has to open `/sys/bin/native` for the user (`man native`).
+refuses the package). Everybody may start it then; installed by a user at home, it also needs root to open `/sys/bin/native` (`man native`).
 
 **Memory:** it takes 220 KB, always the same: the last 24 to 32 KB of what was said, for all conversations together, are kept,
 and older lines go.

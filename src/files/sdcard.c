@@ -1620,10 +1620,11 @@ static void adopt_now(shell_t *sh, bool lost) {
                          rep.staging_emptied == 1 ? "y" : "ies", rep.files_removed, rep.loose,
                          rep.loose == 1 ? "y" : "ies");
         shell_log_change(sh, "sd: adopt: %u mail director%s kept, %u given to root; %u scheduled "
-                             "entr%s of users removed; %u runtime gate%s reset%s", rep.mail_kept,
+                             "entr%s of users removed; %u runtime gate%s reset%s%s", rep.mail_kept,
                          rep.mail_kept == 1 ? "y" : "ies", rep.mail_taken, rep.entries_removed,
                          rep.entries_removed == 1 ? "y" : "ies", rep.gates_reset,
-                         rep.gates_reset == 1 ? "" : "s", rep.boot_off ? "; the boot script switched off" : "");
+                         rep.gates_reset == 1 ? "" : "s", rep.boot_off ? "; the boot script switched off" : "",
+                         rep.programs_closed ? "; /var/bin closed" : "");
         shell_printf(sh, "the card is adopted. Hand each home given to root out with chown -R "
                          "(or remove it), and mv each mail directory too,\n");
         shell_printf(sh, "look at the entries 'cron' lists before 'cron enable', and hand out or "

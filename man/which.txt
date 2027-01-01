@@ -24,15 +24,20 @@ DESCRIPTION
     p: /var/bin/p (unknown interpreter '/usr/bin/env lua')
     p: /var/bin/p (can't be read: permission denied)
     plot: /var/bin/plot (lua, not allowed: ls -l /sys/bin/lua)
+    hello: /home/alice/bin/hello (native, not allowed: ls -l
+      /sys/bin/native)
 
-    The last is Lua's gate ('man sd'): you may not start Lua, so you can't run
-    the app, though you can read it. Like the command line, 'which' stops at
+    The last two are the gates of Lua and of native programs ('man group'):
+    you may not start Lua, so you can't run the app, though you can read it.
+    A program that root installed in /var/bin needs no gate ('man native').
+    Like the command line, 'which' stops at
     the first regular file of a name, so a file in your own bin that isn't
     marked to run (chmod +x) hides one in /var/bin. A word with a '/' is a
     file, relative to the working directory: 'which ./plot'.
 
-    The reasons come in the order a run gives them: Lua's gate, then the mark.
-    Both are tested for whoever types it.
+    The reasons come in the order a run gives them: Lua's gate, then the mark;
+    for a native program the mark, then the gate. Both are tested for whoever
+    types it.
 
     Anyone may run 'which'; it answers for whoever types it. Root's shell
     looks in /var/bin only, so it never shows what is in someone's home.

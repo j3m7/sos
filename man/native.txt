@@ -95,11 +95,25 @@ DESCRIPTION
 
     A schedule may start one ('man cron'), the boot script can't.
 
-    WHO MAY START ONE. Starting a program needs the execute right on the
-    file /sys/bin/native. It is made root:root 0700, so only root may, until
-    root opens it: to everyone with 'chmod 755 /sys/bin/native', or to a
-    group with 'chown root:dev /sys/bin/native' and 'chmod 750
-    /sys/bin/native' ('man group'). 'man lua' tells more of such gates.
+    WHO MAY START ONE. Everybody may start the programs that root installed,
+    by their name: 'irc', or '/var/bin/irc' as the first word of a line, at
+    the prompt, in an 'sh' script, in a schedule. Installed means: a file in
+    /var/bin itself that only root can change, as 'sudo pkg install' puts it
+    there, or root's 'cp'. So look at a program before you copy it there. Root
+    takes one away from the others with 'chmod 700 /var/bin/irc', or from all
+    but a group ('chown root:dev', 'chmod 750'), and 'chmod 755' gives it
+    back. An update keeps what was taken ('man pkg').
+
+    Any other program, and the command 'native' itself with its -m, needs
+    the execute right on the file /sys/bin/native. It is made root:root 0700,
+    so only root has it, until root gives it: to everyone with 'chmod 755
+    /sys/bin/native', or to a group with 'chown root:dev /sys/bin/native' and
+    'chmod 750 /sys/bin/native' ('man group'). What you built yourself is
+    such a program. 'which <name>' says what you may start.
+
+    Up to four programs run at once, whoever started them first; none of the
+    places is kept for root, but root's 'kill' ends any of them. A scheduled
+    one doesn't start while all four are taken.
 
 SEE ALSO
     intro, ps, kill, make, secret, lua, which, chmod, group

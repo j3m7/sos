@@ -80,6 +80,7 @@ typedef struct {
     unsigned mail_taken;                // the others, given to root, 0700 (and what else is root's to see)
     unsigned entries_off;               // scheduled entries of root's switched off
     unsigned entries_removed;           // scheduled entries of users' removed
+    bool programs_closed;               // /var/bin has something in it: 0700 now
     bool boot_off;                      // the boot script (CARD_AUTORUN) was marked to run, and isn't any more
     unsigned gates_reset;               // runtime gates whose owner or mode was put back (groups.md §5.2)
     unsigned staging_emptied;           // /var/tmp/<uid> directories looked at

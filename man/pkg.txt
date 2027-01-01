@@ -59,6 +59,12 @@ WHERE
     while a package of the system needs it; programs in homes that need it
     won't start any more.
 
+    Everybody may start the programs of the system's packages ('man native').
+    Root closes one with 'chmod 700 /var/bin/<name>', and an update leaves it
+    so: a program gets mode 0755 without what was taken from the one it
+    replaces. Its group is root's again, so one that was open to a group is
+    closed to that group too. After 'pkg remove' a new install is open to all.
+
     An app keeps no data in its directory: an update or a removal deletes
     all of it.
 

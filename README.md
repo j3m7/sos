@@ -87,7 +87,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   from a zone database you install on the card (`timectl zone install`).
 - **C programs (Pico Plus 2 W):** compiled programs run from the card on the second core, by name or
   with `native`, up to four at once. Each has a memory of its own that the processor keeps it to.
-  Only root may start one until root allows others. The compiler, `cc`, is itself such a program,
+  Everybody may start those that root installed, others only whom root allows to. The compiler, `cc`, is itself such a program,
   and `make` builds from a Makefile, so a program can be written, built and packed on the board.
 - **Lua 5.5 on the second core:** scripts run on core 1 with their own memory limit, in the
   foreground, in the background (`lua -b`), from `cron` or at boot. On a Pico Plus 2 W up to four

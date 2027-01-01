@@ -36,8 +36,8 @@
 #include "cron/cron.h"
 #include "edit/taskscreen.h"
 #include "files/files.h"
+#include "files/maystart.h"
 #include "files/path.h"
-#include "files/stage.h"
 #include "fs/fs.h"
 #include "native/codecopy.h"
 #include "native/codeload.h"
@@ -306,19 +306,16 @@ static const core1_place_kind_t native_kind = {
 
 // --- the start ---------------------------------------------------------------------------------------
 
-// The gate /sys/bin/native, tested with the starter's credential (groups.md §5). NULL, or why not.
-static const char *gate_refusal(const shell_t *sh) {
+// May who starts it start this open file (files/maystart.h)? NULL, or why not.
+static const char *start_refusal(const shell_t *sh, bool by_name, const fs_file_t *f, const char *path) {
     static char why[96];
-    const stage_gate_t *g = stage_gate_find("native");
     fs_err_t err = FS_OK;
-    if (!g)
-        return "there is no gate for it: it can't be started";
-    if (stage_gate_allows(files_cred_of(program_uid(sh)), g, &err))
+    if (native_may_start(files_cred_of(program_uid(sh)), by_name, f, path, &err))
         return NULL;
     if (err == FS_OK)
-        snprintf(why, sizeof why, "not allowed (ls -l %s)", g->path);
+        snprintf(why, sizeof why, "not allowed (ls -l %s)", CARD_GATE_NATIVE);
     else
-        snprintf(why, sizeof why, "can't read %s (%s): only root may start it", g->path, fs_strerror(err));
+        snprintf(why, sizeof why, "can't read %s (%s): only root may start it", CARD_GATE_NATIVE, fs_strerror(err));
     return why;
 }
 
@@ -549,11 +546,9 @@ static void notes_change(void *of, const char *path) {
 }
 
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
-static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit) {
+static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit, bool by_name) {
     static char why_not[64];
-    const char *why = gate_refusal(sh);
-    if (why)
-        return why;
+    const char *why;
     if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP";
     why = core1_places_refusal(false);
@@ -568,6 +563,11 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         return why_not;
     }
     p->file_open = true;
+    why = start_refusal(sh, by_name, &p->file, path);       // before anything of it is read, and before the warning: one answer
+    if (why) {
+        file_done(p);
+        return why;
+    }
     files_warn_untrusted(sh, "native", path);
 
     codeload_heads_t is;
@@ -1533,6 +1533,8 @@ bool native_stop_user(uint16_t uid) {
 }
 
 void native_command(shell_t *sh, int argc, char **argv) {
+    const bool by_name = sh->by_name;   // this command's, whatever becomes of it
+    sh->by_name = false;
     prog_t *p = progs;
     while (p < progs + PROGS - 1 && (p->task || has_code(p)))
         p++;                            // with none free start() says so
@@ -1558,7 +1560,7 @@ void native_command(shell_t *sh, int argc, char **argv) {
         else if (cron_refuses(sh, path))
             why = "refused";
         else
-            why = start(p, sh, path, argc - at, argv + at, limit);
+            why = start(p, sh, path, argc - at, argv + at, limit, by_name);
         heap_release(HEAP_NATIVE, path);
     }
     if (why) {

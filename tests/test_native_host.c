@@ -1099,6 +1099,52 @@ TEST(how_it_ends) {
 }
 
 // Every refusal and failure before core 1 has it.
+// Nothing of it is read before the answer, and who is refused gets one. By name, a program that root installed needs no gate.
+TEST(who_may_start_it) {
+    fresh();
+    gate_shut = true;
+    fs_set_card_owners(FS_OWNERS_OURS);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/bin"), FS_OK);
+    CHECK_EQ(fs_mem_put("/var/bin/prog", file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/prog", 0755), FS_OK);
+    static const struct { const char *line; bool by_name; unsigned mode; const char *why; } tries[] = {
+        { "native /var/bin/prog", false, 0755, "not allowed (ls -l /sys/bin/native)" },
+        { "native -m 64K /var/bin/prog", false, 0755, "not allowed (ls -l /sys/bin/native)" },
+        { "native /prog", true, 0755, "not allowed (ls -l /sys/bin/native)" },
+        { "native /var/bin/prog", true, 0700, "permission denied" },
+        { "native /var/bin/prog", true, 0775, "not allowed (ls -l /sys/bin/native)" },
+        { "native /none", true, 0755, "no such file" },
+        { "native", true, 0755, "usage" },
+    };
+    for (size_t i = 0; i < sizeof tries / sizeof *tries; i++) {
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/prog", tries[i].mode), FS_OK);
+        failed = false;
+        said[0] = '\0';
+        fs_mem_fail(FS_MEM_READ, 1, FS_IO);             // would be said instead, if it were read
+        sh.by_name = tries[i].by_name;
+        native(tries[i].line);
+        fs_mem_fail(FS_MEM_READ, 0, FS_OK);
+        if (!strstr(said, tries[i].why))
+            printf("%u: %s", (unsigned)i, said);
+        CHECK(failed && !job && strstr(said, tries[i].why));
+        CHECK(!sh.by_name);                             // it was this command's only
+        nothing_held();
+    }
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/prog", 0755), FS_OK);
+    failed = false;
+    said[0] = '\0';
+    sh.by_name = true;
+    native("native /var/bin/prog");
+    CHECK(!failed && job && !said[0] && !sh.by_name);
+    loaded();
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false));
+    CHECK(!failed);
+    nothing_held();
+}
+
 TEST(refusals) {
     static bool *const flags[] = { &gate_shut, &chip_open, &no_cred, &no_stack, &no_memory, &no_start };
     static const char *const why[] = {
@@ -5974,6 +6020,7 @@ TEST_MAIN(
     RUN(loads_block_by_block);
     RUN(an_elf_file);
     RUN(how_it_ends);
+    RUN(who_may_start_it);
     RUN(refusals);
     RUN(a_read_that_fails);
     RUN(ctrl_c);

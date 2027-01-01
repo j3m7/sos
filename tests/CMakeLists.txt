@@ -757,7 +757,7 @@ add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
 set(NATIVE_HOST_SRC test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c
     ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/native/codeload.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/files/filehash.c ${SOS_ROOT}/src/files/rootalone.c
+    ${SOS_ROOT}/src/native/codeload.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/files/filehash.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/maystart.c
     ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
@@ -785,6 +785,11 @@ target_compile_definitions(test_native_host_timed PRIVATE SOS_SHARED_LIBS=1)
 add_executable(test_rootalone test_rootalone.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC} ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_rootalone PRIVATE ${SOS_ROOT}/src)
 add_test(NAME rootalone COMMAND test_rootalone)
+# src/files/maystart.c: who may start a native program.
+add_executable(test_maystart test_maystart.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/path.c
+    ${FS_MEM_SRC} ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_maystart PRIVATE ${SOS_ROOT}/src)
+add_test(NAME maystart COMMAND test_maystart)
 
 # src/make/: `make`. Its runs over directories of this PC beside GNU make's over the same.
 find_program(GNU_MAKE NAMES gmake make REQUIRED)
@@ -2955,7 +2960,7 @@ add_test(NAME script_fs COMMAND test_script_fs)
 # src/files/byname_fs.c, the card's side of running a script by its name (docs/design/run-by-name.md),
 # through the file layer over its card in memory (FS_MEM_SRC; over ext4 as its twin): each
 # question as the shell's user, only a regular file counts, no card and a card that isn't adopted.
-add_executable(test_byname_fs test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
+add_executable(test_byname_fs test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c
     ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_byname_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}

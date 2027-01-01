@@ -476,6 +476,28 @@ TEST(root_installs_for_everyone) {
     CHECK(released());
 }
 
+// What root took from a program stays taken when it is updated, and is so before the new one has the name.
+TEST(an_update_keeps_a_program_closed) {
+    static const struct { unsigned had, has; } modes[] = { {0700, 0700}, {0750, 0750}, {0755, 0755}, {0777, 0755}, {0644, 0644}, {0555, 0555} };
+    for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        setup();
+        pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+        run("pkg install /p/foil-1.0.tgz");
+        CHECK_EQ(mode_of("/var/bin/foil", 0), 0755);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/foil", modes[i].had), FS_OK);
+        pack_to("/p/foil-1.1.tgz", "foil", "1.1", "", foil1, &key_mine);
+        run("pkg install /p/foil-1.1.tgz");
+        CHECK_EQ(failed_calls, 0);
+        HAS("installed foil 1.1.0");
+        CHECK_EQ(mode_of("/var/bin/foil", 0), modes[i].has);
+        CHECK_EQ(mode_of("/var/bin/foilold", 0), 0755);     // the one beside it
+        run("pkg remove foil");                             // gone, and its block with it
+        run("pkg install /p/foil-1.1.tgz");
+        CHECK_EQ(mode_of("/var/bin/foil", 0), 0755);
+        clean("/var");
+    }
+}
+
 TEST(a_user_installs_at_home) {
     setup();
     pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
@@ -2599,7 +2621,7 @@ TEST(the_apps_packed_here) {
 TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
           RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
-          RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
+          RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_keeps_a_program_closed); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it);
           RUN(a_library_is_roots); RUN(a_library_without_a_signature); RUN(a_library_for_a_home); RUN(a_library_that_is_being_read); RUN(a_launcher_that_is_being_read); RUN(a_library_opened_too_late_to_be_asked_for); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(what_cant_be_looked_at_is_not_replaced);
