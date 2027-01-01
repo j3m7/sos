@@ -670,7 +670,9 @@ struct __sos_use __sos_use;
 _Static_assert(offsetof(struct __sos_use, most) == offsetof(sos_use_t, most) && offsetof(struct __sos_use, to) == offsetof(sos_use_t, to) &&
                sizeof(sos_use_t) == SOS_USE_BYTES, "as SOS reads it");
 
-void *sbrk(intptr_t more) {
+static uint32_t wanted;                     // how far __sbrk() would have had to go, the last time that it couldn't
+
+__attribute__((visibility("hidden"))) void *__sbrk(intptr_t more) {
     static uint32_t end, cleared;           // SOS clears the heap as far as it is asked to; behind `cleared` it is nobody's
     if (!__sos_use.to) {
         uint32_t room[2];
@@ -685,8 +687,8 @@ void *sbrk(intptr_t more) {
     }
     uint32_t was = __sos_use.to;
     if (more < 0 || was > end || (uint32_t)more > end - was) {
-        if (more > 0)                       // SOS refuses it too, and can say at the end how much was asked for
-            call(SOS_CALL_HEAP_TO, (int)((uint32_t)more > UINT32_MAX - was ? UINT32_MAX : was + (uint32_t)more), 0, 0, 0);
+        if (more > 0)
+            wanted = (uint32_t)more > UINT32_MAX - was ? UINT32_MAX : was + (uint32_t)more;
         errno = ENOMEM;
         return (void *)-1;
     }
@@ -700,6 +702,19 @@ void *sbrk(intptr_t more) {
     }
     __sos_use.to = was + (uint32_t)more;
     return (void *)was;
+}
+
+// SOS refuses it as well. But if the program fails then, it can say what was asked for.
+__attribute__((visibility("hidden"))) void __refused(uint32_t to) {
+    if (to || wanted)
+        call(SOS_CALL_HEAP_TO, (int)(to ? to : wanted), 0, 0, 0);
+}
+
+void *sbrk(intptr_t more) {
+    void *p = __sbrk(more);
+    if (p == (void *)-1 && more > 0)
+        __refused(0);
+    return p;
 }
 
 // --- the start and the end ---

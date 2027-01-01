@@ -64,10 +64,17 @@ static unsigned list_of(size_t size) {
     return ((unsigned)(e - STEPS - 2) << STEPS) + ((size >> (e - STEPS)) & ((1u << STEPS) - 1));
 }
 
+// Nothing that large can be had.
+static void *too_much(void) {
+    errno = ENOMEM;
+    __refused(UINT32_MAX);
+    return NULL;
+}
+
 // A block's size for n bytes, or 0 and ENOMEM.
 static size_t size_for(size_t n) {
     if (n > LARGEST - 16) {
-        errno = ENOMEM;
+        too_much();
         return 0;
     }
     return n <= SMALLEST - 4 ? SMALLEST : (n + 4 + 7) & ~7u;
@@ -138,7 +145,7 @@ static void *use(struct block *b, size_t have, size_t size) {
 
 // The heap's end moves on, so that b, the last block, has `size` bytes, or NULL. What was at b is in no list.
 static int further(struct block *b, size_t size) {
-    if (sbrk((intptr_t)(size - (size_t)((char *)end - (char *)b))) == (void *)-1)
+    if (__sbrk((intptr_t)(size - (size_t)((char *)end - (char *)b))) == (void *)-1)
         return 0;
     if (end->size & BEFORE_FREE)
         take(end->before);
@@ -148,12 +155,12 @@ static int further(struct block *b, size_t size) {
     return 1;
 }
 
-static int at_end(void) { return end && sbrk(0) == MEMORY(end); }
+static int at_end(void) { return end && __sbrk(0) == MEMORY(end); }
 
 static void *grown(size_t size) {
     if (!at_end()) {                        // the first call, or the program took memory by sbrk() itself
-        uintptr_t at = (uintptr_t)sbrk(0), memory = (at + 8 + 7) & ~(uintptr_t)7;
-        if (at == (uintptr_t)-1 || sbrk((intptr_t)(memory - at)) == (void *)-1)
+        uintptr_t at = (uintptr_t)__sbrk(0), memory = (at + 8 + 7) & ~(uintptr_t)7;
+        if (at == (uintptr_t)-1 || __sbrk((intptr_t)(memory - at)) == (void *)-1)
             return NULL;
         end = BLOCK(memory);
         end->size = 0;
@@ -200,6 +207,7 @@ void *malloc(size_t n) {
             errno = e;
             goto found;
         }
+    __refused(0);
     return NULL;
 found:
     take(b);
@@ -225,10 +233,8 @@ void free(void *p) {
 size_t malloc_usable_size(void *p) { return p ? SIZE(BLOCK(p)) - 4 : 0; }
 
 void *calloc(size_t n, size_t each) {
-    if (each && n > SIZE_MAX / each) {
-        errno = ENOMEM;
-        return NULL;
-    }
+    if (each && n > SIZE_MAX / each)
+        return too_much();
     void *p = malloc(n * each);
     return p ? memset(p, 0, n * each) : NULL;
 }
@@ -278,10 +284,10 @@ void *memalign(size_t to, size_t n) {
     if (to <= 8)
         return malloc(n);
     size_t size = size_for(n);
-    if (!size || to >= LARGEST) {
-        errno = ENOMEM;
+    if (!size)
         return NULL;
-    }
+    if (to >= LARGEST)
+        return too_much();
     char *p = malloc(size + to);              // a block of 8 more: at worst p is 8 bytes behind such an address
     if (!p)
         return NULL;

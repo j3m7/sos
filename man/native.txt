@@ -95,9 +95,11 @@ DESCRIPTION
         native: ./words: was refused memory: it has 576 KB and asked for
         958 KB (native -m 1024K gives it more, or cc -heap-size=<bytes>)
 
-    It may ask for still more the next time. Nothing is said of one that ends
-    well, as some try for much and do with less, or that somebody stopped.
-    Programs with the C library of before 1.1.2 in them don't tell SOS.
+    The size is named only if so much is free at that moment, and the program
+    may ask for still more the next time. Nothing is said of one that ends
+    well, as some try for much and do with less, or that somebody stopped. It
+    takes the package libc 1.1.2 or newer, and a program built with -static
+    has to be built again with that.
 
     Where a program's code and data can lie apart, as 'cc' makes them
     without an option, and its file is root's alone, all copies that run use

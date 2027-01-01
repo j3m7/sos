@@ -4083,6 +4083,28 @@ TEST(refused_memory) {
             nothing_held();
         }
 #undef GIVES
+    for (int may = 0; may < 2; may++) {                 // who may not say `native` started an installed one by its name
+        fresh();
+        fs_mkdir(&FS_SYSTEM, "/var");
+        fs_mkdir(&FS_SYSTEM, "/var/bin");
+        wish(16384);
+        CHECK_EQ(fs_mem_put("/var/bin/prog", file, file_len), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var", 0755), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin", 0755), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/prog", 0755), FS_OK);
+        fs_set_card_owners(FS_OWNERS_OURS);
+        gate_shut = !may;
+        sh.by_name = true;
+        native("native /var/bin/prog");
+        CHECK(!failed && t);
+        loaded();
+        t->refused = t->at.stack_low + 1;
+        core1_ends(NATIVE_EXITED, 1);
+        CHECK(!step(false));
+        CHECK(strstr(said, may ? " (native -m 256K gives it more, or cc -heap-size=<bytes>)\n" : " (root can give it more: native -m 256K)\n"));
+        nothing_held();
+    }
     fresh();                                            // Ctrl-C: the line has gone
     native("native /prog");
     loaded();
@@ -4464,6 +4486,43 @@ static int version_of(unsigned i) {
     return found;
 }
 
+static bool is_loaded(unsigned i);
+static void load_all(void);
+
+// Its code lies beside its arena: the next start needs room for both, and `time` counts what is its own of it.
+TEST(refused_memory_beside_code) {
+    unsigned free_for_arena = 0, other_has_it = 0;
+    for (int others = 0; others < 2; others++)
+        for (uint32_t n = POOL_BYTES / 4; n < POOL_BYTES * 3 / 4; n += 512) {
+            shared_fresh();
+            native("native -m 64K /var/bin/x");
+            if (others)
+                native("native -m 64K /var/bin/x");
+            load_all();
+            CHECK(is_loaded(0) && !others == !is_loaded(1) && parts_at(0) && !parts_at(1));
+            const uint32_t code = parts_at(0)->bytes;
+            const size_t piece = core1_mem_arena_piece(256 * 1024) + core1_mem_arena_piece(sizeof(native_aside_t)) - CORE1_ARENA_WAY;
+            cur = 0;
+            t->refused = t->at.stack_low + 1;
+            void *taken = psheap_alloc(n);
+            said[0] = '\0';
+            core1_ends(NATIVE_EXITED, 1);
+            CHECK(!step(false));
+            const bool alone = heap_psram_top_fits(piece), both = heap_psram_top_fits(piece + code);
+            const bool fits = others ? alone : both, says_no = strstr(said, "isn't free now") != NULL, says_yes = strstr(said, "native -m 256K") != NULL;
+            CHECK(says_yes == fits && says_no != fits);
+            *(others ? &other_has_it : &free_for_arena) += alone && !both;
+            if (taken)
+                psheap_free(taken);
+            if (others) {
+                cur = 1;
+                core1_ends(NATIVE_EXITED, 0);
+                CHECK(!step(false));
+            }
+        }
+    CHECK(free_for_arena && other_has_it);              // the range had the sizes that tell the two apart
+}
+
 static void clears(unsigned i) {
     cur = i;
     if (t->stage == NATIVE_CLEARING)
@@ -4733,6 +4792,21 @@ TEST(without_a_hash) {
         CHECK(tasks[0]->at.mem.code.start != tasks[1]->at.mem.code.start);
         all_over();
     }
+    // Such code is in both of `time`'s figures: what it had, and what it was refused.
+    shared_fresh();
+    no_hash = true;
+    n_used = 0;
+    native("native -m 64K /var/bin/x");
+    load_all();
+    cur = 0;
+    t->use_at = t->at.heap;
+    t->use.to = t->at.heap + 1000;
+    t->refused = t->at.stack_low + 5000;
+    core1_ends(NATIVE_EXITED, 1);
+    CHECK(!step(false));
+    CHECK(n_used == 1 && used_most.given > 65536 && used_most.refused == used_most.given + 5000);
+    CHECK(strstr(said, "it has 64 KB and asked for 69 KB (native -m 256K"));
+    nothing_held();
 }
 
 TEST(no_place_for_it) {
@@ -7285,6 +7359,7 @@ TEST_MAIN(
     RUN(room_for_another);
     RUN(two_in_a_line);
     RUN(one_is_still_ending);
+    RUN(refused_memory_beside_code);
     RUN(two_share_their_code);
     RUN(two_names_of_one_file);
     RUN(a_start_waits_for_another);
