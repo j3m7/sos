@@ -556,7 +556,7 @@ TEST(every_request_takes_a_path_of_511_bytes) {
     by_path(FXP_STAT, 28, moved);
     by_path(FXP_STAT, 29, up);
     rename_path(30, moved, t.file);                 // onto a file that is there: refused
-    rename_path(31, moved, relative);               // onto itself, spelled another way: nothing
+    rename_path(31, moved, relative);               // onto itself, spelled another way: refused
     rename_path(32, moved, "/t/down");              // the first name long
     rename_path(33, "/t/down", moved);              // the second
     by_path(FXP_REALPATH, 34, t.file);
@@ -572,7 +572,7 @@ TEST(every_request_takes_a_path_of_511_bytes) {
     CHECK_EQ(attrs_size(28, &perm), 2016);
     CHECK(status_of(29) > FX_OK);                   // gone from its old name
     CHECK_EQ(status_of(30), FX_FAILURE);
-    CHECK_EQ(status_of(31), FX_OK);
+    CHECK_EQ(status_of(31), FX_FAILURE);            // as OpenSSH's server
     CHECK_EQ(status_of(32), FX_OK);
     CHECK_EQ(status_of(33), FX_OK);
     CHECK(realpath_is(34, t.file));
