@@ -269,8 +269,7 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
     return FSHOST_NOW;
 }
 
-static uint64_t lscr_step(fshost_t *h, void *self) {
-    lscr_t *s = self;
+static uint64_t screen_work(fshost_t *h, lscr_t *s) {
     if (!s->ops->there(s->job)) {       // freed by `kill`: ops->then() says so
         s->closing = true;
         fshost_close(h, 0);
@@ -306,6 +305,17 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
         return FSHOST_NOW;
     }
     return due == FSHOST_NONE || due > now + left ? now + left : due;
+}
+
+static uint64_t lscr_step(fshost_t *h, void *self) {
+    lscr_t *s = self;
+    uint64_t due = screen_work(h, s);
+    if (!s->ops->beside || s->closing || s->ended_by || !s->ops->there(s->job))
+        return due;
+    uint32_t wake_on = 0;
+    uint64_t other = s->ops->beside(s->job, &wake_on);
+    fshost_wake_on(h, wake_on);
+    return other < due ? other : due;
 }
 
 static void lscr_stop(fshost_t *h, void *self, bool cancel) {

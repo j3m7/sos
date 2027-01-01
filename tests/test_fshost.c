@@ -251,8 +251,10 @@ static void fake_key(fshost_t *h, void *self, int key) {
 static uint64_t fake_step(fshost_t *h, void *self) {
     fake_t *f = self;
     f->steps++;
-    if (f->wakes)
-        fshost_wake_on(h, f->wakes);
+    if (f->wakes) {                         // in two calls: both count
+        fshost_wake_on(h, f->wakes & 4);
+        fshost_wake_on(h, f->wakes & ~4u);
+    }
     if (f->close_in_step) {
         f->close_in_step = false;
         fshost_close(h, f->close_result);
