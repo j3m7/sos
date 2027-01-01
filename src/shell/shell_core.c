@@ -4617,9 +4617,6 @@ bool shell_dispatch(shell_t *sh, const shell_cmd_t *const *tables, int argc, cha
                     return true;
                 }
             }
-            if (sh->job.elevated && !shell_user_is_root(shell_login_uid(sh)) &&
-                !strcmp(cmd, "lua"))
-                own_word(sh, "sudo: a Lua script runs as \"nobody\", not as root\n");
             unsigned granted = shell_rights(sh);
             unsigned need = c->flags & (SHELL_ROOT | SHELL_CONSOLE);
             int upto = 0, saves = c->flags & SHELL_SAVES ? 0 : -1;  // the word flagged SHELL_SAVES

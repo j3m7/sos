@@ -99,8 +99,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - compute hashes, convert to and from base64 and JSON, and do dense linear algebra in C;
   - set timers, log, and read the clock and the board's health.
 
-  A script works on files as the user who started it ("nobody" when root, `cron` or the boot
-  started it), never with root's rights, and can't run shell commands.
+  A script works on files as the user who started it, root's with root's rights, and can't run shell commands.
 - **Updates over the network (Pico Plus 2 W):** `update install` writes a new image from the card
   (copied there with `scp`, say) into the other of two firmware slots and starts it on trial. If
   it doesn't come up healthy, the board goes back to the firmware from before. A Pico 2 W is

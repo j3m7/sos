@@ -18,12 +18,13 @@ static ap_refused_client_t *find(ap_refused_t *r, const uint8_t mac[6], uint32_t
     return NULL;
 }
 
+// A free place, or that of the oldest step. One that was sent away keeps its own until its minute is over: NULL if all do.
 static ap_refused_client_t *place(ap_refused_t *r, uint32_t now) {
-    ap_refused_client_t *best = &r->c[0];
+    ap_refused_client_t *best = NULL;
     for (unsigned i = 0; i < AP_REFUSED_N; i++) {
         if (over(&r->c[i], now))
             return &r->c[i];
-        if (now - r->c[i].at > now - best->at)
+        if (r->c[i].step != DONE && (!best || now - r->c[i].at > now - best->at))
             best = &r->c[i];
     }
     return best;
@@ -38,6 +39,8 @@ void ap_refused_assoc(ap_refused_t *r, const uint8_t mac[6], uint32_t reason, ui
     ap_refused_client_t *c = find(r, mac, now);
     if (reason == AP_REFUSED_KEY && !c) {
         c = place(r, now);
+        if (!c)
+            return;
         memcpy(c->mac, mac, 6);
         step(c, REFUSED, now);
     } else if (c && c->step != DONE && (reason == AP_REFUSED_KEY || !reason)) {

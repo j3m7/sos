@@ -192,32 +192,34 @@ const char *script_path(const char *p) {
 
 static const script_file_mark_t no_mark;        // nothing to compare
 
-static script_result_t read_piece(const char *path, uint32_t offset, bool run, const script_file_mark_t *mark,
+static script_result_t read_piece(const char *path, uint32_t offset, uint8_t what_for, const script_file_mark_t *mark,
                                   const uint8_t **data, uint32_t *len) {
     set_path(path);
     script_req.offset = offset;
-    script_req.run = run;
+    script_req.what_for = what_for;
     script_req.mark = *mark;
     return with_payload(request(LR_READ), data, len);
 }
 
 script_result_t script_read(const char *path, uint32_t offset, const uint8_t **data, uint32_t *len) {
-    return read_piece(path, offset, false, &no_mark, data, len);
+    return read_piece(path, offset, SCRIPT_READ_DATA, &no_mark, data, len);
 }
 
-script_result_t script_read_to_run(const char *path, uint32_t offset, script_file_mark_t *mark,
-                                   const uint8_t **data, uint32_t *len) {
-    script_result_t r = read_piece(path, offset, true, offset ? mark : &no_mark, data, len);
+static script_result_t read_code(const char *path, uint32_t offset, uint8_t what_for, script_file_mark_t *mark,
+                                 const uint8_t **data, uint32_t *len) {
+    script_result_t r = read_piece(path, offset, what_for, offset ? mark : &no_mark, data, len);
     *mark = script_ans.mark;
     return r;
 }
 
-script_result_t script_read_marked(const char *path, uint32_t offset, script_file_mark_t *mark,
+script_result_t script_read_to_run(const char *path, uint32_t offset, script_file_mark_t *mark,
                                    const uint8_t **data, uint32_t *len) {
-    script_result_t r = read_piece(path, offset, false, mark, data, len);
-    if (r == SCRIPT_OK)
-        *mark = script_ans.mark;
-    return r;
+    return read_code(path, offset, SCRIPT_READ_TO_RUN, mark, data, len);
+}
+
+script_result_t script_read_module(const char *path, uint32_t offset, script_file_mark_t *mark,
+                                   const uint8_t **data, uint32_t *len) {
+    return read_code(path, offset, SCRIPT_READ_MODULE, mark, data, len);
 }
 
 // One piece of a write (LR_WRITE_*).

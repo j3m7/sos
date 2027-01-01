@@ -76,9 +76,7 @@ Someone writing Lua apps wants `plot data.csv 10`, with Tab completing `plot`, a
   name is passed over, so `~/bin/plot/` doesn't hide `/var/bin/plot`.
 - **Never the working directory**, and **never a home for root**: root doesn't run what a user
   can put in their own `bin` (Unix's advice against `.` and others' directories in root's
-  `PATH`). Root runs a user's *shell* script by its path, on purpose; a user's *Lua* script it
-  can't, by name or by path, since root's Lua runs as "nobody" (permissions.md §3), who can't
-  enter a home.
+  `PATH`). Root runs a user's script by its path, on purpose, and is warned.
 - **`/var/bin`** joins the layout (permissions.md §5) as root 0755: what's there, root put there.
   `/home/<name>/bin` isn't made: a user makes it, and a missing one is passed over.
   A user's `bin` is searched only while `/home/<name>` is a directory of that user's uid (what `cd`
@@ -183,8 +181,7 @@ starter's credential. Once the gates are built:
   `./plot`, `lua plot`, `lua -e`, the prompt, `lua -b`, a by-name app or a `lua` line inside an
   `sh` script (which stops there, as a failed line does), and their scheduled entries. The
   message is `start_job()`'s, as for `lua`: `lua: not allowed (ls -l /sys/bin/lua)`.
-- **Root by name is tested as root**, and the script then runs as "nobody", as `lua <file>` from
-  root does (groups.md §5.1).
+- **Root by name is tested as root**, and the script runs as root, as `lua <file>` from root does.
 - **They can still read, copy and edit** the app (its own mode decides that); only running is
   gated.
 - **Tab and `help` don't offer** a Lua app to a user its gate refuses (§8).
@@ -218,12 +215,11 @@ return main(...)
   read, not execute. The example is run once on a board before
   it goes in docs/lua.md.
 - `/var/apps` joins the layout as root 0755; a user's are in `~/apps`, which nothing makes.
-- **Root's apps run as "nobody"** (§3), so everything a root-installed Lua app reads must be
-  readable by others: the launcher 0755, `/var/apps/<name>` 0755, its files 0644. The mask of 022
-  gives that by default; a `chmod` that narrows them breaks the app for root and for everyone.
+- **What a root-installed Lua app reads** must be readable by others, if they are to run it: the launcher 0755,
+  `/var/apps/<name>` 0755, its files 0644. The mask of 022 gives that by default.
 - **A user's own modules:** a script a user starts searches `/home/<name>/lib/?.lua` and
   `/home/<name>/lib/?/init.lua` after its own directory and before `/var/lua/lib`, so a user can
-  keep modules shared by their apps without root. Root's scripts keep today's path. The Lua job
+  keep modules shared by their apps without root. Root's are in `/root/lib` (since 2026-12-31). The Lua job
   carries the user's home for this (it has the working directory, not the home, today), and
   `lua_script_path()` takes it. The cost: a `require` of a module in `/var/lua/lib` makes two
   more failed lookups first.
@@ -250,8 +246,8 @@ return main(...)
   that is found but may not run says why, in the short forms of the lookup's refusals: `(not marked
   to run)`, `(unknown interpreter '/usr/bin/env lua')`, `(can't be read: <reason>)`, `(lua, not
   allowed: ls -l /sys/bin/lua)`. The status is failed when a name is not found.
-  Reasons come in a run's order (the gate, then the execute mark), and a Lua app's mark is tested for
-  the credential it runs as ("nobody" for root's shell), as Tab and `help` do. Tab looks at 16 names
+  Reasons come in a run's order (the gate, then the execute mark), and both are tested for the
+  caller, as Tab and `help` do. Tab looks at 16 names
   in all (`BYNAME_TAB_LIMIT`) and says "more" past them; `help`, an explicit command, looks at 64 a
   directory.
 
@@ -304,10 +300,9 @@ return main(...)
    a card without it). `script_job.home` is `/home/<name>` of the user the script runs as when
    that home is theirs (`files_home_dir()`, the rule `cd` and the search of `bin` use), else
    empty; `job_home()` sets it at the start, `lua_script_path(L, path, home)` puts
-   `<home>/lib/?.lua;<home>/lib/?/init.lua` after the script's directory. Every route follows
-   `script_uid()`: a user's shell (and its `lua -b`, and an `sh` script's `lua` line), a user's
-   task (`bg_name`) and a user's by-name start have it; root's, "nobody"'s and a start with no
-   channel have none. `lua -e` and the prompt of a user get it too (with no directory of their
+   `<home>/lib/?.lua;<home>/lib/?/init.lua` after the script's directory. Every route has it: a
+   shell (and its `lua -b`, and an `sh` script's `lua` line), a task and a start by name, root's with `/root`;
+   a start with no channel has none. `lua -e` and the prompt of a user get it too (with no directory of their
    own, only `~/lib`, then the default).
 
 None depended on groups.md; its gates are built (§6).

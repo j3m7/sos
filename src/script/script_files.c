@@ -27,7 +27,7 @@ typedef struct {
 } script_open_t;
 
 bool script_files_serve(openfiles_t **files, const fs_cred_t *who, const openfiles_req_t *req,
-                        uint8_t *data, openfiles_ans_t *ans, const char **why) {
+                        uint8_t *data, openfiles_ans_t *ans, const char **why, openfiles_told_t *changes, void *of) {
     *why = NULL;
     if (!*files) {
         script_open_t *o = heap_zalloc(HEAP_LUA, sizeof *o);
@@ -38,6 +38,8 @@ bool script_files_serve(openfiles_t **files, const fs_cred_t *who, const openfil
         }
         *files = &o->files;
         openfiles_begin(*files, &o->paths, who, "/");      // a script's paths come resolved
+        (*files)->changes = changes;
+        (*files)->changes_of = of;
     }
     if (!openfiles_serve(*files, req, data, ans))
         return false;
