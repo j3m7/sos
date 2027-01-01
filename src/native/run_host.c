@@ -37,6 +37,7 @@
 #include "edit/taskscreen.h"
 #include "files/files.h"
 #include "files/path.h"
+#include "files/rm.h"
 #include "files/stage.h"
 #include "fs/fs.h"
 #include "native/codecopy.h"
@@ -45,6 +46,7 @@
 #include "net/progconn.h"
 #include "script/script_opts.h"
 #include "script/script_rights.h"
+#include "shell/progline.h"
 #include "shell/termtext.h"
 #include "time/timesync.h"
 
@@ -113,6 +115,8 @@ typedef struct {
     uint32_t noted_path;                // a hash of the protected path that was recorded (notes_change())
     uint8_t noted;                      // lines written of them, 2 at most
     char close_error[64];               // of a file the program left open; "": none
+    uint8_t left;                       // which of aside->marks couldn't be removed, a bit each
+    progline_t progress;                // SOS_CALL_PROGRESS
     // Its standard input.
     bool piped;                         // a pipe comes into its line
     bool input;                         // ... and has something for it: only its job's step can see that
@@ -270,6 +274,8 @@ static void note_memory(const prog_t *p) {
 // Its line is over before it is (Ctrl-C, a pipe nobody reads any more): `time` says what it had used at its last call.
 static void leaves_line(prog_t *p) {
     note_memory(p);
+    if (p->owner)
+        progline_clear(&p->progress, p->owner);
     p->owner = NULL;
 }
 
@@ -537,7 +543,8 @@ static const char *no_memory(size_t arena, bool apart) {
 }
 
 // A program of root's is about to change `path`: recorded as a command's change is (files_note_change()), the first protected
-// path and then once that there are more.
+// path and then once that there are more. What SOS removes at its end (an unfinished file) was recorded as it was made: so this
+// writes nothing when the line has gone and there is no owner to name.
 static void notes_change(void *of, const char *path) {
     prog_t *p = of;
     if (p->noted > 1 || !path_is_protected(path))
@@ -551,6 +558,13 @@ static void notes_change(void *of, const char *path) {
     p->noted_path = h;
     // As root: this is no step of its line's job, whose rights shell_log_change() would go by.
     shell_log_change_as(p->owner, SHELL_UID_ROOT, "native: %.60s: asks to change %s%.100s", p->desc, more, path);
+}
+
+// The calls say only EBUSY of it: whose directory it is isn't every program's to know.
+static bool somebody_works_in(void *of, const char *path) {
+    const prog_t *p = of;
+    const char *who;
+    return rm_cwd_used(p->calls->who, NULL, path, &who) != NULL;
 }
 
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
@@ -615,15 +629,19 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
             why = "out of memory";
         else if (!openfiles_begin(p->calls, &p->aside->paths, cred, sh->cwd))
             why = "path too long";
-        else if (fs_cred_is_root(cred)) {
-            p->calls->changes = notes_change;
+        else {
             p->calls->changes_of = p;
+            p->calls->busy = somebody_works_in;
+            p->calls->mark_paths = p->aside->marks;
+            p->calls->changes = fs_cred_is_root(cred) ? notes_change : NULL;
             p->noted = 0;
         }
     }
     if (!why) {
         p->piece = p->piece_done = p->cleared = 0;
         p->load_error[0] = p->cut_why[0] = p->close_error[0] = '\0';
+        p->left = 0;
+        p->progress = (progline_t){ 0 };
         p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = p->input = false;
         p->line_len = p->line_at = p->tail_len = p->last_len = p->stack_seen = 0;
         p->tail_ok = true;
@@ -795,6 +813,8 @@ static const char *call_name(prog_t *p) {
         [SOS_CALL_UNLINK] = "unlink", [SOS_CALL_RENAME] = "rename", [SOS_CALL_MKDIR] = "mkdir",
         [SOS_CALL_RMDIR] = "rmdir", [SOS_CALL_CHMOD] = "chmod", [SOS_CALL_FSYNC] = "fsync",
         [SOS_CALL_UTIMENS] = "utimens", [SOS_CALL_FSETATTR] = "fsetattr",
+        [SOS_CALL_KEEP] = "keep", [SOS_CALL_RENAME_AS] = "rename as", [SOS_CALL_SETATTR_IF] = "setattr if",
+        [SOS_CALL_MKDIR_STAT] = "mkdir stat", [SOS_CALL_PROGRESS] = "progress",
         [SOS_CALL_OPENDIR] = "opendir", [SOS_CALL_READDIR] = "readdir", [SOS_CALL_CLOSEDIR] = "closedir",
         [SOS_CALL_GETCWD] = "getcwd", [SOS_CALL_TIME] = "time", [SOS_CALL_SCREEN_OPEN] = "screen open",
         [SOS_CALL_SCREEN_DRAW] = "screen draw", [SOS_CALL_SCREEN_KEY] = "screen key",
@@ -887,6 +907,10 @@ static bool asks_screen(prog_t *p) {
     return p->serving && p->req.number >= SOS_CALL_SCREEN_OPEN && p->req.number <= SOS_CALL_SCREEN_CLOSE;
 }
 
+static bool shows_progress(const prog_t *p) {
+    return p->serving && p->req.number == SOS_CALL_PROGRESS;
+}
+
 static void serve_screen(prog_t *p) {
     if (taskscreen_is_open(job_of(p)))
         return;
@@ -971,6 +995,16 @@ static bool serve_own(prog_t *p) {
         if (p->serving)
             loop_due_now();             // for the view, or job_step()
         return true;
+    case SOS_CALL_PROGRESS:             // job_step() draws it, behind what it printed before
+        if (p->req.len > SOS_PROGRESS_MAX || p->req.arg[0] > p->req.len)
+            answered(p, -SOS_EINVAL, 0);
+        else if (taskscreen_is_open(job_of(p)))
+            answered(p, -SOS_EBUSY, 0);
+        else if (!p->owner)
+            answered(p, -SOS_ENOTTY, 0);
+        else
+            loop_due_now();
+        return true;
     case SOS_CALL_GETCWD: {
         uint32_t n = (uint32_t)strlen(p->calls->paths->cwd) + 1;
         if (n > p->req.arg[0]) {
@@ -1015,6 +1049,8 @@ static void serve_now(prog_t *p) {
         serve_screen(p);
         return;
     }
+    if (shows_progress(p))              // job_step()'s, which may not come for a while: the terminal has no room
+        return;
     if (serve_conns(p))
         return;
     openfiles_ans_t ans;
@@ -1037,7 +1073,7 @@ static void serve(prog_t *p) {
         return;
     look_begins(p);
     serve_now(p);
-    if (asks_screen(p) || reads_input(p))
+    if (asks_screen(p) || reads_input(p) || shows_progress(p))
         look_dropped(p);
     look_ends(p, false);
 }
@@ -1048,16 +1084,41 @@ static bool files_closed(prog_t *p) {
     conns_end(p);
     if (!openfiles_close_one(p->calls, &err))
         return true;
-    if (err != FS_OK && !p->close_error[0])
+    if (p->calls->left) {
+        for (int i = 0; i < OPENFILES_MARKS; i++)
+            p->left |= (uint8_t)((p->calls->left == p->aside->marks[i]) << i);
+    } else if (err != FS_OK && !p->close_error[0])
         snprintf(p->close_error, sizeof p->close_error, "a file it left open: %s", fs_strerror(err));
     loop_due_now();
     return false;
 }
 
+// What report() and the log say of its files.
+static void say_files(prog_t *p, shell_t *sh) {
+    if (p->close_error[0])
+        shell_eprintf(sh, "native: %s: %s\n", p->desc, p->close_error);
+    for (int i = 0; i < OPENFILES_MARKS; i++) {
+        if (!(p->left >> i & 1))
+            continue;
+        char *name = (char *)p->aside->data;    // nobody's any more
+        termtext_line(name, OPENFILES_PATH - 1, p->aside->marks[i]);
+        shell_eprintf(sh, "native: %s: ", p->desc);     // in pieces: the path alone may be longer than it takes
+        shell_ewrite(sh, name, strlen(name));
+        shell_eprintf(sh, " is left (remove it)\n");
+    }
+}
+
+#define LEFT_PIECE 80                   // what LOG_LINE_MAX leaves beside the time and the words
+
 // The end without the shell's job: what report() would have said of its files goes to the log.
 static void finish_unseen(prog_t *p) {
     if (p->close_error[0])
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %s: %s", p->desc, p->close_error);
+    for (int i = 0; i < OPENFILES_MARKS; i++)   // a long path in several lines, as one is cut (LOG_LINE_MAX)
+        for (const char *s = p->aside->marks[i]; (p->left >> i & 1) && *s; s += strnlen(s, LEFT_PIECE))
+            log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %.24s: left, remove it: %s%.*s", p->desc, s == p->aside->marks[i] ? "" : "...", LEFT_PIECE, s);
+    if (p->owner)
+        progline_clear(&p->progress, p->owner);
     taskscreen_forget(job_of(p));                // its shell closes it when it goes on
     finish(p);
 }
@@ -1106,8 +1167,7 @@ static void poll_task(prog_t *p) {
         shell_question_drop_by(sh, input_answer, job_of(p));
         p->asking = false;
         shell_eprintf(sh, "native: %s: %s\n", p->desc, p->cut_why[0] ? p->cut_why : "stopped ('kill')");
-        if (p->close_error[0])
-            shell_eprintf(sh, "native: %s: %s\n", p->desc, p->close_error);
+        say_files(p, sh);
         shell_show_input(sh);
         finish(p);
         return;
@@ -1161,6 +1221,8 @@ static void note_tail(prog_t *p, const char *s, uint32_t n) {
 static void drain(prog_t *p, shell_t *sh) {
     uint32_t left = out_waiting(p);
     __dmb();
+    if (left)
+        progline_clear(&p->progress, sh);
     while (left) {
         const bool err = p->task->err;              // the same for all of `left`
         int space = (err ? shell_ewrite_space(sh) : shell_write_space(sh)) / 2;     // room for "\n" -> "\r\n"
@@ -1195,10 +1257,10 @@ static const char *link_error(const prog_t *p) {
 #endif
 
 static void report(prog_t *p, shell_t *sh) {
-    if (p->close_error[0]) {
-        shell_eprintf(sh, "native: %s: %s\n", p->desc, p->close_error);
+    progline_clear(&p->progress, sh);
+    say_files(p, sh);
+    if (p->close_error[0] || p->left)
         shell_job_failed(sh);
-    }
     if (p->cut_why[0]) {
         shell_eprintf(sh, "native: %s\n", p->cut_why);
     } else if (p->load_error[0]) {
@@ -1405,6 +1467,7 @@ static bool screen_step(prog_t *p, shell_t *sh) {
     }
     if (out_waiting(p))
         return false;
+    progline_clear(&p->progress, sh);
     p->last_len = 0;
     p->last_cut = p->words_due = false;
     if (p->piped)
@@ -1432,6 +1495,7 @@ static bool input_step(prog_t *p, shell_t *sh) {
     // The shell draws the line again as it is edited, from its question on: that is what the program has
     // put in front of it, which is on the screen already.
     look_dropped(p);
+    progline_clear(&p->progress, sh);
     p->tail[p->tail_len] = '\0';
     p->asking = true;
     bool person = shell_has_terminal(sh) || shell_in_background(sh) || shell_part_asks(sh);     // (then for `fg` to ask)
@@ -1480,6 +1544,35 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
     shell_run_job(sh, job_step, job_of(p));
 }
 
+// The program's progress line, as a command's (shell/progline.h). The answer: in how many ms the next one would be drawn.
+static void progress_step(prog_t *p, shell_t *sh) {
+    progline_t *line = &p->progress;
+    const uint32_t head = p->req.arg[0], n = p->req.len;
+    if (!n) {
+        progline_clear(line, sh);
+        answered(p, 0, 0);
+        return;
+    }
+    if (!line->on)
+        progline_start(line, sh, true);
+    if (!line->on) {
+        answered(p, -SOS_ENOTTY, 0);
+        return;
+    }
+    // Not over the start of a line that the program has printed.
+    if (!p->tail_len && p->tail_ok && progline_due(line, sh)) {
+        char text[2][SOS_PROGRESS_MAX + 1];
+        memcpy(text[0], p->aside->data, head);
+        memcpy(text[1], p->aside->data + head, n - head);
+        text[0][head] = text[1][n - head] = '\0';
+        for (int i = 0; i < 2; i++)
+            termtext_line(text[i], SOS_PROGRESS_MAX, text[i]);
+        progline_draw(line, sh, text[0], text[1]);
+    }
+    uint64_t since = time_us_64() - line->drawn_us;
+    answered(p, since < PROGLINE_EVERY_US ? (int32_t)((PROGLINE_EVERY_US - since + 999) / 1000) : PROGLINE_EVERY_US / 1000, 0);
+}
+
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p) {
@@ -1498,6 +1591,8 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
     look_at_pipe(p, sh);
     if (screen_step(p, sh))
         return true;
+    if (shows_progress(p) && runs(p) && !stopping(p) && !out_waiting(p))
+        progress_step(p, sh);
     if (reads_input(p) && runs(p) && !stopping(p) && !out_waiting(p) && input_step(p, sh))
         return false;
     if (runs(p) || out_waiting(p) || !files_closed(p))
