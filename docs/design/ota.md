@@ -45,11 +45,13 @@ A partition table with an A/B pair. The stores stay where they are, counted from
 | `0x010000` | 4 MB | slot A |
 | `0x410000` | 4 MB | slot B |
 | `0x810000` | 12 KB | copies of two of the old image's sectors, and the update record (§6) |
-| `0x813000` | 7.9 MB | free |
+| `0x813000` | 1.9 MB | free |
+| `0x9f0000` | 6 MB | copies of programs' code ([program-file.md](program-file.md) §8) |
+| `0xff0000` | 24 KB | free |
 | `0xff6000` | 40 KB | the ten stores, as today |
 
 The Plus 2 W's release image is 2,116 KB (v0.2.0), about half a slot. The ROM maps a slot of up to
-4 MB with one address register, and the free space stays in one piece for something else
+4 MB with one address register, and the space behind the slots stayed in one piece: programs' code is there now
 ([board-plus2w.md](board-plus2w.md) §10, question 6).
 
 The unpartitioned space keeps read and write permission for the bootloader: `tools/provision.sh`

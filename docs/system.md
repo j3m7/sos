@@ -244,6 +244,7 @@ without `temp cal` still reads the configuration (and ignores it).
 | Flash, the sector below that | wrong console passwords (`failflash.c`) |
 | Flash, the sector below that | reset history and the RTC drift baseline (`history_board.c`, `uptime history`) |
 | Flash, 3 sectors below it | the settings, second copies, in the same order |
+| Flash, 0x9f0000 to 0xfeffff (Plus 2 W) | copies of programs' code, not sealed ([program-file.md](design/program-file.md) §8) |
 
 The offsets are in `src/core/flashlayout.h`, which checks at build time that each store is
 below the one before it. Every store checks at boot that the image ends below its sector, and
