@@ -1654,6 +1654,28 @@ target_include_directories(test_http_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/st
 target_compile_options(test_http_gzip PRIVATE -O2)  # a hundred answers a byte at a time, the sanitizers on
 target_link_libraries(test_http_gzip PRIVATE zlib_host)
 add_test(NAME http_gzip COMMAND test_http_gzip)
+# The command `http`, over a fake connection.
+add_executable(test_http_cmd test_http_cmd.c ${SOS_ROOT}/src/net/http.c ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c)
+target_include_directories(test_http_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_link_libraries(test_http_cmd PRIVATE zlib_host)
+add_test(NAME http_cmd COMMAND test_http_cmd)
+# The program http (apps/http), a module which the same suite loads, its calls served by the firmware's net/progconn.c.
+add_library(http_program MODULE ${SOS_ROOT}/apps/http/host.c ${SOS_ROOT}/apps/http/conn.c ${SOS_ROOT}/src/net/http.c ${SOS_ROOT}/src/net/http_msg.c
+    ${SOS_ROOT}/src/shell/termtext.c)
+set_source_files_properties(${SOS_ROOT}/apps/http/host.c PROPERTIES COMPILE_DEFINITIONS "malloc=program_malloc;calloc=program_calloc;realloc=program_realloc")
+target_include_directories(http_program PRIVATE ${SOS_ROOT}/apps/http ${SOS_ROOT} ${SOS_ROOT}/src)
+target_compile_definitions(http_program PRIVATE SOS_PROGRAM)
+target_compile_options(http_program PRIVATE -USOS_HAVE_FILES -DSOS_HAVE_FILES=0)
+set_target_properties(http_program PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+target_link_options(http_program PRIVATE -Wl,-Bsymbolic)
+add_executable(test_http_program test_http_cmd.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_http_program PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_compile_definitions(test_http_program PRIVATE SOS_HTTP_PROGRAM="$<TARGET_FILE:http_program>")
+target_link_libraries(test_http_program PRIVATE ${CMAKE_DL_LIBS})
+set_target_properties(test_http_program PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(test_http_program http_program)
+add_test(NAME http_program COMMAND test_http_program)
 
 # src/httpd: the web server's request head and the path it names (docs/design/httpd.md §4).
 add_executable(test_http_req test_http_req.c ${SOS_ROOT}/src/httpd/http_req.c)
@@ -4011,6 +4033,9 @@ add_test(NAME fs_ext4_cuts_rewrites COMMAND test_fs_ext4_cuts --rewrites)
 add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
 add_test(NAME fs_ext4_cuts_rewrites_smallest
     COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
+# Saves over a file that is there, with room on the card and without.
+add_test(NAME fs_ext4_cuts_replaces COMMAND test_fs_ext4_cuts --replaces)
+add_test(NAME fs_ext4_cuts_replaces_full COMMAND test_fs_ext4_cuts --replaces --full 160)
 # The mix of calls under the 64 KB budget of a board without PSRAM, with the cache's clean and
 # checkpoint-waiting blocks given back to make room: cut at every write, so also between a
 # trim's write of a block to its place and the journal's superblock update.
@@ -4513,7 +4538,7 @@ endif()
 # fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change. The last three
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
-    "^fs_ext4_cuts_(appends|rewrites|soak)" "^stage_ext4_replace_cuts$"
+    "^fs_ext4_cuts_(appends|rewrites|replaces|soak)" "^stage_ext4_replace_cuts$"
     "^fs_ext4(_part_[0-9]+)?$" "^fs_ext4_(small_)?(grouped_)?failures$" "^stage_ext4$")
 
 # Nothing is compiled before the libraries' pins are checked against the ones CMake resolved

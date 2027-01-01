@@ -143,7 +143,8 @@ WHAT RUNS
     script can't run commands: a task that needs them is a shell script. A
     script can't be run by its name in a schedule: write 'lua <file>', 'sh
     <file>' or 'native <file>' ("give the path"), so that an entry doesn't
-    change meaning when a file is added to a bin directory. 'native <file>'
+    change meaning when a file is added to a bin directory. Nor can a pattern
+    or '$?' stand where a command does. 'native <file>'
     needs root's permission ('man native'); an installed program by its name
     doesn't. At the limit or 'cron stop' the script is asked to stop
     ('cron stop' says "stopping"). One that hasn't stopped 30 s later is

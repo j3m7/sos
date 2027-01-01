@@ -58,7 +58,8 @@ enum {                                  // sos_conn_info_t.state
 
 #define SOS_CONN_IS_TLS12        1u     // sos_conn_info_t.flags
 #define SOS_CONN_DATES_UNCHECKED 2u     // the certificates' dates weren't checked: the clock isn't set
-#define SOS_CONN_CERT_KNOWN      4u     // subject and issuer are the server certificate's
+#define SOS_CONN_CERT_KNOWN      4u     // subject, issuer and cert_not_after are the server certificate's
+#define SOS_CONN_UNTRUSTED       8u     // it failed for want of a trusted root: approving untrusted_issuer's may help
 
 // The texts have their zero. They come from outside: one line each, but not made safe for a terminal otherwise.
 typedef struct {
@@ -68,6 +69,11 @@ typedef struct {
     char error[128];
     char subject[64];
     char issuer[128];
+    // From here on since 2027-01: an older firmware fills 328 bytes.
+    int64_t cert_not_after;             // since 1970, UTC; 0: not known
+    uint32_t handshake_ms;
+    uint32_t zero;
+    char untrusted_issuer[128];         // empty if it couldn't be read
 } sos_conn_info_t;
 
 // One of the user's secrets (`secret add`) into a connection, with text of the program's around it. The program isn't
@@ -103,7 +109,7 @@ typedef struct {
     uint16_t want, got;
 } sos_poll_t;
 
-_Static_assert(sizeof(sos_connect_t) == 76 && sizeof(sos_conn_info_t) == 328 && sizeof(sos_poll_t) == 8 &&
+_Static_assert(sizeof(sos_connect_t) == 76 && offsetof(sos_conn_info_t, cert_not_after) == 328 && sizeof(sos_conn_info_t) == 472 && sizeof(sos_poll_t) == 8 &&
                sizeof(sos_secret_send_t) == 560,
                "a promise to programs");
 
