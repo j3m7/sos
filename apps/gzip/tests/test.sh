@@ -93,4 +93,6 @@ run 2 zcat; has "usage: zcat"
 NAME=unpack run 2 gzip x; has "gzip, gunzip or zcat"
 fresh; cp "$work/code" "$r/x"
 SOS_OLD=1 run 2 gzip x; has "this SOS is too old for it"; files x
+FAIL=24:1:22 run 2 gzip x; has "this SOS is too old for it"; files x      # nor one that knows only the call's first form
+cmp "$r/x" "$work/code"
 echo "gzip: passed ($(stat -c %s "$work/bin/gzip") bytes; code of 200000 bytes: $(cat "$work/size-code-6"), with -9 $(cat "$work/size-code-9"))"

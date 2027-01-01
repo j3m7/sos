@@ -5,7 +5,8 @@ as a program for a Pico Plus 2 W. Words, options, messages and results are the s
 what is below. It runs without privilege, with the rights of whoever starts it, and takes its memory from PSRAM for as long as it runs.
 
 With a firmware that has the three commands these come first, and the programs run by their paths, such as `/var/bin/gzip`. They need the
-packages `libc` and `libcompress`, and the SOS that came with them or a newer one: on an older one they say so and do nothing.
+packages `libc` and `libcompress`, and an SOS whose `SOS_CALL_UNLINK_IF` takes size and date (2 January 2027 or newer): on an older one they
+say `this SOS is too old for it` and leave every file as it is.
 
 **One program under three names.** The three files are equal, and the program goes by the name that it was started by. On the card they take
 80 KB more than one would; in memory their code is there once, however many of them run. Under another name it only says what its names are.
