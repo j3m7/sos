@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+// `watch`, `pkg` and `ssh` are to become programs of packages too: the change that moves one takes its name off this list.
 bool byname_is_sos_only(const char *name) {
     static const char *const names[] = {
         // They ask for a password, a passphrase or a key, or keep one.
