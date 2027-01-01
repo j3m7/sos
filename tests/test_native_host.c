@@ -4510,7 +4510,7 @@ TEST(refused_memory_beside_code) {
             CHECK(!step(false));
             const bool alone = heap_psram_top_fits(piece), both = heap_psram_top_fits(piece + code);
             const bool fits = others ? alone : both, says_no = strstr(said, "isn't free now") != NULL, says_yes = strstr(said, "native -m 256K") != NULL;
-            CHECK(says_yes == fits && says_no != fits);
+            CHECK(says_yes == fits && says_no != alone);
             *(others ? &other_has_it : &free_for_arena) += alone && !both;
             if (taken)
                 psheap_free(taken);

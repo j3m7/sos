@@ -1671,8 +1671,10 @@ static void hint(shell_t *sh, const prog_t *p, const refused_t *r) {
     }
     const unsigned long give = (kb + step - 1) / step * step;       // at most the 8 MB that r->needs is at most
     shell_eprintf(sh, "native: %s: was refused memory: it has %lu KB and asked for %lu KB", p->desc, had, kb);
-    if (!arena_fits(give * 1024, r->code))
+    if (!arena_fits(give * 1024, 0))
         shell_eprintf(sh, ", which isn't free now\n");
+    else if (!arena_fits(give * 1024, r->code))         // its code may find another place, or not
+        shell_eprintf(sh, "\n");
     else if (r->may)
         shell_eprintf(sh, " (native -m %luK gives it more, or cc -heap-size=<bytes>)\n", give);
     else

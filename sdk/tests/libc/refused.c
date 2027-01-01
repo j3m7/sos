@@ -34,5 +34,9 @@ int main(int argc, char **argv) {
         errno = ENOMEM;                     // the test wants a program that fails all the same
         return 1;
     }
+    else if (!strcmp(what, "grows")) {      // where it is: that takes 90 KB more, a second block 240
+        p = malloc(150 * 1024);
+        p = p ? realloc(p, 240 * 1024) : NULL;
+    }
     return p ? 0 : errno == ENOMEM ? 1 : 8;
 }

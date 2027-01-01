@@ -157,6 +157,8 @@ static int further(struct block *b, size_t size) {
 
 static int at_end(void) { return end && __sbrk(0) == MEMORY(end); }
 
+static int silent;             // malloc() doesn't tell SOS what was refused: realloc() does
+
 static void *grown(size_t size) {
     if (!at_end()) {                        // the first call, or the program took memory by sbrk() itself
         uintptr_t at = (uintptr_t)__sbrk(0), memory = (at + 8 + 7) & ~(uintptr_t)7;
@@ -207,7 +209,8 @@ void *malloc(size_t n) {
             errno = e;
             goto found;
         }
-    __refused(0);
+    if (!silent)
+        __refused(0);
     return NULL;
 found:
     take(b);
@@ -255,15 +258,20 @@ void *realloc(void *p, size_t n) {
         struct block *next = AT(b, have);
         size_t more = next->size & FREE ? SIZE(next) : 0;
         if (have + more < size) {
-            int e = errno;
-            if (AT(next, more) == end && at_end() && further(b, size)) {
+            int e = errno, last = AT(next, more) == end && at_end();
+            if (last && further(b, size)) {
                 MORE(size - had);
                 return p;
             }
             errno = e;
+            silent = last;
             void *q = malloc(n);
-            if (!q)
+            silent = 0;
+            if (!q) {
+                if (last)                   // with more memory it grows where it is, which takes less than a second block
+                    __refused((uint32_t)(uintptr_t)MEMORY(AT(b, size)));
                 return NULL;
+            }
             memcpy(q, p, have - 4);
             free(p);
             return q;

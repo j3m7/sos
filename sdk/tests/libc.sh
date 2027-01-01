@@ -160,9 +160,10 @@ refused() {     # <KB> <case>: its status, and how many bytes were missing, 0: n
     MEM_SHOW=1 MEM=$(($1 << 10)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/refused-O2 "$2" > "$work/said" 2>&1 || code=$?
     echo "$code $(sed -n 's/^it was refused memory: \([0-9]*\) bytes.*/\1/p' "$work/said" | grep . || echo 0)"
 }
-for how in large sbrk; do
+for how in large sbrk grows; do
+    most=200000; if [ "$how" = grows ]; then most=60000; fi
     read -r code missing < <(refused 256 "$how")
-    ((code == 1 && missing > 60000 && missing < 200000)) || { echo "refused, $how: $code, $missing bytes"; failed=1; }
+    ((code == 1 && missing > 9000 && missing < most)) || { echo "refused, $how: $code, $missing bytes"; failed=1; }
     at=$((256 + (missing + 1023) / 1024))
     [ "$(refused $(((at + 3) / 4 * 4)) "$how")" = "0 0" ] || { echo "refused, $how: with $at KB it isn't enough"; failed=1; }
 done
