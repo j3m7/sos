@@ -1,2 +1,5 @@
 /* In place of the SDK's: AES's tables go to RAM too (default_text_excludes.incl). */
-*(EXCLUDE_FILE(*libgcc.a: *libm.a: *thumb2-aes-asm_c.c.o) .rodata*)
+*(EXCLUDE_FILE(*libgcc.a: *libm.a: *thumb2-aes-asm_c.c.o *libmicropython.a: */src/python/py_*.c.o) .rodata*)
+/* Python's last, as its code is. */
+*libmicropython.a:(.rodata .rodata.*)
+*/src/python/py_*.c.o(.rodata .rodata.*)

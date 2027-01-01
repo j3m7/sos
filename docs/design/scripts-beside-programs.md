@@ -17,7 +17,7 @@ All that belongs to a script is in a structure of its own since step 1.
 
 - What a script may do: all its user may, root's too ([permissions.md](permissions.md)).
 - `sos.*`, the prompt, the limits `-m`, `-s` and `-p`, and the gate `/sys/bin/lua`.
-- Python is off in normal images. Everything here holds for both languages, and is tested with both in a test build.
+- Python was off in normal images then (on for the Plus 2 W since 2027-01-01). Everything here holds for both languages, and is tested with both in a test build.
 - A card job such as `sd check` needs core 1 alone. It is refused while a script or program runs, and they while it runs.
 - Two connections for the whole board, and 12 open files for all ordinary users together, 6 for each script or program.
 

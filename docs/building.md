@@ -190,9 +190,9 @@ Which number a release bumps:
 
 ### Build features
 
-Four parts of SOS can be left out of the image at compile time
+Five parts of SOS can be left out of the image at compile time
 ([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
-default (`NATIVE` on the Pico Plus 2 W with a card only):
+default (`NATIVE` and `PYTHON` on the Pico Plus 2 W with a card only):
 
 | Option | What it is |
 |---|---|
@@ -200,15 +200,16 @@ default (`NATIVE` on the Pico Plus 2 W with a card only):
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
 | `SOS_FEATURE_NATIVE` | programs compiled from C, `native` ([design/native.md](design/native.md) §12): the Pico Plus 2 W with a card only, refused elsewhere |
+| `SOS_FEATURE_PYTHON` | Python scripts, `python` ([design/micropython.md](design/micropython.md) §7): the Pico Plus 2 W with a card only, refused elsewhere. It needs `SOS_FEATURE_LUA`, and is off by default without it |
 
-One more is off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_PYTHON`, Python scripts,
-`python` ([design/micropython.md](design/micropython.md) §7), which also needs `SOS_FEATURE_LUA`.
 `SOS_FEATURE_AP`, the board's own Wi-Fi network ([design/access-point.md](design/access-point.md)), is
 off by default on both boards while it is being built. So is `SOS_FEATURE_FORWARD`, which passes packets
 between that network and the joined one ([design/forwarding.md](design/forwarding.md)) and needs it.
 
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
-`NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
+`NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again. So does one from before
+2027-01-02 with `PYTHON` (`-DSOS_FEATURE_PYTHON=ON`). One that has `PYTHON` on and gets `-DSOS_FEATURE_LUA=OFF`
+needs `-DSOS_FEATURE_PYTHON=OFF` with it.
 
 `SOS_FAST_FLASH` isn't a feature but how the Pico Plus 2 W reads its flash: at half the system clock, on by
 default ([design/clocks.md](design/clocks.md) §10). `-DSOS_FAST_FLASH=OFF` goes back to the boot ROM's slower
@@ -217,7 +218,7 @@ way. The Pico 2 W always has that one.
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
 commands, `who`/`wall`/`chat`, the pager, the editor, `man`, and `gzip`/`tar`/`unzip`.
-Nothing needs another option, so any mix configures. A build directory configured before the
+Only `PYTHON` needs another option (`LUA`), and `FORWARD` (`AP`); any other mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 
 The card's file system is ext4 in every image with a card, the release images included
@@ -258,7 +259,7 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD (off: NATIVE PYTHON AP)` on a Pico 2 W), and
+On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD (off: NATIVE PYTHON AP FORWARD)` on a Pico 2 W), and
 Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 

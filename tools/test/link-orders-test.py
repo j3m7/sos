@@ -60,7 +60,10 @@ want("the list's own lines first, the rest last", (new[:2], new[-1]),
      (text.splitlines()[:2], LAST))
 want("the SDK's list", lo.excluded("*(EXCLUDE_FILE(*libgcc.a: *libm.a:) .text*)\n"),
      "EXCLUDE_FILE(*libgcc.a: *libm.a:)")
-stops("another last line", "isn't the one", lo.excluded, "*(.data)\n")
+stops("no line for all other code", "has no lines", lo.excluded, "*(.data)\n")
+stops("two of them", "has 2 lines", lo.excluded, f"{LAST}\n{LAST}\n")
+want("what follows that line stays last", lo.list_with(text + "*libpy.a:(.text)\n", r1).splitlines()[-2:],
+     [LAST, "*libpy.a:(.text)"])
 link = ": && /usr/bin/arm-none-eabi-g++ -g -Wl,-L/a,-L/b -Wl,-L/c x.o -o sos.elf  && cp a b"
 want("the directories searched", lo.link_dirs(link), ["/a", "/b", "/c"])
 want("ours is first", lo.link_dirs(lo.link_with(link, "/new")), ["/new", "/a", "/b", "/c"])

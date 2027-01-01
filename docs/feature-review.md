@@ -1153,7 +1153,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
-   You should see: `features: none (off: LUA HTTPD WIREGUARD NATIVE PYTHON AP)`.
+   You should see: `features: none (off: LUA HTTPD WIREGUARD NATIVE PYTHON AP FORWARD)`.
 5. `lua`, `httpd`, `wg`
    You should see: each answers `<command>: unknown command (try 'help')`.
 6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd mount`, `sd check`, `net`
@@ -1163,7 +1163,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
    You should see: after login, `version` shows
-   `features: LUA HTTPD WIREGUARD (off: NATIVE PYTHON AP)` (on a Pico 2 W, NATIVE and PYTHON are off by default); `ssh $B` logs in.
+   `features: LUA HTTPD WIREGUARD (off: NATIVE PYTHON AP FORWARD)` (on a Pico 2 W; on a Pico Plus 2 W NATIVE and PYTHON are on); `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 

@@ -1,7 +1,7 @@
 # python: MicroPython
 
-Runs a Python script in MicroPython (`lib/micropython`), beside Lua. Only an
-image built with `SOS_FEATURE_PYTHON` has it, for the Plus 2 W; no preset sets that. The design, and what comes next:
+Runs a Python script in MicroPython (`lib/micropython`), beside Lua. The
+Plus 2 W's images with a card have it (`SOS_FEATURE_PYTHON`, on by default there). The design, and what comes next:
 [docs/design/micropython.md](../../docs/design/micropython.md).
 
 | File | What it does |

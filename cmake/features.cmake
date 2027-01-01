@@ -45,9 +45,14 @@ sos_feature(NATIVE   "Native programs on core 1: native (Plus 2 W only)" ${sos_n
 if (SOS_FEATURE_NATIVE AND NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
     message(FATAL_ERROR "SOS_FEATURE_NATIVE=ON is for the Pico Plus 2 W only (docs/design/native.md §12)")
 endif()
-# Python scripts (docs/design/micropython.md): in no preset yet, for the same board, and beside Lua, whose
-# files hold what every script needs.
-sos_feature(PYTHON   "Python scripts on core 1: python (Plus 2 W only)" OFF)
+# Python scripts (docs/design/micropython.md): on by default on the same board with a card, beside Lua, whose
+# files hold what every script needs. Like NATIVE, a build directory from when the default was OFF keeps that.
+if (sos_native_default AND SOS_FEATURE_LUA)
+    set(sos_python_default ON)
+else()
+    set(sos_python_default OFF)
+endif()
+sos_feature(PYTHON   "Python scripts on core 1: python (Plus 2 W only)" ${sos_python_default})
 if (SOS_FEATURE_PYTHON AND NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
     message(FATAL_ERROR "SOS_FEATURE_PYTHON=ON is for the Pico Plus 2 W only (docs/design/micropython.md §4)")
 endif()

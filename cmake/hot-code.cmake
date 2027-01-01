@@ -54,10 +54,10 @@ foreach(line IN LISTS lines)
         set(group "")
     else()
         if (NOT line MATCHES "\\.o\\(" AND NOT line MATCHES "\\(\\.(text|rodata)")
-            continue()                      # a comment, an empty line, or the SDK's own last line
+            continue()                      # a comment, an empty line, or the line for all other code
         endif()
-        if (group STREQUAL "" AND line MATCHES "^\\*(libm\\.a:|aes\\.c\\.o|thumb2-aes-asm_c\\.c\\.o)")
-            continue()                      # kept out of RAM, not hot: after the groups
+        if (group STREQUAL "" AND line MATCHES "^\\*(libm\\.a:|aes\\.c\\.o|thumb2-aes-asm_c\\.c\\.o|libmicropython\\.a:|/src/python/py_\\*\\.c\\.o)")
+            continue()                      # kept out of RAM, or Python, last: not hot, after the groups
         endif()
         if (line MATCHES "\\(\\.(text|rodata)\\.([A-Za-z0-9_]+) \\.(text|rodata)\\.([A-Za-z0-9_]+)\\.\\*\\)"
                 AND CMAKE_MATCH_1 STREQUAL CMAKE_MATCH_3 AND CMAKE_MATCH_2 STREQUAL CMAKE_MATCH_4)

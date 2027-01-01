@@ -17,6 +17,10 @@ sos_hot_files_start = .;
 sos_hot_files_end = .;
 *aes.c.o(.text .text.[!w]*)
 *thumb2-aes-asm_c.c.o(.text .text.AES_CBC_*)
+*(EXCLUDE_FILE(*libm.a: *libmicropython.a:) .text*)
+*libmicropython.a:(.text .text.*)
+*/src/python/py_*.c.o(.text .text.*)
+*libm.a:libm_a-s_erf.o(.text .text.* .rodata .rodata.*)
 ")
 set(groups "10000200 T sos_hot_lua_start
 10000300 T sos_hot_files_start

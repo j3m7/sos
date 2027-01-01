@@ -146,7 +146,18 @@ sos_hot_files_start = .;
     . = . + 1028;
 sos_hot_files_end = .;
 
-/* C's maths library goes to RAM (the next line, the SDK's). Not these files of it, which only Python uses
+/* AES runs from RAM (docs/design/code-placement.md §2): what GCM and XTS do for every block. The rest of its two
+ * files stays in flash: here, all but the XTS functions of aes.c, and the parts of the assembly that neither needs.
+ * What isn't named goes to RAM; cmake/aes-place.cmake checks both. */
+*aes.c.o(.text .text.[!w]* .text.wc_[!A]* .text.wc_Aes[!X]* .text.wc_AesXts[!DE]*)
+*thumb2-aes-asm_c.c.o(.text .text.AES_set_encrypt_key .text.AES_invert_key .text.AES_CBC_* .text.AES_CTR_*)
+
+*(EXCLUDE_FILE(*libgcc.a: *libm.a: *aes.c.o *thumb2-aes-asm_c.c.o *libmicropython.a: */src/python/py_*.c.o) .text*)
+
+/* Python last, so that all other code lies where it does in an image without it (docs/design/code-placement.md §2). */
+*libmicropython.a:(.text .text.*)
+*/src/python/py_*.c.o(.text .text.*)
+/* C's maths library goes to RAM (the SDK's own line). Not these files of it, which only Python uses
  * (docs/design/micropython.md §4): 9 KB for erf(), gamma(), lgamma() and what they call. */
 *libm.a:libm_a-e_exp.o(.text .text.* .rodata .rodata.*)
 *libm.a:libm_a-e_log.o(.text .text.* .rodata .rodata.*)
@@ -164,11 +175,3 @@ sos_hot_files_end = .;
 *libm.a:libm_a-s_rint.o(.text .text.* .rodata .rodata.*)
 *libm.a:libm_a-wr_lgamma.o(.text .text.* .rodata .rodata.*)
 *libm.a:libm_a-w_tgamma.o(.text .text.* .rodata .rodata.*)
-
-/* AES runs from RAM (docs/design/code-placement.md §2): what GCM and XTS do for every block. The rest of its two
- * files stays in flash: here, all but the XTS functions of aes.c, and the parts of the assembly that neither needs.
- * What isn't named goes to RAM; cmake/aes-place.cmake checks both. */
-*aes.c.o(.text .text.[!w]* .text.wc_[!A]* .text.wc_Aes[!X]* .text.wc_AesXts[!DE]*)
-*thumb2-aes-asm_c.c.o(.text .text.AES_set_encrypt_key .text.AES_invert_key .text.AES_CBC_* .text.AES_CTR_*)
-
-*(EXCLUDE_FILE(*libgcc.a: *libm.a: *aes.c.o *thumb2-aes-asm_c.c.o) .text*)

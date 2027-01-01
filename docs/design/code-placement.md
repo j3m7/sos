@@ -81,8 +81,11 @@ before timing anything.
 SSH, SFTP and the network aren't covered: core 0's time per KB of an
 SFTP download was 1.60, 1.62 and 1.70 ms in three orders of one commit, one run each.
 
-After the groups the same file names the C maths library's files that only Python uses, which would go to RAM
-otherwise (micropython.md §4). They aren't hot code; an image without Python has none of them.
+**Python comes last**, its code and its constants (since 2027-01-01, when it joined the Plus 2 W's normal image). So the
+rest lies where it does in an image without it, but for the few places where another file has a part for Python: in the
+Release image all but 2 KB of the other code moved by 1,064 bytes at most, in large blocks that kept their order. Linked where it fell,
+Python moved half of it by 25,528 bytes. `tools/link-orders.py` leaves it last in every order. With it stand the C maths
+library's files that only Python uses, which would go to RAM otherwise (micropython.md §4).
 
 **AES runs from RAM on the Plus 2 W** (since 2026-12-30): what it does for every block, and its tables, 8.9 KB. On a
 Pico 2 W all of it is in flash. The key and GHASH's own table are in SRAM with each key, on both.

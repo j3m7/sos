@@ -1,6 +1,7 @@
 # MicroPython on core 1, beside Lua: design note
 
-Status (2026-12-23): **a design; nothing of it is built into SOS.** It adds Python
+Status (2027-01-01): **built, and part of the Plus 2 W's normal image** (the user, 2027-01-01); the Pico 2 W stays without
+it. §10 says which steps are done. The rest of this paragraph is from the design, 2026-12-23. It adds Python
 as a second language for scripts: the same `sos` functions, rights and limits as Lua's, on the core 1
 parts that [lua-arena.md](lua-arena.md) builds. The interpreter was compiled for the board's CPU,
 tried on a PC (§10), and timed against Lua on dev-3 in a program of its own (§10.1). One
@@ -194,7 +195,7 @@ memory it wants. Which parts are common is seen when Python's allocator is there
   would fetch MicroPython's own 34 submodules too.)
 - **The build:** MicroPython generates headers from its sources and the configuration (the table of
   interned names, the module list) with Python scripts. Upstream has CMake rules for it
-  (`py/mkrules.cmake`), which `cmake/micropython.cmake` uses for the host tests and later the
+  (`py/mkrules.cmake`), which `cmake/micropython.cmake` uses for the host tests and the
   firmware. The version and date in `sys.version` are the release's, so builds stay reproducible.
 - **SOS's port** is `src/python/mpconfigport.h`, the hooks (output, import, `open`, time) and the
   runner's kind.
@@ -471,9 +472,19 @@ Each step waits for the user's go. Each is a PR or a few.
    *Stop if* SSH is unusable beside a script that collects often, or if a plain loop is several
    times slower than Lua's.
    *Built 2026-12-24*, measured in §10.2: `python <file>`, `import`, `-e` and `-b` with `-p`, `-s` and
-   `-m`, `print`, `sys.argv`, both stages of a stop, the gate. In no preset. It adds 137 KB of flash and 1.4 KB of
+   `-m`, `print`, `sys.argv`, both stages of a stop, the gate. In no preset then. It adds 137 KB of flash and 1.4 KB of
    SRAM to the Plus 2 W release image.
-3. **Files and the first part of `sos`** (§7), and Python in release builds.
+3. **Files and the first part of `sos`** (§7): *built 2026-12-24*. **Python in release builds:** *done 2027-01-01*, for the
+   Plus 2 W with a card (`cmake/features.cmake`), with the prompt of step 4. The Release image (`plus2w-release`, main
+   01b60b6dd) without and with it:
+
+   | | Without | With | More |
+   |---|---|---|---|
+   | The image, `sos.bin` | 2,498,428 | 2,656,368 | 157,940 bytes |
+   | Free in the 4 MB update slot | 1,656 KB | 1,501 KB | |
+   | Static RAM | | | 1,536 bytes, which the heap has less |
+
+   Its code is linked last, so the rest keeps its place (code-placement.md §2).
 4. **The prompt, the screen, timers, cron, by name, `man python`.** The prompt and `man python`: *built 2026-12-31*.
 
 **Tests:**

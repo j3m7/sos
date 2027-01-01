@@ -67,7 +67,7 @@ import boardio  # noqa: E402
 LIST = "default_text_excludes.incl"
 CONSTANTS = "default_rodata_excludes.incl"
 MARK = "sos_link_order_start"   # a symbol where an order's lines begin, for reading the map
-LAST_LINE = r"^ \*\((?:EXCLUDE_FILE\([^)]*\) ?)?\.text\*\)$"       # as the map shows the list's last line
+LAST_LINE = r"^ \*\((?:EXCLUDE_FILE\([^)]*\) ?)?\.text\*\)$"       # the same line (REST below) as the map shows it
 WAY = 0x2000                    # one way of the cache: addresses this far apart share a place
 PRESETS = {"pico2_w": "release", "pimoroni_pico_plus2_w_rp2350": "plus2w-release"}
 # What an order moves: files by their path in the link.
@@ -121,8 +121,8 @@ def number(*words):
 
 
 def order_lines(name, but):
-    """The linker's lines for the order `name`; `but` is the EXCLUDE_FILE(...) of the list's last
-    line, so that what it keeps out of flash stays out."""
+    """The linker's lines for the order `name`; `but` is the EXCLUDE_FILE(...) of the list's line for
+    all other code, so that what it keeps out stays out."""
     if name == "built":
         return []
     lines = [f"/* link order {name} (tools/link-orders.py) */"]
@@ -132,19 +132,29 @@ def order_lines(name, but):
     return lines
 
 
+REST = r"\s*\*\((EXCLUDE_FILE\([^)]*\))? ?\.text\*\)\s*"   # the list's line for all other code
+
+
+def split(text):
+    """The list's lines, and which of them is the one for all other code. What follows it (Python's) is
+    linked last in every order."""
+    lines = text.rstrip("\n").split("\n")
+    at = [i for i, x in enumerate(lines) if re.fullmatch(REST, x)]
+    if len(at) != 1:
+        raise Stop(f"{LIST} has {len(at) or 'no'} lines for all other code, not one")
+    return lines, at[0]
+
+
 def excluded(text):
-    """What the list's last line, the one for all other code, keeps out: its EXCLUDE_FILE(...)."""
-    last = text.rstrip("\n").split("\n")[-1]
-    m = re.fullmatch(r"\s*\*\((EXCLUDE_FILE\([^)]*\))? ?\.text\*\)\s*", last)
-    if not m:
-        raise Stop(f"the last line of {LIST} isn't the one for all other code: {last!r}")
-    return m.group(1) or ""
+    """What the list's line for all other code keeps out: its EXCLUDE_FILE(...)."""
+    lines, at = split(text)
+    return re.fullmatch(REST, lines[at]).group(1) or ""
 
 
 def list_with(text, more):
-    """The list `text` with the lines `more` before its last line."""
-    lines = text.rstrip("\n").split("\n")
-    return "\n".join(lines[:-1] + [f"{MARK} = .;"] + more + lines[-1:]) + "\n"
+    """The list `text` with the lines `more` before its line for all other code."""
+    lines, at = split(text)
+    return "\n".join(lines[:at] + [f"{MARK} = .;"] + more + lines[at:]) + "\n"
 
 
 def link_dirs(command):
@@ -277,17 +287,16 @@ def place_lines(theirs, ours, constants):
 def placed_list(text, lines):
     """The list `text` with the lines of place_lines(): a part's own come first in it, and what they
     don't name follows as the list has it."""
-    old = text.rstrip("\n").split("\n")
-    excluded(text)                      # the last line is the one for all other code
+    old, rest = split(text)
     out = [] if "sos_hot_" in text else list(lines.get("list", []))
     ends = [i for i, x in enumerate(old) if re.match(r"\s*sos_hot_\w+_end = \.;", x)]
-    for i, x in enumerate(old[:-1]):
+    for i, x in enumerate(old[:rest]):
         out.append(x)
         if m := re.match(r"\s*sos_hot_(\w+)_start = \.;", x):
             out += lines.get(m[1], [])
         elif ends and i == ends[-1]:
             out += lines.get("list", [])
-    return "\n".join(out + [f"{MARK} = .;"] + lines.get("rest", []) + old[-1:]) + "\n"
+    return "\n".join(out + [f"{MARK} = .;"] + lines.get("rest", []) + old[rest:]) + "\n"
 
 
 def off_places(theirs, ours):

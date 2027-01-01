@@ -100,6 +100,10 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - set timers, log, and read the clock and the board's health.
 
   A script works on files as the user who started it, root's with root's rights, and can't run shell commands.
+- **Python (Pico Plus 2 W):** `python` runs scripts in MicroPython 1.29, or opens a prompt: Python 3's
+  syntax, files, and the board's HTTPS, log, hashes and sensors through `import sos`. It is there for
+  convenience: calculation is 3 to 10 times slower than in Lua. Only root may start it until root allows others
+  (`man python`).
 - **Updates over the network (Pico Plus 2 W):** `update install` writes a new image from the card
   (copied there with `scp`, say) into the other of two firmware slots and starts it on trial. If
   it doesn't come up healthy, the board goes back to the firmware from before. A Pico 2 W is
@@ -135,8 +139,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - Changes to configuration and system files need root (the console, `ssh root@<host>` or `sudo`); a
     few, such as `setup`, `passwd` and `config reset`, only the serial console. Every change is
     recorded in the log with who made it.
-  - Users are kept apart: each user's files, mail and scripts are their own, and a Lua script
-    never runs with root's rights.
+  - Users are kept apart: each user's files, mail and scripts are their own, and a script has
+    the rights of the user who started it.
 - **Small:**
   - The firmware image takes 2.2 to 2.3 MB of the Pico 2 W's 4 MB flash.
   - The shared heap is about 370 KB. Each subsystem's share is shown by `mem` and documented in
@@ -144,8 +148,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
     and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.
   - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua,
-    the web server, WireGuard and C programs can be left out, and the board's own Wi-Fi network
-    and Python can be added; everything else is always built
+    the web server, WireGuard, C programs and Python can be left out, and the board's own Wi-Fi network
+    can be added; everything else is always built
     ([build features](docs/building.md#build-features)).
 - **Headless:** set up and recovered from the USB serial console. Everything else happens over
   the network.

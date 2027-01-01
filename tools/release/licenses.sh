@@ -124,7 +124,7 @@ if grep -q 'LWEXT4_XATTR_SOURCES\|ext4_xattr' "$lwext4_users"; then
     exit 1
 fi
 take "$lwext4/LICENSE" lwext4-gpl-2.0
-# MicroPython, in images with SOS_FEATURE_PYTHON only (no preset has it), and the regular expressions in it.
+# MicroPython, in the Pico Plus 2 W's images (SOS_FEATURE_PYTHON), and the regular expressions in it.
 take lib/micropython/LICENSE micropython-mit
 take lib/micropython/lib/re1.5/LICENSE micropython-re1.5-bsd-3-clause
 take "$zlib/LICENSE" zlib
