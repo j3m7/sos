@@ -759,7 +759,7 @@ script doesn't: there it ends the script, as before.
 - **Ctrl-\ overtakes the keys that wait,** as Ctrl-C does for a script: in the 256 bytes of type-ahead, and over SSH also in
   the 1 KB behind them. On the console one further back waits until the program has got that far, or falls behind as above.
 - **When a program ends in the middle of a paste,** the rest is typed nowhere: not at the prompt, nor for what runs next. It is
-  dropped until nothing has come for 300 ms or somebody types, a key by itself, and the shell says how much it was. That is a paste: 32 keys with less than 100 ms
+  dropped until nothing has come for 300 ms or somebody types, a key by itself, and the shell says how much it was. A line that may have lost its beginning so isn't run. That is a paste: 32 keys with less than 100 ms
   between them, or 16 that the program hasn't taken. Fewer go with the program, without a word, as before.
 - **The rest of the typed line doesn't run** (`tetris; rm x`) when Ctrl-\ or the 5 s end a program, or when it ends itself
   with 130, as one does that answers Ctrl-C by it.

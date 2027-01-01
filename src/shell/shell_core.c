@@ -2917,6 +2917,7 @@ void shell_input_drop(shell_t *sh, uint32_t n) {
     shell_input_lost(sh, n + (uint32_t)sh->ahead.len);
     shell_ahead_drop(sh);
     sh->in.rest = true;
+    sh->in.rest_some = sh->in.beheaded = false;
     sh->in.keys = (keys_t)KEYS_INIT;    // the end of a sequence under way goes with it
     sh->in.last_was_cr = false;
     sh->in.rest_us = (uint32_t)shell_now_us();
@@ -5464,9 +5465,11 @@ static void ahead_lost(shell_t *sh) {
 // say so (whole lines may have gone with it), and refuse the line open there, whatever completes
 // it (#1067).
 static void input_lost(shell_t *sh) {
-    shell_hide_input(sh);
-    own_word(sh, "input over %d bytes while a job ran; some lost\n", SHELL_LINE_MAX);
-    shell_show_input(sh);
+    if (!sh->in.beheaded) {             // else rest_drop() has said it
+        shell_hide_input(sh);
+        own_word(sh, "input over %d bytes while a job ran; some lost\n", SHELL_LINE_MAX);
+        shell_show_input(sh);
+    }
     sh->le.lost = true;
 }
 
@@ -5478,6 +5481,12 @@ static int input_read(shell_t *sh, bool ahead, char *buf, int len) {
     if (sh->in.rest)
         return 0;
     if (sh->in.typed_n) {               // what ended it (rest_drop())
+        if (sh->in.beheaded && !sh->job.key) {  // the line it is in isn't whole: it won't run
+            if (sh->job.fn)
+                ahead_lost(sh);
+            else
+                sh->le.lost = true;
+        }
         int n = sh->in.typed_n < len ? sh->in.typed_n : len;
         memcpy(buf, sh->in.typed, (size_t)n);
         sh->in.typed_n = (unsigned char)(sh->in.typed_n - n);
@@ -6320,8 +6329,12 @@ static void line_lost(shell_t *sh) {
         lineedit_wipe_kill(&sh->le);
     lineedit_clear(&sh->le);
     shown_forget(sh);
-    own_word(sh, answer ? "answer over %d bytes; not used\n" : "line over %d bytes; not run\n",
-                  SHELL_LINE_MAX);
+    if (sh->in.beheaded)
+        own_word(sh, answer ? "answer without its beginning; not used\n" : "line without its beginning; not run\n");
+    else
+        own_word(sh, answer ? "answer over %d bytes; not used\n" : "line over %d bytes; not run\n",
+                      SHELL_LINE_MAX);
+    sh->in.beheaded = false;
     shell_job_failed(sh);
     answer_question(sh, NULL);
 }
@@ -6822,7 +6835,7 @@ static void waiting_cancel(shell_t *sh) {
 // The rest of a paste for a program that has ended (shell_input_drop()) is read and dropped, whatever runs by now, until
 // nothing has come for REST_QUIET_US (a sender that waited for room answers only after the network's time there and
 // back). A key by itself is no paste: it ends that, and is read as any other, if it comes after REST_KEY_US without
-// one; Ctrl-C and Ctrl-Z at once. Then how much it was is said, once no full-screen program is there.
+// one; Ctrl-C and Ctrl-Z at once. Had something been dropped before it, it may have been the beginning of that line. Then how much it was is said, once no full-screen program is there.
 #define REST_PASS_MAX 4096
 #define REST_QUIET_US 300000
 #define REST_KEY_US 100000
@@ -6842,12 +6855,14 @@ static void rest_drop(shell_t *sh) {
             memcpy(sh->in.typed, buf, total);
             sh->in.typed_n = (unsigned char)total;
             sh->in.rest = false;
+            sh->in.beheaded = sh->in.rest_some && !stop;
             sh->in.keys = (keys_t)KEYS_INIT;
             loop_due_now();
         } else if (total) {
             sh->last_input_us = shell_now_us();
             sh->in.rest_us = now;
             sh->in.rest_n += total;
+            sh->in.rest_some = true;
             quiet = 0;
         }
         wipe(buf, sizeof(buf));
@@ -6873,6 +6888,8 @@ static void poll_fg(shell_t *sh) {
     sh->in.fresh = sh->in.fresh && (sh->in.cut || (sh->in.dropped &&
                                     (uint32_t)shell_now_us() - sh->in.dropped_us < DROP_QUIET_US));
     sh->in.cut = false;
+    if (sh->in.beheaded && !sh->in.typed_n && !sh->le.lost && !sh->ahead.lost)
+        sh->in.beheaded = false;        // that line has gone, by Ctrl-C say
     rest_drop(sh);
     if (root_line_run(sh) || list_run(sh))
         return;

@@ -3058,6 +3058,31 @@ TEST(who_types_after_the_program_is_heard) {
     CHECK_EQ(n_executed, before + 1);
     CHECK(!strcmp(executed[before], "one two"));
     CHECK(!strstr(fake.out, "was dropped"));
+    for (int job = 0; job < 2; job++) {     // its beginning came too fast and is gone: the rest of that line doesn't run
+        drop_then("raw\r", job ? 20 : 0);
+        before = n_executed;
+        typed("echo ", 60000);
+        fake_now_us += 100000;
+        typed("keep\r", 60000);
+        for (int i = 0; i < 30; i++)
+            shell_poll(&sh);
+        CHECK_EQ(n_executed, before);
+        CHECK(strstr(fake.out, "was dropped (5 bytes)"));
+        CHECK(strstr(fake.out, "line without its beginning; not run"));
+        CHECK(!strstr(fake.out, "while a job ran"));
+        typed("l9\r", 60000);               // the next one does
+        CHECK_EQ(n_executed, before + 1);
+    }
+    drop_then("raw\r", 0);                  // left by Ctrl-C: a later line that is too long is called that
+    typed("echo ", 60000);
+    fake_now_us += 100000;
+    typed("keep\x03", 60000);
+    static char longer[SHELL_LINE_MAX + 20];
+    memset(longer, 'x', sizeof longer - 2);
+    longer[sizeof longer - 2] = '\r';
+    feed(longer);
+    shell_poll(&sh);
+    CHECK(strstr(fake.out, "line over "));
     drop_then("raw\r", 0);                  // an arrow key and a character past ASCII are keys too
     fake_now_us += 150000;
     type("\xc3\xa9");
