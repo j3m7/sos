@@ -53,7 +53,7 @@ this image has no Lua" also with this package, and `lua <script>` starts it: Lua
 
 1. the script's own directory, made absolute, so that `chdir` or a start from elsewhere doesn't matter: `<dir>/?.lua;<dir>/?/init.lua`. `-e`, `-`, piped
    input and the prompt have none;
-2. `~/lib`, always: `$HOME/lib/?.lua;$HOME/lib/?/init.lua`. SOS sets `$HOME` only when that directory is the user's own. Root's is `/root/lib`;
+2. `~/lib`, with `-e`, piped input, the prompt and `-E` too: `$HOME/lib/?.lua;$HOME/lib/?/init.lua`. SOS sets `$HOME` only when that directory is the user's own. Root's is `/root/lib`;
 3. then `/var/lua/lib` and, last, the working directory.
 
 A directory with `?` or `;` in its name is left out, as no template can name it.
@@ -67,7 +67,8 @@ cannot read './panel.lua': it isn't root's, or group or others can write it: roo
 
 The program has no call that says who runs it. It goes by `$USER`, which SOS sets and nobody else can: who isn't another user by name counts as root. That
 a card isn't adopted shows only in that root has no `$HOME`. Then it loads no module at all, as the firmware's Lua; also where merely `/root` is missing or isn't root's,
-which is stricter than there. The rule keeps root's scripts from loading others' code by accident. A script can undo it for itself.
+which is stricter than there. The script itself can undo the rule, as it can change
+`package.searchers`; nobody else can.
 
 ## Memory
 
@@ -101,7 +102,7 @@ strings of 3,000 characters first failed, and the instructions of step 1's seven
 | Setting | Fails from, 2 MB | Fails from, 1 MB | Instructions |
 |---|---|---|---|
 | Lua's own (generational, 250) | 1,000 KB | 350 KB | |
-| 150 | 1,500 KB | 700 KB | 0 to +0.8 % |
+| 150 | 1,500 KB | 700 KB | -0.2 to +0.8 % |
 | **120** | 1,600 KB | 800 KB | -0.2 to +0.5 % |
 | 110 | 1,700 KB | 850 KB | -0.2 to +1.0 % |
 | incremental, 120 | 1,650 KB | 800 KB | -1.1 to +12.5 % |
@@ -117,7 +118,7 @@ compiled by our own compiler, with the shared C library. No file of Lua is chang
 |---|---|---|
 | `-stack-size` | 262,144 | room for the next line |
 | `LUAI_MAXCCALLS` | 60 (200) | past the stack's end a program is ended, without an error that Lua could catch. So Lua's own limit has to come first |
-| `-heap-size` | 1,048,576 | "Memory", above. A program that doesn't say gets less, or what an image thinks right |
+| `-heap-size` | 1,048,576 | "Memory", above. A program that doesn't say gets what the image thinks right |
 | `LUA_PATH_DEFAULT` | `/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua` | where SOS's modules are; `/usr/local` isn't there |
 | `LUA_CPATH_DEFAULT` | empty | a program can't load C code |
 | `lua_stdin_is_tty()` | `isatty(0)` | else piped input would start the prompt: ISO C can't ask |
