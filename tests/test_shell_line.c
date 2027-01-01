@@ -16873,8 +16873,18 @@ TEST(ported_commands_start_their_programs) {
     CHECK(!strcmp(bn_ran[1], "native|/var/bin/man|ls"));
     CHECK(!strcmp(bn_ran[2], "native|/var/bin/man"));
     CHECK(!strcmp(bn_ran[3], "native|/var/bin/less"));
-    type("man install\r");                              // the firmware's
-    CHECK_EQ(bn_ran_n, 4);
+    // `man install` is the firmware's, however it is spaced; the other words of `man` are the program's.
+    static const struct { const char *line; int programs; } m[] = {
+        {"man install", 0}, {"man   install --clean", 0}, {"man 'install'", 0}, {"man installs", 1}, {"man ls install", 1},
+    };
+    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
+        start(&io_plain);
+        bn_ran_n = 0;
+        feed(m[i].line);
+        type("\r");
+        idle(6);
+        CHECK_EQ(bn_ran_n, m[i].programs);
+    }
     CHECK(!strstr(fake.out, "unknown") && !strstr(fake.out, "is a program now"));
     CHECK(shell_is_builtin("ls"));
     CHECK(!shell_is_builtin("man") && !shell_is_builtin("less") && !shell_is_builtin("tar"));
