@@ -1,10 +1,10 @@
 # Lua scripts (prototype)
 
-> **Not in the Pico Plus 2 W's image for now.** Lua is to become a program of its own there. Until then `lua`, apps in
-> Lua, `lua` entries of `cron` and the boot script don't start on that board, and each says that the image has no Lua.
-> Scripts and entries stay as they are. To build with it: `cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON`
-> ([building.md](building.md#build-features)). The Pico 2 W's image has Lua as before. What this page says of a
-> Pico Plus 2 W is for an image with Lua.
+> **Not in the images by default.** Lua is to become a program of its own on the Pico Plus 2 W, and the Pico 2 W's
+> image doesn't keep it. In an image without Lua, `lua`, apps in Lua, `lua` entries of `cron` and the boot script don't
+> start, and each says that the image has no Lua. Scripts and entries stay as they are. To build with it:
+> `cmake --preset release -DSOS_FEATURE_LUA=ON` (a Pico Plus 2 W: `--preset plus2w-release`)
+> ([building.md](building.md#build-features)). This page is about an image with Lua.
 
 Lua 5.5 runs on the second core (core 1), so a script can compute flat out without slowing the
 console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap

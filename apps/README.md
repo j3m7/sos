@@ -20,10 +20,10 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
 | [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
 
-**The apps in Lua need an image with Lua.** The Pico Plus 2 W's has none for now
-([docs/building.md](../docs/building.md#build-features)), and most of them need its PSRAM: `web`, `geom`, `foil` and `vlm`
-run only on a Pico Plus 2 W whose image was built with `-DSOS_FEATURE_LUA=ON`. `pkg` says so and doesn't install them
-elsewhere. The programs in C run as before.
+**The apps in Lua need an image with Lua.** Neither board's has it by default
+([docs/building.md](../docs/building.md#build-features)): they run only on a board whose image was built with
+`-DSOS_FEATURE_LUA=ON`, and `web`, `geom`, `foil` and `vlm` only on a Pico Plus 2 W, whose PSRAM they need. `pkg` says
+so and doesn't install them elsewhere. The programs in C run as before.
 
 The apps in Lua run on the board, and their logic also under plain Lua 5.5 on a workstation, so it can be tested
 without a board: `just test-apps`. Commands below are typed in this directory. `just test-sdk` tests those in C.
