@@ -12,7 +12,7 @@
 # in one part. The linker doesn't mix them, and what is made here has the default's. For comparisons SOS_CC_FORM=one makes a
 # compiler, in a directory of its own, whose default is one part; libc.sh and all the rest follow it.
 set -euo pipefail
-commit=9883265eab5847af1ef2e2de6282158b70e6242e
+commit=d86ddc3feee8f483e48423adf44d0d12386d5d75
 dir=${1:?usage: build-cc.sh <directory>}
 sdk=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 from=${SOS_TINYCC:-}
@@ -73,7 +73,10 @@ for c in "$source"/lib/{thumb*.[cS],stdatomic.c,builtin.c}; do
     ./thumb-tcc -B. -nostdinc -Iinclude "-I$source/lib" -c "$c" -o "$o"
     objects+=("$o")
 done
-rm -f thumb-libtcc1.a
+# Atomic operations by plain loads and stores, for programs whose data is in PSRAM: linked only by -mplain-atomics, or by name.
+./thumb-tcc -B. -nostdinc -Iinclude "-I$source/lib" -DPLAIN_ATOMICS -c "$source/lib/thumb-atomic.S" -o thumb-plain-atomic.o
+rm -f thumb-libtcc1.a thumb-plain-atomics.a
+./thumb-tcc -ar rcs thumb-plain-atomics.a thumb-plain-atomic.o stdatomic.o
 ./thumb-tcc -ar rcs thumb-libtcc1.a "${objects[@]}"
 # for programs without the C library
 ./thumb-tcc -B. -nostdinc -Iinclude -c "$sdk/start/memory.c" -o memory.o
