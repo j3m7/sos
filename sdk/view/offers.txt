@@ -52,7 +52,9 @@ ui_list_status 1.0
 ui_list_title 1.0
 ui_open 1.0
 ui_page 1.0
+ui_pager_complete 1.1
 ui_pager_free 1.0
+ui_pager_grew 1.1
 ui_pager_key 1.0
 ui_pager_last_key 1.0
 ui_pager_message 1.0

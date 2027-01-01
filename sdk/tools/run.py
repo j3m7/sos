@@ -636,9 +636,13 @@ class Program:
             del self.dirs[a[0]]
             return 0
         if n == 31:
+            if a[0] == 0 and self.keys is not None:      # with a screen there is a person, or a pipe
+                return int(not self.piped)
             return int(a[0] < 3 and os.isatty(a[0]))
         if n == 32:
             return put(a[0], b"/\0") if a[1] >= 2 else -34
+        if self.keys is None and n == 37:
+            return -25                          # no terminal to open it on
         if self.keys is not None:
             if 37 <= n <= 40:
                 return self.screen(n, a)

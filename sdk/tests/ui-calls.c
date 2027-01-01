@@ -57,7 +57,21 @@ static int sizes(void) {
     CHECK(p && ui_pager_key(p, 'x') == UI_KEY && ui_pager_last_key(p) == 'x' && ui_pager_key(p, UI_KEY_LEFT) == UI_KEY);
     CHECK(ui_pager_key(p, '/') == UI_NONE && ui_pager_key(p, 'x') == UI_NONE);          // the search's now
     CHECK(ui_pager_key(p, 7) == UI_NONE && ui_pager_key(p, 'x') == UI_KEY && ui_pager_key(p, 'q') == UI_QUIT);
+    ui_pager_grew(p, 99);                       // not one that grows: nothing is read past its end
+    CHECK(ui_pager_key(p, 'G') == UI_NONE);
     ui_pager_free(p);
+    t.growing = 1;
+    t.length = 1;
+    CHECK((p = ui_pager_new("p", &t, NULL, NULL)) != NULL);
+    ui_pager_grew(p, 3);
+    ui_pager_complete(p);
+    CHECK(ui_pager_key(p, 'G') == UI_NONE && ui_pager_key(p, 'q') == UI_QUIT);
+    ui_pager_free(p);
+    struct { ui_text t; int later; } newer = { { .size = sizeof newer, .length = 3, .ctx = "a\nb" }, 0 };
+    CHECK((p = ui_pager_new("p", &newer.t, NULL, NULL)) != NULL);
+    ui_pager_free(p);
+    newer.later = 1;
+    CHECK(!ui_pager_new("p", &newer.t, NULL, NULL) && errno == ENOSYS);
 
     char *to;
     CHECK(!ui_edit_new("e", ui_edit_max() + 1, 0, &to) && errno == EFBIG);

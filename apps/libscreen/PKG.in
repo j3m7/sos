@@ -1,5 +1,5 @@
 name: libscreen
-version: 1.0.0
+version: 1.1.0
 about: lists, pager and editor that programs share
 needs: libc >= 1.0
 board: psram

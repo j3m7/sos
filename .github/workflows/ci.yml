@@ -77,7 +77,7 @@ jobs:
               case $f in
                 .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
                 apps/irc/irc_*.[ch] | apps/mail/*.[ch] | sdk/view/*.[ch]) sdk=true ;;      # host tests build them too
-                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
+                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/base/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
                 src/native/* | src/core/core1_regions.* | \

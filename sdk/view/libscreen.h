@@ -143,6 +143,7 @@ typedef struct {
     // Copies n bytes from `off` on, fewer only at the end, 0 if that fails. NULL: the text is in memory, at ctx.
     size_t (*read)(void *ctx, size_t off, char *to, size_t n);
     void *ctx;
+    int growing;                        // since 1.1, not 0: `length` is what there is so far, and ui_pager_grew() says of more
 } ui_text;
 
 // As ui_list_new(). The program's own keys come before the pager's, but never while a search is typed or runs.
@@ -153,6 +154,10 @@ int ui_pager_key(ui_pager *p, int key);
 ui_screen *ui_pager_screen(ui_pager *p);
 int ui_pager_last_key(const ui_pager *p);
 void ui_pager_message(ui_pager *p, const char *text);
+// Since 1.1, for a text that is `growing`: it has `length` bytes now, those before are the same and where they were; and nothing more
+// comes. Until then the last row has "..." for the number of lines, and F stays at the end.
+void ui_pager_grew(ui_pager *p, size_t length);
+void ui_pager_complete(ui_pager *p);
 
 // --- an editor ---------------------------------------------------------------------------------------
 
