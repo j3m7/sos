@@ -74,8 +74,7 @@ alice@sos> group join dev alice
 and anyone else is refused (`lua: not allowed (ls -l /sys/bin/lua)`). Every way of starting Lua
 asks, the same: `lua <file>`, `-e`, `-b` and the prompt, a script run by its name (its first
 line names this very file), a scheduled entry (tested as the entry's user, at each run) and the
-boot script. The test uses the credential of whoever *starts* the script, not the one it runs
-as: a script root starts runs as "nobody", but root passes, as long as the gate has an
+boot script. The test uses the credential of whoever starts the script; root passes as long as the gate has an
 execute bit set (`chmod 0600 /sys/bin/lua` keeps root out too). A change of membership counts
 at the next start; a script that is running goes on until it ends or `kill`. Where there is no
 gate to read (no card, a card that isn't adopted, no such file, a read error, something that isn't
@@ -162,9 +161,11 @@ return main(...)
   `io.lines(path, 4096)` is how a file is run. `load` keeps `...` as the launcher's arguments, and `io.lines` gives
   it the whole file in pieces, or raises why it can't be opened. `main.lua` needs to be readable, not
   executable.
-- **Root's apps run as "nobody"** (a script root starts does), so everything a root-installed app reads
-  must be readable by others: the launcher 0755, `/var/apps/<name>` 0755, its files 0644. The
-  default mask of 022 gives that; a `chmod` that narrows them breaks the app for everyone.
+- **For an app that everybody may run,** everything it reads must be readable by others: the launcher 0755,
+  `/var/apps/<name>` 0755, its files 0644. The default mask of 022 gives that.
+- **Root shouldn't start another user's app by its path.** The warning that root gets is about the launcher
+  only. `load` reads `main.lua` as any text, so it runs with root's rights without a word, until its first
+  `require` of a module that isn't root's alone is refused.
 - **The launcher needs `chmod +x`**: a new file is 0644, and without it the first run says
   `lua: /var/bin/plot: not marked to run: chmod +x` (or `sh:`).
 - **[`pkg`](files.md#packages) does all this** for an app made into a package.
@@ -215,7 +216,9 @@ after boot. After a crash or watchdog reset it's skipped (and that's logged), so
 brings the device down can't do it at every boot. It stays off until the next normal boot
 (`reboot`, or power), even if the reset had nothing to do with it: on an unattended board, check
 the log, or start it by hand with `lua -b /var/lua/autorun.lua`. Remove or rename the file to turn
-autorun off. Timers (`sos.every`, `sos.after`) are how a background script does periodic work:
+autorun off. It must be marked to run
+(`chmod +x`), which a file saved with `edit` or copied over SFTP isn't; without the mark it doesn't start, and the log and
+root's `cron` say so. Timers (`sos.every`, `sos.after`) are how a background script does periodic work:
 
 ```lua
 -- /var/lua/autorun.lua: log how many entries the card's top directory has, every 10 minutes
@@ -272,14 +275,21 @@ The base, string, table, math, utf8 and
 coroutine libraries, `require` (see [Modules](#modules)), and `sos`.
 
 A script works on the card's files as the user who started it: `lua <file>`, `lua -b`, `lua -e`,
-the `lua` prompt and a `lua` line in a shell script are their shell's user's. A script root
-starts, on the console or over SSH, is "nobody" (uid 65534), and so are `/var/lua/autorun.lua`
-and cron's scripts: a script never has root's rights. So a script in `/root` (0700) doesn't start,
-for root either ("permission denied"): keep root's scripts where "nobody" can read them, as in
-`/var/bin`. The user is kept for as long as the script runs, after its shell has gone too
+the `lua` prompt and a `lua` line in a shell script are their shell's user's. The user is kept for as long as the script runs, after its shell has gone too
 (`lua -b`); when `user del` removes that user, the script is stopped. What a script writes is its user's
 (`ls -l`).
 
+**A script that root starts has root's rights,** as on Linux: in a root shell, with `sudo`, in root's schedule and as
+the boot script `/var/lua/autorun.lua`. Root's files are the whole board: such a script can write root's schedule,
+`/var/bin` or the settings files, and then has commands run as root. So:
+
+- Start scripts you don't know as an ordinary user.
+- Don't give a root script data from the network or another user's files to work on.
+- `sudo lua` opens a prompt that stays root's until Ctrl-D or the end of the session. It shows `# ` instead of `> `.
+- What a root script loads with `require` must be root's alone ([Modules](#modules)).
+- Root's schedule and the boot refuse a script that someone else can change (`man cron`). Typed by root, it gets one
+  warning line and runs.
+- The log says when a root script changes something in `/sys` or `/var/conf`.
 
 | Function | |
 |---|---|
@@ -311,13 +321,13 @@ for root either ("permission denied"): keep root's scripts where "nobody" can re
 | `sos.http.request(opts)` | any method: `opts.url` and `opts.method` (default `GET`, or `POST` with a body). Options are read from the table itself: a metatable's `__index` isn't asked |
 | `sos.sensors()`, `sos.mem()`, `sos.version()` | tables about the board (see [Board health](#board-health)) |
 | `sos.reset_reason()`, `sos.glitch()`, `sos.wifi.status()`, `sos.health()` | the same |
-| `sos.reboot([why])` | restart the board, logging `why` and the script's name. Refused (`nil` and a message) until the board has been up 10 minutes: a normal restart runs `/var/lua/autorun.lua` again, so a script that reboots at once would loop. Only a script started by root's schedule (`cron`) or the boot (`/var/lua/autorun.lua`) may call it; any other gets an error |
+| `sos.reboot([why])` | restart the board, logging `why` and the script's name. Refused (`nil` and a message) until the board has been up 10 minutes: a normal restart runs `/var/lua/autorun.lua` again, so a script that reboots at once would loop. Only a script of root's may call it; any other gets an error |
 | `sos.hash(alg, data [, raw])`, `sos.hmac(alg, key, data [, raw])` | SHA digests and HMACs, in hex (see [Hashes and base64](#hashes-and-base64)) |
 | `sos.hashfile(path [, alg [, raw]])` | the digest of a file on the card (`"sha256"` unless `alg` is given), read on core 0, so the file can be any size (the same section) |
 | `sos.base64.encode(s [, "url"])`, `sos.base64.decode(s [, "url"])` | base64, standard or URL-safe |
 | `sos.json.decode(s)`, `sos.json.encode(v)`, `sos.json.null` | JSON to Lua values and back (see [JSON](#json)) |
 | `sos.la.lu`, `.solve`, `.sub`, `.comb`, `.gather`, `.gdot`, `.mv`, `.getcol`, `.setcol`, `.floats` | dense linear algebra on tables of numbers or single-precision vectors, in C (see [Linear algebra](#linear-algebra)) |
-| `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)); allowed only to a script started by root's schedule or the boot, as `sos.reboot` |
+| `sos.dmesg([cursor])` | the system log's entries, and a cursor to read only newer ones next time (see [The log](#the-log)); allowed only to a script of root's, as `sos.reboot` |
 
 Failures return `nil` and a message. There's no `debug`, `os` is [below](#os), and `io` has no `popen` and no `tmpfile` (see
 [Open files](#open-files) and [Input and output](#input-and-output)): scripts reach the system only through `sos` and those. `__gc`
@@ -600,12 +610,23 @@ default, so a user keeps modules without root's help. That holds for any way the
 (their shell, `lua -b`, their scheduled entry, a script run by its name, a `lua` line in their
 `sh` script), and for `lua -e` and the prompt, which then have only these and the default. It
 holds only when `/home/<name>` is the user's own (as for `cd` and `~/bin`: a home left to someone
-else is root's to settle). Root's scripts, which run as "nobody", and the boot script have the
-default, with their own directory first: a root-installed app's modules go in its own directory
-or `/var/lua/lib`. Each module name tried in `~/lib` that isn't there is one more failed lookup on
+else is root's to settle). Root's are in `/root/lib`. A
+root-installed app's modules go in its own directory or `/var/lua/lib`. Each module name tried in `~/lib` that isn't there is one more failed lookup on
 the card before `/var/lua/lib`. A script may change `package.path` before calling `require`.
 Modules are loaded once per script (`package.loaded`), and `package.preload` works as usual.
 Only Lua source is accepted: no precompiled chunks and no C modules.
+
+**A root script loads only what is root's alone.** `require` refuses a module that isn't root's, that group or others
+can write, or that has such a directory anywhere above it, wherever it lies:
+
+```
+cannot read './panel.lua': it isn't root's, or group or others can write it: root's scripts don't load it
+```
+
+Put it right with `chown root` and `chmod go-w`, or start the script as the module's user. A module that isn't there is
+just not found. But `./?.lua`, the directory where you stand, is on the path too, last. So if somebody has put a file there
+with the name of a module that the script looks for and doesn't have elsewhere, the script stops with this error, also where it
+asks under `pcall` whether an optional module is there. Start it from another directory, as `/root`.
 
 ```lua
 -- /var/lua/lib/greet.lua

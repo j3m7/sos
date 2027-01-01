@@ -178,7 +178,8 @@ With SOS as the access point (dev-3):
   some 11 s. Seen when the network starts anew without a reset of the chip, as from `wpa2` to `wpa3`. After
   a restart of the board it didn't happen, 4 of 4: a client that was on the network is refused there as it
   associates again (event 10, not 8), and this leaves it alone. One that comes with a new association is sent
-  away here too. Tried 2026-12-31, two Pico 2 W:
+  away here too. No client is sent away so twice within a minute, whoever else comes, and ten at most in a minute:
+  one more is left alone, with the 11 s. The log names one a minute. Tried 2026-12-31, two Pico 2 W:
 
   | the client is sent away | dropped at a clean-up |
   |---|---|

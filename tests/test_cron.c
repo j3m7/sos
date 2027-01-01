@@ -401,6 +401,11 @@ const char *cron_port_session(const shell_t *s) {
 #define LUA_USE "cron: a Lua task is 'lua [-p | -s] [-m <size>] [-f] <file>'"
 
 // Lua tasks: what was started, its state, stops asked for.
+static const char *boot_why, *boot_at = "";
+const char *cron_port_boot_refused(char *at, size_t size) {
+    snprintf(at, size, "%s", boot_at);
+    return boot_why;
+}
 static const char *lua_refuse;
 static char lua_path[64], lua_tag[16];
 static int lua_state = CRON_LUA_RUNNING, lua_stops;
@@ -574,12 +579,9 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
         return true;
     }
     if (!strcmp(argv[0], "luacheck")) {        // what script_host.c asks of the shell that starts a script
-        shell_printf(s, "schedule=%d stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d "
-                        "as=%u gate=%u prog=%u\n",
-                     script_started_by_schedule_or_boot(s), script_may_control(s, 1000),
+        shell_printf(s, "stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d as=%u\n", script_may_control(s, 1000),
                      script_may_control(s, 1001), script_may_control(s, SHELL_UID_NOBODY),
-                     script_may_control(s, SHELL_UID_ROOT), (unsigned)script_uid(s),
-                     (unsigned)script_gate_uid(s, SHELL_UID_NOBODY), (unsigned)program_uid(s));
+                     script_may_control(s, SHELL_UID_ROOT), (unsigned)program_uid(s));
         return true;
     }
     if (!strcmp(argv[0], "reboot")) {          // as shell.c's run_reboot() decides (#769)
@@ -1209,52 +1211,40 @@ TEST(reboot_and_poweroff_are_roots_and_so_is_a_root_entrys_runner) {
     cron_reset();
 }
 
-// Who may stop the running Lua script and see its path, and which scripts count as started by
-// root's schedule or the boot (script_rights.c): root, an ordinary user and cron's runner. And whose
-// credential the script gets (`as`, script_uid(), permissions.md §8): its starter's, with root
-// and the runner "nobody", a `lua` line in a script `sh` runs its shell's.
-TEST(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot) {
+// Who may stop a running script and see its path (script_rights.c): who started it and root, and nobody but root what root
+// started, by hand or in its schedule or at the boot. And whose rights it has (`as`): its starter's, root's too; "nobody"'s
+// without a shell or a channel. A `lua` line in an `sh` script is its shell's.
+TEST(a_scripts_starter_and_root_control_it_and_it_has_its_starters_rights) {
     fresh();
-    CHECK(script_started_by_schedule_or_boot(NULL));               // a Lua task of cron's, autorun
-    CHECK_EQ(script_uid(NULL), SHELL_UID_NOBODY);           // and they are "nobody"
     shell_t unbound = {0};                                      // a shell on no channel: no one's
     shell_set_user(&unbound, 1000, "alice");
-    CHECK_EQ(script_uid(&unbound), SHELL_UID_NOBODY);
-    // A native program is its starter's, root's too, and "nobody"'s without a shell or a channel.
     CHECK_EQ(program_uid(NULL), SHELL_UID_NOBODY);
     CHECK_EQ(program_uid(&unbound), SHELL_UID_NOBODY);
-    // Whose credential the gate of Lua is tested with (groups.md §5.1): the starter's, never the
-    // script's. No shell: cron's task of a user's is that user's, root's schedule and the boot
-    // are root's; a shell on no channel is "nobody"'s.
-    CHECK_EQ(script_gate_uid(NULL, SHELL_UID_NOBODY), SHELL_UID_ROOT);
-    CHECK_EQ(script_gate_uid(NULL, 1000), 1000);
-    CHECK_EQ(script_gate_uid(&unbound, SHELL_UID_NOBODY), SHELL_UID_NOBODY);
-    CHECK_EQ(script_gate_uid(&unbound, 1000), SHELL_UID_NOBODY);
-    CHECK(script_may_control(&con, 1000));                         // root: any script
-    CHECK(script_may_control(&con, SHELL_UID_NOBODY));
-    CHECK(says(&con, &con_chan, "luacheck",
-               "schedule=0 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=65534 gate=0 prog=0"));
+    shell_set_user(&unbound, SHELL_UID_ROOT, "root");
+    CHECK_EQ(program_uid(&unbound), SHELL_UID_NOBODY);
+    CHECK(!script_may_control(NULL, 1000) && !script_may_control(NULL, SHELL_UID_ROOT));
+    CHECK(says(&con, &con_chan, "luacheck", "stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=0"));
     shell_set_user(&ssh, 1000, "alice");
     CHECK(says(&ssh, &ssh_chan, "luacheck",                     // a user: her own, no one else's
-               "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000 gate=1000 prog=1000"));
-    ssh.job.elevated = SHELL_ELEVATED;                          // her `sudo`: root's program, still no root's script
-    CHECK(script_uid(&ssh) == SHELL_UID_NOBODY && program_uid(&ssh) == SHELL_UID_ROOT);
+               "stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000\n"));
+    ssh.job.elevated = SHELL_ELEVATED;                          // her `sudo`
+    CHECK(program_uid(&ssh) == SHELL_UID_ROOT && script_may_control(&ssh, SHELL_UID_ROOT));
     ssh.job.elevated = 0;
     ff_put("/s.sh", "luacheck\n");                             // a `lua` line in her `sh` script
-    CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 "
-                                            "stop(root)=0 as=1000 gate=1000 prog=1000"));
+    CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000\n"));
     shell_set_user(&ssh, 1001, "bob");
-    CHECK(says(&ssh, &ssh_chan, "luacheck",
-               "schedule=0 stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0 as=1001 gate=1001"));
-    shell_set_user(&ssh, SHELL_UID_ROOT, "root");               // root's own, by hand: no, and
-    CHECK(says(&ssh, &ssh_chan, "luacheck", "schedule=0"));     // "nobody" over SSH too
-    CHECK(says(&ssh, &ssh_chan, "luacheck", "as=65534 gate=0 prog=0"));  // but starts it as root
-    CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "as=65534 gate=0 prog=0"));     // and in root's `sh` script
+    CHECK(says(&ssh, &ssh_chan, "luacheck", "stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0 as=1001\n"));
+    shell_set_user(&ssh, SHELL_UID_ROOT, "root");               // root's over SSH, and in root's `sh` script
+    CHECK(says(&ssh, &ssh_chan, "luacheck", "stop(root)=1 as=0\n"));
+    CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "stop(root)=1 as=0\n"));
     CHECK(says(&con, &con_chan, "cron add every 1h -- luacheck", "added"));
     log_clear();
     CHECK(run_now(1));                                          // a `lua` line of root's runner
-    CHECK(in_log("cron 1: schedule=1 stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 "
-                 "as=65534 gate=0 prog=0"));                    // root's runner is root: any script
+    CHECK(in_log("cron 1: stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=0"));
+    CHECK(says(&con, &con_chan, "cron add -u alice every 1h -- luacheck", "added"));
+    ulog[0] = '\0';
+    CHECK(run_now(2));                                          // and of a user's
+    CHECK(strstr(ulog, "stop(root)=0 as=1000\n") != NULL);
     cron_reset();
 }
 
@@ -2674,12 +2664,11 @@ TEST(a_users_entry_has_no_roots_reach) {
     log_clear();
     CHECK(as_says(1000, "cron run 1", "queued"));
     cron_poll();
-    CHECK(in_ulog("cron 1: schedule=0 stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 "
-                  "as=1000 gate=1000 prog=1000"));      // the gate is tested as the entry's user
+    CHECK(in_ulog("cron 1: stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000"));      // the gate is tested as the entry's user
     log_clear();
     CHECK(run_now(2));
-    CHECK(in_log("cron 2: schedule=1"));
-    CHECK(in_log("as=65534 gate=0 prog=0"));
+    CHECK(in_log("cron 2: stop(1000)=1"));
+    CHECK(in_log("stop(root)=1 as=0"));
     // A user's script that has a line that needs root: stopped there when it runs.
     cron_reset();
     ff_put("/home/alice/r.sh", "say first\nreboot\nsay never\n");
@@ -2954,20 +2943,29 @@ TEST(a_tilde_without_a_home) {
     cron_reset();
 }
 
-// Root's Lua task that runs a file that someone else can change says so: at adding, and in the log at
-// each run (it has no shell to say it on); a user's own file only at adding. (A script or program of root's:
-// roots_schedule_runs_nothing_others_can_change.)
-TEST(a_root_entry_running_a_file_others_can_write_warns) {
+// Root's Lua task is as its `sh` scripts and programs are: refused at adding and at each run, and the list says so. A user's own
+// is warned of at adding.
+TEST(roots_lua_task_runs_nothing_others_can_change) {
     fresh();
-    untrusted_why = "isn't root's, or group or others can write it";
     CHECK(as_says(0, "cron add every 1h -- say w", "entry 1 added"));
-    untrusted_path = "/var/conf/w.lua";
-    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "warning: /var/conf/w.lua"));
+    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "entry 2 added"));
+    untrusted_why = "isn't root's, or group or others can write it";
+    untrusted_path = untrusted_at = "/var/conf/w.lua";
+#define SAID "/var/conf/w.lua isn't root's, or group or others can write it: root's schedule doesn't run it. " \
+             "First 'chown root' and 'chmod go-w' it"
+    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "cron: " SAID));
+    CHECK(as_says(0, "cron", "    refused: " SAID));
+#undef SAID
+    log_clear();
+    lua_uid = 9999;
+    CHECK(run_now(2));
+    CHECK(!cron_task_running() && lua_uid == 9999 && !marker);          // nothing was started
+    CHECK(in_log("cron: entry 2 refused: /var/conf/w.lua\n") && in_log("cron: entry 2: it isn't root's, or group"));
+    CHECK(in_log("cron: entry 2 'lua /var/conf/w.lua' ended: refused after"));
+    untrusted_path = NULL;                                              // put right: it runs
     log_clear();
     CHECK(run_now(2));
-    CHECK(in_log("cron: entry 2: warning: /var/conf/w.lua isn't root's, or group or others can "
-                 "write it: read it before you trust it"));
-    CHECK_EQ(lua_uid, 0);
+    CHECK(lua_uid == 0 && cron_task_running() && !in_log("refused"));
     lua_state = CRON_LUA_OK;
     pass(1);
     // A user's: the entry's user and root may change it, others may not.
@@ -2978,7 +2976,27 @@ TEST(a_root_entry_running_a_file_others_can_write_warns) {
     log_clear();
     CHECK(as_says(1000, "cron run 3", "queued"));
     cron_poll();
-    CHECK(!strstr(logged, "warning"));                                   // the log's is for root's
+    CHECK(lua_uid == 1000 && !strstr(logged, "warning") && !in_log("refused"));
+    cron_reset();
+}
+
+// Root's list begins with the boot script, if the boot won't run it; nobody else's says anything of it.
+TEST(the_list_says_that_the_boot_script_is_refused) {
+    fresh();
+    boot_why = "is in a directory that isn't root's alone";
+    boot_at = "/var/lua";
+    CHECK(as_says(0, "cron", "the boot script is refused: /var/lua/autorun.lua is in a directory that isn't root's alone. "
+                             "First 'chown root' and 'chmod go-w' /var/lua\n"));
+    CHECK(as_says(0, "cron", "no entries"));
+    as_user(1000);
+    CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));
+    boot_why = "isn't marked to run";
+    boot_at = "";
+    CHECK(as_says(0, "cron", "the boot script is off: /var/lua/autorun.lua isn't marked to run. "
+                             "First look at it and at what it loads, then 'chmod +x' /var/lua/autorun.lua\n"));
+    boot_why = NULL;
+    as_user(0);
+    CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));
     cron_reset();
 }
 
@@ -3632,7 +3650,7 @@ TEST_MAIN(
     RUN(the_time_limit_stops_a_task);
     RUN(a_reboot_from_a_task_soon_after_boot_is_refused);
     RUN(reboot_and_poweroff_are_roots_and_so_is_a_root_entrys_runner);
-    RUN(a_scripts_starter_and_root_control_it_and_only_a_scheduled_start_may_reboot);
+    RUN(a_scripts_starter_and_root_control_it_and_it_has_its_starters_rights);
     RUN(failures_questions_and_the_screen);
     RUN(a_script_task);
     RUN(output_rate_limit_and_long_lines);
@@ -3674,7 +3692,8 @@ TEST_MAIN(
     RUN(an_entry_may_have_several_parts);
     RUN(a_line_with_an_operator_isnt_taken);
     RUN(a_tilde_without_a_home);
-    RUN(a_root_entry_running_a_file_others_can_write_warns);
+    RUN(roots_lua_task_runs_nothing_others_can_change);
+    RUN(the_list_says_that_the_boot_script_is_refused);
     RUN(roots_schedule_runs_nothing_others_can_change);
     RUN(a_lua_task_is_its_users);
     RUN(sd_adopt_removes_the_entries_that_arent_roots);

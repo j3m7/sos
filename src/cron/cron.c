@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/cardpaths.h"
 #include "core/heaptag.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -650,9 +651,8 @@ static void others_say(char *out, size_t size, const char *path, const char *why
              n > OTHERS_PATH ? path + n - OTHERS_PATH : path, why, named ? " (" : "", named ? at : "", named ? ")" : "", to_do);
 }
 
-__attribute__((noinline)) bool cron_refuses(const shell_t *sh, const char *path) {
-    if (!cron_is_runner(sh) || !shell_is_root(sh) || !run)
-        return false;
+// The running task, root's, was about to run the file at `path`: true if others can change it, which the log then says.
+static __attribute__((noinline)) bool refused_for_others(const char *path) {
     const char *why = cron_port_untrusted(0, path, NULL, 0);
     if (!why)
         return false;
@@ -666,6 +666,10 @@ __attribute__((noinline)) bool cron_refuses(const shell_t *sh, const char *path)
     }
     run->others = true;
     return true;
+}
+
+bool cron_refuses(const shell_t *sh, const char *path) {
+    return cron_is_runner(sh) && shell_is_root(sh) && run && refused_for_others(path);
 }
 
 // The FNV-1a hash of entry n's line.
@@ -888,13 +892,9 @@ static void task_start(unsigned n) {
         r->lua = true;
         char tag[16];
         snprintf(tag, sizeof(tag), "cron %u", n);
-        // A root entry that runs a file someone else can change says so (§8.1, as `lua` does for
-        // a root shell): a Lua task has no shell to say it on.
-        if (!e->uid) {
-            const char *warn = cron_port_untrusted(0, path, NULL, 0);
-            if (warn)
-                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u: warning: %.100s %s: "
-                        "read it before you trust it", n, path, warn);
+        if (!e->uid && refused_for_others(path)) {      // and core 0 asks again at each open (held.alone)
+            task_finish(LAST_REFUSED, "");
+            return;
         }
         const char *why = cron_port_lua_start(path, tag, &o, e->uid, user, &r->lua_handle);
         if (why) {
@@ -1425,8 +1425,21 @@ static void secs_shown(uint32_t s, char *buf, size_t size) {
                  (unsigned long)(s / 60 % 60));
 }
 
+// The boot script isn't an entry, but root looks here for what the board runs by itself, and wouldn't look in the log.
+static __attribute__((noinline)) void list_boot(shell_t *sh) {
+    char at[SHELL_PATH_MAX];
+    const char *why = cron_port_boot_refused(at, sizeof(at));
+    if (why && !at[0])
+        shell_printf(sh, "the boot script is off: %s %s. First look at it and at what it loads, then 'chmod +x' %s\n", CARD_AUTORUN, why,
+                     CARD_AUTORUN);
+    else if (why)
+        shell_printf(sh, "the boot script is refused: %s %s. First 'chown root' and 'chmod go-w' %s\n", CARD_AUTORUN, why, at);
+}
+
 static void list(shell_t *sh) {
     bool any = false;
+    if (shell_is_root(sh))
+        list_boot(sh);
     for (unsigned n = 1; n <= CRON_MAX; n++) {
         const entry_t *e = &tab[n - 1];
         if (!e->used || !mine(sh, e))
@@ -1687,8 +1700,10 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                 snprintf(why, size, "%.64s: %s", file, no);
                 return why;
             }
-            if (probe)
+            if (probe && uid)
                 chk_script_found(uid, path);
+            else if (probe && others_why(path, why, size))
+                return why;
             return NULL;
         }
         for (int i = 1; i < w.n; i++)

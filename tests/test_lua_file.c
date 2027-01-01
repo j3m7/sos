@@ -89,7 +89,7 @@ script_result_t script_call(const script_call_t *c, const void *data, size_t len
     openfiles_req_t q = {.number = c->number, .len = (uint32_t)len};
     memcpy(q.arg, c->arg, sizeof(q.arg));
     openfiles_ans_t a;
-    while (!script_files_serve(&files, &ANN, &q, payload, &a, &why)) {}
+    while (!script_files_serve(&files, &ANN, &q, payload, &a, &why, NULL, NULL)) {}
     CHECK(a.value >= 0 || why);
     *got = payload;
     *got_len = a.len;

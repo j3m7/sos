@@ -182,7 +182,7 @@ static const count_t expected[] = {
     {"shell/shell.c", 7, 5, 6, 6, 1},
     {"shell/shred_cmd.c", 1, 0, 0, 2, 0},          // any root; the console's password is checked its own way there
     {"shell/sudo.c", 0, 0, 1, 0, 0},               // a root login's `sudo` asks nothing
-    {"shell/shell_core.c", 0, 0, 6, 0, 4},         // the prompt's # or >; whether a question is root's; what a pattern
+    {"shell/shell_core.c", 0, 0, 5, 0, 4},         // the prompt's # or >; whether a question is root's; what a pattern
                                                    // named is logged for a user's `sudo`, twice (a list's part too);
                                                    // `sudo <app>` says whose the app is; a root login's
                                                    // `sudo` outlives its connection; the lock, logout with jobs, what is typed behind a logout, bind
@@ -206,20 +206,20 @@ static const count_t expected[] = {
     {"net/wg_cmd.c", 4, 0, 1, 0, 0},               // `wg setup`, `import`, `key own`, and `wg on` and `off`; help
     {"time/time_cmd.c", 10, 0, 4, 0, 0},
     {"time/tzzone.c", 2, 0, 3, 0, 0},              // (one is whose connection it is)
-    {"cron/cron.c", 1, 0, 11, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
+    {"cron/cron.c", 1, 0, 12, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
                                                    // (mine(): root's every entry, a user's theirs, the table's
-                                                   // -u and stop, the credential of the run); a root entry's program is
-                                                   // looked at as nobody, whom it runs as; cron_restart_allowed():
+                                                   // -u and stop, the credential of the run); the boot
+                                                   // script above root's list; a root entry's program is
+                                                   // looked at as root, whom it runs as; cron_restart_allowed():
                                                    // root (a root entry's runner is root's); its channel is not the console
-    {"script/script_host.c", 0, 0, 3, 0, 0},             // root's script runs as nobody;
-                                                   // a user's cron task is theirs, a root one nobody's; whose connection
+    {"script/script_host.c", 0, 0, 5, 0, 0},             // whose a start without a shell is; `user del`
+                                                   // never stops root's; root's schedule. Root's rights by the credential
     {"native/run_host.c", 0, 0, 2, 0, 0},              // `user del` never stops root's; whose connection
     // Whose connection it is (TLS_ROOT, tls/tls_admit.h): root's may be the one ordinary users leave. No command
     // is allowed or refused by it. Also in pkgcmd.c, tzzone.c, script_host.c, run_host.c, man.c and sshc_run.c.
     {"net/fetch.c", 0, 0, 1, 0, 0},
     {"net/http.c", 0, 0, 1, 0, 0},
-    {"script/script_rights.c", 0, 0, 3, 0, 0},           // who may stop the script: its starter, root; the uid it runs as;
-                                                   // only a root entry's runner is "root's schedule"
+    {"script/script_rights.c", 0, 0, 1, 0, 0},           // who may stop the script: its starter, root
     {"files/sdcard.c", 4, 0, 13, 0, 0},
     {"man/man.c", 0, 0, 4, 0, 0},                  // (one is whose connection it is)
     {"tls/certadd.c", 0, 0, 1, 0, 0},
@@ -231,13 +231,13 @@ static const count_t expected[] = {
     // only a root shell's change of a protected path.
     {"files/files.c", 0, 0, 3, 0, 0},
     {"files/rm.c", 0, 0, 1, 0, 0},                       // which home rm refuses: root's is /root; no right hangs on it
-    {"files/untrusted.c", 0, 0, 1, 0, 0},                // the warning is for a root shell only
+    {"files/untrusted_warn.c", 0, 0, 1, 0, 0},                // the warning is for a root shell only
     {"files/byname_fs.c", 0, 0, 1, 0, 0},                // root's run-by-name search has no home bin, only /var/bin
     {"shell/ps_cmd.c", 0, 0, 1, 0, 0},                   // whose a row is, in words; what is hidden, and who may `kill`, is script_may_control()'s
     {"ssh/sftp_fs.c", 0, 0, 2, 0, 0},              // a client's chown is root's (permissions.md §10); a root session's changes are recorded
     {"ssh/sshc_files.c", 0, 0, 1, 0, 0},           // the client's files: root's are in /var/conf/ssh, a user's at home
     // Channels: not the user.
-    {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
+    {"cron/cron_board.c", 0, 0, 1, 0, 1},          // the session name; whose a Lua task is
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
     {"ssh/detach.c", 0, 0, 0, 0, 1},               // a detached shell's channel is no console
     {"ssh/sshc_run.c", 0, 0, 5, 0, 5},             // without a card only root on the console may connect out, and is asked each time; vt100; root may end another user's connection (ssh -O exit), whose shell is named by where it is; whose connection

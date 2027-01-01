@@ -38,7 +38,7 @@ DESCRIPTION
     -rw-r--r-- alice alice 120 Dec 19 10:02 UTC notes
     The mode is as 'chmod' sets it: d for a directory, then read, write
     and run for the owner, the group and others. Owners are the board's
-    users ('user'), and 'nobody' a file made by a script. A group is a
+    users ('user'), and 'nobody' a file of no user's. A group is a
     user's own or one of the groups ('group'). A number is a uid or gid
     that is no user or group here (a card from another board, or a removed
     group). Modes are checked at every file call (see 'chmod'). A

@@ -1420,7 +1420,7 @@ static bool unpack(shell_t *sh, job_t *j, uint32_t *wait) {
     return not_unpacked(sh, j, j->path, why);
 }
 
-// What was added that runs by name, and as what: a shell script root starts is root, a Lua app isn't. A program a call.
+// What was added that runs by name, and as what. A program a call.
 static __attribute__((noinline)) bool show_programs(shell_t *sh, job_t *j) {
     const coming_t *c = current(j);
     pkg_file_t f;

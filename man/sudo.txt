@@ -62,10 +62,15 @@ WHAT IT REFUSES
     'kill %<n>', cd, exit, and logout without a number. What works only on
     the serial console still does ('man intro').
 
-    A native program gets root's rights with sudo: it can change every file
-    on the card. So start games and programs you don't know without it ('man
-    native'). A Lua script runs as "nobody" even so, as when root starts it,
-    and can't reach your files. 'sudo' says so first.
+    A program or a script gets root's rights with sudo: it can change every
+    file on the card. So start games, and programs and scripts you don't know,
+    without it ('man native', 'man lua').
+
+    'sudo lua' without a file opens a prompt, and that one stays root's until
+    Ctrl-D or the end of the session, for each line you type. It shows '# '
+    instead of '> '. Leave it when you are done. There is no 'sudo -s' for a
+    root shell: the prompt is one program, and the shell around it stays
+    yours.
 
 WRONG PASSWORDS
     Each one is counted, also across a restart, and makes the whole board

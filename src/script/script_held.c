@@ -7,6 +7,7 @@
 
 #include <string.h>
 
+#include "files/files.h"
 #include "files/holds.h"
 
 // Whose the layer's calls are: the script's (script_held.h), or "nobody" when none was set.
@@ -107,6 +108,16 @@ static __attribute__((noinline)) fs_err_t mark_stat(const script_held_t *h, cons
     return FS_OK;
 }
 
+// May others change the code at `path`, just opened, that a script of root's is about to load? NULL: no, or it isn't asked.
+static const char *untrusted(const script_held_t *h, const char *path) {
+    if (h->what_for == SCRIPT_READ_TO_RUN ? !h->alone : h->what_for != SCRIPT_READ_MODULE || !fs_cred_is_root(held_who(h)))
+        return NULL;
+    // There "root's" says nothing about who wrote it (permissions.md §6): the card may have been changed under the script.
+    if (fs_card_not_adopted())
+        return "is on a card that isn't adopted";
+    return files_untrusted_why(held_who(h), 0, path, NULL, 0);
+}
+
 // Is the file as `now` found it not the one `was` (the previous chunk's mark) came from, for a
 // read at `offset` of a file `size` bytes long? (script_held_read_id())
 static bool file_changed(const script_file_mark_t *was, const script_file_mark_t *now,
@@ -137,10 +148,10 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
         script_held_release(h);
         held = false;
     }
-    // A read to run needs the test of execute at an open of its own: a handle opened to read only
-    // is let go and opened again for it (permissions.md §4).
-    bool run = h->run;
-    if (held && run && !h->opened_run) {
+    // Code is tested at an open of its own: a handle opened for something else is let go and opened again
+    // for it (permissions.md §4).
+    const uint8_t what_for = h->what_for;
+    if (held && what_for != SCRIPT_READ_DATA && h->opened_for != what_for) {
         script_held_release(h);
         held = false;
     }
@@ -155,13 +166,18 @@ int script_held_read_id(script_held_t *h, const char *path, uint64_t offset, uin
         take(h, SCRIPT_HELD_FILE, path, card);
         h->used_us = now_us;
         h->opens++;
-        fs_err_t err = fs_open(&h->f, held_who(h), path, FS_O_READ | (run ? FS_O_EXEC : 0));
+        fs_err_t err = fs_open(&h->f, held_who(h), path, FS_O_READ | (what_for == SCRIPT_READ_TO_RUN ? FS_O_EXEC : 0));
         if (err != FS_OK) {
             h->kind = SCRIPT_HELD_NONE;
             return (int)err;
         }
-        h->opened_run = run;
+        h->opened_for = what_for;
         opened(h);
+        h->why = untrusted(h, path);
+        if (h->why) {
+            script_held_release(h);
+            return SCRIPT_HELD_UNTRUSTED;
+        }
         // The mark (script_file_mark_t). The time is read with the file open: nobody can open it
         // to write meanwhile (FS_BUSY, or this read is FS_REVOKED), so it is this open's.
         fs_id_t fid = {0, 0};

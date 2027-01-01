@@ -15,7 +15,7 @@ All that belongs to a script is in a structure of its own since step 1.
 
 **What stays as it is:**
 
-- What a script may do: all its user may, and root's runs as "nobody" ([permissions.md](permissions.md)).
+- What a script may do: all its user may, root's too ([permissions.md](permissions.md)).
 - `sos.*`, the prompt, the limits `-m`, `-s` and `-p`, and the gate `/sys/bin/lua`.
 - Python is off in normal images. Everything here holds for both languages, and is tested with both in a test build.
 - A card job such as `sd check` needs core 1 alone. It is refused while a script or program runs, and they while it runs.

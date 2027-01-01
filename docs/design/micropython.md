@@ -307,7 +307,7 @@ default** at the feature level proposed here:
   the gate again (groups.md §5.2), which is the safe side. With no card
   only root may. Someone taken out of the group can't start another script; one that runs goes on, as
   for Lua.
-- **Rights:** Lua's, by the same code (§3). A script runs as who started it, root's as "nobody". No
+- **Rights:** Lua's, by the same code (§3). A script runs as who started it, root's as root. No
   shell commands, no GPIO.
 - New concerns found on the way go to #415, as Lua's do.
 
@@ -353,8 +353,9 @@ the last row it is SOS's code to write, over the shared services:
 - **`time`** (`src/python/py_io.c`): `time` (whole seconds, `OSError` while the clock isn't set), `gmtime`,
   `localtime` and `mktime` (the board's zone; MicroPython's tuple of eight, Monday is 0), `sleep`, `sleep_ms`,
   `sleep_us`, `ticks_ms`, `ticks_us`, `ticks_diff`, `ticks_add`.
-- **`import`** looks in the script's directory, then `~/lib`, then `/var/python/lib`; `~/lib` only for a
-  user's own script, not for root's or "nobody"'s, as run-by-name.md §7 has it for Lua. MicroPython
+- **`import`** looks in the script's directory, then `~/lib`, then `/var/python/lib`; root's is `/root/lib`, as
+  run-by-name.md §7 has it for Lua. A script of root's imports only what is root's alone (permissions.md §8): another
+  module is an `OSError` that says why. That goes for a package's `__init__.py` and each file below it too. MicroPython
   lets a file named `json.py` or `re.py` there replace its own module; SOS turns the order round, so
   the built-in ones win, as Lua's do (a change in `py/builtinimport.c`, SOS-CHANGES.md): importing one
   asks nothing of the card.

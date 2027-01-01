@@ -481,7 +481,6 @@ void shell_log_change_as(const shell_t *s, uint16_t uid, const char *fmt, ...) {
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
 bool script_may_control(const shell_t *s, uint16_t starter) { return !s->login_uid || s->login_uid == starter; }
 uint16_t program_uid(const shell_t *s) { return s->login_uid; }
-uint16_t script_gate_uid(const shell_t *s, uint16_t bg) { (void)bg; return s->login_uid; }
 static fs_cred_t own;                   // the record of who started the last one
 const fs_cred_t *files_cred_own(uint16_t uid) {
     own = uid ? FS_USER : FS_ROOT;
