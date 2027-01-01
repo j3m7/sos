@@ -195,7 +195,8 @@ TEST(name_filter) {
 }
 
 TEST(names_that_only_sos_has) {
-    static const char *const own[] = {"sudo", "su", "login", "passwd", "secret", "pkg", "key", "user", "ssh", "wifi", "native", "which", "help", "sh", "chmod"};
+    static const char *const own[] = {"sudo", "su", "login", "passwd", "secret", "pkg", "key", "user", "ssh", "wifi", "native", "which", "help", "sh", "chmod",
+                                      "groups", "fw", "console", "time", "watch", "route", "doas", "chgrp"};
     for (unsigned i = 0; i < sizeof(own) / sizeof(*own); i++)
         CHECK(byname_is_sos_only(own[i]));
     static const char *const free_[] = {"less", "edit", "man", "tar", "unzip", "more", "lua", "python", "irc", "ls", "sud", "sudox", "Sudo", ""};

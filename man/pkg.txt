@@ -50,8 +50,9 @@ DESCRIPTION
     Until then the program runs by its path, /var/bin/less. Some names stay
     SOS's own, whatever the firmware has: commands that ask for a password
     or a key ('sudo', 'passwd', 'ssh', 'wifi'), that say who may do what or
-    what is installed ('user', 'key', 'pkg', 'chmod'), or what a name means
-    ('which', 'help'). A package with one of them is refused.
+    what is installed ('user', 'key', 'pkg', 'chmod'), that say what a name
+    means, or that run other commands ('which', 'help', 'time'). A package
+    with one of them is refused.
 
     Everything is checked before anything is installed, and all that speaks
     against it is said at once.

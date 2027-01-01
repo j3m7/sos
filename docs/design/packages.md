@@ -127,7 +127,7 @@ pkg build [-f] [-s <key>] [<directory>]  the same, with `make` run there first f
    program, at an update too. So a package can be there before the firmware that goes without the command. Names that **only SOS may have**
    are refused also where the firmware has no such command: those that ask for passwords or keys (`sudo`, `passwd`, `ssh`, `wifi`, `sd` ...),
    that say who may do what and what is installed (`user`, `key`, `pkg`, `native`, `chmod` ...), and that say what a name means or whose the shell
-   is (`which`, `help`, `whoami`, `sh` ...). The list is `byname_is_sos_only()` in [src/shell/byname.c](../../src/shell/byname.c).
+   is, or run other commands (`which`, `help`, `whoami`, `sh`, `time` ...). The list is `byname_is_sos_only()` in [src/shell/byname.c](../../src/shell/byname.c).
 2. **Unpack** into `apps/.new`, private to whoever installs, checking each file against `PKG`. `pkg` writes the
    files itself, not `files/extract.h`: only names in the list are ever made. When it is whole and on the card,
    `.new` is renamed `.ready`: from then on the install is finished, not undone.
