@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The typed line and the status row of libscreen.h. Pure C, host tested with irc's screen (tests/test_irc_view.c).
+// See line.h. Pure C, host tested with irc's screen (tests/test_irc_view.c).
 
-#include "libscreen.h"
+#include "line.h"
 
 #include <string.h>
 

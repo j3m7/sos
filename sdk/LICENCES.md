@@ -17,7 +17,7 @@ streams, networks, processes, time zones and `setlocale()`; in place of the last
 `libc/locale.c`, which are ours.
 
 The heap, `libc/heap/heap.c`, is ours, by the method of TLSF (M. Masmano, I. Ripoll, A. Crespo and J. Real, 2004) but with no code of
-others. The code of `libc/setjmp.S` and `libc/aeabi.S` is ours too. (Packages that have a file `LICENCE.yasos_libc` were made when one
+others. The code of `libc/setjmp.S`, `libc/aeabi.S`, `libc/mem*.S` and `libc/str*.S` is ours too. (Packages that have a file `LICENCE.yasos_libc` were made when one
 file of the library was from https://github.com/matgla/yasos_libc, under the MIT licence.)
 So is that of `libc/sqrt.S`, but for its sequence of instructions for the coprocessor, which is the Raspberry Pi Pico SDK's: BSD-3-Clause, with the text in that file.
 

@@ -135,3 +135,22 @@ small libbase > /dev/null
 refused "begins with 'lib' exactly when" libnone
 sed -i 's/^lib: libbase.so.1/lib: libbase.so/' "$top/apps/libbase/PKG.in"
 refused "not a shared library's name" libbase
+
+# A program that uses libscreen: its package needs that, as new as the newest name in it, and the program shares the C library too.
+mkdir -p "$top"/sdk/{libc,view} "$top/apps/lister"
+echo 'malloc 1.0' > "$top/sdk/libc/offers.txt"
+printf '%s\n' 'ui_open 1.0' 'ui_later 1.2' > "$top/sdk/view/offers.txt"
+lister() {      # <needs> <words in the program>...
+    printf '%s\n' 'name: lister' 'version: 1.0.0' "needs: $1" 'bin: lister made/lister' > "$top/apps/lister/PKG.in"
+    shift
+    printf '\0%s' "$@" '' > "$top/made/lister"
+    git -C "$top" add apps sdk
+}
+lister 'libc >= 1.0' libc.so.1 libscreen.so.1 ui_open
+refused 'the package needs libscreen' lister
+lister 'libc >= 1.0, libscreen >= 1.0' libc.so.1 libscreen.so.1 ui_open ui_later
+refused 'the package needs libscreen >= that' lister
+lister 'libc >= 1.0, libscreen >= 1.2' libscreen.so.1 ui_open
+refused 'two heaps' lister
+lister 'libc >= 1.0, libscreen >= 1.2' libc.so.1 libscreen.so.1 ui_open ui_later
+small lister > /dev/null

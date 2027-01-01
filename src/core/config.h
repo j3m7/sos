@@ -238,6 +238,8 @@ typedef struct {
     // (`console uart on`): 1 = on.
     uint8_t httpd_on;
     uint8_t console_uart;
+    // 1: no program's code is copied to flash, and none runs from there (`lslib flash off`).
+    uint8_t code_flash_off;
 } sos_config_t;
 
 // The stored setting as glitchdet_start() and glitchdet_apply() take it: 0 = off, 1..4 = armed

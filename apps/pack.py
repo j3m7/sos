@@ -216,7 +216,8 @@ def numbers(version):
     return tuple(map(int, version.split("."))) if version else (0,)
 
 
-OFFERS = {"libc": "sdk/libc/offers.txt", "libcompress": "sdk/compress/offers.txt"}
+# Our shared libraries, each with the list of what it offers. All use the C library.
+OFFERS = {"libc": "sdk/libc/offers.txt", "libcompress": "sdk/compress/offers.txt", "libscreen": "sdk/view/offers.txt"}
 
 
 def offered_since(package, program):
@@ -245,7 +246,10 @@ def contents(app, r):
             got[f"{kind}/{name}"] = read(os.path.join(TOP, path))
             # a shared library that the program names, libfoo.so.1 or libfoo.so.2, is in the package libfoo or libfoo2
             needs = {n.split(" ")[0]: numbers(n.partition(" >= ")[2]) for n in r.get("needs", "").split(", ")}
-            for lib, number in re.findall(rb"\0(lib[a-z0-9_-]*)\.so\.([1-9][0-9]*)(?=\0)", got[f"{kind}/{name}"]):
+            libs = re.findall(rb"\0(lib[a-z0-9_-]*)\.so\.([1-9][0-9]*)(?=\0)", got[f"{kind}/{name}"])
+            if libs and (b"libc", b"1") not in libs and any(lib.decode() in OFFERS for lib, _ in libs):
+                raise Bad(f"{app}: {path} uses a shared library and not libc.so.1: it would have two heaps")
+            for lib, number in libs:
                 package = lib.decode() + ("" if number == b"1" else number.decode())
                 if package not in {*needs, app}:
                     raise Bad(f"{app}: {path} uses {lib.decode()}.so.{number.decode()}: the package needs {package}")
