@@ -550,12 +550,15 @@ static int32_t beside(const openfiles_t *c, const uint8_t *name, uint32_t n) {
     return !dir || memchr(out + dir, 0, n) || memchr(out + dir, '/', n) || ending_of(out + dir, n) != END_NAME ? SOS_EINVAL : 0;
 }
 
-// c->paths->path takes the mode, and for root the owner and group, of the file at c->paths->asked.
-static fs_err_t take_perm(const openfiles_t *c) {
+// c->paths->path, which is `of`, takes the mode, and for root the owner and group, of the file at c->paths->asked. Private first,
+// whatever the program made it with: fs_take_mode() counts on that, and leaves a private mode as it is.
+static fs_err_t take_perm(const openfiles_t *c, const fs_stat_t *of) {
     fs_stat_t st;
     fs_err_t err = fs_stat(c->who, c->paths->asked, &st);
     if (err == FS_OK && st.kind != FS_KIND_FILE)
         err = st.kind == FS_KIND_DIR ? FS_ISDIR : FS_INVAL;
+    if (err == FS_OK && of->kind == FS_KIND_FILE && (of->mode & 07777u) != FS_MODE_FILE_PRIVATE)
+        err = fs_set_mode(c->who, c->paths->path, FS_MODE_FILE_PRIVATE);
     // It is there: the mode for a file that replaces none isn't used, and is the narrowest in any case.
     return err == FS_OK ? fs_take_mode(c->who, c->paths->path, c->paths->asked, FS_MODE_FILE_PRIVATE) : err;
 }
@@ -585,7 +588,7 @@ static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t flags, uint32_
     if (err == FS_OK && st.kind == FS_KIND_DIR && works_in(c))
         err = FS_BUSY;
     if (err == FS_OK && perm)
-        err = take_perm(c);
+        err = take_perm(c, &st);
     if (err == FS_OK)
         err = fs_rename(c->who, c->paths->path, c->paths->path2, flags & SOS_RENAME_NEW ? 0 : FS_RENAME_REPLACE);
     if (err == FS_OK && m)
