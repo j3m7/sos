@@ -3073,6 +3073,38 @@ TEST(who_types_after_the_program_is_heard) {
         typed("l9\r", 60000);               // the next one does
         CHECK_EQ(n_executed, before + 1);
     }
+    for (int late = 0; late < 2; late++) {  // the pause was longer than the drop; a second later it is a new line
+        drop_then("raw\r", 0);
+        before = n_executed;
+        typed("echo ", 60000);
+        fake_now_us += 400000;
+        shell_poll(&sh);
+        CHECK(strstr(fake.out, "was dropped (5 bytes)"));
+        fake_now_us += late ? 1000000 : 100000;
+        typed("keep\r", 60000);
+        CHECK_EQ(n_executed, before + late);
+    }
+    // While the job goes on, more than the type-ahead holds comes behind such a line: that is said as ever, and the
+    // line that was cut there doesn't run, whatever completes it.
+    drop_then("raw\r", 1000);
+    typed("echo ", 60000);
+    fake_now_us += 100000;
+    typed("k\r", 60000);
+    static char many[SHELL_LINE_MAX + 100];
+    for (size_t i = 0; i < sizeof many - 1; i++)
+        many[i] = i % 20 == 19 ? '\r' : 'r';
+    feed(many);
+    after_steps = 0;
+    before = n_executed;
+    for (int i = 0; i < 40; i++)
+        shell_poll(&sh);
+    type("XYZ\r");
+    shell_poll(&sh);
+    CHECK(strstr(fake.out, "while a job ran; some lost"));
+    CHECK(strstr(fake.out, "line without its beginning; not run"));
+    CHECK(n_executed > before);
+    for (int i = before; i < n_executed && i < 16; i++)
+        CHECK(!strcmp(executed[i], "rrrrrrrrrrrrrrrrrrr"));
     drop_then("raw\r", 0);                  // left by Ctrl-C: a later line that is too long is called that
     typed("echo ", 60000);
     fake_now_us += 100000;

@@ -334,8 +334,8 @@ typedef struct {
     uint32_t rest_us, rest_n;   // ... the last of it, and how much; n stays until it is said
     char typed[6];              // a key that ended it, to be read next
     unsigned char typed_n;
-    bool rest_some;             // something was read and dropped
-    bool beheaded;              // ... before that key: its line isn't whole
+    bool rest_some;             // something was read and dropped, and nothing read since
+    bool beheaded;              // the line that began soon after that may not be whole: it won't run
 } shell_decode_t;
 
 // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's

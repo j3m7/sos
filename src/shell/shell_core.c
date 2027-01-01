@@ -5465,36 +5465,37 @@ static void ahead_lost(shell_t *sh) {
 // say so (whole lines may have gone with it), and refuse the line open there, whatever completes
 // it (#1067).
 static void input_lost(shell_t *sh) {
-    if (!sh->in.beheaded) {             // else rest_drop() has said it
-        shell_hide_input(sh);
-        own_word(sh, "input over %d bytes while a job ran; some lost\n", SHELL_LINE_MAX);
-        shell_show_input(sh);
-    }
+    shell_hide_input(sh);
+    own_word(sh, "input over %d bytes while a job ran; some lost\n", SHELL_LINE_MAX);
+    shell_show_input(sh);
     sh->le.lost = true;
 }
 
 // While a job runs: only Ctrl-C counts; then one step.
 // Keep input that arrives while a job runs, to process once it's done. Beyond the buffer it is
 // dropped (poll_job(): Ctrl-C must still be seen).
+#define BEHEADED_US 1000000
 // From the channel, `ahead` though it holds input back for its output. Nothing while the rest of a paste is dropped.
 static int input_read(shell_t *sh, bool ahead, char *buf, int len) {
     if (sh->in.rest)
         return 0;
+    int n;
     if (sh->in.typed_n) {               // what ended it (rest_drop())
-        if (sh->in.beheaded && !sh->job.key) {  // the line it is in isn't whole: it won't run
-            if (sh->job.fn)
-                ahead_lost(sh);
-            else
-                sh->le.lost = true;
-        }
-        int n = sh->in.typed_n < len ? sh->in.typed_n : len;
+        n = sh->in.typed_n < len ? sh->in.typed_n : len;
         memcpy(buf, sh->in.typed, (size_t)n);
         sh->in.typed_n = (unsigned char)(sh->in.typed_n - n);
         memmove(sh->in.typed, sh->in.typed + n, sh->in.typed_n);
         wipe(sh->in.typed + sh->in.typed_n, (size_t)n);
-        return n;
+    } else {
+        n = (ahead && sh->io->read_ahead ? sh->io->read_ahead : sh->io->read)(sh->ctx, buf, len);
     }
-    return (ahead && sh->io->read_ahead ? sh->io->read_ahead : sh->io->read)(sh->ctx, buf, len);
+    if (n > 0 && sh->in.rest_some) {    // the first since: soon behind what was dropped, it may be the rest of a line
+        sh->in.rest_some = false;
+        sh->in.beheaded = !sh->job.key && (uint32_t)shell_now_us() - sh->in.rest_us < BEHEADED_US;
+        if (sh->in.beheaded && !sh->job.fn)
+            sh->le.lost = true;         // while a job runs: when it is typed (poll_fg())
+    }
+    return n;
 }
 
 static void stash(shell_t *sh, const char *buf, size_t n) {
@@ -5645,6 +5646,7 @@ void shell_ahead_drop(shell_t *sh) {
     wipe(sh->ahead.buf, sizeof(sh->ahead.buf));
     sh->ahead.len = 0;
     sh->ahead.lost = false;
+    sh->in.beheaded = false;
 }
 
 // The renderer's bytes, as the shell's output: text through the terminal filter, control
@@ -6735,6 +6737,7 @@ static void poll_job(shell_t *sh, bool stuck) {
         for (int i = 0; i < n && !cancel; i++) {
             if (buf[i] == 0x03) {
                 cancel = true;              // what was typed before it goes, what follows it stays
+                sh->in.beheaded = false;
                 sh->ahead.len = 0;
                 sh->ahead.lost = false;
                 stash(sh, buf + i + 1, (size_t)(n - i - 1));
@@ -6835,7 +6838,7 @@ static void waiting_cancel(shell_t *sh) {
 // The rest of a paste for a program that has ended (shell_input_drop()) is read and dropped, whatever runs by now, until
 // nothing has come for REST_QUIET_US (a sender that waited for room answers only after the network's time there and
 // back). A key by itself is no paste: it ends that, and is read as any other, if it comes after REST_KEY_US without
-// one; Ctrl-C and Ctrl-Z at once. Had something been dropped before it, it may have been the beginning of that line. Then how much it was is said, once no full-screen program is there.
+// one; Ctrl-C and Ctrl-Z at once. Then how much it was is said, once no full-screen program is there.
 #define REST_PASS_MAX 4096
 #define REST_QUIET_US 300000
 #define REST_KEY_US 100000
@@ -6855,7 +6858,7 @@ static void rest_drop(shell_t *sh) {
             memcpy(sh->in.typed, buf, total);
             sh->in.typed_n = (unsigned char)total;
             sh->in.rest = false;
-            sh->in.beheaded = sh->in.rest_some && !stop;
+            sh->in.rest_some = sh->in.rest_some && !stop;
             sh->in.keys = (keys_t)KEYS_INIT;
             loop_due_now();
         } else if (total) {
@@ -6888,7 +6891,7 @@ static void poll_fg(shell_t *sh) {
     sh->in.fresh = sh->in.fresh && (sh->in.cut || (sh->in.dropped &&
                                     (uint32_t)shell_now_us() - sh->in.dropped_us < DROP_QUIET_US));
     sh->in.cut = false;
-    if (sh->in.beheaded && !sh->in.typed_n && !sh->le.lost && !sh->ahead.lost)
+    if (sh->in.beheaded && !sh->le.lost && !sh->ahead.len && !sh->job.fn)
         sh->in.beheaded = false;        // that line has gone, by Ctrl-C say
     rest_drop(sh);
     if (root_line_run(sh) || list_run(sh))
@@ -6925,6 +6928,7 @@ static void poll_fg(shell_t *sh) {
         memcpy(ahead, sh->ahead.buf, len);
         sh->ahead.len = 0;
         sh->ahead.lost = false;
+        sh->le.lost = sh->le.lost || sh->in.beheaded;
         // Typed-ahead input can be a password (typed while a check was running): don't leave
         // copies of it behind.
         memset(sh->ahead.buf, 0, len);
