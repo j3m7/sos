@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "libscreen.h"
@@ -113,16 +114,21 @@ static int card_now(uint32_t *in) {
 static int removes(const char *path) { return sos_call(SOS_CALL_UNLINK, (int)path, (int)strlen(path), 0, 0); }
 
 // `from` gets the name `to`; `like`, if given, is a name beside it whose mode it takes first, and for root its owner.
-static int renames(const char *from, const char *to, bool is_new, const char *like) {
+// With SOS_RENAME_MINE only what this program wrote gets the name, not what somebody put in its place.
+static int renames(const char *from, const char *to, uint32_t flags, const char *like) {
     char two[PATH_MAX + NAME_MAX + 2];
     size_t n = strlen(to), more = like ? strlen(like) : 0;
     memcpy(two, to, n);
     memcpy(two + n, like, more);
     return sos_call(SOS_CALL_RENAME_AS, (int)from, (int)strlen(from), (int)two,
-                    (int)(n | (is_new ? SOS_RENAME_NEW : 0) | SOS_RENAME_PERM(more)));
+                    (int)(n | flags | SOS_RENAME_PERM(more)));
 }
 
-// The text, whole and on the card, in a new file at `path`; `as`: its mode, or PRIVATE: only its owner reads it. 0 or -errno,
+// An unfinished file of ours: it goes when this program ends. It stays now, or goes now.
+static int stays(const char *path) { return sos_call(SOS_CALL_KEEP, (int)path, (int)strlen(path), 0, 0); }
+static int goes(const char *path) { return sos_call(SOS_CALL_KEEP, (int)path, (int)strlen(path), 1, 0); }
+
+// The text, whole and on the card, in a new unfinished file at `path`; `as`: its mode, or PRIVATE: only its owner reads it. 0 or -errno,
 // and then it is gone again.
 static int writes(const ui_edit *e, const char *path, uint32_t as, seen_t *is) {
     int fd = sos_call(SOS_CALL_OPEN, (int)path, (int)strlen(path), (int)(SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL | SOS_O_UNFINISHED), 0600);
@@ -144,10 +150,8 @@ static int writes(const ui_edit *e, const char *path, uint32_t as, seen_t *is) {
     sos_stat_t st;
     if (r >= 0)
         r = look(path, &st);
-    if (r >= 0)
-        r = sos_call(SOS_CALL_KEEP, (int)path, (int)strlen(path), 0, 0);    // from here on it outlives this program
     if (r < 0) {
-        sos_call(SOS_CALL_KEEP, (int)path, (int)strlen(path), 1, 0);
+        goes(path);
         return r;
     }
     *is = as_seen(&st);
@@ -155,8 +159,8 @@ static int writes(const ui_edit *e, const char *path, uint32_t as, seen_t *is) {
 }
 
 // A card too full for a replacement has the old one go first: `from` is the copy meanwhile.
-static int installs(const char *from, const char *to, const char *like) {
-    int r = renames(from, to, false, like);
+static int installs(const char *from, const char *to, uint32_t flags, const char *like) {
+    int r = renames(from, to, flags, like);
     if (r != -ENOSPC)
         return r;
     if (like && !strcmp(like, last_of(to))) {           // it would go with `to`
@@ -167,7 +171,7 @@ static int installs(const char *from, const char *to, const char *like) {
         if (r < 0)
             return r;
     }
-    return removes(to) < 0 ? -ENOSPC : renames(from, to, true, like);
+    return removes(to) < 0 ? -ENOSPC : renames(from, to, flags | SOS_RENAME_NEW, like);
 }
 
 // What an earlier save of ours left in a .~save, if it is still that.
@@ -184,6 +188,24 @@ static void remember(const sos_stat_t *st) {
     had = true;
     mode = st->mode & 0777;
     uid = st->uid;
+}
+
+// Did somebody else write the file since `before`? A file that is gone is none to lose. 1, 0 or -errno.
+static int changed(const seen_t *before) {
+    sos_stat_t st;
+    int r = look(name, &st);
+    if (r)
+        return r == -ENOENT ? 0 : r;
+    seen_t now = as_seen(&st);
+    return !is_file(&st) || !before->there || !same(&now, before);
+}
+
+// ... then it isn't replaced unasked, and the next Ctrl-S is the answer.
+static void refuses(ui_edit *e, int r) {
+    if (r < 0)
+        return ui_edit_saved(e, false, words("not saved: %s", strerror(-r)));
+    over_ok = true;
+    ui_edit_saved(e, false, "not saved: the file changed just now; Ctrl-S again saves over it");
 }
 
 static void save(ui_edit *e) {
@@ -229,34 +251,44 @@ static void save(ui_edit *e) {
         return ui_edit_saved(e, false, words("not saved: %s is in the way (move or remove it)", last_of(half)));
     if (r)
         return ui_edit_saved(e, false, words("not saved: %s", strerror(-r)));
-    // The writing took its time: what somebody else did meanwhile isn't replaced unasked.
+    // The writing took its time. Nothing of a save that is refused stays: the text is in the editor.
+    r = changed(&before);
+    if (r) {
+        goes(half);
+        return refuses(e, r);
+    }
     if (kept.there) {
         seen_t now = now_at(whole);
         kept.there = now.there && same(&now, &kept);
     }
     if (left.there && left_n == n)      // that one had gone: the name is this save's
         left.there = false;
-    r = kept.there ? installs(half, whole, like) : renames(half, whole, true, like);
+    r = kept.there ? installs(half, whole, SOS_RENAME_MINE, like) : renames(half, whole, SOS_RENAME_MINE | SOS_RENAME_NEW, like);
     if (r == -EEXIST && !kept.there) {
-        removes(half);
+        goes(half);
         return ui_edit_saved(e, false, words("not saved: %s is in the way (move or remove it)", last_of(whole)));
     }
     if (r < 0) {                        // the text is safe there, and still not saved: leaving asks
+        if (kept.there && look(whole, &st) == -ENOENT)
+            kept.there = false;
+        int k = stays(half);
+        if (k < 0)
+            return ui_edit_saved(e, false, words("not saved: %s", strerror(-r)));
         drop_left();
         left = is;
         left_n = n;
-        if (kept.there && look(whole, &st) == -ENOENT)
-            kept.there = false;
         return ui_edit_saved(e, false, words("only saved as %s: %s", last_of(half_name(n)), strerror(-r)));
     }
-    drop_left();
-    seen_t now = now_at(name);
-    if (now.there && (!before.there || !same(&now, &before))) {
-        kept = is;
-        over_ok = true;
-        return ui_edit_saved(e, false, "not saved: the file changed just now; Ctrl-S again saves over it");
+    r = changed(&before);               // once more: between this look and the rename there is nothing
+    if (r) {
+        if (kept.there)                 // it held a text before this save: it goes on holding one
+            kept = is;
+        else
+            removes(whole);
+        return refuses(e, r);
     }
-    r = installs(whole, name, NULL);
+    drop_left();
+    r = installs(whole, name, 0, NULL);
     if (r < 0) {
         kept = is;
         return ui_edit_saved(e, false, words("only saved as %s: %s", last_of(whole), strerror(-r)));
@@ -295,6 +327,8 @@ static int rescues(const ui_edit *e, int why) {
     do
         r = writes(e, half_name(++n), PRIVATE, &is);
     while (r == -EEXIST && n < SAVES);
+    if (!r)
+        r = stays(half);
     return fails(r ? words("%s; the text couldn't be kept: %s", strerror(why), strerror(-r)) : words("%s; what you wrote is in %s", strerror(why), half));
 }
 
@@ -356,10 +390,18 @@ int main(int argc, char **argv) {
             break;
         is.there = false;
     }
+    char date[24] = "";
+    if (beside) {
+        time_t sec = (time_t)of_tmp.sec;
+        struct tm tm;
+        if (localtime_r(&sec, &tm))
+            strftime(date, sizeof date, "%b %e %H:%M", &tm);
+    }
     ui_edit_message(e, is.there ? words("%s is newer than this and may hold more: look at it before removing it", last_of(half)) :
                        recovered && !r ? "a finished save wasn't renamed: this is .~edit, newer than the file; Ctrl-S installs it" :
                        recovered ? "recovered from an interrupted save (.~edit): Ctrl-S saves it" :
-                       !t ? ".~edit is beside it (an interrupted save, or a file of that name): saving needs it moved or removed" :
+                       beside ? words(".~edit (%s) is beside it, older than the file: move or remove it", date) :
+                       !t ? ".~edit is beside it and no file: saving needs it moved or removed" :
                        is_new ? "new file; Ctrl-S save, Ctrl-Q quit, Ctrl-F find, Ctrl-R replace, Ctrl-L redraw" : "");
     if (ui_open() < 0)
         return fails(errno == ENOTTY ? "it needs the whole screen: not in a pipe or a script" : strerror(errno));

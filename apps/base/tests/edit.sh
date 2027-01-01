@@ -80,7 +80,7 @@ files x.~edit; is x.~edit whole 600
 # An older one, or one that is somebody's: never replaced.
 fresh; put x.~edit theirs 600 -10
 keys 0 "show N $S ctrl-q ctrl-q" x
-has ".~edit is beside it"; has "not saved: x.~edit is in the way"
+has ".~edit (Nov 14 22:13) is beside it, older than the file"; has "not saved: x.~edit is in the way"
 is x old 640; is x.~edit theirs 600; files x x.~edit
 fresh; put x.~save part 600 10
 keys 0 "show N $S ctrl-q" x
@@ -122,7 +122,26 @@ is x old 640; is x.~edit mine; files x x.~edit
 fresh
 DO="echo theirs > x" FAIL=14:1:do keys 0 "N $S ctrl-q ctrl-q" x
 has "not saved: the file changed just now"
-is x theirs; files x x.~edit; is x.~edit Nold
+is x theirs; files x                        # and nothing that the next start would take for a save
+# ... between the two renames as well.
+fresh
+DO="echo theirs > x" FAIL=7:19:do keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: the file changed just now"
+is x theirs; files x
+fresh; put x.~edit whole 600 10             # one that held a recovered text holds one still
+DO="echo theirs > x; touch -d @1700000100 x" FAIL=7:20:do keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: the file changed just now"
+is x theirs; files x x.~edit; is x.~edit Nwhole
+# The look itself fails: nothing is replaced, and nothing stays.
+fresh
+FAIL=7:18:5 keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: I/O error"
+is x old 640; files x
+# Another's file in the copy's place doesn't become the file.
+fresh
+DO="mv x.~save mine; echo theirs > x.~save" FAIL=18:1:do keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: "
+is x old 640; is x.~save theirs; files mine x x.~save
 fresh
 DO="echo theirs > x" FAIL=14:1:do keys 0 "N $S $S do M $S ctrl-q ctrl-q" x
 has "saved, 5 bytes"; has "the file changed since it was opened"
@@ -136,7 +155,7 @@ has "not saved: x.~edit is in the way"
 is x old; is x.~edit mine; files x x.~edit
 # ... and just after its last step: not taken for ours.
 fresh
-DO="echo theirs > x" FAIL=7:19:do keys 0 "N $S M $S ctrl-q ctrl-q" x       # its look at the file after the rename
+DO="echo theirs > x" FAIL=7:20:do keys 0 "N $S M $S ctrl-q ctrl-q" x       # its look at the file after the rename
 has "saved, 5 bytes"; has "the file changed since it was opened"
 is x theirs; files x
 # The copy is its owner's alone until it is whole.
@@ -154,7 +173,11 @@ has "saved, 1 bytes"; is d/y N 644; ! grep -q "card was" "$work/out" || fail "a 
 fresh
 FAIL=38:4:12 keys 1 "N e w ctrl-q ctrl-q" x
 has "what you wrote is in x.~save"
-is x old 640; files x x.~save; grep -qE '^Ne?w?old$' "$r/x.~save" || fail "the text is gone"
+is x old 640; files x x.~save; [ "$(stat -c %a "$r/x.~save")" = 600 ]; grep -qE '^Ne?w?old$' "$r/x.~save" || fail "the text is gone"
+fresh; for n in "" 2 3 4 5 6 7 8 9; do put "x.~save$n" part 600 -10; done
+FAIL=38:4:12 keys 1 "N e w ctrl-q ctrl-q" x
+has "the text couldn't be kept: File exists"
+is x.~save9 part
 fresh
 FAIL=38:1:12 keys 1 "ctrl-q" x
 files x
@@ -204,7 +227,7 @@ each() { # <what is there before>
     work=$work/$was; r=$work/root; mkdir "$work"
     case $was in gone) want=644 new=N ;; kept) want=600 ;; esac
     if [ "$was" != full ]; then
-        for f in 1w:1:5 4:1:28 14:1:5 17:1:5 18:1:5 18:2:5 $([ "$was" != gone ] || echo 16:1:5); do
+        for f in 1w:1:5 4:1:28 14:1:5 18:1:5 18:2:5 $([ "$was" != gone ] || echo 16:1:5); do
             before "$was"
             FAIL=$f keys 0 "N $S .100 $S ctrl-q" x
             grep -qE "not saved: |only saved as " "$work/out" || fail "nothing said"; has "saved, "
@@ -221,7 +244,7 @@ each() { # <what is there before>
         keys 0 "show ctrl-q ctrl-q" x
         grep -qE '^N?old$' "$work/out" || fail "$was, cut before change $cut: the text is gone"
     done
-    [ "$cut" -ge 6 ] || fail "only $cut cuts"
+    [ "$cut" -ge 5 ] || fail "only $cut cuts"
 }
 jobs=()
 for was in there gone kept full; do (each "$was") & jobs+=($!); done

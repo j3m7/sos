@@ -32,6 +32,8 @@ and the next start opens it or, if it is in a `.~save`, names it. What differs f
 - **It opens every file that its user may read,** also those under `/sys` and `/var/conf`. The text is then in the PSRAM while it is edited, where the built-in keeps those in the chip's own memory.
 - **A program that is ended in the middle of a save** leaves no half `.~save`: SOS removes it. After a power cut it stays, as with the built-in.
 - **Ctrl-\ ends it at once,** as every program, and so do `kill` and `core1 stop`: what wasn't saved is gone. The built-in ignores that key.
+- **Somebody else's change while a save writes** is asked about as well, up to the last rename: nothing of the refused save stays beside the file. If the power goes
+  just between the last two renames, the next start offers a `.~edit` that may be made from the text before such a change.
 - **If SOS has no memory left for the screen,** `edit` ends, and what wasn't saved is in `<file>.~save`. It says so.
 - **A file that was deleted while root edited it** comes back as root's, with its old mode. `edit` says so when the file's owner has changed.
 
