@@ -19,6 +19,7 @@
 #include "net/ap_conf.h"
 #include "net/ap_dhcp.h"
 #include "net/ap_dns.h"
+#include "net/ap_refused.h"
 #include "net/dns_servers.h"
 #include "net/fw_in.h"
 #include "net/prefix.h"
@@ -77,6 +78,7 @@ static bool old_key;                        // up with the passphrase from befor
 static bool forwards;                       // it passes packets on, with what it started with
 static uint8_t again[4][6];                 // clients to send away; under the driver's lock
 static unsigned again_n;
+static ap_refused_t refused;                // under it too
 static absolute_time_t next_said;
 
 // For the driver's hook, which runs inside cyw43_wifi_set_up(). lwIP keeps the hostname's pointer.
@@ -193,13 +195,22 @@ static void send_away(const uint8_t mac[6], uint32_t reason) {
 // the chip but gets no keys: it starts the exchange only for a new association. So such a client is
 // told that it has to start over. Here the driver handles an event: no request to the chip.
 void wifi_ap_came_back(const uint8_t mac[6]) {
+    ap_refused_again(&refused, mac, to_ms_since_boot(get_absolute_time()));
     if (again_n < count_of(again))          // one too many tries again by itself
         memcpy(again[again_n++], mac, 6);
+}
+
+// In the driver's event too.
+void wifi_ap_associated(const uint8_t mac[6], uint32_t reason) {
+    ap_refused_assoc(&refused, mac, reason, to_ms_since_boot(get_absolute_time()));
 }
 
 static void send_away_again(void) {
     uint8_t macs[count_of(again)][6];
     cyw43_arch_lwip_begin();
+    while (again_n < count_of(again) &&
+           ap_refused_due(&refused, again[again_n], to_ms_since_boot(get_absolute_time())))
+        again_n++;
     unsigned n = again_n;
     memcpy(macs, again, sizeof(macs));
     again_n = 0;
@@ -316,6 +327,7 @@ static void start_again(void) {
     use_dns(false);
     cyw43_arch_lwip_begin();
     again_n = 0;
+    memset(&refused, 0, sizeof(refused));
     cyw43_arch_lwip_end();
     state = A_READY;
     kept = allowed_here(on_channel) ? on_channel : 0;
@@ -337,6 +349,7 @@ bool wifi_ap_stop(void) {
         use_dns(false);
         cyw43_arch_lwip_begin();
         again_n = 0;
+        memset(&refused, 0, sizeof(refused));
         cyw43_arch_lwip_end();
     }
     state = A_OFF;
