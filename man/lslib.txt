@@ -54,8 +54,18 @@ COPIES IN FLASH
     'lslib empty' too. There the board copies such code from memory to its
     flash in the background, one second for each 4 KB. The next start runs it
     from there. In memory it then takes a few hundred bytes, and a library also
-    what its data starts with. At each start
-    the copy is compared with the file first. 'lslib' then also says:
+    what its data starts with. At each start the copy is compared with the file
+    first.
+
+    One program or library is copied at a time, and only that one is kept in
+    memory for it. Those that still run then follow. One that has ended
+    meanwhile is copied after a later start: a short program may need several
+    starts before it runs from flash.
+
+    A program or library made with 'cc -private-code' is never copied. Each is
+    marked for itself: a marked program's libraries may be copied.
+
+    'lslib' then also says:
 
         (in flash)               the code runs from a copy
         being copied to flash    below the file, among who uses it
