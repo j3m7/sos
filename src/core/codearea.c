@@ -35,9 +35,18 @@ static void spend(codearea_t *a) {
     a->erases++;
 }
 
+// Where a header may be, its mark is overwritten with zeros first, which takes no erase: so an erase that is
+// cut in the middle can't leave a header that looks right beside code that isn't.
 static bool erase(codearea_t *a, uint32_t at) {
     if (at % CODEAREA_SECTOR || at >= CODEAREA_BYTES)
         return false;
+    uint32_t mark;
+    a->flash->read(a->flash->ctx, at, (uint8_t *)&mark, sizeof(mark));
+    if (at % CODEAREA_UNIT == 0 && mark == MARK) {
+        memset(a->buf, 0xff, CODEAREA_PAGE);
+        memset(a->buf, 0, sizeof(mark));
+        a->flash->program(a->flash->ctx, at, a->buf, CODEAREA_PAGE);
+    }
     spend(a);
     uint32_t unit = at / CODEAREA_UNIT;
     a->behind = (unit + 1) % CODEAREA_UNITS;
@@ -473,6 +482,7 @@ bool codearea_step(codearea_t *a, uint64_t now_ms, uint8_t buf[CODEAREA_SECTOR],
         a->now = now_ms;
     }
     *due_ms = a->now;
+    a->buf = buf;
     if (a->emptying) {
         empty_step(a);
         return true;

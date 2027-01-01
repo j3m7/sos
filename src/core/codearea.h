@@ -13,8 +13,6 @@
 // - Every erase counts against a budget, on average the whole area once a day, and the places go round. One that
 //   has had CODEAREA_TURN erases more than others since the boot isn't used before them, free or not. So no
 //   sector wears much faster than the rest, whoever makes memory short again and again.
-// - A cut in the middle of an erase can leave a header beside code that is half gone. That is a damaged copy
-//   like any other, for the comparison at the next launch to find.
 //
 // Pure C: the flash is the caller's (codearea_flash_t), and so is the clock. Host tested
 // (tests/test_codearea.c). Core 0's main loop only, as with the list of shared code (core/parts.h): flash is
@@ -101,6 +99,7 @@ typedef struct {
     uint32_t behind;                        // the unit behind the last sector erased: the next place to try
     uint64_t now, credit, erased;           // ms: the clock, the budget, the last erase
     uint32_t erases, failures;              // since the boot
+    uint8_t *buf;                           // codearea_step()'s, while it runs
     bool resting;
     enum { CODEAREA_NO_JOB, CODEAREA_PLACE, CODEAREA_HEADERS, CODEAREA_ERASE, CODEAREA_PROGRAM, CODEAREA_HEADER } job;
     codearea_new_t what;
@@ -147,7 +146,7 @@ static inline bool codearea_emptying(const codearea_t *a) { return a->emptying; 
 // Nothing is written or erased until it is told otherwise, but for codearea_empty().
 void codearea_rest(codearea_t *a, bool resting);
 
-// At most one erase or one program of the flash, with a buffer in SRAM. True: there is more to do, at *due_ms.
+// At most one erase, with a page programmed before it, or one program of the flash, with a buffer in SRAM. True: there is more to do, at *due_ms.
 bool codearea_step(codearea_t *a, uint64_t now_ms, uint8_t buf[CODEAREA_SECTOR], uint64_t *due_ms);
 
 #endif

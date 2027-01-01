@@ -25,9 +25,10 @@ static long ops, cut = -1;
 static int kind;                            // of cut, in the two tests that go through all of them
 static long step;
 static bool over;
-static bool torn;
+static int torn;                            // 1: every third byte is erased, 2: all but the first page
 static uint32_t bad = UINT32_MAX;           // this sector doesn't take what is programmed,
 static uint32_t stuck = UINT32_MAX;         // this one isn't erased
+static bool locked;                         // and isn't programmed either
 static bool last_byte;
 static codearea_t a;
 static uint8_t buf[S];
@@ -37,7 +38,9 @@ static bool f_erase(void *c, uint32_t at) {
     (void)c;
     CHECK(at % S == 0 && at < CODEAREA_BYTES);
     if (cut >= 0 && ops == cut) {
-        if (torn)
+        if (torn == 2)
+            memset(flash + at + CODEAREA_PAGE, 0xff, S - CODEAREA_PAGE);
+        else if (torn)
             for (uint32_t i = 0; i < S; i += 3)
                 flash[at + i] = 0xff;
         longjmp(power, 1);
@@ -54,7 +57,7 @@ static bool f_program(void *c, uint32_t at, const uint8_t *from, uint32_t n) {
     CHECK(at % CODEAREA_PAGE == 0 && n % CODEAREA_PAGE == 0 && at + n <= CODEAREA_BYTES);
     CHECK(from >= buf && from + n <= buf + S);      // in SRAM
     bool dies = cut >= 0 && ops == cut;
-    for (uint32_t i = 0; i < n && (!dies || (torn && i < n / 2 + 40)); i++)
+    for (uint32_t i = 0; i < n && (!dies || (torn && i < n / 2 + 40)) && !(locked && at / S == stuck); i++)
         flash[at + i] &= from[i];
     if (dies)
         longjmp(power, 1);
@@ -104,6 +107,7 @@ static void fresh(void) {
     memset(flash, 0xff, sizeof(flash));
     memset(wear, 0, sizeof(wear));
     bad = stuck = UINT32_MAX;
+    locked = false;
     cut = -1;
     boot();
 }
@@ -262,7 +266,7 @@ TEST(power_cut_while_writing) {
     memcpy(saved, flash, sizeof(flash));
     for (uint32_t units = 1; units <= 12; units += units < 4 ? 1 : 4) {
         codearea_new_t w = prog(50, in_units(units));
-        for (kind = 0; kind < 2; kind++) {
+        for (kind = 0; kind < 3; kind++) {
             over = false;
             for (step = 0; !over; step++) {
                 memcpy(flash, saved, sizeof(flash));
@@ -302,7 +306,7 @@ TEST(power_cut_while_emptying) {
     codearea_write(&a, &w);
     run(4);                                                         // one without a header as well
     memcpy(saved, flash, sizeof(flash));
-    for (kind = 0; kind < 2; kind++) {
+    for (kind = 0; kind < 3; kind++) {
         over = false;
         for (step = 0; !over; step++) {
             memcpy(flash, saved, sizeof(flash));
@@ -318,7 +322,7 @@ TEST(power_cut_while_emptying) {
             cut = -1;
             boot();
             unsigned n = sound();
-            CHECK(n <= 5 && (step < 5 || !n));                        // the headers first
+            CHECK(n <= 5 && (step < 10 || !n));                        // the headers first
             codearea_empty(&a);
             run(1000000);
             CHECK(is_blank(0, CODEAREA_BYTES));
@@ -546,8 +550,20 @@ TEST(sectors_that_do_not_take) {
     bad = UINT32_MAX;
     boot();
     CHECK(codearea_write(&a, &w));
-    // A header that can't be erased: nobody takes that copy, and the new one goes elsewhere.
+    // A sector that can't be erased: the zeros over its mark are enough, and the new copy goes elsewhere.
     fresh();
+    c = put(1, in_units(300));
+    CHECK(c && put(2, in_units(300)));
+    w = prog(1, in_units(300));
+    stuck = c->unit * 2;
+    c = put(3, in_units(500));
+    CHECK(c && whole(c) && c->unit > stuck / 2 && !found(&w) && a.failures);
+    boot();
+    CHECK(!found(&w));
+    sound();
+    // One that can't be programmed either: nobody takes that copy.
+    fresh();
+    locked = true;
     c = put(1, in_units(300));
     CHECK(c && put(2, in_units(300)));
     w = prog(1, in_units(300));
@@ -846,7 +862,7 @@ TEST(anything) {
         } else if (what == 80 && rand() % 4 == 0) {
             codearea_empty(&a);
         } else if (what == 81) {
-            torn = rand() % 2;
+            torn = rand() % 3;
             ops = 0;
             cut = rand() % 50;
             if (!setjmp(power))
