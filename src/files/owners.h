@@ -81,6 +81,8 @@ typedef struct {
     unsigned entries_off;               // scheduled entries of root's switched off
     unsigned entries_removed;           // scheduled entries of users' removed
     bool programs_closed;               // /var/bin has something in it: 0700 now
+    bool libraries_closed;              // the same of /var/lib
+    unsigned set_aside;                 // what an unfinished `pkg` left in /var/apps, renamed
     bool boot_off;                      // the boot script (CARD_AUTORUN) was marked to run, and isn't any more
     unsigned gates_reset;               // runtime gates whose owner or mode was put back (groups.md §5.2)
     unsigned staging_emptied;           // /var/tmp/<uid> directories looked at

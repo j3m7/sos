@@ -4399,6 +4399,27 @@ TEST(a_library_that_others_can_change) {
     }
 }
 
+// Somebody whom the gate keeps out starts what root installed, by its name: with root's libraries only, and not while root has closed them.
+TEST(the_libraries_of_an_installed_program) {
+    static const struct { const char *path; unsigned mode; const char *why; } S[] = {
+        { "/var/lib/libone.so.1", 0664, "others than root can change it: not used" },
+        { "/var/lib", 0775, "others than root can change it: not used" },
+        { "/var/lib", 0700, "permission denied" },
+        { "/var/lib/libone.so.1", 0644, NULL },
+    };
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        libs_fresh();
+        gate_shut = true;
+        fs_set_card_owners(FS_OWNERS_OURS);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, S[i].path, S[i].mode), FS_OK);
+        sh.by_name = true;
+        native("native /var/bin/use");
+        CHECK(S[i].why ? failed && strstr(said, S[i].why) && strstr(said, "/var/lib/lib") : !failed && job);
+        all_over();
+    }
+}
+
 // Each byte of a library changed, one at a time: never loaded. And cut short.
 TEST(a_damaged_library) {
     unsigned at_start = 0, later = 0;
@@ -4752,6 +4773,7 @@ static void with_libraries(void) {
     RUN(a_library_replaced);
     RUN(a_later_library_is_missing);
     RUN(a_library_that_others_can_change);
+    RUN(the_libraries_of_an_installed_program);
     RUN(a_damaged_library);
     RUN(what_is_no_library);
     RUN(a_library_without_a_name);

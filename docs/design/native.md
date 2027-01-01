@@ -296,12 +296,13 @@ yasos_libc is left. The heap is SOS's own, by TLSF's method (`sdk/libc/heap/heap
   word of a line, may do so if it is `/var/bin/<name>` and root's alone: the file that was opened, and every directory above it, are
   root's and not writable by others (`files_root_alone()`). [maystart.h](../../src/files/maystart.h) is the one rule, for the start and for
   `which`, `help` and Tab. The file's own `x` bits are asked first, with the starter's rights, so `chmod 700` takes a program from the
-  others, and `pkg` keeps that over an update: it takes the same bits from the new file just before that gets the name.
+  others, and `pkg` keeps that over an update: the new file gets the same group and loses the same bits just before it gets the name.
   - `byname_run()` marks the shell for the one call of `native_command()`. A typed `native /var/bin/irc`, with or without `-m`, has no
     mark and asks the gate.
   - A shell without a user has the gate only. So has everybody on a card that isn't adopted.
-  - `sd adopt` closes `/var/bin` (0700) if anything is in it: that card's root was another one. The mount puts the other directories of the
-    layout right, but leaves `/var/bin` as narrow as it finds it.
+  - `sd adopt` closes `/var/bin` and `/var/lib` (0700), each if anything is in it: that card's root was another one. What a package's
+    unfinished change left in `/var/apps` gets another name, or the next `pkg` would put it in place behind root's back. The mount puts the
+    other directories of the layout right, but leaves these two as narrow as it finds them, or as they are if it can't look.
   - It opens code that root chose to everybody: the box ([§4](#4-the-box)) is what stands between a program that a user's
     file leads astray and the firmware.
 - **The long form** is `native [-m <size>] <file> [<arg>...]`.

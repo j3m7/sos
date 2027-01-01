@@ -406,6 +406,12 @@ static unsigned mode_of(const char *path, unsigned uid) {
     return st.mode & 07777u;
 }
 
+static unsigned gid_of(const char *path) {
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_SYSTEM, path, &st), FS_OK);
+    return st.gid;
+}
+
 #define HAS(text) do { if (!strstr(out, text)) printf("%s", out); CHECK(strstr(out, text) != NULL); } while (0)
 
 static void as_alice(void) {
@@ -491,6 +497,15 @@ TEST(an_update_keeps_a_program_closed) {
         HAS("installed foil 1.1.0");
         CHECK_EQ(mode_of("/var/bin/foil", 0), modes[i].has);
         CHECK_EQ(mode_of("/var/bin/foilold", 0), 0755);     // the one beside it
+        // Closed to one group, and open to the rest or to that group alone: the group stays with the mode.
+        for (unsigned k = 0; k < 2; k++) {
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/var/bin/foil", 0, 1005), FS_OK);
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/foil", k ? 0750 : 0705), FS_OK);
+            run("pkg install -f /p/foil-1.1.tgz");
+            CHECK_EQ(failed_calls, 0);
+            CHECK_EQ(mode_of("/var/bin/foil", 0), k ? 0750 : 0705);
+            CHECK_EQ(gid_of("/var/bin/foil"), 1005);
+        }
         run("pkg remove foil");                             // gone, and its block with it
         run("pkg install /p/foil-1.1.tgz");
         CHECK_EQ(mode_of("/var/bin/foil", 0), 0755);
@@ -519,6 +534,19 @@ TEST(a_program_stays_closed_over_an_unfinished_update) {
         clean("/var");
     }
     CHECK(waited > 1);
+    // `sd adopt` gives an unfinished one another name: no run of pkg puts it in place then, or removes it.
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+    fs_mem_fail(FS_MEM_RENAME, 2, FS_IO);
+    run("pkg install /p/foil-1.0.tgz");
+    fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+    CHECK(there("/var/apps/.ready/bin/foil") && !there("/var/bin/foil"));
+    CHECK_EQ(fs_rename(&FS_SYSTEM, "/var/apps/.ready", "/var/apps/.ready-1", 0), FS_OK);
+    run("pkg install /p/tui-1.tgz");
+    run("pkg list");
+    CHECK(there("/var/apps/.ready-1/bin/foil") && !there("/var/bin/foil") && !strstr(out, "foil"));
+    clean("/var");
     static const fs_mem_op_t ops[] = {FS_MEM_STAT, FS_MEM_SET_MODE};
     for (unsigned i = 0; i < 2; i++) {
         unsigned stopped = 0;

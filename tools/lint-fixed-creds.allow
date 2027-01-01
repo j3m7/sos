@@ -46,8 +46,9 @@ src/files/owners.c:read_owners | CARD_OWNERS, /sys/owners
 src/files/owners.c:repair_layout | the layout's fixed directories (stage_layout())
 src/files/owners.c:repair_gates | the runtimes' gates (stage_gates(): /sys/bin/<runtime>), made at the mount
 src/files/owners.c:adopt_gates | the runtimes' gates, put back to root's and their defaults by `sd adopt` (root's, owners_adopt() asks)
-src/files/owners.c:mode_now | /var/bin, whose mode the mount doesn't widen
-src/files/owners.c:adopt_programs | CARD_BIN, /var/bin, closed by `sd adopt` (root's, owners_adopt() asks)
+src/files/owners.c:no_wider | /var/bin and /var/lib, whose modes the mount doesn't widen
+src/files/owners.c:set_aside | /var/apps/.ready and .old, renamed by `sd adopt` (root's, owners_adopt() asks)
+src/files/owners.c:close_dir | /var/bin and /var/lib, closed by `sd adopt` (root's, owners_adopt() asks)
 src/files/owners.c:adopt_boot | CARD_AUTORUN, /var/lua/autorun.lua, no longer marked to run by `sd adopt` (root's, owners_adopt() asks)
 src/files/stage.c:stage_gate_allows | a runtime's gate (stage_gates(): /sys/bin/<runtime>) read as the system, so a narrowed /sys/bin hides nothing; the starter's own credential is what is tested against it
 src/files/owners.c:user_dir | /home/<name> and /var/tmp/<uid>, made and put right for their user
