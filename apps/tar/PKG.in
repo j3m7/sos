@@ -1,0 +1,9 @@
+name: tar
+version: 1.0.0
+about: tar and unzip: archives with files, directories, dates and modes
+needs: libc >= 1.0, libcompress >= 1.0
+board: psram
+bin: tar sdk/out/tar unzip sdk/out/unzip
+tree: sdk/out/card/licences-compress
+source: apps/tar apps/tar/README.md=README.md LICENSE src/core/cardpaths.h src/core/core1_box.h src/core/core1.h src/core/core1_mem.h src/core/core1_mpu.h src/core/core1_places.h src/core/core1_regions.h src/core/core1_stoprule.h src/core/core1_user.h src/core/fault.h src/core/fault_rule.h src/core/heap.h src/core/heaptag.h src/core/log.h src/core/loopwake.h src/core/memlimit.h src/core/meter.h src/core/siphash.h src/core/wdog.h src/edit/taskscreen_abi.h src/files/bigjob.h src/files/extract.c src/files/extract_card.h src/files/extract.h src/files/files.h src/files/gz.c src/files/gz.h src/files/gzw.c src/files/gzw.h src/files/holds.h src/files/openfiles_abi.h src/files/partname.h src/files/path.c src/files/path.h src/files/samepath.h src/files/sdcard.h src/files/sdfail.h src/files/sdstat.h src/files/tar.c src/files/tar_create.c src/files/tar.h src/files/tar_parse.c src/files/tar_parse.h src/files/tarread.c src/files/tarread.h src/files/tar_write.c src/files/tar_write.h src/files/unz_apart.h src/files/unz.c src/files/unz.h src/files/unzip.c src/files/unzip.h src/files/vendor_read.h src/files/walk.h src/files/zip_parse.c src/files/zip_parse.h src/fs/fs.h src/fs/fs_types.h src/native/abi.h src/net/progconn_abi.h src/script/script_opts.h src/shell/byname.h src/shell/charwidth.h src/shell/holdbuf.h src/shell/keys.h src/shell/lineedit.h src/shell/pipe.h src/shell/progline.c src/shell/progline.h src/shell/shell.h src/shell/termtext.h src/shell/words.h src/ssh/ssh_limits.h src/time/timeconv.c src/time/timeconv.h src/time/tzrule.c src/time/tzrule.h src/time/tzshow.c src/time/tzshow.h
+source-with: cc

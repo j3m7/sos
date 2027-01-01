@@ -47,6 +47,16 @@
 #include "ext4.h"
 #endif
 #include "test.h"
+#ifdef SOS_TAR_PROGRAM
+#include "tar_program.h"
+#include "files/openfiles_abi.h"
+#include "native/abi.h"
+#define A_PROGRAM 1
+#define DIRS_AT_MOST 2              // its own
+#else
+#define A_PROGRAM 0
+#define DIRS_AT_MOST 4
+#endif
 #include "time/tzshow.h"
 
 #ifndef ARCHIVES_DIR
@@ -543,6 +553,80 @@ bool shell_job_room(shell_t *s, int need) {     // rm's lines always have room
 }
 void wdog_feed(void) { feeds++; }
 
+// What others do before a step, or before a program's call: first what comes before a stop there.
+static void others_first(void) {
+    if (swap_after && steps == swap_after) {    // before a stop at the same step
+        removes_at_swap = fs_mem_calls(FS_MEM_REMOVE);
+        swapped = true;
+        fs_mem_card_change(true);       // the mount forgets every directory open before
+    }
+    if ((gone_when && card_has(gone_when)) ||
+        (gone_mkdirs && fs_mem_calls(FS_MEM_MKDIR) >= gone_mkdirs)) {
+        for (unsigned k = 0; k < 2 && gone_dir[k]; k++) {
+            char p[64];
+            const char *dir = gone_dir[k];
+            if (gone_as != OTHER_DIR && gone_as != OTHER_FILE) {
+                snprintf(p, sizeof(p), "%.60s/f", dir);
+                if (card_has(p))
+                    card_remove(p);
+                card_remove(dir);
+                if (gone_as == GONE)
+                    continue;
+            } else {
+                snprintf(p, sizeof(p), "/away%u", k);
+                CHECK_EQ(fs_rename(&FS_SYSTEM, dir, p, 0), FS_OK);
+            }
+            bool as_dir = gone_as == OTHER_DIR || gone_as == REMADE_DIR;
+            CHECK(card_put_at(dir, as_dir, "other", 5, T_OTHER));
+            CHECK_EQ(fs_set_owner(&FS_ROOT, dir, gone_uid, gone_uid), FS_OK);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, dir, OTHER_MODE), FS_OK);
+        }
+        gone_when = NULL;
+        gone_mkdirs = 0;
+    }
+}
+
+// And the rest. true: the run is to be stopped here (far_stop).
+static bool others_then(void) {
+    if (dirs_move_after && steps == dirs_move_after) {
+        dirs_move_after = 0;
+        CHECK_EQ(fs_rename(&FS_ROOT, "/u/in", "/u/old", 0), FS_OK);
+        CHECK_EQ(fs_rename(&FS_ROOT, "/u/stash", "/u/in", 0), FS_OK);
+    }
+    if (steps == appears_at)
+        CHECK_EQ(fs_mem_put(appears_path ? appears_path : "/out/d/f", "theirs\n", 7), FS_OK);
+    if (vanish_file && card_has(vanish_file)) {
+        card_remove(vanish_file);
+        card_remove(vanish_dir);
+        vanish_file = NULL;
+    }
+    fs_stat_t far_st;
+    if (far_path[0] && !far_swapped && fs_stat(&FS_SYSTEM, far_path, &far_st) == FS_OK) {
+        far_seen++;
+        far_open_to_others += (far_st.mode & 07777) != 0600;
+        // While the run writes it, it can't be taken away (FS_BUSY).
+        fs_err_t gone = !far_swap ? FS_BUSY :
+                        far_aside ? fs_rename(&FS_SYSTEM, far_path, far_aside, 0) :
+                        far_swap_from ? fs_rename(&FS_SYSTEM, far_swap_from, far_path,
+                                                  FS_RENAME_REPLACE) :
+                        fs_remove(&FS_SYSTEM, far_path);
+        if (gone == FS_OK) {
+            far_swapped = true;
+            if (far_aside && far_swap_from)
+                CHECK_EQ(fs_rename(&FS_SYSTEM, far_swap_from, far_path, 0), FS_OK);
+            if (far_swap[0] && !far_swap_from)
+                CHECK_EQ(fs_mem_put(far_path, far_swap, strlen(far_swap)), FS_OK);
+            if (far_stop)
+                return true;
+        }
+    }
+    return false;
+}
+
+static bool stop_here(void) {
+    return (cancel_after && steps == cancel_after) || (cancel_at && card_has(cancel_at));
+}
+
 void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     steps = 0;
     step_lookups = 0;
@@ -551,36 +635,8 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
     files_sram_most = 0;
     said_at = 0;
     while (true) {
-        if (swap_after && steps == swap_after) {    // before a stop at the same step
-            removes_at_swap = fs_mem_calls(FS_MEM_REMOVE);
-            swapped = true;
-            fs_mem_card_change(true);       // the mount forgets every directory open before
-        }
-        if ((gone_when && card_has(gone_when)) ||
-            (gone_mkdirs && fs_mem_calls(FS_MEM_MKDIR) >= gone_mkdirs)) {
-            for (unsigned k = 0; k < 2 && gone_dir[k]; k++) {
-                char p[64];
-                const char *dir = gone_dir[k];
-                if (gone_as != OTHER_DIR && gone_as != OTHER_FILE) {
-                    snprintf(p, sizeof(p), "%.60s/f", dir);
-                    if (card_has(p))
-                        card_remove(p);
-                    card_remove(dir);
-                    if (gone_as == GONE)
-                        continue;
-                } else {
-                    snprintf(p, sizeof(p), "/away%u", k);
-                    CHECK_EQ(fs_rename(&FS_SYSTEM, dir, p, 0), FS_OK);
-                }
-                bool as_dir = gone_as == OTHER_DIR || gone_as == REMADE_DIR;
-                CHECK(card_put_at(dir, as_dir, "other", 5, T_OTHER));
-                CHECK_EQ(fs_set_owner(&FS_ROOT, dir, gone_uid, gone_uid), FS_OK);
-                CHECK_EQ(fs_set_mode(&FS_ROOT, dir, OTHER_MODE), FS_OK);
-            }
-            gone_when = NULL;
-            gone_mkdirs = 0;
-        }
-        if ((cancel_after && steps == cancel_after) || (cancel_at && card_has(cancel_at))) {
+        others_first();
+        if (stop_here()) {
             unsigned times = fs_mem_calls(FS_MEM_SET_TIMES), modes = fs_mem_calls(FS_MEM_SET_MODE);
             unsigned stats = fs_mem_calls(FS_MEM_STAT), before = lookups_now();
             CHECK(!step(sh, arg, true));
@@ -592,39 +648,9 @@ void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) {
             return;
         }
         steps++;
-        if (dirs_move_after && steps == dirs_move_after) {
-            dirs_move_after = 0;
-            CHECK_EQ(fs_rename(&FS_ROOT, "/u/in", "/u/old", 0), FS_OK);
-            CHECK_EQ(fs_rename(&FS_ROOT, "/u/stash", "/u/in", 0), FS_OK);
-        }
-        if (steps == appears_at)
-            CHECK_EQ(fs_mem_put(appears_path ? appears_path : "/out/d/f", "theirs\n", 7), FS_OK);
-        if (vanish_file && card_has(vanish_file)) {
-            card_remove(vanish_file);
-            card_remove(vanish_dir);
-            vanish_file = NULL;
-        }
-        fs_stat_t far_st;
-        if (far_path[0] && !far_swapped && fs_stat(&FS_SYSTEM, far_path, &far_st) == FS_OK) {
-            far_seen++;
-            far_open_to_others += (far_st.mode & 07777) != 0600;
-            // While the run writes it, it can't be taken away (FS_BUSY).
-            fs_err_t gone = !far_swap ? FS_BUSY :
-                            far_aside ? fs_rename(&FS_SYSTEM, far_path, far_aside, 0) :
-                            far_swap_from ? fs_rename(&FS_SYSTEM, far_swap_from, far_path,
-                                                      FS_RENAME_REPLACE) :
-                            fs_remove(&FS_SYSTEM, far_path);
-            if (gone == FS_OK) {
-                far_swapped = true;
-                if (far_aside && far_swap_from)
-                    CHECK_EQ(fs_rename(&FS_SYSTEM, far_swap_from, far_path, 0), FS_OK);
-                if (far_swap[0] && !far_swap_from)
-                    CHECK_EQ(fs_mem_put(far_path, far_swap, strlen(far_swap)), FS_OK);
-                if (far_stop) {
-                    CHECK(!step(sh, arg, true));
-                    return;
-                }
-            }
+        if (others_then()) {
+            CHECK(!step(sh, arg, true));
+            return;
         }
         if (heap_more_at && steps == heap_more_at)
             heap_free_now = heap_more;
@@ -651,11 +677,49 @@ static const shell_io_t io_console = {.name = "console", .console = true};
 static const shell_io_t io_ssh = {.name = "ssh", .console = false};
 static shell_t sh;
 
+#ifdef SOS_TAR_PROGRAM                  // a program leaves no line in the log
+#define NO_LOG true
+#define LOGGED(n) 0
+#else
+#define NO_LOG false
+#define LOGGED(n) (n)
+#endif
+
 static void out_clear(void) {
     out_len = 0;
     if (out)
         out[0] = '\0';
 }
+
+#ifdef SOS_TAR_PROGRAM
+// Before a call of the program: here a "step" is a call, and a stop ends the program as a Ctrl-C does.
+static bool stop_first;             // at the first one
+static int at_call;                 // before this one, once:
+static void (*at_call_do)(void);    // NULL: nothing
+static void (*each_call_do)(void);  // before each, NULL: nothing
+
+static int writes, last_read;        // how many writes; the call that was the last read
+
+static bool before_call(int number, const char *path) {
+    if (number == SOS_CALL_READ)
+        last_read = steps;
+    if (number == SOS_CALL_WRITE)
+        writes++;
+    (void)path;
+    others_first();
+    if (stop_here() || stop_first)
+        return true;
+    if (each_call_do)
+        each_call_do();
+    if (at_call_do && steps == at_call) {
+        void (*it)(void) = at_call_do;
+        at_call_do = NULL;
+        it();
+    }
+    steps++;
+    return others_then();
+}
+#endif
 
 // Run a line: split at spaces (the names here have none), then tar_commands' handler.
 static void run(const char *line) {
@@ -668,7 +732,17 @@ static void run(const char *line) {
     argv[argc] = NULL;
     out_clear();
     CHECK(!strcmp(argv[0], tar_commands[0].name));
+#ifdef SOS_TAR_PROGRAM                  // the program in the command's place (tests/tar_program.h)
+    steps = 0;
+    tar_program_before = before_call;
+    int status = tar_program_run(SOS_TAR_PROGRAM, &sh, argc, argv);
+    if (status > 0)                     // native/run_host.c, report()
+        shell_job_failed_whole(&sh);
+    else if (status)
+        shell_job_failed(&sh);
+#else
     tar_commands[0].runv(&sh, argc, argv);
+#endif
 }
 
 // `rm` on what a run unpacked: the line's words to rm.c's handler.
@@ -1004,8 +1078,10 @@ TEST(tf_lists_and_says_what_xf_would_skip) {
               "(link skipped (SOS makes no links))\n");
     CHECK_HAS("h            0  2026-03-04 05:06 UTC     dir/lines.txt -> dir/hard  (link skipped");
     tzshow_source(tokyo);                   // the saved zone, named (#672)
+    setenv("TZ", tokyo(), 1);              // a program's
     run("tar tf u.tar");
     CHECK_HAS("d            0  2026-03-04 14:06 JST     dir/\n");
+    unsetenv("TZ");
     tzshow_source(NULL);
     run("tar tf e.tar");
     CHECK_HAS("  ../evil.txt  (unsafe path)\n");
@@ -1602,6 +1678,7 @@ TEST(czf_round_trip) {
     run("tar xzf a.tgz -C /out");
     CHECK_HAS("6 files, 16 directories, 0 skipped: ");
     CHECK(same_tree("/t", "/out/t"));
+#ifndef SOS_TAR_PROGRAM                 // its memory is its own
     // Not enough memory for gzip's encoder, enough for plain.
     heap_free_now = 100 * 1024;
     run("tar czf b.tgz t");
@@ -1609,6 +1686,7 @@ TEST(czf_round_trip) {
     run("tar cf b.tar t");
     CHECK_HAS("b.tar: 6 files");
     check_released();
+#endif
 }
 
 // Writes that begin where the file's size isn't whole 4 KB pieces: none, if every write but a
@@ -1795,7 +1873,7 @@ TEST(cf_depth_and_name_limits) {
               "directories deep, skipped\n");
     CHECK_HAS("a.tar: 0 files, 16 directories, ");
     CHECK_EQ(dirs_open(), 0);
-    CHECK_EQ(dirs_open_max(), 4);             // the handle records are shared: 4 at most
+    CHECK_EQ(dirs_open_max(), DIRS_AT_MOST);  // the handle records are shared
     // Levels closed to keep to that are opened again and read on past what was taken.
     card_mk("/w", true, "", 0);
     char want_path[64] = "/w";
@@ -2780,14 +2858,14 @@ TEST(one_log_line_at_the_end) {
     card_put("/g.tar", "tar/gnu.tar");
     card_add("/out", true, "", 0);
     run("tar xf g.tar -C /out");
-    CHECK_EQ(log_lines, 1);
-    CHECK(log_last == strstr(log_last, "tar: 5 files, 4 directories, 0 skipped, "));
-    CHECK(strstr(log_last, ": /g.tar into /out") != NULL);
-    CHECK(strstr(log_last, "stopped") == NULL);
+    CHECK_EQ(log_lines, LOGGED(1));
+    CHECK(NO_LOG || log_last == strstr(log_last, "tar: 5 files, 4 directories, 0 skipped, "));
+    CHECK(NO_LOG || strstr(log_last, ": /g.tar into /out") != NULL);
+    CHECK(NO_LOG || strstr(log_last, "stopped") == NULL);
 
     log_lines = 0;
     run("tar tf g.tar");                    // a listing changes nothing: no log line
-    CHECK_EQ(log_lines, 0);
+    CHECK_EQ(log_lines, LOGGED(0));
 
     setup();                                // stopped: said how
     card_put("/g.tar", "tar/gnu.tar");
@@ -2795,8 +2873,8 @@ TEST(one_log_line_at_the_end) {
     cancel_after = 3;
     tick = 20000;                           // a piece of work a step
     run("tar xf g.tar -C /out");
-    CHECK_EQ(log_lines, 1);
-    CHECK(strstr(log_last, ", stopped: Ctrl-C: /g.tar into /out") != NULL);
+    CHECK_EQ(log_lines, LOGGED(1));
+    CHECK(NO_LOG || strstr(log_last, ", stopped: Ctrl-C: /g.tar into /out") != NULL);
     CHECK_HAS(")\nstopped: Ctrl-C\n");
     check_released();
 
@@ -2806,14 +2884,14 @@ TEST(one_log_line_at_the_end) {
     run("tar xf g.tar -C /out");
     log_lines = 0;
     run("tar cf a.tar out");
-    CHECK_EQ(log_lines, 1);
-    CHECK(strstr(log_last, ": /a.tar from /") != NULL);
+    CHECK_EQ(log_lines, LOGGED(1));
+    CHECK(NO_LOG || strstr(log_last, ": /a.tar from /") != NULL);
     log_lines = 0;
     cancel_after = 2;
     tick = 20000;
     run("tar cf b.tar out");
-    CHECK_EQ(log_lines, 1);
-    CHECK(strstr(log_last, ", stopped: Ctrl-C: /b.tar from /") != NULL);
+    CHECK_EQ(log_lines, LOGGED(1));
+    CHECK(NO_LOG || strstr(log_last, ", stopped: Ctrl-C: /b.tar from /") != NULL);
     check_released();
 }
 
@@ -2877,8 +2955,8 @@ TEST(xf_dates_directories_after_the_last_entry) {
     CHECK_EQ(card_mtime("/out/d/x"), T_NOW);
     CHECK_EQ(card_mtime("/out/old"), T_NOW);
     CHECK_EQ(card_mtime("/out/old/h.txt"), T_ARC + 12);
-    CHECK_EQ(log_lines, 1);
-    CHECK(log_first == strstr(log_first, "tar: 4 files, 4 directories, 0 skipped, "));
+    CHECK_EQ(log_lines, LOGGED(1));
+    CHECK(NO_LOG || log_first == strstr(log_first, "tar: 4 files, 4 directories, 0 skipped, "));
     check_released();
 }
 
@@ -3335,8 +3413,8 @@ TEST(xf_dates_twenty_directories_after_the_last_entry) {
             fprintf(stderr, "  %s: %lld, wanted %lld\n", path, (long long)card_mtime(path),
                     (long long)want);
     }
-    CHECK_EQ(log_lines, 1);
-    CHECK(log_first == strstr(log_first, "tar: 20 files, 20 directories, 0 skipped, "));
+    CHECK_EQ(log_lines, LOGGED(1));
+    CHECK(NO_LOG || log_first == strstr(log_first, "tar: 20 files, 20 directories, 0 skipped, "));
     check_released();
 }
 
@@ -3384,10 +3462,10 @@ TEST(xf_dates_a_directory_as_it_is_made_when_the_pool_is_full) {
     CHECK_EQ(card_mtime("/out/late1"), T_NOW);
     CHECK_EQ(card_mtime("/out/late2"), T_NOW);
     CHECK_EQ(card_mtime("/out/late2/f.txt"), T_ARC + 100);
-    CHECK_EQ(log_lines, 2);                 // once, and the summary
-    CHECK(strstr(log_first, "tar: more directories than it keeps dates for: the rest may not "
+    CHECK_EQ(log_lines, LOGGED(2));                 // once, and the summary
+    CHECK(NO_LOG || strstr(log_first, "tar: more directories than it keeps dates for: the rest may not "
                             "keep the archive's dates or modes") != NULL);
-    CHECK(log_last == strstr(log_last, "tar: 3 files, 35 directories, 0 skipped, "));
+    CHECK(NO_LOG || log_last == strstr(log_last, "tar: 3 files, 35 directories, 0 skipped, "));
     check_released();
 }
 
@@ -3423,8 +3501,8 @@ TEST(xf_fits_a_directory_into_the_pool_to_the_byte) {
     CHECK_EQ(card_mtime(path), T_ARC + 104);
     snprintf(path, sizeof(path), "/out/%s", pool_name(0));
     CHECK_EQ(card_mtime(path), T_ARC);
-    CHECK_EQ(log_lines, 2);                 // once, and the summary
-    CHECK(strstr(log_first, "tar: more directories than it keeps dates for") != NULL);
+    CHECK_EQ(log_lines, LOGGED(2));                 // once, and the summary
+    CHECK(NO_LOG || strstr(log_first, "tar: more directories than it keeps dates for") != NULL);
     CHECK(!card_has_part());
     check_released();
 }
@@ -3456,15 +3534,15 @@ TEST(xf_dates_87_directories_with_paths_of_30_bytes) {
         // has the archive's all the same. What tells it apart is the log's line.
         CHECK_EQ(card_mtime(path), T_ARC + 2 * k);
     }
-    CHECK_EQ(log_lines, 2);
-    CHECK(strstr(log_first, "tar: more directories than it keeps dates for") != NULL);
+    CHECK_EQ(log_lines, LOGGED(2));
+    CHECK(NO_LOG || strstr(log_first, "tar: more directories than it keeps dates for") != NULL);
     setup();                            // one fewer: all in the pool, nothing logged but the end
     n = archive_of(a, sizeof(a), e, N - 1);
     card_add("/a.tar", false, a, n);
     card_add("/out", true, "", 0);
     run("tar xf /a.tar -C /out");
     CHECK_HAS("0 files, 87 directories, 0 skipped: ");
-    CHECK_EQ(log_lines, 1);
+    CHECK_EQ(log_lines, LOGGED(1));
     check_released();
 }
 #endif
@@ -3493,7 +3571,7 @@ TEST(xf_dates_a_directory_whose_entry_comes_after_its_files) {
     CHECK_EQ(card_mtime("/out/p/q"), T_ARC + 2);
     CHECK_EQ(card_mtime("/out/p"), T_ARC + 6);
     CHECK_EQ(card_mtime("/out/old"), T_NOW);
-    CHECK_EQ(log_lines, 1);
+    CHECK_EQ(log_lines, LOGGED(1));
     check_released();
 }
 
@@ -3526,7 +3604,7 @@ TEST(xf_dates_a_directory_listed_twice_by_its_later_entry) {
         snprintf(path, sizeof(path), "/out/e%02u", i);
         CHECK_EQ(card_mtime(path), T_ARC + 2 * i);
     }
-    CHECK_EQ(log_lines, 1);
+    CHECK_EQ(log_lines, LOGGED(1));
     check_released();
 }
 
@@ -4232,8 +4310,8 @@ TEST(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_as_made) {
     CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 4);    // and the four past them that are narrower
     CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 4);    // one look for each of the twenty
     CHECK(feeds >= EXTRACT_STOP_DIRS + 4);
-    CHECK_EQ(log_lines, 2);                 // what was left, and the summary
-    CHECK(!strcmp(log_first, "tar: stopped: 24 directories keep the time of extraction; they stay "
+    CHECK_EQ(log_lines, LOGGED(2));                 // what was left, and the summary
+    CHECK(NO_LOG || !strcmp(log_first, "tar: stopped: 24 directories keep the time of extraction; they stay "
                              "as they were made, or have the archive's mode where it is narrower"));
     check_released();
 }
@@ -4311,7 +4389,7 @@ TEST(xf_gives_a_directory_made_on_the_way_its_entrys_mode) {
     CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
     CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 5);    // w0, w1, w2, w4, w5
     CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 5);
-    CHECK(strstr(log_first, "tar: stopped: 9 directories keep the time of extraction; ") != NULL);
+    CHECK(NO_LOG || strstr(log_first, "tar: stopped: 9 directories keep the time of extraction; ") != NULL);
     check_released();
 }
 
@@ -4380,8 +4458,8 @@ TEST(xf_finishes_only_the_directory_it_made) {
             CHECK_EQ(away ? mode_of("/away0").mode : 0700, 0700);
             CHECK_EQ(away ? card_mtime("/away0") : T_NOW, T_NOW);
             CHECK_EQ(away ? mode_of("/away1").mode : 0700, 0700);
-            CHECK_EQ(log_lines, 2);         // once, and the summary
-            CHECK(!strcmp(log_first, OTHER_LINE));
+            CHECK_EQ(log_lines, LOGGED(2));         // once, and the summary
+            CHECK(NO_LOG || !strcmp(log_first, OTHER_LINE));
             check_released();
         }
     }
@@ -4408,8 +4486,8 @@ TEST(xf_keeps_the_identity_of_the_directory_it_made_when_its_entry_comes_again) 
     CHECK_HAS("0 files, 2 directories, 0 skipped: ");
     check_other("/out/b", true);
     CHECK_EQ(mode_of("/away0").mode, 0700);
-    CHECK_EQ(log_lines, 2);
-    CHECK(!strcmp(log_first, OTHER_LINE));
+    CHECK_EQ(log_lines, LOGGED(2));
+    CHECK(NO_LOG || !strcmp(log_first, OTHER_LINE));
     check_released();
 }
 
@@ -4457,8 +4535,8 @@ TEST(xf_stopped_finishes_only_the_directories_it_made) {
         CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 2);
         CHECK_EQ(stop_times, EXTRACT_STOP_DIRS - 1);
         CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS - 1 + 1);
-        CHECK_EQ(log_lines, 3);             // that line once, what the stop left, the summary
-        CHECK(!strcmp(log_first, OTHER_LINE));
+        CHECK_EQ(log_lines, LOGGED(3));             // that line once, what the stop left, the summary
+        CHECK(NO_LOG || !strcmp(log_first, OTHER_LINE));
         check_released();
     }
 }
@@ -4508,7 +4586,7 @@ TEST(xf_takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity) {
         }
         CHECK_EQ(mode_of("/out/then").mode, 0700);
         CHECK_EQ(card_mtime("/out/then"), T_ARC);
-        CHECK_EQ(log_lines, 1);             // the summary
+        CHECK_EQ(log_lines, LOGGED(1));             // the summary
         check_released();
     }
 }
@@ -4541,7 +4619,7 @@ TEST(xf_asks_a_made_directorys_identity_as_it_makes_it) {
     CHECK(st.mtime.sec != T_ARC + 100);
     CHECK(card_text("/out/w/f", "x"));
     CHECK_EQ(mode_of("/away0").mode, 0755);
-    CHECK_EQ(log_lines, 1);                 // the summary
+    CHECK_EQ(log_lines, LOGGED(1));                 // the summary
     check_released();
 }
 
@@ -4573,8 +4651,8 @@ TEST(xf_says_once_that_a_directory_it_made_is_gone) {
             check_other("/out/p", false);
         CHECK_EQ(mode_of("/out/then").mode, 0750);
         CHECK_EQ(card_mtime("/out/then"), T_ARC + 4);
-        CHECK_EQ(log_lines, 2);             // once, and the summary
-        CHECK(!strcmp(log_first, OTHER_LINE));
+        CHECK_EQ(log_lines, LOGGED(2));             // once, and the summary
+        CHECK(NO_LOG || !strcmp(log_first, OTHER_LINE));
         check_released();
     }
 }
@@ -4608,7 +4686,7 @@ TEST(xf_says_nothing_of_a_directory_it_may_not_look_at) {
         run("tar xf /a.tar -C /out");
         sh.io = &io_console;
         sh.login_uid = SHELL_UID_ROOT;
-        CHECK_EQ(log_lines, 1);             // the summary
+        CHECK_EQ(log_lines, LOGGED(1));             // the summary
         CHECK(!strstr(log_first, "no longer"));
         CHECK_EQ(mode_of("/out/par0").mode, 0000);
         CHECK_EQ(mode_of("/out/par6").mode, 0600);
@@ -4668,8 +4746,8 @@ TEST(xf_finishes_only_the_directory_it_made_when_the_pool_is_full) {
         CHECK_EQ(mode_of("/away0").mode, which ? 0755 : 0700);
         CHECK_EQ(card_mtime("/away0"), T_NOW);
         CHECK_EQ(fs_mem_calls(FS_MEM_SET_TIMES) - times, POOL_FILL);    // the pool's own
-        CHECK_EQ(log_lines, 3);             // no room, that line, the summary
-        CHECK(strstr(log_first, "tar: more directories than it keeps dates for") != NULL);
+        CHECK_EQ(log_lines, LOGGED(3));             // no room, that line, the summary
+        CHECK(NO_LOG || strstr(log_first, "tar: more directories than it keeps dates for") != NULL);
         check_released();
     }
 }
@@ -4708,7 +4786,7 @@ TEST(xf_stopped_finishes_the_directory_under_way_only_if_it_is_the_one_it_made) 
             CHECK_EQ(card_mtime("/out/late"), T_ARC + 100);
         }
         CHECK_EQ(stop_looks, 1 + POOL_FILL);    // the one under way, then the pool's
-        CHECK_EQ(log_lines, other ? 3 : 2);     // no room, that line, the summary
+        CHECK_EQ(log_lines, LOGGED(other ? 3 : 2));     // no room, that line, the summary
         check_released();
     }
 }
@@ -4753,7 +4831,7 @@ TEST(xf_takes_a_later_entry_for_a_directory_made_with_no_room_only_with_its_iden
             CHECK_EQ(mode_of("/away0").mode, 0750);
             CHECK_EQ(card_mtime("/away0"), T_ARC + 100);
         }
-        CHECK_EQ(log_lines, 2);             // no room, the summary
+        CHECK_EQ(log_lines, LOGGED(2));             // no room, the summary
         check_released();
     }
 }
@@ -4779,7 +4857,7 @@ TEST(xf_takes_a_directory_made_on_the_way_without_its_identity_as_one_that_was_t
         CHECK(card_text("/out/w/f", "x"));
         CHECK_EQ(mode_of("/out/w").mode, 0750);
         CHECK_EQ(card_mtime("/out/w"), fails ? T_NOW : T_ARC + 100);
-        CHECK_EQ(log_lines, 1);
+        CHECK_EQ(log_lines, LOGGED(1));
         check_released();
     }
 }
@@ -4959,8 +5037,8 @@ TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
     CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 2);
     CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 2);
     CHECK(stop_lookups <= 5 * EXTRACT_STOP_DIRS + 3 * 2 + 4);
-    CHECK_EQ(log_lines, 2);
-    CHECK(strstr(log_first, "tar: stopped: 71 directories keep the time of extraction; ") != NULL);
+    CHECK_EQ(log_lines, LOGGED(2));
+    CHECK(NO_LOG || strstr(log_first, "tar: stopped: 71 directories keep the time of extraction; ") != NULL);
     check_released();
 
     enum { ONE = 36, N = ONE + (EXTRACT_DATES_POOL - ONE * (EXTRACT_DATE_HEAD + 1)) /
@@ -4990,8 +5068,8 @@ TEST(xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen) {
     run("tar xf /a.tar -C /out");
     CHECK_HAS("0 files, 199 directories, 0 skipped: ");
     CHECK_HAS("stopped: Ctrl-C\n");
-    CHECK_EQ(log_lines, 2);                 // all of them were in the pool: no line about room
-    CHECK(strstr(log_first, "tar: stopped: 183 directories keep the time of extraction; ") != NULL);
+    CHECK_EQ(log_lines, LOGGED(2));                 // all of them were in the pool: no line about room
+    CHECK(NO_LOG || strstr(log_first, "tar: stopped: 183 directories keep the time of extraction; ") != NULL);
     CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
     CHECK_EQ(stop_modes, EXTRACT_STOP_DIRS + 3);
     CHECK_EQ(stop_looks, EXTRACT_STOP_DIRS + 3);
@@ -5107,7 +5185,7 @@ TEST(xf_stopped_after_an_error_keeps_the_errors_reason) {
     }
     CHECK_EQ(stop_times, EXTRACT_STOP_DIRS);
     CHECK_EQ(mode_of("/out/k039").mode, 0700);
-    CHECK_EQ(log_lines, 2);
+    CHECK_EQ(log_lines, LOGGED(2));
     check_released();
 }
 
@@ -5138,7 +5216,7 @@ TEST(a_card_changed_and_a_stop_while_directories_are_dated_is_the_cards_change) 
         CHECK_NOT("Ctrl-C");
         CHECK_EQ(failed_calls, 1);
         CHECK_EQ(stop_times + stop_modes, 0);       // its paths are another card's
-        CHECK_EQ(log_lines, 1);
+        CHECK_EQ(log_lines, LOGGED(1));
     }
 }
 
@@ -5150,12 +5228,12 @@ TEST(xf_stopped_says_in_the_log_only_what_it_left) {
     static const stop_dir_t none[] = {{0, 010000}};
     stop_run("k", 16, none);
     stop_check("k", 16, none);
-    CHECK_EQ(log_lines, 1);
-    CHECK(strstr(log_first, "0 files, 16 directories") != NULL);
+    CHECK_EQ(log_lines, LOGGED(1));
+    CHECK(NO_LOG || strstr(log_first, "0 files, 16 directories") != NULL);
     stop_run("k", 17, none);
     stop_check("k", 17, none);
-    CHECK_EQ(log_lines, 2);
-    CHECK(strstr(log_first, "tar: stopped: 1 directories keep the time of extraction; ") != NULL);
+    CHECK_EQ(log_lines, LOGGED(2));
+    CHECK(NO_LOG || strstr(log_first, "tar: stopped: 1 directories keep the time of extraction; ") != NULL);
     check_released();
 
     enum { N = 40 };
@@ -5187,11 +5265,11 @@ TEST(xf_stopped_says_in_the_log_only_what_it_left) {
         CHECK_EQ(dated, left == 17 ? N - 1 : N);
         CHECK_EQ(stop_times, left ? EXTRACT_STOP_DIRS : 0);
         CHECK_EQ(stop_modes, stop_times);
-        CHECK_EQ(log_lines, left == 17 ? 2 : 1);
+        CHECK_EQ(log_lines, LOGGED(left == 17 ? 2 : 1));
         CHECK_EQ(failed_calls, left == 17);
         if (left == 17) {
             CHECK_HAS("stopped: Ctrl-C\n");
-            CHECK(strstr(log_first, "tar: stopped: 1 directories keep the time of ") != NULL);
+            CHECK(NO_LOG || strstr(log_first, "tar: stopped: 1 directories keep the time of ") != NULL);
         } else {
             CHECK_NOT("stopped");
         }
@@ -5555,7 +5633,7 @@ TEST(xf_skips_a_file_whose_close_with_its_mode_fails) {
                 CHECK(card_text("/out/after.txt", "after\n"));
                 CHECK_EQ(mode_of("/out/after.txt").mode, 0644);
             }
-            CHECK_EQ(hit, 1);
+            CHECK_EQ(hit, 1 + (ops[o] == FS_MEM_FSTAT && A_PROGRAM));   // a program asks once more, after the open
         }
     }
 }
@@ -5856,6 +5934,595 @@ TEST(a_card_changed_while_directories_are_dated_is_a_stop) {
     }
 }
 
+// A directory made on the way, then its entry, then a wider one: as the last says.
+TEST(x_a_later_wider_entry_of_a_directory_made_on_the_way) {
+    static uint8_t a[16 << 10];
+    size_t n = 0;
+    setup();
+    put_file(a, &n, "d/key", "secret\n", T_ARC, 0644);
+    put_dir(a, &n, "d", T_ARC, 0700);
+    put_dir(a, &n, "d", T_ARC, 0755);
+    put_file(a, &n, "e/key", "secret\n", T_ARC, 0644);
+    put_dir(a, &n, "e", T_ARC, 0755);
+    put_dir(a, &n, "e", T_ARC, 0500);
+    n = put_end(a, n);
+    card_add("/a.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    run("tar xf /a.tar -C /out");
+    CHECK_EQ(mode_of("/out/d").mode, 0755);
+    CHECK_EQ(mode_of("/out/e").mode, 0500);
+    CHECK_EQ(mode_of("/out/d").mtime.sec, T_ARC);
+    check_released();
+}
+
+#ifdef SOS_TAR_PROGRAM
+// --- the program: what comes between two of its calls ---
+//
+// On the card each of its calls is whole and another command may run before the next. These go through a run call by call: at each one
+// in turn the run ends, or the card is another, or somebody does something to a name it works on.
+
+static const char *far_dir(void) {      // a deep one: its temporary is made in the target directory
+    static char name[300];
+    snprintf(name, sizeof(name), "%.*s", (int)(strrchr(end_far(), '/') - end_far() - 5), end_far() + 5);
+    return name;
+}
+
+// /out as it is before, and /a.tar over it: a file replaced, one in an empty directory's place, a directory in a file's place, a new
+// file, a deep one and a directory made on the way.
+static void calls_setup(void) {
+    static uint8_t a[16 << 10];
+    static char name[320];
+    setup();
+    size_t n = 0;
+    put_dir(a, &n, "d", T_ARC, 0750);
+    put_file(a, &n, "d/f", "new f\n", T_ARC, 0640);
+    put_file(a, &n, "e", "new e\n", T_ARC, 0640);
+    put_dir(a, &n, "g", T_ARC, 0750);
+    put_file(a, &n, "n/x", "new x\n", T_ARC, 0640);
+    snprintf(name, sizeof(name), "%s/f", far_dir());
+    put_file(a, &n, name, "new deep\n", T_ARC, 0640);
+    n = put_end(a, n);
+    card_add("/a.tar", false, a, n);
+    card_mk("/out", true, "", 0);
+    card_mk("/out/d", true, "", 0);
+    card_mk("/out/d/f", false, "old f\n", 6);
+    card_mk("/out/e", true, "", 0);
+    card_mk("/out/g", false, "old g\n", 6);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/d/f", 0600), FS_OK);
+}
+
+// What may be at `path` during a run or after a stop: nothing, what was there before (`old`, NULL: nothing was), or the whole new file
+// with its date, and with its mode or still private.
+static void old_or_new(const char *path, const char *old, const char *new) {
+    fs_stat_t st;
+    if (!card_has(path) || fs_stat(&FS_ROOT, path, &st) != FS_OK)
+        return;
+    if (st.kind == FS_KIND_DIR || (old && card_text(path, old)))
+        return;
+    CHECK(card_text(path, new));
+    CHECK_EQ(st.mtime.sec, T_ARC);
+    CHECK(st.mode == 0640 || st.mode == 0600);
+}
+
+TEST(program_stopped_at_each_call_leaves_whole_files) {
+    calls_setup();
+    run("tar xf /a.tar -C /out");
+    CHECK_HAS("4 files, ");
+    CHECK_HAS(" 0 skipped: ");
+    static char far[330];
+    snprintf(far, sizeof(far), "/out/%s/f", far_dir());
+    CHECK(card_text("/out/d/f", "new f\n") && card_text("/out/e", "new e\n") && card_text("/out/n/x", "new x\n"));
+    CHECK(card_text(far, "new deep\n") && card_dir("/out/g"));
+    CHECK_EQ(mode_of(far).mode, 0640);
+    CHECK_EQ(mode_of("/out/g").mode, 0750);
+    const int all = steps;
+    CHECK(all > 30);
+    for (int k = 0; k < all; k++) {
+        calls_setup();
+        cancel_after = k;
+        stop_first = !k;
+        run("tar xf /a.tar -C /out");
+        stop_first = false;
+        CHECK(!card_has_part());
+        old_or_new("/out/d/f", "old f\n", "new f\n");
+        CHECK(card_has("/out/d/f"));        // one takes the other's place
+        old_or_new("/out/e", NULL, "new e\n");
+        old_or_new("/out/g", "old g\n", "");
+        old_or_new("/out/n/x", NULL, "new x\n");
+        old_or_new(far, NULL, "new deep\n");
+        check_released();
+    }
+}
+
+TEST(program_stopped_at_each_call_leaves_the_old_archive_or_the_new) {
+    static tt_entry_t e[32];
+    for (int force = 0; force < 2; force++) {
+        int all = 1;
+        for (int k = -1; k < all; k++) {    // the first: whole
+            setup();
+            c_tree(e);
+            if (force) {
+                card_mk("/a.tar", false, "the old one", 11);
+                CHECK_EQ(fs_set_owner(&FS_ROOT, "/a.tar", 1001, 1001), FS_OK);
+                CHECK_EQ(fs_set_mode(&FS_ROOT, "/a.tar", 0640), FS_OK);
+            }
+            cancel_after = k > 0 ? k : 0;
+            stop_first = !k;
+            run(force ? "tar cf a.tar -f t" : "tar cf a.tar t");
+            stop_first = false;
+            if (k < 0)
+                all = steps;
+            CHECK(!card_has_part());
+            bool there = card_has("/a.tar");
+            CHECK(there || (!force && k >= 0));
+            if (there && !(force && card_text("/a.tar", "the old one"))) {
+                fs_stat_t st = mode_of("/a.tar");
+                CHECK(st.size % 10240 == 0 && st.size > 20480);
+                CHECK_EQ(st.mode, force ? 0640 : 0644);
+                CHECK_EQ(st.uid, force ? 1001 : 0);
+            }
+            check_released();
+        }
+        CHECK(all > 100);
+    }
+}
+
+// What is on the card, in one number: names, kinds, modes, owners, a file's date and content. Not a directory's date: a file that was
+// made and has gone changes it.
+static uint64_t card_sum(const char *dir) {
+    uint64_t sum = 0;
+    fs_dir_t d;
+    static fs_stat_t e;
+    CHECK_EQ(fs_opendir(&d, &FS_ROOT, dir), FS_OK);
+    while (fs_readdir(&d, &e) == FS_OK && e.name[0]) {
+        char path[600];
+        snprintf(path, sizeof(path), "%s/%s", strcmp(dir, "/") ? dir : "", e.name);
+        bool is_dir = e.kind == FS_KIND_DIR;
+        uint64_t h = 1469598103934665603ull;
+        for (const char *p = path; *p; p++)
+            h = (h ^ (uint8_t)*p) * 1099511628211ull;
+        h = (h ^ e.mode ^ (uint64_t)e.uid << 16 ^ (uint64_t)e.gid << 32 ^ (uint64_t)e.kind << 48) * 1099511628211ull;
+        if (!is_dir) {
+            size_t len;
+            const uint8_t *data = card_data(path, &len);
+            h = (h ^ (uint64_t)e.mtime.sec) * 1099511628211ull;
+            for (size_t i = 0; data && i < len; i++)
+                h = (h ^ data[i]) * 1099511628211ull;
+        }
+        sum += h;
+        if (is_dir)
+            sum += card_sum(path);
+    }
+    fs_closedir(&d);
+    return sum;
+}
+
+static uint64_t new_card_sum;
+static bool bare;                       // it has the directories alone: no name that a file would take is taken
+
+// Another card, with the same names on it.
+static void new_card(void) {
+    fs_mem_card_change(false);
+    static const char *const files[] = { "/a.tar", "/a.tar.part", "/out/d/f", "/out/d/f.part", "/out/n/x", "/out/g", "/t/a.txt" };
+    static const char *const dirs[] = { "/out", "/out/d", "/out/n", "/out/e", "/t" };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(*dirs); i++) {
+        CHECK_EQ(fs_mkdir(&FS_ROOT, dirs[i]), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, dirs[i], OTHER_MODE), FS_OK);
+    }
+    for (size_t i = 0; !bare && i < sizeof(files) / sizeof(*files); i++) {
+        CHECK_EQ(fs_mem_put(files[i], "theirs", 6), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, files[i], OTHER_UID, OTHER_UID), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, files[i], 0604), FS_OK);
+    }
+    new_card_sum = card_sum("/");
+}
+
+// One call is between the look at what is in an entry's way and its removal, which names no card: a file and an empty directory that
+// have just that name on a card put in there are lost. Nothing else, and at no other call.
+TEST(program_changes_nothing_on_another_card) {
+    static tt_entry_t e[32];
+    int lost = 0;
+    for (int make = 0; make < 2; make++) {
+        int all = 1;
+        for (int k = 0; k < all; k++) {
+            if (make) {
+                setup();
+                c_tree(e);
+                card_mk("/a.tar", false, "the old one", 11);
+            } else {
+                calls_setup();
+            }
+            at_call = k;
+            at_call_do = k ? new_card : NULL;
+            run(make ? "tar cf a.tar -f t" : "tar xf /a.tar -C /out");
+            if (!k) {
+                all = steps;
+                continue;
+            }
+            CHECK_EQ(at_call_do == NULL, 1);
+            uint64_t was = new_card_sum;
+            if (!card_has("/out/g") || !card_has("/out/e")) {
+                lost++;
+                bool file = !card_has("/out/g");
+                CHECK(file ? card_has("/out/e") : card_has("/out/g"));
+                CHECK_EQ(file ? fs_mem_put("/out/g", "theirs", 6) : fs_mkdir(&FS_ROOT, "/out/e"), FS_OK);
+                CHECK_EQ(fs_set_owner(&FS_ROOT, "/out/g", OTHER_UID, OTHER_UID), FS_OK);
+                CHECK_EQ(fs_set_mode(&FS_ROOT, file ? "/out/g" : "/out/e", file ? 0604 : OTHER_MODE), FS_OK);
+            }
+            if (card_sum("/") != was)
+                fprintf(stderr, "  %s, call %d of %d: %s\n", make ? "c" : "x", k, all, out);
+            CHECK(card_sum("/") == was);
+            CHECK_NOT("the card failed");
+            check_released();
+        }
+    }
+    CHECK_EQ(lost, 2);
+}
+
+// The same with no name taken there, and the archive from the card or from a pipe, which goes on after the change: nothing of it is
+// written there. Only the empty directory in an entry's way is lost, as above.
+TEST(program_writes_nothing_on_another_card) {
+    bare = true;
+    for (int piped = 0; piped < 2; piped++) {
+        int all = 1, lost = 0;
+        for (int k = 0; k < all; k++) {
+            calls_setup();
+            if (piped) {
+                size_t len;
+                const uint8_t *a = card_data("/a.tar", &len);
+                memcpy(in_data, a, len);
+                in_len = len, in_pos = 0, in_piped = true;
+            }
+            at_call = k;
+            at_call_do = k ? new_card : NULL;
+            run(piped ? "tar x -C /out" : "tar xf /a.tar -C /out");
+            in_piped = false;
+            if (!k) {
+                all = steps;
+                CHECK_HAS("4 files, ");
+                k += piped;                 // before the second call it hasn't looked yet: then the other is the one it begins on
+                continue;
+            }
+            CHECK_EQ(at_call_do == NULL, 1);
+            if (!card_has("/out/e")) {
+                lost++;
+                CHECK_EQ(fs_mkdir(&FS_ROOT, "/out/e"), FS_OK);
+                CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/e", OTHER_MODE), FS_OK);
+            }
+            if (card_sum("/") != new_card_sum)
+                fprintf(stderr, "  %s, call %d of %d: %s\n", piped ? "pipe" : "file", k, all, out);
+            CHECK(card_sum("/") == new_card_sum);
+            check_released();
+        }
+        CHECK_EQ(lost, 1);
+    }
+    bare = false;
+}
+
+// An entry for a directory that an entry in it had made before: as soon as the next entry is there, it is as narrow as it says.
+TEST(program_stopped_leaves_no_directory_wider_than_its_entry) {
+    static uint8_t a[16 << 10];
+    size_t n = 0;
+    put_file(a, &n, "d/key", "secret\n", T_ARC, 0644);
+    put_dir(a, &n, "d", T_ARC, 0700);
+    put_file(a, &n, "z", "z\n", T_ARC, 0644);
+    n = put_end(a, n);
+    int all = 1, seen = 0;
+    for (int k = 0; k < all; k++) {
+        setup();
+        card_add("/a.tar", false, a, n);
+        card_mk("/out", true, "", 0);
+        cancel_after = k ? k : 100000;
+        run("tar xf /a.tar -C /out");
+        if (!k)
+            all = steps;
+        if (card_has("/out/z")) {
+            seen++;
+            CHECK_EQ(mode_of("/out/d").mode, 0700);
+        }
+    }
+    CHECK(seen > 1);
+}
+
+// The same while it works and waits for nothing: after a quarter of a second.
+TEST(program_says_names_while_it_works) {
+    int pieces[2];
+    for (int slow = 0; slow < 2; slow++) {
+        calls_setup();
+        tick = slow ? 300000 : 0;
+        writes = 0;
+        run("tar tf /a.tar");
+        CHECK_HAS("UTC     d/f\n");
+        pieces[slow] = writes;
+    }
+    CHECK(pieces[1] > pieces[0] + 1);
+}
+
+// Somebody puts a thing back in an entry's way each time: the entry is skipped and the run goes on with the next.
+static const char *put_back;
+static bool put_back_dir;
+static void puts_back(void) {
+    if (!card_has(put_back))
+        CHECK_EQ(put_back_dir ? fs_mkdir(&FS_ROOT, put_back) : fs_mem_put(put_back, "theirs", 6), FS_OK);
+}
+
+TEST(program_does_not_clear_a_way_for_ever) {
+    for (int dir = 0; dir < 2; dir++) {
+        calls_setup();
+        put_back = dir ? "/out/e" : "/out/g";   // a directory in a file's way, a file in a directory's
+        put_back_dir = dir;
+        each_call_do = puts_back;
+        cancel_after = 2000;
+        run("tar xf /a.tar -C /out");
+        each_call_do = NULL;
+        CHECK(steps < 2000);
+        CHECK_HAS(dir ? "tar: e: something is in the way again\n" : "tar: g/: something is in the way again\n");
+        CHECK_HAS(" 1 skipped: ");
+        CHECK(card_text("/out/n/x", "new x\n"));
+        CHECK(!card_has_part());
+        check_released();
+    }
+}
+
+// What somebody puts under a file's name after the look at it stays, where nothing may be replaced.
+static bool did_put;
+static void put_theirs(void) {
+    did_put = !card_has("/out/n/x") && card_dir("/out/n");
+    if (did_put)
+        CHECK_EQ(fs_mem_put("/out/n/x", "theirs", 6), FS_OK);
+}
+
+TEST(program_replaces_nothing_put_there_meanwhile_with_k) {
+    int all = 1, put = 0;
+    for (int k = 0; k < all; k++) {
+        calls_setup();
+        did_put = false;
+        at_call = k;
+        at_call_do = k ? put_theirs : NULL;
+        run("tar xkf /a.tar -C /out");
+        if (!k)
+            all = steps;
+        if (did_put) {
+            put++;
+            CHECK(card_text("/out/n/x", "theirs"));
+            CHECK(!card_has_part());
+        }
+        check_released();
+    }
+    CHECK(put > 3);
+}
+
+// The archive that is replaced gets another name meanwhile: it is known by what it is.
+static void rename_old(void) {
+    CHECK_EQ(fs_rename(&FS_ROOT, "/t/a.tar", "/t/zz.tar", 0), FS_OK);
+}
+
+TEST(program_knows_the_old_archive_by_another_name) {
+    int all = 1, known = 0;
+    for (int k = 0; k < all; k++) {
+        setup();
+        card_mk("/t", true, "", 0);
+        card_mk("/t/one", false, "1", 1);
+        card_mk("/t/a.tar", false, "the old one", 11);
+        at_call = k;
+        at_call_do = k && k < all - 2 ? rename_old : NULL;
+        run("tar cf /t/a.tar -f t");
+        if (!k)
+            all = steps / 2;                // later its name is the new one's
+        known += out && strstr(out, "tar: t/zz.tar: the archive itself, skipped\n") != NULL;
+        check_released();
+    }
+    CHECK(known > 0);
+}
+
+// Somebody takes the file away or writes it anew, and a reader without their rights gives way.
+static bool take_writes;
+static void take(void) {
+    if (!take_writes) {
+        CHECK_EQ(fs_remove(&FS_ROOT, "/t/theirs"), FS_OK);
+        return;
+    }
+    static fs_file_t f;
+    size_t put;
+    CHECK_EQ(fs_open(&f, &FS_ROOT, "/t/theirs", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC), FS_OK);
+    CHECK_EQ(fs_write(&f, "written anew", 12, &put), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+}
+
+// It is in the archive with its text, or the run has failed and says so: never as an empty one.
+TEST(program_packs_no_file_taken_meanwhile_as_an_empty_one) {
+    for (int w = 0; w < 2; w++) {
+        int all = 1, said = 0;
+        for (int k = 0; k < all; k++) {
+            setup();
+            card_mk("/t", true, "", 0);
+            card_mk("/t/theirs", false, "their text", 10);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/t/theirs", 0644), FS_OK);
+            card_mk("/mine", true, "", 0);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/mine", 0777), FS_OK);
+            sh.io = &io_ssh;
+            sh.login_uid = 1001;
+            take_writes = w;
+            at_call = k;
+            at_call_do = k ? take : NULL;
+            int failed = failed_calls;
+            run("tar cf /mine/a.tar -C / t");
+            sh.io = &io_console;
+            sh.login_uid = SHELL_UID_ROOT;
+            if (!k)
+                all = steps;
+            size_t len = 0;
+            const uint8_t *a = card_data("/mine/a.tar", &len);
+            for (size_t at = 0; a && at + 512 <= len; at += 512)
+                if (!strcmp((const char *)a + at, "t/theirs"))
+                    CHECK(strtoul((const char *)a + at + 124, NULL, 8) >= 10);
+            if (failed_calls > failed) {
+                CHECK_HAS("t/theirs: ");
+                said++;
+            }
+            check_released();
+        }
+        CHECK(said > 0);
+    }
+}
+
+// Another directory of the runner's, private, gets the name of one that the run made.
+static void swap_dirs(void) {
+    if (card_has("/out/d"))
+        CHECK_EQ(fs_rename(&FS_ROOT, "/out/d", "/out/away", 0), FS_OK);
+    CHECK_EQ(fs_rename(&FS_ROOT, "/out/mine", "/out/d", 0), FS_OK);
+}
+
+TEST(program_opens_no_directory_that_it_did_not_make) {
+    for (int wide = 0; wide < 2; wide++) {
+        static uint8_t a[16 << 10];
+        size_t n = 0;
+        put_file(a, &n, "d/key", "secret\n", T_ARC, 0644);
+        put_dir(a, &n, "d", T_ARC, wide ? 0755 : 0700);
+        put_dir(a, &n, "d", T_ARC, wide ? 0750 : 0755);
+        put_file(a, &n, "z", "z\n", T_ARC, 0644);
+        n = put_end(a, n);
+        int all = 1;
+        for (int k = 0; k < all; k++) {
+            setup();
+            card_add("/a.tar", false, a, n);
+            card_mk("/out", true, "", 0);
+            card_mk("/out/mine", true, "", 0);
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/out/mine", 0700), FS_OK);
+            at_call = k;
+            at_call_do = k ? swap_dirs : NULL;
+            run("tar xf /a.tar -C /out");
+            if (!k)
+                all = steps;
+            CHECK_EQ(mode_of(k ? "/out/d" : "/out/mine").mode, 0700);
+            check_released();
+        }
+    }
+}
+
+// No archive named, no pipe and no terminal (a script's line with its output in a file).
+TEST(program_without_an_archive_or_a_pipe_says_so) {
+    setup();
+    run("tar x");
+    CHECK_HAS("tar: no archive: give f <archive>, or pipe one in\n");
+    CHECK_NOT("archive ends early");
+}
+
+// Names are out before it waits for more of the pipe; and when nobody reads them it ends.
+TEST(program_says_names_before_it_waits) {
+    calls_setup();
+    tick = 0;                           // no quarter of a second goes by
+    size_t len;
+    const uint8_t *a = card_data("/a.tar", &len);
+    memcpy(in_data, a, len);
+    int all = 0;
+    for (int k = 0; k < 2; k++) {
+        in_len = len, in_pos = 0, in_piped = true;
+        cancel_after = k ? all : 100000;
+        run("tar t");
+        if (k)
+            CHECK_HAS("bbb/f\n");         // the last one
+        all = last_read;                    // the end of the pipe, which it waits for
+    }
+    in_pos = 0;
+    cancel_after = 100000;
+    tar_program_write_fails = true;
+    writes = 0;
+    run("tar t");
+    tar_program_write_fails = false;
+    in_piped = false;
+    CHECK_EQ(writes, 1);                    // it ends there
+    CHECK_NOT("d/");
+    CHECK(failed_calls > 0);
+}
+
+// Somebody else moves what is at `seized` away, if anything is, and puts something of their own there.
+static const char *seized;
+static bool seized_dir;
+
+static void seize(void) {
+    if (card_has(seized))
+        (void)fs_rename(&FS_ROOT, seized, "/out/away", 0);
+    if (card_has(seized))
+        return;                             // the run writes it: it can't be taken away
+    if (fs_mem_put("/made", "theirs", 6) != FS_OK || (seized_dir && (fs_remove(&FS_ROOT, "/made"), fs_mkdir(&FS_ROOT, "/made")) != FS_OK))
+        CHECK(!"no such thing made");
+    CHECK_EQ(fs_set_owner(&FS_ROOT, "/made", OTHER_UID, OTHER_UID), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/made", 0604), FS_OK);
+    if (fs_rename(&FS_ROOT, "/made", seized, 0) != FS_OK)
+        card_remove("/made");               // its directory isn't there yet
+}
+
+// Whose it is and its mode are as they were: for a file with their text, and for a directory with their owner.
+static void theirs_kept(const char *dir) {
+    fs_dir_t d;
+    static fs_stat_t e;
+    CHECK_EQ(fs_opendir(&d, &FS_ROOT, dir), FS_OK);
+    while (fs_readdir(&d, &e) == FS_OK && e.name[0]) {
+        char path[600];
+        snprintf(path, sizeof(path), "%s/%s", strcmp(dir, "/") ? dir : "", e.name);
+        const fs_stat_t is = e;
+        bool theirs = is.kind == FS_KIND_DIR ? is.uid == OTHER_UID : card_text(path, "theirs");
+        if (theirs) {
+            CHECK_EQ(is.uid, OTHER_UID);
+            CHECK_EQ(is.gid, OTHER_UID);
+            CHECK_EQ(is.mode, 0604);
+        }
+        if (is.kind == FS_KIND_DIR)
+            theirs_kept(path);
+    }
+    fs_closedir(&d);
+}
+
+TEST(program_leaves_what_somebody_puts_there_meanwhile) {
+    static tt_entry_t e[32];
+    static char far_part[300];
+    calls_setup();
+    snprintf(far_part, sizeof(far_part), "%s", far_next("tar", "/out"));
+    static const struct { const char *path; bool make, keeps; } NAMES[] = {
+        { "/out/d", false, true }, { "/out/d/f", false, false }, { "/out/d/f.part", false, true }, { "/out/e", false, false },
+        { "/out/g", false, false }, { "/out/n", false, false }, { "/out/n/x", false, false }, { "/out/n/x.part", false, true },
+        { far_part, false, true }, { "/a.tar.part", true, true }, { "/a.tar", true, false },
+    };
+    for (size_t i = 0; i < 2 * (sizeof(NAMES) / sizeof(*NAMES)); i++) {
+        const char *path = NAMES[i / 2].path;
+        bool make = NAMES[i / 2].make;
+        int all = 1, put = 0;
+        for (int k = 0; k < all; k++) {
+            if (make) {
+                setup();
+                c_tree(e);
+                card_mk("/a.tar", false, "the old one", 11);
+                card_mk("/out", true, "", 0);
+            } else {
+                calls_setup();
+                (void)far_next("tar", "/out");
+            }
+            seized = path;
+            seized_dir = i % 2;
+            at_call = k;
+            at_call_do = k ? seize : NULL;
+            run(make ? "tar cf a.tar -f t" : "tar xf /a.tar -C /out");
+            if (!k) {
+                all = steps;
+                continue;
+            }
+            theirs_kept("/");
+            CHECK(!card_has("/made"));
+            if (card_has(path) && mode_of(path).uid == OTHER_UID)
+                put++;
+            else if (!strcmp(path + strlen(path) - 5, ".part"))
+                CHECK(!card_has_part());    // their name may be gone with its directory; ours is never left
+            if (out && strstr(out, " is left: "))
+                fprintf(stderr, "  %s call %d: %s", path, k, out);
+            CHECK_NOT("the card failed");
+            check_released();
+        }
+        CHECK(put > 0);
+    }
+}
+#endif
+
 TEST_MAIN(
     RUN(xf_stopped_dates_sixteen_directories_and_leaves_the_rest_as_made);
     RUN(xf_gives_a_directory_made_on_the_way_its_entrys_mode);
@@ -5947,6 +6614,7 @@ TEST_MAIN(
     RUN(usage_dirs_memory_one_at_a_time);
     RUN(cf_round_trip);
     RUN(cf_stops_when_the_card_changes_and_deletes_nothing);
+    RUN(x_a_later_wider_entry_of_a_directory_made_on_the_way);
     RUN(czf_round_trip);
     RUN(archives_and_their_files_are_written_in_whole_pieces);
     RUN(cf_names_as_given);
@@ -5988,6 +6656,22 @@ TEST_MAIN(
     RUN(xf_remembers_at_most_the_boards_default);
     RUN(xf_finds_a_directory_it_no_longer_remembers);
     RUN(xf_remembers_what_the_heap_allows);
+#ifdef SOS_TAR_PROGRAM
+    RUN(program_stopped_at_each_call_leaves_whole_files);
+    RUN(program_stopped_at_each_call_leaves_the_old_archive_or_the_new);
+    RUN(program_changes_nothing_on_another_card);
+    RUN(program_leaves_what_somebody_puts_there_meanwhile);
+    RUN(program_writes_nothing_on_another_card);
+    RUN(program_stopped_leaves_no_directory_wider_than_its_entry);
+    RUN(program_without_an_archive_or_a_pipe_says_so);
+    RUN(program_says_names_before_it_waits);
+    RUN(program_says_names_while_it_works);
+    RUN(program_does_not_clear_a_way_for_ever);
+    RUN(program_replaces_nothing_put_there_meanwhile_with_k);
+    RUN(program_knows_the_old_archive_by_another_name);
+    RUN(program_packs_no_file_taken_meanwhile_as_an_empty_one);
+    RUN(program_opens_no_directory_that_it_did_not_make);
+#endif
     fs_mem_reset();
     free(out);
 )
