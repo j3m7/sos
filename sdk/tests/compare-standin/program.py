@@ -319,11 +319,8 @@ def cc(words):
         print("a compiler")
         return 0
     out = words[words.index("-o") + 1]
-    if "-c" in words and os.path.exists(f"{tcc}/thumb-tcc"):
-        line = [f"{tcc}/thumb-tcc", f"-B{tcc}", "-nostdinc", f"-I{SDK}/libc/include", f"-I{SDK}/libc/yasos", f"-I{tcc}/include", *words]
-    elif "-c" in words:
-        line = [f"{tcc}/armv8m-tcc", f"-B{tcc}/lib", "-ccompat", "-fvisibility=hidden", "-mcpu=cortex-m33", "-mfloat-abi=softfp", "-mfpu=fpv5-sp-d16",
-                "-nostdinc", f"-I{SDK}/libc/include", f"-I{SDK}/libc/yasos", f"-I{tcc}/include", *words]
+    if "-c" in words:
+        line = [f"{tcc}/thumb-tcc", f"-B{tcc}", "-nostdinc", f"-I{SDK}/libc/include", f"-I{SDK}/libc/musl/include", f"-I{tcc}/include", *words]
     else:
         line = [f"{SDK}/tools/cc.sh", tcc, "--libc", *words]
     p = subprocess.run(line, env=env)

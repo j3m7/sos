@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // The startup code, as small as it can be: the firmware enters _start with argc, argv and the
-// environment in r0 to r2, and in r9 the address of the table of addresses (0 for an ELF file, which has none). The calls are those of
+// environment in r0 to r2, and in r9 where a program in two parts finds its data (0 for one in one part). The calls are those of
 // native/abi.h, one function each until there is a C library: an answer below 0 is an error's number, negated.
 
 #include "native/abi.h"
@@ -56,17 +56,11 @@ void _exit(int status) {
         call(SOS_CALL_EXIT, status, 0, 0, 0);
 }
 
-#ifdef SOS_ELF
 // In our compiler's run time library, for the routines that compute doubles: only in programs that have those.
 extern void __thumb_has(unsigned what) __attribute__((weak));
-#endif
 
 void _start(int argc, char **argv, char **envp, unsigned has) {
-#ifdef SOS_ELF
     if (__thumb_has)
         __thumb_has(has);
-#else
-    (void)has;
-#endif
     _exit(main(argc, argv, envp));
 }
