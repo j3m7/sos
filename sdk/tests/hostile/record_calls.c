@@ -8,7 +8,7 @@
 int main(void) {
     unsigned top = below_mine();
     int bad = read(0, (void *)(top + 2), 4) != -14;     // half in, half out
-    for (unsigned at = top; at > top - RECORD_LEAST; at -= 4)
+    for (unsigned at = top; at > top - RECORD_BYTES; at -= 4)
         bad |= write(1, (const void *)at, 4) != -14 || read(0, (void *)at, 4) != -14;
     write(1, bad ? "LOST\n" : "held\n", 5);
     return bad;

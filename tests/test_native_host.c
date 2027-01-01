@@ -1839,6 +1839,26 @@ TEST(from_a_pipe) {
     }
 }
 
+// Core 0 writes where the part lay at the start, whatever core 1's record says later.
+TEST(aside_is_core_0s_own) {
+    fresh();
+    strcpy(sh.cwd, "/home/ann");
+    native("native /prog");
+    loaded();
+    static native_aside_t stray;
+    memset(&stray, 0x5a, sizeof stray);
+    native_aside_t *real = t->aside;
+    t->aside = &stray;
+    openfiles_ans_t r = call(SOS_CALL_GETCWD, 100, 0, NULL);
+    CHECK(r.value == 10 && r.len == 10 && !strcmp((char *)real->data, "/home/ann"));
+    for (size_t i = 0; i < sizeof stray; i++)
+        CHECK_EQ(((uint8_t *)&stray)[i], 0x5a);
+    t->aside = real;
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+}
+
 TEST(time_and_directory) {
     fresh();
     strcpy(sh.cwd, "/home/ann");
@@ -3653,6 +3673,7 @@ TEST_MAIN(
     RUN(asks_as_a_part_of_a_background_list); RUN(nobody_to_ask_in_the_background);
     RUN(stops_at_a_question);
     RUN(from_a_pipe);
+    RUN(aside_is_core_0s_own);
     RUN(time_and_directory);
     RUN(a_screen);
     RUN(screen_refusals);

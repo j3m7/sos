@@ -19,6 +19,8 @@
 #define NUM(p) ((uint32_t)(uintptr_t)(p))
 #define ARENA  0x70004000u              // the board's DDR memory, as the RP2350's PSRAM: outside SRAM
 #define ASIDE  (ARENA - ((sizeof(native_aside_t) + 31) & ~31u))    // right below, as on the board (core/core1_mem.h)
+#include "../../sdk/tests/hostile/record_size.h"
+_Static_assert(ARENA - ASIDE == RECORD_BYTES, "as the hostile programs have it");
 #define BYTES  (is(prog->name, "dirty") ? 3u << 20 : 256u << 10)     // `dirty` has 1.6 MB of its own
 #define CODE   0x70800000u              // code in memory of its own, for several copies of a program
 #define ANY    0xffffffffu
@@ -60,6 +62,8 @@ static const struct {
     { "record_calls", "held\n", NATIVE_EXITED, 0, 0 },
     { "record_read", "", NATIVE_FAULTED, 0, RECORD },
     { "record_write", "", NATIVE_FAULTED, 0, RECORD },
+    { "record_read_low", "", NATIVE_FAULTED, 0, RECORD },
+    { "record_write_low", "", NATIVE_FAULTED, 0, RECORD },
     { "loop", "", NATIVE_CUT, 0, 0 },   // or NATIVE_STOPPED, when it was in a call
     { "flood", NULL, NATIVE_CUT, 0, 0 },
 };

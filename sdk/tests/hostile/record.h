@@ -7,7 +7,7 @@
 int write(int file, const void *from, unsigned bytes);
 int read(int file, void *to, unsigned bytes);
 
-#define RECORD_LEAST 6656u              // bytes of it, at least
+#include "record_size.h"
 
 static int mine;
 

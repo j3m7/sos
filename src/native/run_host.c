@@ -56,6 +56,7 @@
 // All core 0 knows of one program.
 typedef struct {
     native_task_t *task;                // NULL: none
+    native_aside_t *aside;              // task->aside as it was at the start: core 1 writes in *task, and core 0 through this
     core1_place_t *place;               // on core 1, while there is a task
     fs_file_t file;                     // open while it is loaded
     bool file_open;
@@ -166,6 +167,7 @@ static void finish(prog_t *p) {
     p->calls = NULL;
     p->owner = NULL;
     p->task = NULL;
+    p->aside = NULL;
     p->stop_elsewhere = false;
     p->stop_free_at = 0;
     core1_place_give(p->place);         // its memory, and core 1 when it was the last
@@ -426,14 +428,14 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         mem = core1_place_memory(place);
         p->task = (native_task_t *)(void *)mem->block;
         memset(p->task, 0, sizeof *p->task);
-        p->task->aside = (native_aside_t *)(void *)mem->aside;
+        p->task->aside = p->aside = (native_aside_t *)(void *)mem->aside;
         why = prepare(p, sh, cred, mem, head, more, argc, argv);
     }
     if (!why) {
         p->calls = heap_zalloc(HEAP_NATIVE, sizeof *p->calls);
         if (!p->calls)
             why = "out of memory";
-        else if (!openfiles_begin(p->calls, &p->task->aside->paths, cred, sh->cwd))
+        else if (!openfiles_begin(p->calls, &p->aside->paths, cred, sh->cwd))
             why = "path too long";
         else if (fs_cred_is_root(cred)) {
             p->calls->changes = notes_change;
@@ -481,6 +483,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->calls = NULL;
         p->owner = NULL;
         p->task = NULL;
+        p->aside = NULL;
         p->place = NULL;
         if (place)
             core1_place_give(place);
@@ -538,7 +541,7 @@ static bool load_apart(prog_t *p) {
     uint64_t due;
     bool cleared = p->task->stage == NATIVE_READY;
     __dmb();
-    codeload_step_t is = codeload_step(p->load, &p->task->at, p->task->aside->data, sizeof p->task->aside->data, cleared, time_us_64(), &due, &why);
+    codeload_step_t is = codeload_step(p->load, &p->task->at, p->aside->data, sizeof p->aside->data, cleared, time_us_64(), &due, &why);
     if (is == CODELOAD_DONE)
         why = place_code(p);
     if (is == CODELOAD_DONE || is == CODELOAD_FAILED)
@@ -566,12 +569,12 @@ static bool load_part(prog_t *p) {
     if (p->piece < LOAD_PIECES) {
         const load_piece_t *part = &l->piece[p->piece];
         // Up to the file's next block: a read across two of them takes three card commands, not one.
-        uint32_t n = sizeof p->task->aside->data - (part->from + p->piece_done) % sizeof p->task->aside->data;
+        uint32_t n = sizeof p->aside->data - (part->from + p->piece_done) % sizeof p->aside->data;
         if (n > part->len - p->piece_done)
             n = part->len - p->piece_done;
-        if (!read_at(p, part->from + p->piece_done, p->task->aside->data, n))
+        if (!read_at(p, part->from + p->piece_done, p->aside->data, n))
             return load_failed(p, "the file can't be read, or was cut short");
-        memcpy(arena + (part->to - l->mem.code.start) + p->piece_done, p->task->aside->data, n);
+        memcpy(arena + (part->to - l->mem.code.start) + p->piece_done, p->aside->data, n);
         p->piece_done += n;
         return true;
     }
@@ -676,7 +679,7 @@ static bool from_line(prog_t *p) {
         return false;
     if (n > p->req.arg[1])
         n = p->req.arg[1];
-    memcpy(p->task->aside->data, p->task->aside->line + p->line_at, n);
+    memcpy(p->aside->data, p->aside->line + p->line_at, n);
     p->line_at += n;
     answered(p, (int32_t)n, n);
     return true;
@@ -716,7 +719,7 @@ static int32_t open_secret(void *of, const char *name, const char *host, uint16_
 static bool serve_conns(prog_t *p) {
     if (p->req.number == SOS_CALL_RANDOM) {
         uint32_t n = p->req.arg[0] < SOS_RANDOM_MAX ? p->req.arg[0] : SOS_RANDOM_MAX;
-        bool ok = random_bytes(NULL, p->task->aside->data, n);
+        bool ok = random_bytes(NULL, p->aside->data, n);
         answered(p, ok ? (int32_t)n : -SOS_EIO, ok ? n : 0);
         return true;
     }
@@ -737,7 +740,7 @@ static bool serve_conns(prog_t *p) {
     p->conns->keys = !taskscreen_is_open(job_of(p)) ? PROGCONN_NO_SCREEN : taskscreen_has_keys(job_of(p)) ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
     openfiles_ans_t ans;
     uint64_t due;
-    if (progconn_serve(p->conns, &p->req, p->task->aside->data, time_us_64(), &ans, &due))
+    if (progconn_serve(p->conns, &p->req, p->aside->data, time_us_64(), &ans, &due))
         answered(p, ans.value, ans.len);
     else if (due != UINT64_MAX)
         loop_due(due);                  // or the network wakes the loop
@@ -778,7 +781,7 @@ static bool serve_own(prog_t *p) {
             answered(p, -SOS_ERANGE, 0);
             return true;
         }
-        memcpy(p->task->aside->data, p->calls->paths->cwd, n);
+        memcpy(p->aside->data, p->calls->paths->cwd, n);
         answered(p, (int32_t)n, n);
         return true;
     }
@@ -790,7 +793,7 @@ static bool serve_own(prog_t *p) {
             answered(p, -SOS_EAGAIN, 0);
             return true;
         }
-        memcpy(p->task->aside->data, &us, sizeof us);
+        memcpy(p->aside->data, &us, sizeof us);
         answered(p, 0, sizeof us);
         return true;
     }
@@ -819,7 +822,7 @@ static void serve_now(prog_t *p) {
     if (serve_conns(p))
         return;
     openfiles_ans_t ans;
-    if (!openfiles_serve(p->calls, &p->req, p->task->aside->data, &ans)) {
+    if (!openfiles_serve(p->calls, &p->req, p->aside->data, &ans)) {
         loop_due_now();                 // a write behind a gap: some of it per pass
         return;
     }
@@ -971,8 +974,8 @@ static void drain(prog_t *p, shell_t *sh) {
             n = NATIVE_OUT - from;
         if (n > (uint32_t)space)
             n = (uint32_t)space;
-        (err ? shell_ewrite : shell_write)(sh, p->task->aside->out + from, n);
-        note_tail(p, p->task->aside->out + from, n);
+        (err ? shell_ewrite : shell_write)(sh, p->aside->out + from, n);
+        note_tail(p, p->aside->out + from, n);
         __dmb();
         p->task->tail += n;
         left -= n;
@@ -1029,11 +1032,11 @@ static uint32_t screen_drop_output(void *job) {
     if (p->last_len > keep || take < n)
         p->last_cut = true;
     if (p->last_len > keep) {
-        memmove(p->task->aside->last, p->task->aside->last + (p->last_len - keep), keep);
+        memmove(p->aside->last, p->aside->last + (p->last_len - keep), keep);
         p->last_len = keep;
     }
     for (uint32_t i = 0; i < take; i++)
-        p->task->aside->last[p->last_len++] = p->task->aside->out[(p->task->tail + (n - take) + i) % NATIVE_OUT];
+        p->aside->last[p->last_len++] = p->aside->out[(p->task->tail + (n - take) + i) % NATIVE_OUT];
     if (n) {
         __dmb();
         p->task->tail += n;
@@ -1065,7 +1068,7 @@ static bool screen_request(void *job, taskscreen_req_t *r) {
         return false;
     look_begins(p);                      // to its answer; one that only waits for a key isn't counted here
     *r = (taskscreen_req_t){ .op = p->req.number, .ms = p->req.arg[1], .room = p->req.arg[0], .len = p->req.len,
-                             .data = p->task->aside->data };
+                             .data = p->aside->data };
     return true;
 }
 
@@ -1085,10 +1088,10 @@ static void show_last(prog_t *p, shell_t *sh) {
     uint32_t from = 0;
     if (p->tail_len || !p->tail_ok)
         shell_write(sh, "\n", 1);        // after a line it began before the screen
-    while (p->last_cut && from < p->last_len && ((unsigned char)p->task->aside->last[from] & 0xc0) == 0x80)
+    while (p->last_cut && from < p->last_len && ((unsigned char)p->aside->last[from] & 0xc0) == 0x80)
         from++;                         // the rest of a character whose start is gone
-    shell_write(sh, p->task->aside->last + from, p->last_len - from);
-    if (p->task->aside->last[p->last_len - 1] != '\n')
+    shell_write(sh, p->aside->last + from, p->last_len - from);
+    if (p->aside->last[p->last_len - 1] != '\n')
         shell_write(sh, "\n", 1);
 }
 
@@ -1162,8 +1165,8 @@ static bool screen_step(prog_t *p, shell_t *sh) {
 static bool input_step(prog_t *p, shell_t *sh) {
     look_begins(p);
     if (p->piped) {
-        uint32_t want = p->req.arg[1] < sizeof p->task->aside->data ? p->req.arg[1] : sizeof p->task->aside->data;
-        int n = shell_read_in(sh, p->task->aside->data, want);
+        uint32_t want = p->req.arg[1] < sizeof p->aside->data ? p->req.arg[1] : sizeof p->aside->data;
+        int n = shell_read_in(sh, p->aside->data, want);
         if (n > 0)
             answered(p, n, (uint32_t)n);
         else if (n == SHELL_IN_END)
@@ -1219,8 +1222,8 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
             answered(p, 0, 0);
         } else {
             p->line_len = (uint32_t)strnlen(answer, SHELL_LINE_MAX);
-            memcpy(p->task->aside->line, answer, p->line_len);
-            p->task->aside->line[p->line_len++] = '\n';
+            memcpy(p->aside->line, answer, p->line_len);
+            p->aside->line[p->line_len++] = '\n';
             p->line_at = 0;
             from_line(p);
         }
