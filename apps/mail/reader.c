@@ -277,7 +277,7 @@ static int show_message(unsigned i) {
     }
     int key;
     for (;;) {
-        key = view_key(&pager.scr, pager_busy(&pager) ? 0 : -1);
+        key = view_key(pager_screen(&pager), pager_busy(&pager) ? 0 : -1);
         if (key == KEY_RESIZED) {
             pager_resize(&pager, view_rows(), view_cols());
         } else if (key == VIEW_FAILED) {
@@ -286,12 +286,12 @@ static int show_message(unsigned i) {
             break;
         } else if (key == KEYS_NONE) {
             pager_step(&pager, view_now_us());
-        } else if (!pager.finding && !pager_busy(&pager) && (key == 'h' || key == '?')) {
+        } else if (!pager_asking(&pager) && !pager_busy(&pager) && (key == 'h' || key == '?')) {
             if (show_keys() == LEAVE) {
                 key = LEAVE;
                 break;
             }
-        } else if (!pager.finding && !pager_busy(&pager) && (key == KEY_LEFT || (key > 0 && key < 0x80 && strchr("dsNFJKrgfm", key)))) {
+        } else if (!pager_asking(&pager) && !pager_busy(&pager) && (key == KEY_LEFT || (key > 0 && key < 0x80 && strchr("dsNFJKrgfm", key)))) {
             break;
         } else if (pager_key(&pager, key) == PAGER_QUIT) {
             key = 0;
@@ -353,7 +353,7 @@ static int show_page(const char *title, const char *const *line, size_t n) {
     list_init(&page, title, (list_source_t){ .count = keys_count, .row = keys_row }, "h?");
     list_bind(&page, back);
     for (;;) {
-        int key = view_key(&page.scr, list_busy(&page) ? 0 : -1);
+        int key = view_key(list_screen(&page), list_busy(&page) ? 0 : -1);
         if (key == VIEW_FAILED)
             return trouble = strerror(errno), LEAVE;
         if (key == KEY_RESIZED) {
@@ -402,7 +402,7 @@ static bool sync_waits(void *arg, bool key_there) {
     strcpy(job.words, words);
     list_set_status(&list, words);
     for (;;) {
-        int key = view_key(&list.scr, 0);
+        int key = view_key(list_screen(&list), 0);
         if (key == VIEW_FAILED)
             trouble = strerror(errno);
         if (key == VIEW_FAILED || key == KEYS_NONE)
@@ -502,7 +502,7 @@ static int choose_folder(const char *title, const char *at) {
     else if (folders.more)
         list_message(&page, "not all of them: the server has more than fit");
     for (;;) {
-        int key = view_key(&page.scr, list_busy(&page) || counting ? 0 : -1);
+        int key = view_key(list_screen(&page), list_busy(&page) || counting ? 0 : -1);
         if (key == VIEW_FAILED)
             return trouble = strerror(errno), LEAVE;
         if (key == KEY_RESIZED) {
@@ -525,7 +525,7 @@ static int choose_folder(const char *title, const char *at) {
 }
 
 static void open_row(unsigned i) {
-    static char title[sizeof list.title], name[3 * STORE_NAME_MAX + 1];
+    static char title[LIST_TITLE_MAX], name[3 * STORE_NAME_MAX + 1];
     static folder_place_t trial;
     const char *why = folders_place(&folders, i, &trial);       // `here` stays whole if it can't be
     if (why) {
@@ -678,7 +678,7 @@ static int act_tagged(int key, bool sure) {
         snprintf(said, 48, "%u of %u, q stops", i + 1, all.n);
         rows_changed(at);
         list_set_status(&list, said);
-        for (int k2; (k2 = view_key(&list.scr, 0)) != KEYS_NONE && !stop;) {
+        for (int k2; (k2 = view_key(list_screen(&list), 0)) != KEYS_NONE && !stop;) {
             if (k2 == VIEW_FAILED)
                 return trouble = strerror(errno), LEAVE;
             if (k2 == KEY_RESIZED)
@@ -957,7 +957,7 @@ const char *reader_run(const char *mail, const char *name) {
     view_ctrl_c_ends();
     for (int go_on = 0; go_on != LEAVE;) {
         show_status();
-        int key = view_key(&list.scr, list_busy(&list) ? 0 : -1);
+        int key = view_key(list_screen(&list), list_busy(&list) ? 0 : -1);
         if (key == VIEW_FAILED) {
             trouble = strerror(errno);
             break;

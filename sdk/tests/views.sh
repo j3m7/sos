@@ -17,10 +17,10 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
 mapfile -t files < <(view/files.sh)
 
-# keys <words> <file>: what is shown. Then `is` has the whole of it, `has` a line.
+# keys <words> <file> [end]: what is shown. Then `is` has the whole of it, `has` a line.
 keys() {
     status=0
-    KEYS=$1 timeout 60 "${PYTHON:-python3}" tools/run.py .. "$work/root" "out/views$level" "$2" > "$work/out" 2>&1 || status=$?
+    KEYS=$1 timeout 60 "${PYTHON:-python3}" tools/run.py .. "$work/root" "out/views$level" "${@:2}" > "$work/out" 2>&1 || status=$?
 }
 is() { diff <(cat) "$work/out" || { echo "$level: another screen"; exit 1; }; }
 has() { grep -qxF -- "$1" "$work/out" || { echo "$level: no line '$1':"; cat "$work/out"; exit 1; }; }
@@ -70,9 +70,17 @@ EOF
     has "line <8>40<0> of the text"
     # A search of more rows than one step has: its progress names the key that stops it here, and that does.
     seq 5000 > "$work/root/n"
-    keys "60x6 / n o enter !show !ctrl-g show q" n
+    keys "60x6 / n o enter !show !ctrl-c show q" n
+    has "searching: 64 of 5000 rows (Ctrl-C stops)"
+    has "stopped"
+    keys "60x6 e ctrl-r l enter L enter show ctrl-g ctrl-q ctrl-q q" t
+    has "replace? Y yes, N no, A all, Ctrl-C stop"
+    # In a program that Ctrl-C ends it is Ctrl-G.
+    keys "60x6 / n o enter !show !ctrl-g show q" n end
     has "searching: 64 of 5000 rows (Ctrl-G stops)"
     has "stopped"
+    keys "60x6 e ctrl-r l enter L enter show ctrl-g ctrl-q ctrl-q q" t end
+    has "replace? Y yes, N no, A all, Ctrl-G stop"
     # The editor over it: typed characters past ASCII, a selection with Shift, cut and pasted, saved; the list has the new text.
     keys "30x6 e é 漢 enter ctrl-o show ctrl-q q" u
     has "saved"

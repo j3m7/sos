@@ -12,6 +12,7 @@
 #include <time.h>
 
 #include "core/heaptag.h"
+#include "edit/prompt.h"
 #include "edit/taskscreen_abi.h"
 
 static char scratch[SCREEN_ROW_BYTES];          // the row being drawn
@@ -214,6 +215,7 @@ _Static_assert((int)SOS_KEY_UP == KEY_UP && (int)SOS_KEY_PGDN == KEY_PGDN && (in
 static bool ctrl_c_ends, in_turn, interrupted;
 
 void view_ctrl_c_ends(void) { ctrl_c_ends = true; }
+const char *prompt_stop_key(void) { return ctrl_c_ends ? "Ctrl-G" : "Ctrl-C"; }
 bool view_interrupted(void) { return interrupted; }
 void view_ctrl_c_in_turn(bool on) { in_turn = on; }
 

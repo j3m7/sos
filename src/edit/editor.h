@@ -122,6 +122,31 @@ typedef struct {
     bool draw_past_end;
 } editor_t;
 
+// Its screen, for the frame driver and for view_key() of a program.
+static inline screen_t *editor_screen(editor_t *ed) {
+    return &ed->scr;
+}
+
+// Is a search or a replacement under way? Then every key belongs to that, and the message line is taken.
+static inline bool editor_asking(const editor_t *ed) {
+    return ed->finding || ed->replacing;
+}
+
+// Has the text changed since it was opened or saved?
+static inline bool editor_modified(const editor_t *ed) {
+    return ed->modified;
+}
+
+// Was Ctrl-Q pressed with changes that aren't saved? A second one leaves.
+static inline bool editor_leaving(const editor_t *ed) {
+    return ed->quit_armed;
+}
+
+// Did the file have CRLF line ends? The text is without them, so places in the two differ.
+static inline bool editor_crlf(const editor_t *ed) {
+    return ed->crlf;
+}
+
 // Start with `len` bytes of file contents (copied; CRLF line ends are stripped and remembered).
 // `name` is shown in the status bar. False if out of memory or over EDITOR_MAX_TEXT (or
 // `mem limit edit` in a test build).
@@ -165,6 +190,14 @@ void editor_resize(editor_t *ed, int rows, int cols);
 
 // After an EDITOR_SAVE: whether it worked, and a message for the message line.
 void editor_saved(editor_t *ed, bool ok, const char *msg);
+// The text was saved without an EDITOR_SAVE, and nobody is told: a message or a question stays.
+static inline void editor_saved_quietly(editor_t *ed) {
+    ed->modified = false;
+    screen_changed(&ed->scr);
+}
+// The cursor to byte `at` of a text just opened: its end at most, and the start of a character. Up and Down go to the first
+// column until a key has moved it sideways.
+void editor_goto(editor_t *ed, size_t at);
 void editor_message(editor_t *ed, const char *msg);
 // Console log messages waiting (log_pending()), shown in the status bar.
 void editor_set_log_waiting(editor_t *ed, int n);

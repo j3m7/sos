@@ -143,6 +143,16 @@ typedef struct {
     int shown;
 } pager_t;
 
+// Its screen, for the frame driver and for view_key() of a program.
+static inline screen_t *pager_screen(pager_t *p) {
+    return &p->scr;
+}
+
+// Is a search text being typed? Then every key is the pager's.
+static inline bool pager_asking(const pager_t *p) {
+    return p->finding;
+}
+
 // Start on `src`, with a window of `window` bytes (0: PAGER_WINDOW) or the whole text if it is
 // smaller. `name` is shown in the status row. False if out of memory.
 bool pager_init(pager_t *p, const char *name, pager_source_t src, size_t window);

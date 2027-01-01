@@ -14,9 +14,13 @@
 // view embeds a prompt_t, gives it the keys first, and acts on what prompt_key() returns.
 
 // The key that stops a search or a replace, as the bottom row names it. Ctrl-G stops them too, and is the only one in a
-// program (sdk/view) that Ctrl-C ends (view_ctrl_c_ends()).
-#ifndef PROMPT_STOP_KEY
-#define PROMPT_STOP_KEY "Ctrl-C"
+// program that Ctrl-C ends: there sdk/view/view.c answers (built with PROMPT_IN_PROGRAM, sdk/view/files.sh).
+#ifdef PROMPT_IN_PROGRAM
+const char *prompt_stop_key(void);
+#else
+static inline const char *prompt_stop_key(void) {
+    return "Ctrl-C";
+}
 #endif
 
 #define PROMPT_TEXT_MAX 64              // bytes typed at a text prompt

@@ -126,7 +126,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         if (n & 1) {
             for (size_t i = 0; i < got; i++) {
                 int key = data[i] < 0xf0 ? data[i] : KEY_UP + (data[i] & 15);
-                char line[LINEEDIT_MAX + 1];
+                char line[IRC_VIEW_LINE + 1];
                 switch (irc_view_key(&v, key)) {
                 case IRC_VIEW_ENTER:
                     if (irc_view_line(&v, line) &&

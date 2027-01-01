@@ -199,6 +199,7 @@ void irc_view_init(irc_view_t *v, const irc_client_t *c, const char *where) {
     v->c = c;
     v->where = where;
     v->follow = true;
+    lineedit_limit(&v->edit, IRC_VIEW_LINE);
     prompt_init(&v->prompt);
     screen_init(&v->scr, begin, render, cursor, v);
 }

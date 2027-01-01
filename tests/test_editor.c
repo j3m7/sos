@@ -114,6 +114,34 @@ TEST(typing_inserts_and_marks_modified) {
     editor_free(&ed);
 }
 
+TEST(what_a_program_asks) {
+    CHECK(editor_init(&ed, "f", "ab\xe6\xbc\xa2z", 6));
+    CHECK(!editor_modified(&ed) && !editor_asking(&ed) && !editor_leaving(&ed) && !editor_crlf(&ed));
+    editor_goto(&ed, 3);                            // inside the character: to its start
+    editor_key(&ed, 'X');
+    CHECK_EQ(editor_at(&ed, 2), 'X');
+    editor_goto(&ed, SIZE_MAX);
+    editor_key(&ed, 'Y');
+    CHECK_EQ(editor_at(&ed, 7), 'Y');
+    CHECK(editor_modified(&ed));
+    editor_key(&ed, 17);
+    CHECK(editor_leaving(&ed));
+    editor_key(&ed, 6);
+    CHECK(editor_asking(&ed));
+    editor_saved_quietly(&ed);                      // the question stays
+    CHECK(!editor_modified(&ed) && editor_asking(&ed));
+    editor_free(&ed);
+    CHECK(editor_init(&ed, "f", "a\r\nb\r\n", 6));
+    CHECK(editor_crlf(&ed));
+    editor_free(&ed);
+    CHECK(editor_init(&ed, "f", "To: \nbody", 9));
+    editor_goto(&ed, 4);
+    editor_key(&ed, KEY_DOWN);
+    editor_key(&ed, 'X');
+    CHECK_EQ(editor_at(&ed, 5), 'X');               // the line's start
+    editor_free(&ed);
+}
+
 TEST(backspace_and_delete) {
     open_text("abc\ndef", 5, 30);
     key(KEY_DOWN);                          // start of "def"
@@ -2055,6 +2083,7 @@ TEST_MAIN(
     RUN(random_keys_do_what_a_simple_model_does);
     RUN(shows_text_status_and_help);
     RUN(typing_inserts_and_marks_modified);
+    RUN(what_a_program_asks);
     RUN(backspace_and_delete);
     RUN(utf8_moves_and_deletes_whole_characters);
     RUN(dangerous_bytes_show_as_question_marks);
