@@ -40,8 +40,8 @@ ACCOUNTS
     keep of each folder (500; 2000 at most). A server is a name, or
     name:port. Enter takes what is in the brackets: for imap.<domain> the
     server that sends is offered as smtp.<domain>. '-' there is none, and
-    the account then only reads. A wrong answer is asked again, three times
-    at most. It logs in nowhere. At the end it says how to store the
+    the account then only reads. A wrong answer is asked again, and the third
+    wrong one ends it. It logs in nowhere. At the end it says how to store the
     password, with both servers and their ports:
 
         secret add work imap.example.org:993 smtp.example.org:465
@@ -110,9 +110,12 @@ THE READER
     read the next and the previous message of the list. d, s, N, F, m, r, g
     and f do what they do in the list. Left or q goes back to the list.
 
-    CHANGES ARE MADE HERE AT ONCE, AND ON THE SERVER BY THE NEXT SYNC. A
-    deleted message stays in the list, dim, until then: the sync moves it to
-    the server's Trash and removes it here, and until it has, u brings it
+    CHANGES ARE MADE HERE AT ONCE, AND ON THE SERVER BY THE NEXT SYNC OF
+    THAT FOLDER. 'mail sync work' takes INBOX and Sent only: after a change
+    in another folder press $ there, or name it: 'mail sync work Archive'.
+
+    A deleted message stays in the list, dim, until then: the sync moves it
+    to the server's Trash and removes it here, and until it has, u brings it
     back. A message that is moved stays too, marked M, until the sync has
     moved it. On a server without a Trash folder nothing is deleted: the
     sync leaves it, and says how many.
@@ -160,7 +163,9 @@ WRITING
     and a text of 256 KB; the editor holds 128 KB. What isn't right is said,
     with its line, when the draft is to be sent.
 
-    The editor's keys are those of 'edit' ('man edit'). The draft is saved
+    The editor's keys are those of 'edit' ('man edit'), but Ctrl-C ends mail
+    here too, with the draft saved. To copy, cut with Ctrl-K and paste with
+    Ctrl-U, once there and once where you want it. The draft is saved
     while you write: a second after the last key, and every ten seconds
     while keys come. Ctrl-S saves it at once. Ctrl-Q leaves the editor, and
     the bottom row asks what becomes of the draft:
@@ -172,7 +177,7 @@ WRITING
     there is no y. A new draft in which nothing was written is removed.
 
     When a reply has been sent, the message it answers is marked A, and the
-    next sync tells the server.
+    next sync of its folder tells the server.
 
 SENDING
     'mail drafts' lists an account's drafts: the name (draft-1, draft-2,
@@ -199,7 +204,9 @@ SENDING
     A copy goes into the folder the server marks as Sent: mail logs in to
     the IMAP server and puts it there. Gmail keeps the copy itself, and mail
     leaves that to it. If the copy can't be put there, the message is sent
-    all the same, and it says where the copy is on the card.
+    all the same, and it says where the copy is on the card. It isn't tried
+    again. If the card has no room for it either, the draft stays, marked
+    '(maybe sent)', though the message was sent.
 
     A send needs the clock: the message has its date from it. An account
     sends one message at a time.
@@ -229,6 +236,9 @@ SYNCING
 
         cron add every 15m -- native bin/mail sync work
 
+    Cron stops a user's task after 10 minutes; the next sync goes on from
+    there.
+
 THE FILES
     All of it is in /var/mail/<n>, where <n> is your user number ('id' shows
     it), and is yours alone:
@@ -237,7 +247,7 @@ THE FILES
         <account>/             its mail, a file for each message
         _state/<account>/      what the sync knows, and changes that wait
         _drafts/<account>/     the drafts
-        _out/<account>/        sent messages whose copy isn't in Sent yet
+        _out/<account>/        sent messages whose copy couldn't go to Sent
 
     The settings are a text you may change with 'edit', a 'key = value' on
     each line; lines that begin with '#' don't count:
@@ -269,7 +279,7 @@ MEMORY
     is lost. Of a message with more than about 0.6 MB of text it shows the
     start. A draft of more than about 190 KB in a script that isn't Latin
     isn't sent ("not enough memory") and stays; whatever the editor holds
-    goes. 'native -m 2M' gives the program more:
+    goes. 'native -m 2M' gives the program more, here as root installed it:
 
         native -m 2M /var/bin/mail send work draft-3
 
@@ -279,8 +289,8 @@ NOTES
     servers or ports than the settings name.
 
     'a root this firmware trusts': the server's certificate comes from an
-    authority the board doesn't know. The message says how root can add it
-    ('man tls').
+    authority the board doesn't know. Root can add it: 'tls roots add
+    <server>:<port>' ('man tls').
 
     A folder 'synced by another version of SOS' is left alone: mail neither
     shows nor changes it.
@@ -290,6 +300,13 @@ NOTES
 
     Before version 1.1.0 the program was called pmail. A schedule's entry or
     a script that starts it by that name has to be changed.
+
+    Up to version 1.1.0 a yes to deleting a message in Trash for good wasn't
+    carried out on the server, and it stayed on the card. A newer version
+    does it at the first sync of Trash. If you don't want that, remove the
+    old answers before that sync, for each account:
+
+        rm /var/mail/<n>/_state/<account>/requests/*.purge
 
 SEE ALSO
     secret, native, cron, edit, more, tls, pkg
