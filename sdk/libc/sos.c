@@ -685,6 +685,8 @@ void *sbrk(intptr_t more) {
     }
     uint32_t was = __sos_use.to;
     if (more < 0 || was > end || (uint32_t)more > end - was) {
+        if (more > 0)                       // SOS refuses it too, and can say at the end how much was asked for
+            call(SOS_CALL_HEAP_TO, (int)((uint32_t)more > UINT32_MAX - was ? UINT32_MAX : was + (uint32_t)more), 0, 0, 0);
         errno = ENOMEM;
         return (void *)-1;
     }

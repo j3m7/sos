@@ -4040,6 +4040,64 @@ TEST(the_rows_of_two) {
     all_over();
 }
 
+// It was refused memory. If it then failed by itself, a line says so, with SOS's own figures; `time` always has it.
+TEST(refused_memory) {
+#define GIVES(s) " (native -m " s " gives it more, or cc -heap-size=<bytes>)\n"
+    static const struct { native_end_t end; int status; uint32_t more; const char *asked; } S[] = {
+        { NATIVE_EXITED, 1, 1, GIVES("256K") }, { NATIVE_FAULTED, 0, 192 * 1024, GIVES("256K") }, { NATIVE_BAD_STACK, 0, 192 * 1024 + 1, GIVES("512K") },
+        { NATIVE_EXITED, -1, 192 * 1024 + 1, " KB, which isn't free now\n" },
+        { NATIVE_EXITED, 2, (7u << 20) + 960 * 1024, " KB, which isn't free now\n" },     // the last that is possible
+        { NATIVE_EXITED, 1, (7u << 20) + 960 * 1024 + 1, " asked for more than a program can have\n" },
+        { NATIVE_EXITED, 1, UINT32_MAX, " asked for more than a program can have\n" },
+        // Nothing to say: it ended well, somebody stopped it, or it was refused nothing.
+        { NATIVE_EXITED, 0, 1, NULL }, { NATIVE_EXITED, 130, 1, NULL }, { NATIVE_STOPPED, 0, 1, NULL }, { NATIVE_CUT, 0, 1, NULL },
+        { NATIVE_DAMAGED, 0, 1, NULL }, { NATIVE_EXITED, 1, 0, NULL }, { NATIVE_FAULTED, 0, 0, NULL },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++)
+        for (int from = 0; from < 2; from++) {          // at a prompt; in a pipe
+            fresh();
+            in_pipe = from;
+            n_used = 0;
+            native("native -m 64K /prog secret words");
+            loaded();
+            const load_t *l = &t->at;
+            const uint32_t has = 64, wish = S[i].more > UINT32_MAX - l->stack_low ? UINT32_MAX : l->stack_low + S[i].more;
+            t->use_at = l->heap;
+            t->use.to = l->heap + 1000;
+            t->refused = S[i].more ? wish : l->stack_low;
+            void *taken = i == 3 ? psheap_alloc(POOL_BYTES * 5 / 8) : NULL;
+            core1_ends(S[i].end, S[i].status);
+            CHECK(!step(false));
+            char want[120];
+            snprintf(want, sizeof want, "native: /prog: was refused memory: it has %u KB and asked for %s", (unsigned)has, S[i].more == 1 ? "65 KB" : "");
+            const char *line = strstr(said, "was refused");
+            CHECK(!line == !S[i].asked && !strstr(said, "secret"));
+            if (line) {
+                CHECK(strstr(said, want) && strstr(said, S[i].asked) && !strstr(line + 1, "was refused"));
+                CHECK(!strcmp(strstr(said, S[i].asked), S[i].asked));   // the last thing that is said
+            }
+            CHECK_EQ(n_used, 1);
+            CHECK_EQ(used_most.refused, !S[i].more ? 0 : S[i].more > (7u << 20) + 960 * 1024 ? UINT32_MAX : 65536 + S[i].more);
+            if (taken)
+                psheap_free(taken);
+            nothing_held();
+        }
+#undef GIVES
+    fresh();                                            // Ctrl-C: the line has gone
+    native("native /prog");
+    loaded();
+    t->refused = UINT32_MAX;
+    CHECK(!step(true));
+    core1_ends(NATIVE_EXITED, 1);
+    polls(3);
+    CHECK(!strstr(said, "refused"));
+    nothing_held();
+    native("native /prog");                             // nothing of it is the next one's
+    loaded();
+    CHECK(!t->refused);
+    all_over();
+}
+
 // What `ps` and `time` get of a program's memory; nothing of it goes to the next one in its place.
 TEST(the_memory_it_uses) {
     core1_row_t r = {0};
@@ -7217,6 +7275,7 @@ TEST_MAIN(
     RUN(all_places_taken);
     RUN(kill_with_two);
     RUN(the_rows_of_two);
+    RUN(refused_memory);
     RUN(the_memory_it_uses);
     RUN(the_name_of_a_long_path);
     RUN(ctrl_c_and_user_del_with_two);

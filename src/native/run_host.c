@@ -268,6 +268,8 @@ static void note_memory(const prog_t *p) {
         return;
     meter_memory_t m = { .most = u.most, .given = u.given, .heap = u.heap, .blocks = u.blocks, .stack = u.stack,
                          .at_least = at_least && u.stack < whole };
+    const uint32_t needs = native_needed(&p->task->at, p->task->refused);
+    m.refused = needs && needs != NATIVE_TOO_MUCH ? needs + (u.given - native_arena(&p->task->at)) : needs;
     utf8_copy(m.name, sizeof m.name, short_name(p));
     termtext_line(m.name, sizeof m.name - 1, m.name);
     meter_memory(p->meter, &m);
@@ -527,11 +529,15 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     return why;
 }
 
+static bool arena_fits(size_t arena) {
+    return heap_psram_top_fits(core1_mem_arena_piece(arena) + core1_mem_arena_piece(sizeof(native_aside_t)) - CORE1_ARENA_WAY);
+}
+
 static const char *no_memory(size_t arena, bool apart) {
     static char why[128];
     char is[16], wants[16];
     const size_t aside = core1_mem_arena_piece(sizeof(native_aside_t)) - CORE1_ARENA_WAY;      // below the arena, in the same piece
-    if (heap_psram_top_fits(core1_mem_arena_piece(arena) + aside))      // it is SRAM that lacks
+    if (arena_fits(arena))              // it is SRAM that lacks
         return "not enough memory";
     size_t most = heap_pool_largest_free(HEAP_POOL_PSRAM);
     most = most > CORE1_ARENA_WAY + aside ? most - CORE1_ARENA_WAY - aside : 0;     // what is left for an arena (core1_mem.h)
@@ -1628,6 +1634,28 @@ static void progress_step(prog_t *p, shell_t *sh) {
     answered(p, since < PROGLINE_EVERY_US ? (int32_t)((PROGLINE_EVERY_US - since + 999) / 1000) : PROGLINE_EVERY_US / 1000, 0);
 }
 
+// It failed, and had been refused memory: most likely that is why, and the person can give it more. Nobody can say that it will be
+// enough. Once its memory is given back, as the next start would find it.
+static void hint(shell_t *sh, const prog_t *p, uint32_t has, uint32_t needs) {
+    const unsigned long had = (has + 1023) / 1024, kb = (needs + 1023ul) / 1024, step = 256;
+    if (needs == NATIVE_TOO_MUCH) {
+        shell_eprintf(sh, "native: %s: was refused memory: it has %lu KB and asked for more than a program can have\n", p->desc, had);
+        return;
+    }
+    const unsigned long give = (kb + step - 1) / step * step;       // at most the 8 MB that `needs` is at most
+    shell_eprintf(sh, "native: %s: was refused memory: it has %lu KB and asked for %lu KB", p->desc, had, kb);
+    if (!arena_fits(give * 1024))
+        shell_eprintf(sh, ", which isn't free now\n");
+    else
+        shell_eprintf(sh, " (native -m %luK gives it more, or cc -heap-size=<bytes>)\n", give);
+}
+
+// By itself, not because somebody stopped it: 130 is how a program ends that answers a Ctrl-C.
+static bool failed_by_itself(const prog_t *p) {
+    const native_end_t end = p->task->end;
+    return end == NATIVE_EXITED ? p->task->status != 0 && p->task->status != 130 : end == NATIVE_FAULTED || end == NATIVE_BAD_STACK;
+}
+
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p) {
@@ -1654,7 +1682,10 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return true;
     note_end(p);
     report(p, sh);
+    const uint32_t has = native_arena(&p->task->at), needs = failed_by_itself(p) ? native_needed(&p->task->at, p->task->refused) : 0;
     finish(p);
+    if (needs)
+        hint(sh, p, has, needs);
     return false;
 }
 

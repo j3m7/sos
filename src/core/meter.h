@@ -28,6 +28,7 @@ typedef struct {
     uint32_t most, given;
     uint32_t heap, blocks, stack;       // 0: not known
     bool at_least;                      // `stack` may have been deeper
+    uint32_t refused;                   // what it would have had to have for the most it was refused; 0: nothing was; UINT32_MAX: too much
 } meter_memory_t;
 
 typedef struct {
