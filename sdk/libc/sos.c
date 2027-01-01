@@ -671,20 +671,30 @@ _Static_assert(offsetof(struct __sos_use, most) == offsetof(sos_use_t, most) && 
                sizeof(sos_use_t) == SOS_USE_BYTES, "as SOS reads it");
 
 void *sbrk(intptr_t more) {
-    static uint32_t end;
+    static uint32_t end, cleared;           // SOS clears the heap as far as it is asked to; behind `cleared` it is nobody's
     if (!__sos_use.to) {
         uint32_t room[2];
-        if (call(SOS_CALL_HEAP, (int)room, (int)&__sos_use, SOS_USE_BYTES, 0) < 0) {
+        int to = call(SOS_CALL_HEAP, (int)room, (int)&__sos_use, SOS_USE_BYTES, (int)SOS_HEAP_ASKS);
+        if (to < 0) {
             errno = ENOMEM;
             return (void *)-1;
         }
         __sos_use.to = (room[0] + 7) & ~7u;
         end = room[1];
+        cleared = to ? (uint32_t)to : end;      // 0: a SOS that clears all of it before the start
     }
     uint32_t was = __sos_use.to;
     if (more < 0 || was > end || (uint32_t)more > end - was) {
         errno = ENOMEM;
         return (void *)-1;
+    }
+    if (was + (uint32_t)more > cleared) {
+        int to = call(SOS_CALL_HEAP_TO, (int)(was + (uint32_t)more), 0, 0, 0);
+        if (to < 0 || (uint32_t)to < was + (uint32_t)more) {
+            errno = ENOMEM;
+            return (void *)-1;
+        }
+        cleared = (uint32_t)to;
     }
     __sos_use.to = was + (uint32_t)more;
     return (void *)was;

@@ -52,6 +52,25 @@ TEST(while_it_is_loaded_its_data_alone) {
 
 TEST(memory_that_can_not_be_protected_is_refused) {
     core1_regions_t t;
+    // With a gap in its data: two regions, and the routine and all its libraries still fit; a gap that isn't in it, none.
+    box_mem_t g = mem;
+    g.gap = (core1_span_t){ 0x11130000, 0x11170020 };
+    for (unsigned i = 0; i < BOX_LIBS; i++)
+        g.lib[i] = (core1_span_t){ 0x11000000 + i * 0x1000, 0x11000800 + i * 0x1000 };
+    CHECK(box_regions(&t, &g, (core1_span_t){ 0x10012340, 0x10012580 }) && t.n == CORE1_REGIONS_MAX);
+    CHECK(t.at[1].start == 0x11110000 && t.at[1].end == 0x11130000 && t.at[2].start == 0x11170020 && t.at[2].end == 0x11180000);
+    CHECK(t.may[1] == (CORE1_MAY_USER | CORE1_MAY_WRITE) && t.may[2] == t.may[1]);
+    for (uint32_t at = g.data.start - 64; at < g.data.end + 64; at += 4 + at % 3)        // what a call may name is what the table opens
+        for (uint32_t n = 1; n < 0x70000; n = n * 3 + 1) {
+            bool in = (at >= g.data.start && at + n <= g.gap.start) || (at >= g.gap.end && at + n <= g.data.end);
+            if (box_may(&g, at, n, true) != in)
+                CHECK(!"another answer than the table's");
+        }
+    g.gap.end = 0x11180020;
+    CHECK(!box_regions(&t, &g, NONE));
+    g.gap = (core1_span_t){ 0x1110ffe0, 0x11120000 };
+    CHECK(!box_regions(&t, &g, NONE));
+
     box_mem_t m = mem;
     m.data.start = m.code.end - 32;                 // overlap
     CHECK(!box_regions(&t, &m, NONE));

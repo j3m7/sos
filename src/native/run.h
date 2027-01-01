@@ -38,7 +38,8 @@ typedef enum {
     NATIVE_TTY,                         // whether file `value` is a terminal
     NATIVE_CLOCK,                       // the time since the start, to `at`, checked
     NATIVE_SLEEP,                       // `us`
-    NATIVE_HEAP,                        // where its free memory is, to `at`, checked
+    NATIVE_HEAP,                        // where its free memory is, to `at`, checked. `value`: it will ask for what isn't cleared yet
+    NATIVE_HEAP_TO,                     // ... and does, up to `at`, which is checked where it is done
 } native_do_t;
 
 typedef struct {
@@ -64,6 +65,13 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
 // multiple of 8, or 0 for more than NATIVE_ARGS_MAX or NATIVE_WORDS. With `out` NULL it only counts.
 // argv is at `at`, envp after argv's NULL.
 uint32_t native_args(uint8_t *out, uint32_t at, int argc, char *const *argv, int envc, char *const *env);
+
+// What is cleared of a program's memory before it starts: its data and as much behind them as most small programs need, the
+// addresses of functions that link_fix() lists there included. The rest when its library asks. Where that ends: a multiple of
+// 32, or the end of its memory when no more than that would be left. native_gap() is what then lies between it and the stack.
+#define NATIVE_CLEAR_MORE (64u * 1024)
+uint32_t native_first_clear(const load_t *l);
+core1_span_t native_gap(const load_t *l, uint32_t cleared);
 
 // --- what it uses of its memory (run_call.c) ---------------------------------------------------------
 
@@ -120,6 +128,7 @@ typedef struct {
 typedef struct {
     native_aside_t *aside;
     load_t at;
+    uint32_t cleared;                   // what core 1 clears before the start, up to here and the stack: native_first_clear()
     uint32_t argc, argv, envp;
     bool tty[3];                        // file 0, 1, 2: a person is at the other end
     // Core 1 clears the data region and says READY; core 0 clears the code region, which core 1 can't

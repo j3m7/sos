@@ -13,15 +13,16 @@
 
 #include "core/core1_regions.h"
 
-// A region for each library's code, beside the program's two and the start's one: core 1 has eight.
+// A region for each library's code, beside the program's two, its stack's and the start's one: core 1 has eight.
 #define BOX_LIBS 4u
-_Static_assert(3 + BOX_LIBS <= CORE1_REGIONS_MAX, "a region for each");
+_Static_assert(4 + BOX_LIBS <= CORE1_REGIONS_MAX, "a region for each");
 
 // A program's memory: code and constants, then data, heap and stack. Side by side in its arena, or the code apart, where
 // other copies of the program read it too.
 typedef struct {
     core1_span_t code;                  // read and run
-    core1_span_t data;                  // read and write, not run
+    core1_span_t data;                  // read and write, not run; but for
+    core1_span_t gap;                   // ... what lies in the middle of it and isn't cleared yet: for nobody. Empty: none
     core1_span_t lib[BOX_LIBS];         // the code and constants of its libraries: as `code`; empty ones behind the others
 } box_mem_t;
 
