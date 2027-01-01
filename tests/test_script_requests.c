@@ -613,7 +613,7 @@ static void boot(int how) {
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/lua", 0775), FS_OK);
     char todo[SCRIPT_BOOT_TODO] = "";
     if (how == 2 || how == 3) {                     // it or its directory can't be looked at: no chown or chmod is the answer
-        fs_mem_fail(FS_MEM_STAT, how, FS_IO);
+        fs_mem_fail(FS_MEM_STAT, (unsigned)how, FS_IO);
         const char *why = script_host_boot_refused(todo, sizeof(todo));
         fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
         CHECK(why && strstr(why, "can't be looked at") && !strcmp(todo, "look for the card's errors in the log ('dmesg')"));
