@@ -207,7 +207,7 @@ class Program:
         self.card = 1
         self.marked = {}                # inode: path, of the unfinished files
         self.cut_output = False
-        self.calls = self.most = self.use = 0
+        self.calls = self.most = self.use = self.refused = 0
         with open(argv[0], "rb") as f:
             image = f.read()
         self.apart = APART if image[:4] == b"\x7fELF" and image[7] == 65 else 0
@@ -561,6 +561,8 @@ class Program:
             now, most, to = struct.unpack("<III", self.uc.mem_read(self.use, 12))
             print(f"it says: {now} in use, {most} at most, heap {to - self.heap}", file=sys.stderr)
             print(f"it asked for more {self.asked} times", file=sys.stderr)
+        if self.refused:
+            print(f"it was refused memory: {self.refused} bytes more than it has", file=sys.stderr)
 
     def strex(self, uc, at, size, _):
         """A program's data is in PSRAM on a board, and there strex never stores (RP2350 datasheet, 2.1.6)."""
@@ -842,8 +844,11 @@ class Program:
                 return 0
             return self.opened(0) if a[3] == HEAP_ASKS else self.opened(self.low) * 0
         if n == 48 and not os.environ.get("SOS_OLD"):
+            if a[0] & 0xFFFFFFFF > self.low:
+                self.refused = max(self.refused, (a[0] & 0xFFFFFFFF) - self.low)
+                return -12
             self.asked += 1
-            return self.opened(a[0]) if a[0] <= self.low else -12
+            return self.opened(a[0])
         if n == 49 and not os.environ.get("SOS_OLD"):       # its output is cut: said at the end
             self.cut_output = True
             return 0
