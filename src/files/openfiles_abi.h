@@ -33,16 +33,24 @@ enum {
                                         // another program has open to write is dated anew as it is closed
     SOS_CALL_FSETATTR = 16,             // file open to write, mode or SOS_MODE_KEEP, seconds, nanoseconds or
                                         // SOS_UTIME_OMIT: both at once. What is written later dates it anew
+    // For a program that looks at a name and then changes what is there: another's command may come between two calls, never
+    // into one. docs/design/native.md §12.3.
+    SOS_CALL_KEEP = 17,                 // path, 0: this unfinished file (SOS_O_UNFINISHED) is done; 1: it goes, now. -SOS_ESTALE:
+                                        // none of this program's is there
+    SOS_CALL_RENAME_AS = 18,            // as RENAME, with SOS_RENAME_* over the second path's bytes
+    SOS_CALL_SETATTR_IF = 19,           // path, sos_attr_if_t; its bytes in r3
     // Directories: numbers of their own, from 0.
     SOS_CALL_OPENDIR = 20,              // path: the directory's number
     SOS_CALL_READDIR = 21,              // directory, to, bytes: how many, 0 at the end
     SOS_CALL_CLOSEDIR = 22,             // directory
+    SOS_CALL_MKDIR_STAT = 23,           // path, mode | bytes << 16, to: as MKDIR, and the new directory's sos_stat_t; how many bytes
     // From 30 on: native/abi.h.
 };
 
 #define SOS_FD_FIRST 3
 #define SOS_IO_MAX   4096u              // the most one read, write or readdir moves: more is cut to it
-#define SOS_PATH_MAX 255u               // a path's bytes
+#define SOS_PATH_MAX 255u               // a path's bytes, in the C library
+#define SOS_PATH_LONG 511u              // ... and in a call, before and after it is made absolute
 
 // open(). Any other bit is refused: a library drops those it adds itself (O_LARGEFILE, O_CLOEXEC).
 #define SOS_O_RDONLY 00000u
@@ -52,6 +60,18 @@ enum {
 #define SOS_O_EXCL   00200u
 #define SOS_O_TRUNC  01000u
 #define SOS_O_APPEND 02000u             // every write goes to the end
+// Only with CREAT and EXCL: SOS removes the file when the program ends, however that is, unless a rename of it or SOS_CALL_KEEP
+// came before. One that isn't where it was made any more (a directory above it was renamed) stays. A close doesn't count. Not after a reset or a power cut. 4 at once, then -SOS_ENFILE.
+#define SOS_O_UNFINISHED 0x10000000u
+
+#define SOS_RENAME_NEW  0x10000u        // -SOS_EEXIST if the second name is there
+#define SOS_RENAME_MINE 0x20000u        // -SOS_ESTALE unless the first is one of this program's unfinished files
+// The first, a regular file, takes the mode of a third before the rename, and for root's program its owner and group too. The third
+// is given by its name alone, whose bytes (1 to 255) come just behind the second path's: no '/', as it is looked for in the second
+// path's directory. It may be the one that is replaced. Not there, or no regular file: an error, and nothing is changed. When the
+// rename fails after that, the first may have its new mode and owner already, or be private. Root's program: a third that is root's
+// own (owner and group 0) leaves the first its owner.
+#define SOS_RENAME_PERM(bytes) ((uint32_t)(bytes) << 24)
 
 enum { SOS_SEEK_SET, SOS_SEEK_CUR, SOS_SEEK_END };
 
@@ -77,11 +97,22 @@ typedef struct {
     uint32_t ino, gen;
     uint32_t uid, gid;
     uint32_t mtime_nsec;                // the rest of mtime: 0 to 999999999
-    uint32_t zero;
+    uint32_t card;                      // which mounted card: another number after each mount. 0: older firmware
 } sos_stat_t;
 
 #define SOS_STAT_V1 40u                 // its first form: less room than this is refused
 _Static_assert(offsetof(sos_stat_t, mtime_nsec) == SOS_STAT_V1 && sizeof(sos_stat_t) == 48, "a promise to programs");
+
+// SOS_CALL_SETATTR_IF: what the name leads to gets a date, then a mode, if it is the one that a stat gave; else -SOS_ESTALE.
+typedef struct {
+    uint32_t ino, gen, card;            // the stat's. A card of 0 is refused
+    uint32_t mode;                      // or SOS_MODE_KEEP
+    uint32_t sec, nsec;                 // as for SOS_CALL_UTIMENS, or SOS_UTIME_OMIT
+    uint32_t flags;                     // SOS_ATTR_*
+} sos_attr_if_t;
+
+#define SOS_ATTR_NARROW 1u              // the mode only loses bits: what it is now and `mode`; -SOS_EACCES, also for root, if
+                                        // it isn't the caller's own
 
 // What a readdir gives: entries one after another, each `bytes` long (a multiple of 4), its name
 // with a zero byte `name_at` bytes from its start (new fields come before the name). There is no

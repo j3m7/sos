@@ -28,7 +28,8 @@ DESCRIPTION
 
     It works on the card's files as the user who started it, and what it
     writes is that user's. A program may have 6 files and 2 directories open
-    at once.
+    at once. It can't remove or move a directory that a shell or a script
+    works in: that answers EBUSY, as 'rm' and 'mv' refuse it.
 
     A PROGRAM THAT ROOT STARTS HAS ROOT'S RIGHTS, as on Linux, also with
     'sudo', in root's schedule and in root's 'sh' scripts. It can read,

@@ -16,10 +16,11 @@ lines it follows). All are candidates for upstream as they are.
 
 --- src/internal.c
 +++ src/internal.c
-@@ -14847,6 +14847,14 @@
+@@ -16414,6 +16414,14 @@
+             if (ssh->ctx->side == WOLFSSH_ENDPOINT_SERVER &&
                      ssh->acceptState < ACCEPT_CLIENT_USERAUTH_DONE)
                  maxPacketSz = WOLFSSH_PREAUTH_MAX_PACKET_SZ;
- #endif
++#endif
 +#ifdef WOLFSSH_CLIENT_MAX_PACKET_SZ
 +    #if WOLFSSH_CLIENT_MAX_PACKET_SZ < 1024 || \
 +            WOLFSSH_CLIENT_MAX_PACKET_SZ > MAX_PACKET_SZ
@@ -27,11 +28,10 @@ lines it follows). All are candidates for upstream as they are.
 +    #endif
 +            if (ssh->ctx->side == WOLFSSH_ENDPOINT_CLIENT)
 +                maxPacketSz = WOLFSSH_CLIENT_MAX_PACKET_SZ;
-+#endif
+ #endif
              if (ssh->curSz > maxPacketSz - (word32)peerMacSz - UINT32_SZ) {
                  WLOG(WS_LOG_DEBUG, "Packet length overflow: size = %u",
-                         ssh->curSz);
-@@ -19254,12 +19262,16 @@
+@@ -21277,12 +21285,16 @@
      int ret = WS_SUCCESS;
      byte msgId = MSGID_KEXDH_INIT;
      byte expectMsgId = MSGID_KEXDH_REPLY;
@@ -50,7 +50,7 @@ lines it follows). All are candidates for upstream as they are.
      switch (ssh->handshake->kexId) {
  #ifndef WOLFSSH_NO_DH_GROUP1_SHA1
          case ID_DH_GROUP1_SHA1:
-@@ -19435,12 +19447,17 @@
+@@ -21466,12 +21478,17 @@
      !defined(WOLFSSH_NO_NISTP384_MLKEM1024_SHA384) || \
      !defined(WOLFSSH_NO_CURVE25519_MLKEM768_SHA256)
          if (ret == WS_SUCCESS && ssh->handshake->useMlKem) {
@@ -70,7 +70,7 @@ lines it follows). All are candidates for upstream as they are.
  
  #ifndef WOLFSSH_NO_NISTP384_MLKEM1024_SHA384
              if (ssh->handshake->kexId == ID_NISTP384_MLKEM1024_SHA384) {
-@@ -19449,20 +19466,20 @@
+@@ -21480,20 +21497,20 @@
  #endif
  
              if (ret == 0) {
@@ -95,7 +95,7 @@ lines it follows). All are candidates for upstream as they are.
              }
  
              if (ret == 0) {
-@@ -19470,17 +19487,21 @@
+@@ -21501,24 +21518,28 @@
                   * this assumes the PQ public key is bigger than the ECC public
                   * key. */
                  XMEMCPY(e + length_publickey, e, eSz);
@@ -119,8 +119,16 @@ lines it follows). All are candidates for upstream as they are.
 +            }
          }
  #endif /* ML-KEM hybrid algorithms */
-         if (ret == 0) {
-@@ -19541,6 +19562,9 @@
+ #ifndef WOLFSSH_NO_SNTRUP761X25519_SHA512
+         if (ret == WS_SUCCESS && ssh->handshake->useSntrup) {
+             /* Q_C = sntrup761 pk || the X25519 pub made above */
+             if (eSz != CURVE25519_KEYSIZE
+-                    || sizeof(e) < SNTRUP761X25519_QC_SZ
++                    || MAX_KEX_KEY_SZ + 1 < SNTRUP761X25519_QC_SZ
+                     || sizeof(ssh->handshake->x)
+                         < WS_SNTRUP761_SECRET_KEY_SIZE) {
+                 ret = WS_BUFFER_E;
+@@ -21595,6 +21616,9 @@
          ret = wolfSSH_SendPacket(ssh);
      }
  
@@ -130,22 +138,43 @@ lines it follows). All are candidates for upstream as they are.
      WLOG(WS_LOG_DEBUG, "Leaving SendKexDhInit(), ret = %d", ret);
      return ret;
  }
-@@ -22551,7 +22575,13 @@
-             if (authType & WOLFSSH_USERAUTH_PASSWORD) {
-                 ret = ssh->ctx->userAuthCb(WOLFSSH_USERAUTH_PASSWORD,
-                         &authData, ssh->userAuthCtx);
--                if (ret != WOLFSSH_USERAUTH_SUCCESS) {
-+                if (ret == WOLFSSH_USERAUTH_WOULD_BLOCK) {
-+                    /* No password yet. The packet that led here is kept
-+                     * (DoPacket()), and handled again at the next call. */
-+                    WLOG(WS_LOG_DEBUG, "SUAR: Password pending");
-+                    ret = WS_AUTH_PENDING;
-+                }
-+                else if (ret != WOLFSSH_USERAUTH_SUCCESS) {
-                     WLOG(WS_LOG_DEBUG, "SUAR: Couldn't get password");
-                     ret = WS_FATAL_ERROR;
-                     authType &= ~WOLFSSH_USERAUTH_PASSWORD;
-@@ -24167,7 +24197,7 @@
+@@ -24769,15 +24793,23 @@
+                 && ssh->ctx->userAuthCb != NULL) {
+             WLOG(WS_LOG_DEBUG, "SUAR: Calling the userauth callback for "
+                     "password");
+-            if (ssh->ctx->userAuthCb(WOLFSSH_USERAUTH_PASSWORD,
+-                        &authData, ssh->userAuthCtx)
+-                    == WOLFSSH_USERAUTH_SUCCESS) {
++            ret = ssh->ctx->userAuthCb(WOLFSSH_USERAUTH_PASSWORD,
++                        &authData, ssh->userAuthCtx);
++            if (ret == WOLFSSH_USERAUTH_WOULD_BLOCK) {
++                /* No password yet. The packet that led here is kept
++                 * (DoPacket()), and handled again at the next call. */
++                WLOG(WS_LOG_DEBUG, "SUAR: Password pending");
++                ret = WS_AUTH_PENDING;
++            }
++            else if (ret == WOLFSSH_USERAUTH_SUCCESS) {
++                ret = WS_SUCCESS;
+                 WLOG(WS_LOG_DEBUG, "SUAR: Callback successful password");
+                 authId = ID_USERAUTH_PASSWORD;
+                 authData.type = WOLFSSH_USERAUTH_PASSWORD;
+             }
+             else {
+                 WLOG(WS_LOG_DEBUG, "SUAR: Couldn't get password");
++                ret = WS_SUCCESS;
+             }
+         }
+         /* authType 0 is the opening "none" probe. */
+@@ -24785,7 +24817,7 @@
+             WLOG(WS_LOG_DEBUG, "SUAR: No user auth callback");
+             ret = WS_FATAL_ERROR;
+         }
+-        else if (authId == ID_NONE && authType != 0) {
++        else if (ret == WS_SUCCESS && authId == ID_NONE && authType != 0) {
+             WLOG(WS_LOG_DEBUG, "SUAR: Callback declined every method");
+             ret = WS_USER_AUTH_E;
+         }
+@@ -26395,7 +26427,7 @@
      WOLFSSH_CHANNEL* channel;
      const char cType[] = "pty-req";
      const char* term = NULL;
@@ -154,10 +183,11 @@ lines it follows). All are candidates for upstream as they are.
      word32 termSz = 0, typeSz = 0, modeSz = 0;
      word32 w = 0, h = 0, pxW = 0, pxH = 0;
      int modeRet;
-@@ -24178,16 +24208,33 @@
+@@ -26405,17 +26437,34 @@
+     if (ssh == NULL)
          ret = WS_BAD_ARGUMENT;
  
-     if (ret == WS_SUCCESS) {
++    if (ret == WS_SUCCESS) {
 +        mode = (byte*)WMALLOC(TERMINAL_MODES_MAX_SZ, ssh->ctx->heap,
 +                DYNTYPE_BUFFER);
 +        if (mode == NULL)
@@ -166,7 +196,7 @@ lines it follows). All are candidates for upstream as they are.
 +            WMEMSET(mode, 0, TERMINAL_MODES_MAX_SZ);
 +    }
 +
-+    if (ret == WS_SUCCESS) {
+     if (ret == WS_SUCCESS) {
          GetTerminalInfo(&w, &h, &pxW, &pxH, &term);
          if (term == NULL) {
              term = "xterm";
@@ -189,7 +219,7 @@ lines it follows). All are candidates for upstream as they are.
              ret = WS_FATAL_ERROR;
          else
              modeSz = (word32)modeRet;
-@@ -24263,6 +24310,9 @@
+@@ -26491,6 +26540,9 @@
      if (ret == WS_SUCCESS)
          ret = wolfSSH_SendPacket(ssh);
  
