@@ -127,6 +127,13 @@ want("a hot group's, in the group", list(places(placed["lua"]).items()),
 want("the list's other code", places(placed["list"]), {"aes.c.o(.text.key)": 0x180})
 want("constants, from where their section starts", places(placed["constants"], 0x1180),
      {"a.o(.rodata.t)": 0x1000, "*libg.a:libc_a-x.o(.rodata)": 0x1080})
+OTHERS = "*(EXCLUDE_FILE(*libm.a:) .rodata*)"
+want("constants, before the line for all others",
+     lo.placed_constants(f"/* a list */\n{OTHERS}\n*libpy.a:(.rodata)\n", {"constants": ["x"]}).splitlines(),
+     ["/* a list */", "x", OTHERS, "*libpy.a:(.rodata)"])
+want("a library the map names without a directory",
+     lo.linked(a_map([], [], [(".text.p", "libpy.a(p.c.o)", 0x10000200, 8)], [(".rodata.t", "a.o", 0x10001000, 8)]))[0][2],
+     "*libpy.a:p.c.o")
 new = lo.placed_list(GROUPED, placed).splitlines()
 order = [new.index(x) for x in ("sos_hot_lua_start = .;", "l.o(.text.l2)", "*l.o(.text.l1 .text.l1.*)",
                                 "sos_hot_lua_end = .;", "aes.c.o(.text.key)",

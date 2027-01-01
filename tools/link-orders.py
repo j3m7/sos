@@ -132,16 +132,16 @@ def order_lines(name, but):
     return lines
 
 
-REST = r"\s*\*\((EXCLUDE_FILE\([^)]*\))? ?\.text\*\)\s*"   # the list's line for all other code
+REST = r"\s*\*\((EXCLUDE_FILE\([^)]*\))? ?\.(?:text|rodata)\*\)\s*"   # a list's line for all other code, or constants
 
 
 def split(text):
-    """The list's lines, and which of them is the one for all other code. What follows it (Python's) is
-    linked last in every order."""
+    """A list's lines, and which of them is the one for all other code (or constants). What follows it
+    (Python's) is linked last in every order."""
     lines = text.rstrip("\n").split("\n")
     at = [i for i, x in enumerate(lines) if re.fullmatch(REST, x)]
     if len(at) != 1:
-        raise Stop(f"{LIST} has {len(at) or 'no'} lines for all other code, not one")
+        raise Stop(f"a list has {len(at) or 'no'} lines for all other code or constants, not one")
     return lines, at[0]
 
 
@@ -214,7 +214,7 @@ def linked(map_text):
         elif last:
             part = "rest"
         elif int(size, 16):
-            a = re.fullmatch(r".*/([^/]+\.a)\(([^)]+)\)", file)
+            a = re.fullmatch(r"(?:.*/)?([^/]+\.a)\(([^)]+)\)", file)
             out.append(("constants" if m.start() > len(code[0]) else part, section,
                         f"*{a[1]}:{a[2]}" if a else file, int(addr, 16), int(size, 16)))
     return out
@@ -297,6 +297,12 @@ def placed_list(text, lines):
         elif ends and i == ends[-1]:
             out += lines.get("list", [])
     return "\n".join(out + [f"{MARK} = .;"] + lines.get("rest", []) + old[rest:]) + "\n"
+
+
+def placed_constants(text, lines):
+    """The list `text` of constants with the lines of place_lines() before its line for all others."""
+    old, rest = split(text)
+    return "\n".join(old[:rest] + lines.get("constants", []) + old[rest:]) + "\n"
 
 
 def off_places(theirs, ours):
@@ -388,13 +394,11 @@ def cmd_build(a):
         for name in names:
             if other:
                 theirs = read(a.places, name + ".map")
-                old = text[CONSTANTS].rstrip("\n").split("\n")
                 at = 0
                 for _ in range(2):      # where the constants start is known once the code is placed
                     lines = place_lines(theirs, built_map, at)
                     link(name, {LIST: placed_list(text[LIST], lines),
-                                CONSTANTS: "\n".join(old[:-1] + lines.get("constants", []) + old[-1:])
-                                + "\n"})
+                                CONSTANTS: placed_constants(text[CONSTANTS], lines)})
                     at = constants_start(read(elf + ".map"))
             elif name == "built":
                 link()

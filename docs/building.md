@@ -208,7 +208,7 @@ between that network and the joined one ([design/forwarding.md](design/forwardin
 
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again. So does one from before
-2027-01-02 with `PYTHON` (`-DSOS_FEATURE_PYTHON=ON`). One that has `PYTHON` on and gets `-DSOS_FEATURE_LUA=OFF`
+2027-01-01 with `PYTHON` (`-DSOS_FEATURE_PYTHON=ON`). One that has `PYTHON` on and gets `-DSOS_FEATURE_LUA=OFF`
 needs `-DSOS_FEATURE_PYTHON=OFF` with it.
 
 `SOS_FAST_FLASH` isn't a feature but how the Pico Plus 2 W reads its flash: at half the system clock, on by

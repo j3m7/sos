@@ -102,7 +102,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   A script works on files as the user who started it, root's with root's rights, and can't run shell commands.
 - **Python (Pico Plus 2 W):** `python` runs scripts in MicroPython 1.29, or opens a prompt: Python 3's
   syntax, files, and the board's HTTPS, log, hashes and sensors through `import sos`. It is there for
-  convenience: calculation is 3 to 10 times slower than in Lua. Only root may start it until root allows others
+  convenience: calculation is 2 to 10 times slower than in Lua. Only root may start it until root allows others
   (`man python`).
 - **Updates over the network (Pico Plus 2 W):** `update install` writes a new image from the card
   (copied there with `scp`, say) into the other of two firmware slots and starts it on trial. If

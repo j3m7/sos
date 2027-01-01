@@ -1,7 +1,7 @@
 /* The Plus 2 W's hot code, first in flash and always in this order (docs/design/code-placement.md):
  * two groups, so that the functions of one never compete with each other for the flash cache in one
- * build and not in the next. In place of the SDK's default_text_excludes.incl, whose own line is
- * the last one here.
+ * build and not in the next. In place of the SDK's default_text_excludes.incl, whose own line, for
+ * all other code, comes after them; then Python's.
  *
  * One function or table of constants a line: its file's object, then its section, with the compiler's suffixes (.part.0,
  * .isra.0). cmake/hot-code.cmake reads the list and checks every link against it. "shared": other

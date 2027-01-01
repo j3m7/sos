@@ -189,7 +189,7 @@ dump against the same image's ELF file, without the samples in which the core on
     tools/link-orders.py time /tmp/a /tmp/b --who NAME --board dev-4
 
 **Orders.** `build` compiles once and links four times: as the build does, and in the orders `r1` to `r3`, which move
-whole libraries and SOS's directories against each other, with gaps between. Lines before the last line of the list do it,
+whole libraries and SOS's directories against each other, with gaps between. Lines before the list's line for all other code do it,
 such as `*/lwext4/src/*(... .text*)` and `. = . + 5264;`; the linker finds the changed list first, so the tree stays as it is
 and an older commit can be linked too. The hot groups stay in their places. An order's name says what it is: `r1` is the same
 order every time, as long as the tool's list of directories is. Inside a library or directory the order stays, so what a change
