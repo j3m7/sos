@@ -120,7 +120,7 @@ typedef struct {
 static void *job(void *arg) {
     job_t *j = arg;
     j->result = py_run(&(py_script_t){script_name, j->src, j->src ? strlen(j->src) : 0, args, args_len,
-                                      {"/home/ann/lib", "/var/python/lib"}},
+                                      {"/home/ann/lib", "/var/python/lib"}, NULL},
                        j->heap, j->heap_len, STACK, &ops, &heap_used);
     return NULL;
 }

@@ -327,3 +327,9 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `lua [-p \| -s] [-m <size>] [-f] <file> [<arg>...]`<br>`lua [-p \| -s] [-m <size>] [-f] -e <code>`<br>`lua [-p \| -s] [-m <size>] [-f]`<br>`lua [-p \| -s] [-m <size>] [-f] -b <file> [<arg>...]`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |
+
+## Python
+
+| Command | Where | What it does |
+|---|---|---|
+| `python [-p \| -s] [-m <size>] [-f]`<br>`python [-p \| -s] [-m <size>] [-f] <file> [<arg>...]`<br>`python [-p \| -s] [-m <size>] [-f] -e <code>`<br>`python [-p \| -s] [-m <size>] [-f] -b <file> [<arg>...]`<br>`<command> \| python <file> [<arg>...]`<br>`<command> \| python -e <code>` | any | run Python scripts on the second core (Pico Plus 2 W) ([page](../man/python.txt)) |

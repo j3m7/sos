@@ -548,6 +548,7 @@ static void cmd_help(shell_t *sh) {
 #endif
 #if SOS_HAVE_PYTHON
     shell_printf(sh, "python <file> [<arg>...] | python -e <code>  run a Python script (on core 1)\n");
+    shell_printf(sh, "python            interactive Python prompt (Ctrl-D or exit leaves)\n");
 #endif
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
     shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");

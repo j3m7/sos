@@ -6,6 +6,8 @@
 #include "python/py_lang.h"
 
 #include "core/heaptag.h"
+#include "python/py_complete.h"
+#include "python/py_run.h"
 #include "script/script_bridge.h"
 #include "script/script_host.h"
 #include "script/script_mem.h"
@@ -45,7 +47,9 @@ const script_lang_t py_lang = {
     .admit = admit,
     .req_data = req_data,
     .out_buf = out_buf,
-    // No prompt yet (micropython.md §10, step 4).
+    .release = PY_RELEASE,
+    .name_chars = PY_COMPLETE_CHARS,
+    .more = "... ",
 };
 
 void python_command(shell_t *sh, int argc, char **argv) {

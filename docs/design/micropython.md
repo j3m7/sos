@@ -49,7 +49,7 @@ ring. All of it is named after Lua and lives in `src/lua`. Most of it has nothin
 
 (Lines on the branch `lua-arena`, 2026-12-23, under the names of then. The second row, with
 `lua_http_ask.c`, has since moved to `src/script`, as `script_*`: step 1. So has the first: step 2, with
-`script_lang_t` as the description below; whether there is a prompt waits for a language without one.)
+`script_lang_t` as the description below.)
 
 **The design:** a directory `src/script` that belongs to no language.
 
@@ -316,6 +316,28 @@ default** at the feature level proposed here:
 **The commands:** `python <file> [<arg>...]`, `python -e <code>`, `python` alone for a prompt; `-s`,
 `-m` and `-b` as for `lua`. `core1` shows and `core1 stop` stops it.
 
+**The prompt, built 2026-12-31** (#2169): `python` alone, over the same code on core 0 as Lua's. What differs is in
+`script_lang_t`: the greeting, the characters of a name, and `... ` in front of a statement's further lines.
+`man python` describes it for users. How it works on core 1 (`session()` in `src/python/py_run.c`):
+
+- **One interpreter for all lines.** After each line, however it ended, what an abort can leave behind is put right:
+  the module whose variables are in use, a pending exception, the lock on the heap, the handlers of errors. The next
+  line has both stages of a stop again.
+- **A statement over several lines** is kept as text, 16 KB at most, and compiled when `mp_repl_continue_with_input()`
+  says it is whole. SOS's copy of that function doesn't count what a comment holds (SOS-CHANGES.md).
+- **A full heap:** 4 KB of it are kept for reading and compiling a line, else the `del` that frees the rest couldn't
+  be compiled.
+- **Files:** after each line what was written goes to the card, and files that no variable holds any more are closed.
+  That takes a collection, made only while a file is open.
+- **Tab** (`src/python/py_complete.c`) reads dictionaries only and compares no keys but plain
+  names, so it runs no code of the script. It allocates nothing.
+- **Waiting** is the runner's wait for a line, as Lua's, in which the prompt has no turns.
+- **Errors of a line** are normal output, as Lua's are, so they stay in order with what the line printed.
+
+*On dev-4, 2026-12-31:* a line that catches Ctrl-C is cut off after 2.0 s and the variables are still there. Beside
+other work an idle prompt shows 0.0 s of CPU in `ps`, and a loop of 24.7 s takes 0.3 % longer. After a line with a
+file open the prompt came back 0.09 s later with 20,000 small lists in the heap. The prompt adds 2.7 KB to the image.
+
 **By name:** a file whose first line is `#!/sys/bin/python`. That is new code: run-by-name.md §4 knows
 Lua's line and refuses any other `#!`. The gate is a new row in the table in `src/files/stage.c`, and
 `/var/python/lib` a new root-owned directory in the card's layout.
@@ -452,7 +474,7 @@ Each step waits for the user's go. Each is a PR or a few.
    `-m`, `print`, `sys.argv`, both stages of a stop, the gate. In no preset. It adds 137 KB of flash and 1.4 KB of
    SRAM to the Plus 2 W release image.
 3. **Files and the first part of `sos`** (§7), and Python in release builds.
-4. **The prompt, the screen, timers, cron, by name, `man python`.**
+4. **The prompt, the screen, timers, cron, by name, `man python`.** The prompt and `man python`: *built 2026-12-31*.
 
 **Tests:**
 
@@ -544,7 +566,8 @@ seconds.
   get out, before anyone but root may start Python.
 - **`errno`:** whether the maths functions write it from core 1, which would fault under the MPU.
 - **Stack depths:** the unchecked recursion (§4) was seen on a 64-bit PC, not on the board.
-- **The abort in the middle of a prompt's line** leaves the state usable in one case tried.
+- **The abort in the middle of a prompt's line:** `tests/test_py_prompt.c` stops and aborts lines at many moments
+  and uses the session after each, on a PC. On dev-4 one such abort was tried (2026-12-31): the session went on.
 - **The generated headers** in SOS's build, with its warnings as errors.
 - **§3's table** counts names in the sources; parts marked "none" still speak of Lua in messages.
 

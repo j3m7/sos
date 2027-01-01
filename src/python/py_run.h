@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define PY_RELEASE "MicroPython 1.29.0" // the prompt's greeting (py_run.c compares it with lib/micropython)
 #define PY_HEAP_MIN 8192u               // less isn't tried
 
 typedef enum {
@@ -45,6 +46,20 @@ typedef enum {
     PY_NO_HEAP,                         // the heap is too small to start
 } py_result_t;
 
+// A prompt: lines typed by a person, one at a time, over one set of variables.
+typedef enum { PY_LINE, PY_TAB, PY_QUIT } py_next_t;
+
+typedef struct {
+    // Waits for what comes next: *text is a line to run, or the name Tab is to finish, good until `done` or
+    // `names`. *reset: what is unfinished is dropped first (Ctrl-C).
+    py_next_t (*next)(void *ctx, const char **text, bool *reset);
+    void (*done)(void *ctx, bool more); // the line is over; more: its statement goes on in the next one
+    char *(*room)(void *ctx, size_t *cap);      // where the names go (py_complete.h)
+    void (*names)(void *ctx, size_t len);       // they are there
+} py_prompt_t;
+
+#define PY_BLOCK_MAX 16384u             // the most a statement over several lines may have
+
 typedef struct {
     const char *name;                   // in error messages, and sys.argv[0]
     const char *code;                   // its text, code_len bytes; NULL: from ops->read
@@ -52,9 +67,10 @@ typedef struct {
     const char *args;                   // sys.argv[1..]: words ended by a 0 each, args_len bytes in all
     size_t args_len;
     const char *lib[2];                 // where `import` looks after the script's directory; NULL: none
+    const py_prompt_t *prompt;          // a prompt in place of a script (`code` is "" then); its ctx is the ops'
 } py_script_t;
 
-// Runs a script with the garbage-collected heap in heap[0..heap_len). stack_limit is what the script may
+// Runs a script, or a prompt until it is left, with the garbage-collected heap in heap[0..heap_len). stack_limit is what the script may
 // use of the C stack from here on. *used, unless NULL: the heap in use at the end. One at a time. Nothing
 // carries over from one run to the next (on the board core 0 clears `random`'s state before a start).
 py_result_t py_run(const py_script_t *script, void *heap, size_t heap_len, size_t stack_limit,

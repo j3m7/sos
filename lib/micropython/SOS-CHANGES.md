@@ -153,6 +153,12 @@ library's isn't found, as Lua's `require` has it. Keep it.
 The same file passes over a `sys.path` entry with a NUL in it: a port gets the path as a C string, so what
 comes before the NUL would be run whatever its name.
 
+### A comment at the prompt
+
+`py/repl.c`: `mp_repl_continue_with_input()` counts brackets and quotes to see whether a statement goes on. Upstream
+counts those in comments too, so after `x = 1  # (see` the prompt would wait for a `)`, and a backslash at a
+comment's end asked for another line. Comments are passed over. Drop it when upstream does the same.
+
 ### `math.lgamma()` calls `lgamma_r()`
 
 `py/modmath.c`. C's `lgamma()` also stores the sign in a variable of the library's (newlib's

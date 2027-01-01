@@ -35,10 +35,12 @@ typedef struct {
     const char *(*admit)(uint32_t limit, bool psram);
     uint8_t *(*req_data)(const core1_mem_t *mem);
     char *(*out_buf)(const core1_mem_t *mem);
-    // The prompt: what it says first ("Lua 5.5.0"), and the characters of a name Tab completes. NULL, both:
-    // the language has none, and its command typed alone says how to use it.
+    // The prompt: what it says first ("Lua 5.5.0"), the characters of a name Tab completes, and what stands
+    // in front of a statement's further lines (">> "). NULL, all three: the language has none, and its
+    // command typed alone says how to use it.
     const char *release;
     const char *name_chars;
+    const char *more;
 } script_lang_t;
 
 #endif
