@@ -265,6 +265,8 @@ static jmp_buf over;
 static int calls, exit_status;
 static int refuse_at = -1, refuse_with; // this call is answered with that
 static int refuse_number = -1;          // each call of this number is, but for the output
+static bool said_cut;                   // it told SOS that its output isn't all there should have been
+static size_t cut_then;                 // ... after so much of output and messages
 static bool refused_print;              // ... and it was to print something
 static bool no_reader;                  // of the output
 static bool older;                      // a firmware whose CONN_INFO ends where it did before 2027
@@ -314,6 +316,12 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     case SOS_CALL_EXIT:
         exit_status = (int)a;
         longjmp(over, 1);
+    case SOS_CALL_OUTPUT_CUT:
+        if (older)
+            return -SOS_ENOSYS;
+        said_cut = true;
+        cut_then = out.len + err.len;
+        return 0;
     case SOS_CALL_CLOCK:
         *(int64_t *)a = (int64_t)now_us;
         return 0;
@@ -388,6 +396,7 @@ static void run_it(char *args) {
     }
     memset(&conns, 0, sizeof conns);
     conns.root = shell_is_root(sh);
+    said_cut = false;
     calls = allocations = 0;
     volatile int status = exit_status = -1;
     LEAKS(false);
@@ -439,6 +448,11 @@ static void expect(const char *what, const char *want_out, const char *want_err,
                what, server.piece, out.text, want_out, messages(), want_err, failed);
     CHECK(good);
     CHECK(!err.len || out_then == out.len);     // the last message comes after all output
+#ifdef SOS_HTTP_PROGRAM
+    // The command behind it, or the file, is told of a failure as by the built-in one (shell_job_failed()), and when all is printed.
+    CHECK_EQ(said_cut, want_failed && !older);
+    CHECK(!said_cut || cut_then == out.len + err.len);
+#endif
 }
 
 #define ENDING(status, bytes) "--- " status ", " bytes " bytes, N ms (headers after N ms; TLS 1.3 handshake N ms" MEMORY ")\n" CERTIFICATE

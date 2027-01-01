@@ -57,6 +57,11 @@ net=1 NET_ERROR="no root" NET_ISSUER="/CN=R" run root 1 get https://a/hello
 for pid in "${pids[@]}"; do wait "$pid"; done
 bad() { echo "http: $1:"; cat "$work/$2".*; exit 1; }
 for name in "${names[@]}"; do [ ! -e "$work/$name.bad" ] || bad "$name" "$name"; done
+# A command behind it, or a file, is told when the output isn't all there should have been, and only then.
+for name in "${names[@]}"; do
+    case $name in usage | cut | size | headers | root) told=1 ;; *) told=0 ;; esac
+    [ "$(grep -c '^its output is cut$' "$work/$name.err")" = "$told" ] || bad "$name: not told that the output is cut, or told wrongly" "$name"
+done
 out() { printf %b "$2" | cmp -s - "$work/$1.out" || bad "$1: another output" "$1"; }
 has() { grep -qF -- "$2" "$work/$1.err" || bad "$1: no '$2'" "$1"; }
 out get 'hello\n'
