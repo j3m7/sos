@@ -310,10 +310,17 @@ has "saved, 5 bytes"; is x Nold 640; files x
 fresh; put x.~edit whole 600 10; rm "$r/x"
 FAIL="18:1:28" keys 0 "N card $S $S ctrl-q" x
 has "saved, 7 bytes"; is x Nwhole 600; files x
-# A directory that comes to the name.
+# The file goes away for a moment, just while its mode is taken: it isn't replaced, and the next Ctrl-S saves.
 fresh
-DO="mv x mine; mkdir x" FAIL=1:2:do keys 0 "N $S ctrl-q ctrl-q" x
-has "not saved: Is a directory"; is mine old 640; files mine x
+DO='if [ -e x ]; then mv x mine; else mv mine x; fi' FAIL="1:2:do 7:18:do" keys 0 "N $S show $S ctrl-q" x
+has "only saved as x.~edit: File exists"; has "saved, 5 bytes"
+is x Nold 640; files x
+# A directory that comes to the name.
+for at in 1:2:do 6:2:do; do
+    fresh
+    DO="mv x mine; mkdir x" FAIL=$at keys 0 "N $S ctrl-q ctrl-q" x
+    has "not saved: Is a directory"; is mine old 640; files mine x
+done
 # Another card: asked once.
 fresh
 keys 0 "N card $S $S ctrl-q" x
