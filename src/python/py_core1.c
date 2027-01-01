@@ -114,20 +114,48 @@ static uint32_t seed(void *ctx) {
     return n;
 }
 
+// --- the prompt ---
+
+static py_next_t next_line(void *ctx, const char **text, bool *reset) {
+    (void)ctx;
+    script_prompt_t next = script_prompt_next();
+    stop_seen_us = 0;                   // each line has its own two stages of a stop
+    *text = script_job.repl_line;
+    *reset = script_job.repl_reset;
+    return next == SCRIPT_PROMPT_QUIT ? PY_QUIT : next == SCRIPT_PROMPT_TAB ? PY_TAB : PY_LINE;
+}
+
+static void line_done(void *ctx, bool more) {
+    (void)ctx;
+    script_prompt_done(more);
+}
+
+static char *names_room(void *ctx, size_t *cap) {
+    (void)ctx;
+    return script_prompt_names(cap);
+}
+
+static void names_done(void *ctx, size_t len) {
+    (void)ctx;
+    script_prompt_tab_done(len);
+}
+
 static void py_entry(void *arg) {
     (void)arg;
+    static const py_prompt_t prompt = {next_line, line_done, names_room, names_done};
     static const py_ops_t ops = {write_text, poll, read_file, stat_file, seed, NULL};
     uint64_t t0 = script_now_us();
     script_job_begin();
     if (script_job.home[0])
         snprintf(home_lib, sizeof(home_lib), "%s/lib", script_job.home);
     py_script_t script = {
-        .name = script_job.code ? "-e" : script_job.path,
-        .code = script_job.code,
+        .name = script_job.repl ? "" : script_job.code ? "-e" : script_job.path,
+        .code = script_job.repl ? "" : script_job.code,
         .code_len = script_job.code_len,
         .args = script_job.args,
         .args_len = script_job.args_len,
         .lib = {script_job.home[0] ? home_lib : NULL, CARD_PYTHON_LIB},
+        .prompt = script_job.repl ? &prompt : NULL,
     };
     size_t used;
     py_result_t r = py_run(&script, script_job.mem->arena, script_job.mem->arena_len, PY_STACK, &ops, &used);

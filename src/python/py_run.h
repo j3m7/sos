@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define PY_RELEASE "MicroPython 1.29.0" // the prompt's greeting (py_run.c compares it with lib/micropython)
 #define PY_HEAP_MIN 8192u               // less isn't tried
 
 typedef enum {

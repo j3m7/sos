@@ -14,7 +14,7 @@ struct shell;
 extern const script_lang_t py_lang;
 extern const core1_kind_t py_kind;              // py_core1.c
 
-// `python <file> [<arg>...] | -b <file> [<arg>...] | -e <code>`: script_host_command() for Python.
+// `python [<file> [<arg>...] | -b <file> [<arg>...] | -e <code>]`: script_host_command() for Python.
 void python_command(struct shell *sh, int argc, char **argv);
 
 #endif

@@ -24,6 +24,7 @@ const script_lang_t lua_lang = {
     .out_buf = lua_mem_out_buf,
     .release = LUA_RELEASE,
     .name_chars = LUA_COMPLETE_CHARS,
+    .more = ">> ",
 };
 
 void lua_command(shell_t *sh, int argc, char **argv) {

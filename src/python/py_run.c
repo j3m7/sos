@@ -21,6 +21,9 @@
 #include "py/stackctrl.h"
 #include "shared/runtime/gchelper.h"
 
+_Static_assert(MICROPY_VERSION_MAJOR == 1 && MICROPY_VERSION_MINOR == 29 && MICROPY_VERSION_MICRO == 0,
+               "another version: PY_RELEASE (py_run.h) names it in the prompt's greeting");
+
 // §6's list, checked after upstream's own defaults are in. A name upstream no longer defines would
 // count as off, so each must be defined.
 #if !defined(MICROPY_PY_UCTYPES) || !defined(MICROPY_PY_STRUCT_UNSAFE_TYPECODES) || \

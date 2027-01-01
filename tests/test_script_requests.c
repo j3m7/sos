@@ -869,6 +869,29 @@ TEST(roots_prompt_shows_it_and_ends_with_its_session) {
     }
 }
 
+// A statement that goes on has the language's own text in front of its next line, root's too; Ctrl-C drops it.
+TEST(a_prompts_further_lines_are_shown_as_the_languages) {
+    static const char *const more[] = {">> ", "... "};
+    for (int i = 0; i < 2; i++) {
+        begin();
+        collect();
+        stub_sh.login_uid = i ? 0 : 1000;
+        script_lang_t l = lua_lang;
+        l.more = i ? more[i] : l.more;
+        char lua[] = "lua", *argv[] = {lua}, line[] = "if x";
+        script_host_command(&stub_sh, 1, argv, &l);
+        stub_shell_answer(line);
+        stub_shell_step();
+        script_left.repl_incomplete = true;         // (fake_core1_line_done() would draw it)
+        script_left.repl_done = fake_core1_job()->repl_seq;
+        stub_shell_step();
+        CHECK(stub_shell_question() && !strcmp(stub_asked, more[i]));
+        stub_shell_answer(NULL);
+        CHECK(stub_shell_question() && !strcmp(stub_asked, i ? "# " : "> "));
+        end_all();
+    }
+}
+
 // What root's script changes in the system's directories is in the log, as what root's commands change: the first path, and
 // once that there are more. Nothing of other places, and nothing of another user's script.
 TEST(the_log_has_what_roots_script_changes) {
@@ -1465,7 +1488,7 @@ TEST_MAIN(RUN(the_boot_script_is_roots_alone);          // first: the boot comes
           RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
           RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(the_name_in_a_scripts_row); RUN(a_killed_script); RUN(a_script_has_its_starters_rights); RUN(a_deleted_users_script_is_nobodys);
-          RUN(a_request_left_by_roots_script_is_nobodys); RUN(roots_prompt_shows_it_and_ends_with_its_session); RUN(the_log_has_what_roots_script_changes);
+          RUN(a_request_left_by_roots_script_is_nobodys); RUN(roots_prompt_shows_it_and_ends_with_its_session); RUN(a_prompts_further_lines_are_shown_as_the_languages); RUN(the_log_has_what_roots_script_changes);
           RUN(a_start_without_a_shell_says_whose_it_is); RUN(what_runs_unattended_as_root_is_roots_alone); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
           RUN(each_has_its_own_file_and_hash); RUN(a_question_goes_with_its_script); RUN(a_sessions_end_ends_all_of_its_own);
           RUN(a_shells_job_serves_its_own); RUN(one_that_is_over_keeps_no_connection); RUN(messages_to_all_have_one_limit);
