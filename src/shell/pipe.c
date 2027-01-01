@@ -1004,8 +1004,10 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
             }
             bool more = !strcmp(name, sink_more);
             if (!more && !find_filter(name)) {
-                const char *left_out = byname_left_out(name);
-                if (left_out)
+                const char *left_out = byname_left_out(name), *package = byname_package(name);
+                if (package)
+                    shell_eprintf(sh, BYNAME_NOW_PROGRAM "\n", name, package);
+                else if (left_out)
                     shell_eprintf(sh, "%s: unknown command (%s)\n", name, left_out);
                 else
                     shell_eprintf(sh, "%s: not a filter (" FILTER_NAMES ")\n", name);
@@ -1346,7 +1348,9 @@ static const shell_word_t tee_options[2] = {{"-a", NULL, SHELL_PATH}, {0}};
 const shell_cmd_t pipe_stage_table[] = {
     {"grep", NULL, NULL, grep_options, 0},
     {"head", NULL, NULL, NULL, 0},
+#if !SOS_HAVE_PROGRAMS_ONLY
     {"less", NULL, NULL, NULL, 0},          // `| less` is `| more` (#989): for Tab
+#endif
     {"more", NULL, NULL, NULL, 0},
     {"tail", NULL, NULL, NULL, 0},
 #if SOS_HAVE_FILES
