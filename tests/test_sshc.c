@@ -285,6 +285,35 @@ TEST(too_little_memory_is_said) {
     CHECK(failures > 20);
 }
 
+static sshc_t *session(sshc_what_t what);
+static void take_in(sshc_t *c);
+
+// The host starts a new exchange of keys when there is no memory for it: the session ends, and says so.
+TEST(too_little_memory_for_new_keys_is_said) {
+    int failures = 0;
+    sshc_state_t s = SSHC_FAILED;
+    CHECK(!wolfSSL_SetAllocators(some_malloc, free, some_realloc));
+    for (int n = 0; n < 200 && s != SSHC_READY; n++) {
+        sshc_t *c = session(SSHC_EXEC);
+        CHECK_EQ(wolfSSH_TriggerKeyExchange(rig_server()), WS_SUCCESS);
+        heap_left = n;
+        for (int i = 0; i < 400 && (s = sshc_poll(c)) != SSHC_FAILED; i++) {
+            heap_limited = true;
+            take_in(c);
+            heap_limited = false;
+            wolfSSH_worker(rig_server(), NULL);
+        }
+        if (s == SSHC_FAILED) {
+            failures++;
+            CHECK_ERROR(c, "memory");
+        }
+        sshc_close(c);
+    }
+    CHECK(!wolfSSL_SetAllocators(malloc, free, realloc));
+    CHECK_EQ(s, SSHC_READY);
+    CHECK(failures > 5);
+}
+
 // What a server says before any key: `text`, then nothing, or its end.
 static sshc_t *against(const char *text, size_t len, bool ends) {
     int fds[2];
@@ -655,6 +684,7 @@ TEST_MAIN(
     RUN(a_connection_lost_after_a_password_is_no_refusal);
     RUN(a_login_survives_a_transport_that_takes_little);
     RUN(too_little_memory_is_said);
+    RUN(too_little_memory_for_new_keys_is_said);
     RUN(a_server_that_isnt_one_is_given_up);
     RUN(an_endless_stream_before_the_login_ends);
     RUN(a_session_needs_its_memory_first);
