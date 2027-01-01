@@ -2,11 +2,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# build.sh <compiler's directory> <-O0 or -O2> <directory>: `less` there, with the libraries that sdk/tools/libc.sh and screen-so.sh have built.
+# build.sh <compiler's directory> <-O0 or -O2> <directory>: `less` and `edit` there, with the libraries that sdk/tools/libc.sh and screen-so.sh have built.
 set -euo pipefail
 tcc=$(cd "${1:?usage: build.sh <compiler\'s directory> <level> <directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 mapfile -t screen < <("$sos/sdk/view/files.sh")
-# The heap: what a pipe brings (KEEP in less.c), the pager's window of 16 KB, and what the library and the screen take.
-"$sos/sdk/tools/cc.sh" "$tcc" --libc "$2" -heap-size=327680 "-I$sos/src" "$sos/apps/base/less.c" "${screen[@]}" -o "$3/less"
-python3 -I "$sos/sdk/tools/apart.py" "$3/less" > /dev/null
+# one <program> <heap>
+one() {
+    "$sos/sdk/tools/cc.sh" "$tcc" --libc "$level" "-heap-size=$2" "-I$sos/src" "$sos/apps/base/$1.c" "${screen[@]}" -o "$to/$1"
+    python3 -I "$sos/sdk/tools/apart.py" "$to/$1" > /dev/null
+}
+level=$2 to=$3
+# What a pipe brings (KEEP in less.c), the pager's window of 16 KB, and what the library and the screen take.
+one less 327680
+# The text (128 KB), the clipboard (32 KB), and the same.
+one edit 262144

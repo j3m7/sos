@@ -133,6 +133,9 @@ static inline bool editor_asking(const editor_t *ed) {
 }
 
 // Has the text changed since it was opened or saved?
+static inline void editor_set_modified(editor_t *ed) {
+    ed->modified = true;
+}
 static inline bool editor_modified(const editor_t *ed) {
     return ed->modified;
 }

@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Julio Martinez
+#
+# edit.sh <compiler's directory>: `edit` in the emulator ($PYTHON has the `unicorn` package): what it opens and refuses, a save with
+# each of its calls failing, and with the power cut before each. The editor's own keys are tests/test_editor.c's.
+set -euo pipefail
+trap 'echo "edit.sh: line $LINENO"' ERR
+export LC_ALL=C.UTF-8
+tcc=$(cd "${1:?usage: edit.sh <compiler\'s directory>}" && pwd)
+sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+cd "$sos/sdk"
+tools/libc.sh "$tcc" > /dev/null
+tools/screen-so.sh "$tcc"
+mkdir -p out/base
+../apps/base/build.sh "$tcc" -O2 out/base
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+r=$work/root
+run() { PYTHONUNBUFFERED=1 timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$r" out/base/edit "$@"; }
+# keys <status> <keys> <file>
+keys() {
+    local wanted=$1 status=0
+    KEYS=$2 run "${@:3}" > "$work/out" 2>&1 || status=$?
+    [ "$status" = "$wanted" ] || fail "ended with $status, not $wanted"
+}
+fail() { echo "$1; the screen and the files:"; cat "$work/out"; ls -la "$r"; exit 1; }
+has() { grep -qF -- "$1" "$work/out" || fail "no '$1'"; }
+# is <file> <text> [<mode>]; files <those that are there>
+is() { [ "$(cat "$r/$1")" = "$2" ] || fail "$1 has '$(cat "$r/$1")', not '$2'"; [ -z "${3-}" ] || [ "$(stat -c %a "$r/$1")" = "$3" ] || fail "the mode of $1: $(stat -c %a "$r/$1")"; }
+files() { [ "$(cd "$r" && echo *)" = "$*" ] || fail "there should be: $*"; }
+# A directory with x ("old", 0640) alone; then more of them: put <file> <text> <mode> <seconds from x>
+fresh() { rm -rf "$r"; mkdir -p "$r"; put x old 640 0; }
+put() { echo "$2" > "$r/$1"; chmod "$3" "$r/$1"; touch -d "@$((1700000000 + $4))" "$r/$1"; }
+S="ctrl-s .100 show"
+
+# A new file, one that is there, and no change.
+fresh
+keys 0 "h i $S ctrl-q" n
+has "saved, 2 bytes"
+is n hi 644
+keys 0 "N $S ctrl-q" x
+is x Nold 640
+files n x
+keys 0 "show q ctrl-q ctrl-q" x
+is x Nold 640
+# Refused before there is a screen.
+mkdir "$r/d"
+for f in d / . d/.. d/; do keys 1 "q" "$f"; has "is a directory"; done
+keys 1 "q" none/
+has "s a directory"
+keys 1 "q" x/
+keys 1 "q" "$(printf 'y%.0s' {1..250})"
+has "ame too long"
+head -c 131073 /dev/zero > "$r/big"
+keys 1 "q" big
+has "too big to edit"
+head -c 131072 /dev/zero | tr '\0' 'a' > "$r/big"
+keys 0 "delete $S ctrl-q" big
+has "saved, 131071 bytes"
+status=0; run x < /dev/null > "$work/out" 2>&1 || status=$?
+[ "$status" = 1 ]; has "it needs the whole screen"
+status=0; run > "$work/out" 2>&1 || status=$?
+[ "$status" = 2 ]; has "usage: edit <file>"
+
+# What a save before this one left.
+fresh; put x.~edit whole 600 10
+keys 0 "show $S ctrl-q" x
+has "a finished save wasn't renamed"; has "[modified]"
+is x whole 640; files x
+fresh; put x.~edit whole 600 10; rm "$r/x"
+keys 0 "show $S ctrl-q" x
+has "recovered from an interrupted save"
+is x whole 600; files x
+keys 0 "q $S ctrl-q" x
+# ... looked at only: all stays as it is.
+fresh; put x.~edit whole 600 10; rm "$r/x"
+keys 0 "ctrl-q show ctrl-q" x
+files x.~edit; is x.~edit whole 600
+# An older one, or one that is somebody's: never replaced.
+fresh; put x.~edit theirs 600 -10
+keys 0 "show N $S ctrl-q ctrl-q" x
+has ".~edit is beside it"; has "not saved: x.~edit is in the way"
+is x old 640; is x.~edit theirs 600; files x x.~edit
+fresh; put x.~save part 600 10
+keys 0 "show N $S ctrl-q" x
+has "x.~save is newer than this and may hold more"
+is x Nold 640; is x.~save part 600; files x x.~save
+for n in "" 2 3 4 5 6 7 8 9; do put "x.~save$n" part 600 -10; done
+keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: x.~save9 is in the way"
+is x Nold 640
+
+# Somebody else changes the file meanwhile, or takes it away.
+fresh
+DO="echo theirs > x" keys 0 "N do $S $S ctrl-q" x
+has "the file changed since it was opened"
+is x Nold 640; files x
+fresh
+DO="echo theirs > x" keys 0 "N do $S ctrl-q ctrl-q" x
+is x theirs 640; files x
+fresh
+DO="echo theirs > n" keys 0 "N do $S ctrl-q ctrl-q" n
+has "the file changed since it was opened"
+is n theirs; files n x
+fresh
+DO="rm x" keys 0 "N do $S ctrl-q" x
+is x Nold 640; files x
+fresh
+DO="rm x; mkdir x" keys 0 "N do $S ctrl-q ctrl-q" x
+has "not saved: there is a directory of that name now"
+files x
+fresh
+DO="chmod 604 x" keys 0 "N do $S ctrl-q" x
+is x Nold 604
+fresh
+DO="echo mine > x.~edit" keys 0 "N do $S ctrl-q ctrl-q" x
+has "not saved: x.~edit is in the way"
+is x old 640; is x.~edit mine; files x x.~edit
+
+# A card that is too full to replace a file: the old one goes first. And one that renames nothing: the text stays where it is.
+fresh
+FAIL=18:2:28 keys 0 "N $S ctrl-q" x
+is x Nold 640; files x
+fresh; rm "$r/x"; put x.~edit old 600 10
+FAIL=18:1:28 keys 0 "N $S ctrl-q" x
+is x Nold 600; files x
+fresh
+FAIL="18:*:5" keys 0 "N $S M $S ctrl-q ctrl-q" x
+has "only saved as x.~save: I/O error"; has "only saved as x.~save2"
+is x old 640; files x x.~save2; is x.~save2 NMold
+
+# Each call of a save fails once, in turn: edit says so, and the next Ctrl-S saves the text, with nothing left over.
+# The power goes before each change to the card: the old text or the new one is whole, under x or what the next start opens.
+before() { fresh; case $1 in gone) rm "$r/x" ;; kept) rm "$r/x"; put x.~edit old 600 10 ;; esac; }
+each() { # <what is there before>
+    local was=$1 f cut status want=640 new=Nold g
+    work=$work/$was; r=$work/root; mkdir "$work"
+    case $was in gone) want=644 new=N ;; kept) want=600 ;; esac
+    if [ "$was" != full ]; then
+        for f in 1:1:5 4:1:28 14:1:5 17:1:5 18:1:5 18:2:5 $([ "$was" != gone ] || echo 16:1:5); do
+            before "$was"
+            FAIL=$f keys 0 "N $S .100 $S ctrl-q" x
+            grep -qE "not saved: |only saved as " "$work/out" || fail "nothing said"; has "saved, "
+            is x "$new" $want; files x
+        done
+    fi
+    [ "$was" != gone ] || return 0
+    for ((cut = 1; ; cut++)); do
+        before "$was"; f=; [ "$was" != full ] || f=18:2:28
+        status=0; CUT=$cut FAIL=$f KEYS="N $S ctrl-q" run x > "$work/out" 2>&1 || status=$?
+        [ "$status" != 0 ] || break
+        [ "$status" = 99 ] || fail "cut $cut: ended with $status"
+        for g in x x.~edit; do [ ! -e "$r/$g" ] || grep -qxE 'N?old' "$r/$g" || fail "$was, cut before change $cut: $g is part of a text"; done
+        keys 0 "show ctrl-q ctrl-q" x
+        grep -qE '^N?old$' "$work/out" || fail "$was, cut before change $cut: the text is gone"
+    done
+    [ "$cut" -ge 6 ] || fail "only $cut cuts"
+}
+jobs=()
+for was in there gone kept full; do (each "$was") & jobs+=($!); done
+for job in "${jobs[@]}"; do wait "$job"; done
+echo "edit opens, saves and recovers files"
