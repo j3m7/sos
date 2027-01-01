@@ -736,7 +736,7 @@ static void run(const char *line) {
     steps = 0;
     tar_program_before = before_call;
     int status = tar_program_run(SOS_TAR_PROGRAM, &sh, argc, argv);
-    if (status > 0)                     // native/run_host.c, report()
+    if (status > 0 && !tar_program_cut) // native/run_host.c, report()
         shell_job_failed_whole(&sh);
     else if (status)
         shell_job_failed(&sh);
@@ -6436,6 +6436,28 @@ TEST(program_says_names_before_it_waits) {
     CHECK(failed_calls > 0);
 }
 
+// What comes after it is told that the output isn't whole, but not because a path was skipped.
+TEST(program_says_that_its_output_is_cut) {
+    calls_setup();
+    size_t len;
+    const uint8_t *a = card_data("/a.tar", &len);
+    memcpy(in_data, a, len);
+    in_len = 1300, in_pos = 0, in_piped = true;     // in the first file
+    cancel_after = 100000;
+    failed_calls = failed_cut = 0;
+    run("tar t");
+    in_piped = false;
+    CHECK(failed_calls > 0 && failed_cut > 0);
+    out_piped = msgs_apart = true;
+    failed_calls = failed_cut = 0;
+    run("tar c nothing-here a.tar");
+    CHECK(failed_calls > 0 && !failed_cut);
+    failed_calls = failed_cut = 0;
+    run("tar c a.tar");
+    CHECK(!failed_calls);
+    out_piped = msgs_apart = false;
+}
+
 // Somebody else moves what is at `seized` away, if anything is, and puts something of their own there.
 static const char *seized;
 static bool seized_dir;
@@ -6664,6 +6686,7 @@ TEST_MAIN(
     RUN(program_writes_nothing_on_another_card);
     RUN(program_stopped_leaves_no_directory_wider_than_its_entry);
     RUN(program_without_an_archive_or_a_pipe_says_so);
+    RUN(program_says_that_its_output_is_cut);
     RUN(program_says_names_before_it_waits);
     RUN(program_says_names_while_it_works);
     RUN(program_does_not_clear_a_way_for_ever);

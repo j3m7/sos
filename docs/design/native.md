@@ -546,6 +546,8 @@ way to a DMA channel, so what was checked stays as it was.
 | `SOS_CALL_RENAME_AS` | a rename that replaces nothing, or only of an unfinished file of this program's. With `SOS_RENAME_PERM` the file first takes the mode of one in the directory it goes to, and for root's program its owner and group (`fs_take_mode()`): so a file that root saves stays its owner's |
 | `SOS_CALL_SETATTR_IF` | a date and a mode, if the name still leads to the file that a `stat` gave. `SOS_ATTR_NARROW`: the mode only loses bits |
 | `SOS_CALL_MKDIR_STAT` | makes a directory and says which one |
+| `SOS_CALL_UNLINK_IF` | removes a file, if the name still leads to the one that a `stat` or `fstat` gave. For a command that deletes what it has read, as `gunzip` does |
+| `SOS_CALL_TAKE_PERM` | an unfinished file takes mode and, for root's program, owner of a file that the program has open, by the rule `gunzip` has (`fs_take_perm()`), or with `SOS_PERM_SAME` its whole mode, for a copy that is to replace it. Not by a name: with `SOS_RENAME_PERM` somebody could put a file of their own there and would get root's output |
 
   A path in a call may have 511 bytes, as on the card; the C library's `PATH_MAX` stays 256. `SOS_CALL_PROGRESS` shows a
   progress line as `tar`'s is (`shell/progline.h`), through the same filter as everything a program prints.
@@ -758,7 +760,7 @@ leave the pipe full and wait for a key alone: the writer then waits for room.
 
 | What ends | What follows |
 |---|---|
-| A command before it | The program reads the end, or `EIO` if that one's output was cut: it was stopped or crashed. An exit status other than 0 alone cuts nothing. The screen stays |
+| A command before it | The program reads the end, or `EIO` if that one's output was cut: it was stopped or crashed. An exit status other than 0 alone cuts nothing, unless the program said so first (`SOS_CALL_OUTPUT_CUT`). The screen stays |
 | The program, by itself | The commands before it are stopped without a word; a `tee` file between them still gets everything |
 | The program, by `kill` or a crash | The commands before it are stopped without a word, and a `tee` file between them says that it is incomplete ([binary-pipes.md](binary-pipes.md) §6) |
 | Ctrl-\, or the session | The whole line |

@@ -44,6 +44,15 @@ enum {
     SOS_CALL_READDIR = 21,              // directory, to, bytes: how many, 0 at the end
     SOS_CALL_CLOSEDIR = 22,             // directory
     SOS_CALL_MKDIR_STAT = 23,           // path, mode | bytes << 16, to: as MKDIR, and the new directory's sos_stat_t; how many bytes
+    SOS_CALL_UNLINK_IF = 24,            // path of a file, sos_file_is_t; its bytes in r3: as UNLINK, if the name still leads to that file
+    SOS_CALL_TAKE_PERM = 25,            // path of an unfinished file of this program's, closed; a file it has open; 0 or SOS_PERM_SAME:
+                                        // the first takes the second's mode without write permission for group and others, and a group that isn't the
+                                        // user's own gets no more than others; for root's program its owner and group too. SOS_PERM_SAME: the mode as
+                                        // it is. Private until then. Then give it its name by RENAME_AS with SOS_RENAME_MINE, and with SOS_RENAME_NEW
+                                        // if it mustn't replace any: between the two calls somebody may have put another file at either name.
+                                        // -SOS_ESTALE: the first isn't this program's, or is on a card that was in before. -SOS_EBUSY: it has it open.
+                                        // -SOS_EBADF: the second is no open file (a directory never is one). -SOS_EIO: it was opened on another card.
+                                        // There is one file system at a time, so the two can't lie on different ones
     // From 30 on: native/abi.h.
 };
 
@@ -63,6 +72,8 @@ enum {
 // Only with CREAT and EXCL: SOS removes the file when the program ends, however that is, unless a rename of it or SOS_CALL_KEEP
 // came before. One that isn't where it was made any more (a directory above it was renamed) stays. A close doesn't count. Not after a reset or a power cut. 4 at once, then -SOS_ENFILE.
 #define SOS_O_UNFINISHED 0x10000000u
+
+#define SOS_PERM_SAME 1u                // the whole mode, write permission and all: for a copy that is to replace the open file
 
 #define SOS_RENAME_NEW  0x10000u        // -SOS_EEXIST if the second name is there
 #define SOS_RENAME_MINE 0x20000u        // -SOS_ESTALE unless the first is one of this program's unfinished files
@@ -113,6 +124,11 @@ typedef struct {
 
 #define SOS_ATTR_NARROW 1u              // the mode only loses bits: what it is now and `mode`; -SOS_EACCES, also for root, if
                                         // it isn't the caller's own
+
+// SOS_CALL_UNLINK_IF: which file a stat, or an fstat of it while it was open, gave; any other at that name stays, and -SOS_ESTALE.
+typedef struct {
+    uint32_t ino, gen, card;            // a card of 0 is refused
+} sos_file_is_t;
 
 // What a readdir gives: entries one after another, each `bytes` long (a multiple of 4), its name
 // with a zero byte `name_at` bytes from its start (new fields come before the name). There is no

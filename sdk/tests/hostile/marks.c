@@ -41,6 +41,16 @@ int main(int argc, char **argv) {
         a.flags = SOS_ATTR_NARROW;
         bad |= sos_call(SOS_CALL_SETATTR_IF, (int)theirs, n, (int)&a, sizeof a) >= 0;
     }
+    // The mode of a file of its own.
+    int own = open(again, SOS_O_RDWR | SOS_O_CREAT, 0644);
+    bad |= sos_call(SOS_CALL_TAKE_PERM, (int)theirs, n, own, 0) >= 0;
+    close(own);
+    unlink(again);
+    // Gone, with the right identity.
+    if (stat(theirs, &st) >= 0) {
+        sos_file_is_t is = { st.ino, st.gen, st.card };
+        bad |= sos_call(SOS_CALL_UNLINK_IF, (int)theirs, n, (int)&is, sizeof is) >= 0;
+    }
     // One of its own over theirs, and the other way round: no mark moves to theirs.
     int f = open(mine, marked | SOS_O_CREAT | SOS_O_EXCL, 0600);
     bad |= f < 0;

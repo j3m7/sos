@@ -21,7 +21,7 @@ FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an op
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
-one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call.
+one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call, nor 24, 25 and 49.
 A program's shared libraries come from <directory>/lib, from LIBS, or without either from sdk/out, and lie behind its arena."""
 import fcntl
 import base64
@@ -206,6 +206,7 @@ class Program:
         self.served = {}                # how many of each, for $FAIL
         self.card = 1
         self.marked = {}                # inode: path, of the unfinished files
+        self.cut_output = False
         self.calls = self.most = self.use = 0
         with open(argv[0], "rb") as f:
             image = f.read()
@@ -628,7 +629,7 @@ class Program:
                 if err != "do":
                     return -int(err)
                 subprocess.run(["sh", "-c", os.environ["DO"]], cwd=self.root, check=True)
-        if name == "1w" or n in (9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 23) or n == 4 and a[0] > 2:
+        if name == "1w" or n in (9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 23, 24, 25) or n == 4 and a[0] > 2:
             self.changes += 1
             if self.changes == int(os.environ.get("CUT", 0)):
                 print("the power is cut before call", name, flush=True)
@@ -757,6 +758,29 @@ class Program:
             if mode != 0xffffffff:
                 os.chmod(at, mode & (s.st_mode if flags else 0o777) & 0o777)
             return 0
+        if n in (24, 25) and os.environ.get("SOS_OLD"):
+            return -38
+        if n == 25 and a[3] & ~1:
+            return -22
+        if n == 25:                     # an unfinished file takes an open one's mode (the owner is the same here)
+            mode = os.fstat(self.fd(a[2])).st_mode
+            if os.stat(path(a[0], a[1])).st_ino not in self.marks():
+                return -116
+            if any(self.same(fd, path(a[0], a[1])) for fd in self.files.values()):
+                return -16
+            os.chmod(path(a[0], a[1]), mode & (0o777 if a[3] & 1 else 0o755))
+            return 0
+        if n == 24:                     # a file goes, if it is still that one
+            at = path(a[0], a[1])
+            ino, gen, card = struct.unpack("<3I", self.uc.mem_read(a[2], 12)) if a[3] == 12 else (0,) * 3
+            if not card:
+                return -22
+            if (ino, gen, card) != (os.stat(at).st_ino & 0xffffffff, 0, self.card):
+                return -116
+            if any(self.same(fd, at) for fd in self.files.values()):
+                return -16
+            os.unlink(at)
+            return 0
         if n == 23:
             os.mkdir(path(a[0], a[1]), a[2] & 0xffff)
             self.stat(os.stat(path(a[0], a[1])), a[3], a[2] >> 16)
@@ -818,6 +842,9 @@ class Program:
         if n == 48 and not os.environ.get("SOS_OLD"):
             self.asked += 1
             return self.opened(a[0]) if a[0] <= self.low else -12
+        if n == 49 and not os.environ.get("SOS_OLD"):       # its output is cut: said at the end
+            self.cut_output = True
+            return 0
         return -38
 
     EXIT = 30
@@ -830,6 +857,8 @@ if __name__ == "__main__":
     ended = program.run()
     for unfinished in program.marks().values():
         os.unlink(unfinished)
+    if ended and program.cut_output:
+        print("its output is cut", file=sys.stderr)
     if program.dcp:
         print(f"{program.dcp.used} instructions for the coprocessor", file=sys.stderr)
     sys.exit(ended)

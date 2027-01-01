@@ -128,7 +128,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
                 (void)fs_set_owner(&FS_SYSTEM, TAKEN[what - 9], 0, 0);      // another's in its place
             continue;
         }
-        openfiles_req_t req = { .number = op < 0xF0 ? op % 24 : word(&in, &size) };
+        openfiles_req_t req = { .number = op < 0xF0 ? op % 26 : word(&in, &size) };
         for (int i = 0; i < 4; i++)
             req.arg[i] = word(&in, &size);
         // Flags worth having, more often than chance gives them.

@@ -40,6 +40,7 @@ typedef enum {
     NATIVE_SLEEP,                       // `us`
     NATIVE_HEAP,                        // where its free memory is, to `at`, checked. `value`: it will ask for what isn't cleared yet
     NATIVE_HEAP_TO,                     // ... and does, up to `at`, which is checked where it is done
+    NATIVE_SAYS_CUT,                    // its output isn't whole; `value` is the answer
 } native_do_t;
 
 typedef struct {
@@ -137,6 +138,7 @@ typedef struct {
     // Core 1's from here.
     volatile native_end_t end;
     volatile int32_t status;
+    volatile bool output_cut;           // it said so (SOS_CALL_OUTPUT_CUT)
     uint32_t module;                    // NATIVE_DAMAGED, NATIVE_MISSING: of which module; 0: the program. The name is in aside->data then
     fault_info_t fault;                 // NATIVE_FAULTED: what is known of it
     box_regs_t regs;
