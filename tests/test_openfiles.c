@@ -1040,6 +1040,17 @@ TEST(a_rename_that_takes_the_permissions_of_a_file) {
     CHECK_EQ(perm_of("new", "old", "old", SOS_RENAME_MINE), 0);
     who_has("/pub/old", BOB.uid, BOB.gid, 0640);
     CHECK(!is_there("/pub/new"));
+    // Whatever mode the program made it with, wider or narrower: also a private one is taken.
+    static const unsigned MODES[] = { 0600, 0640, 0400, 0666, 0200 };
+    for (int root = 0; root < 2; root++)
+        for (size_t old = 0; old < 5; old++)
+            for (size_t new = 0; new < 5; new++) {
+                const fs_cred_t *whose = root ? &BOB : &ALICE;
+                pair(root ? &FS_ROOT : &ALICE, whose, MODES[old]);
+                CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/new", MODES[new]), FS_OK);
+                CHECK_EQ(perm_of("new", "old", "old", 0), 0);
+                who_has("/pub/old", whose->uid, whose->gid, MODES[old]);
+            }
     // By way of a second name that is new (an editor's save).
     pair(&FS_ROOT, &BOB, 0600);
     CHECK_EQ(perm_of("new", "old.edit", "old", SOS_RENAME_NEW), 0);

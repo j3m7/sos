@@ -69,7 +69,8 @@ enum {
 // The first, a regular file, takes the mode of a third before the rename, and for root's program its owner and group too. The third
 // is given by its name alone, whose bytes (1 to 255) come just behind the second path's: no '/', as it is looked for in the second
 // path's directory. It may be the one that is replaced. Not there, or no regular file: an error, and nothing is changed. When the
-// rename fails after that, the first may have its new mode and owner already.
+// rename fails after that, the first may have its new mode and owner already, or be private. Root's program: a third that is root's
+// own (owner and group 0) leaves the first its owner.
 #define SOS_RENAME_PERM(bytes) ((uint32_t)(bytes) << 24)
 
 enum { SOS_SEEK_SET, SOS_SEEK_CUR, SOS_SEEK_END };
