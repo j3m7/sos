@@ -264,6 +264,11 @@ TEST(calendar) {
     FAILS("import time\ntime.gmtime(1 << 60)", "OverflowError");
     FAILS("import time\ntime.gmtime(1 << 90)", "OverflowError");
     FAILS("import time\ntime.gmtime(float('nan'))", "OverflowError");
+    // Classes made from numbers: the number they hold, whatever their methods say.
+    PRINTS("import time\nclass I(int):\n def __int__(s): return 2**63 - 1\nclass F(float): pass\n"
+           "print(time.gmtime(I(86400))[:3], time.localtime(I(86400)) == time.localtime(86400), time.gmtime(F(1.9))[5], time.gmtime(True)[5])",
+           "(1970, 1, 2) True 1 1\n");
+    FAILS("import time\nclass I(int):\n def __int__(s): return 0\ntime.gmtime(I(1 << 60))", "OverflowError");
     FAILS("import time\ntime.mktime((1 << 30, 1, 1, 0, 0, 0))", "OverflowError");
     FAILS("import time\ntime.mktime((2025, 1))", "TypeError");
     clock_now = 0;

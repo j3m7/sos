@@ -388,7 +388,14 @@ static mp_uint_t file_ioctl(mp_obj_t self, mp_uint_t request, uintptr_t arg, int
     if (request == MP_STREAM_SEEK) {
         struct mp_stream_seek_t *s = (struct mp_stream_seek_t *)arg;
         settle(f);
-        s->offset = (mp_off_t)move(f, s->offset, (uint32_t)s->whence);
+        int64_t to = move(f, s->offset, (uint32_t)s->whence);
+        if (to >= UINT32_MAX) {         // mp_off_t has 32 bits on a board, and its -1 is an error
+            if (s->whence == MP_SEEK_CUR) {
+                move(f, -(int64_t)s->offset, SOS_SEEK_CUR);
+            }
+            mp_raise_msg(&mp_type_OverflowError, MP_ERROR_TEXT("the file's place is past 4 GiB"));
+        }
+        s->offset = (mp_off_t)to;
         return 0;
     }
     if (request == MP_STREAM_GET_FILENO) {

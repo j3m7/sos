@@ -142,6 +142,32 @@ static py_result_t uncaught(mp_obj_t exc) {
 
 // The nlr buffers live in frames of their own: what nlr_jump() returns to must still be there, and
 // a local changed after nlr_push() can't be relied on.
+
+// Is the exception a `type`? For a class with several bases the walk checks the stack, and so lets a stop through:
+// IS_CUT, and `*instead` is what was raised then, NULL after an abort.
+typedef enum { IS_NOT, IS_ONE, IS_CUT } is_t;
+
+static MP_NOINLINE is_t is_a(void *exc, const mp_obj_type_t *type, void **instead) {
+    nlr_buf_t nlr;
+    if (nlr_push(&nlr) == 0) {
+        nlr_set_abort(&nlr);
+        bool is = mp_obj_is_subclass_fast(mp_obj_get_type(MP_OBJ_FROM_PTR(exc)), type);
+        nlr_set_abort(NULL);
+        nlr_pop();
+        return is ? IS_ONE : IS_NOT;
+    }
+    nlr_set_abort(NULL);
+    *instead = nlr.ret_val;
+    return IS_CUT;
+}
+
+static bool is_stop(void *exc) {
+    void *instead = NULL;
+    is_t is = exc ? is_a(exc, &mp_type_KeyboardInterrupt, &instead) : IS_ONE;
+    // What a stop raises is of the type itself, not of a class made from it.
+    return is == IS_ONE || (is == IS_CUT && (!instead || ((mp_obj_base_t *)instead)->type == &mp_type_KeyboardInterrupt));
+}
+
 static MP_NOINLINE py_result_t report(mp_obj_t exc) {
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {          // an exception's __repr__ is the script's: it can raise too
@@ -152,8 +178,7 @@ static MP_NOINLINE py_result_t report(mp_obj_t exc) {
         return r;
     }
     nlr_set_abort(NULL);
-    return !nlr.ret_val || mp_obj_is_subclass_fast(mp_obj_get_type(MP_OBJ_FROM_PTR(nlr.ret_val)),
-                                                   &mp_type_KeyboardInterrupt) ? PY_STOPPED : PY_FAILED;
+    return is_stop(nlr.ret_val) ? PY_STOPPED : PY_FAILED;
 }
 
 // The script's file or a module's, a piece at a time: the compiler never holds the whole text. A file is
@@ -366,7 +391,15 @@ static bool line_raised(void *val, py_result_t *r) {
     if (!val) {                                 // aborted: the person has seen the prompt again
         return false;
     }
-    if (mp_obj_is_subclass_fast(mp_obj_get_type(MP_OBJ_FROM_PTR(val)), &mp_type_SystemExit)) {
+    void *instead = NULL;
+    is_t leaves = is_a(val, &mp_type_SystemExit, &instead);
+    if (leaves == IS_CUT) {                     // a stop, just now: it is what ended the line
+        if (instead) {
+            print_error(MP_OBJ_FROM_PTR(instead));
+        }
+        return false;
+    }
+    if (leaves == IS_ONE) {
         *r = report(MP_OBJ_FROM_PTR(val));
         if (*r != PY_STOPPED) {
             return true;
