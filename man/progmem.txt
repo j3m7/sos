@@ -1,18 +1,18 @@
 NAME
-    lslib - what programs share in memory, and who uses it
+    progmem - programs' code in memory and in flash, and who uses it
 
 SYNOPSIS
-    lslib
-    lslib empty                                 (root)
-    lslib flash on|off                          (root)
+    progmem
+    progmem empty                               (root)
+    progmem flash on|off                        (root)
 
 DESCRIPTION
     When a compiled program runs twice ('man native'), its code is in memory
-    once: the second copy uses what the first has loaded, and has only its
-    data for itself. 'lslib' lists the code that is there now, how much memory
-    it takes, and which programs use it:
+    once: the second copy uses what the first has loaded, and has only its data
+    for itself. 'progmem' lists the code that is there now, how much memory it
+    takes, and which programs use it:
 
-        alice$ lslib
+        alice$ progmem
           SIZE  HASH      USED  FILE
         256 KB  b81e44d7     2  /var/bin/mail
                                 109 bob
@@ -52,11 +52,11 @@ DESCRIPTION
 
 COPIES IN FLASH
     Only on a Pico Plus 2 W, and not in a build with -DSOS_CODE_IN_FLASH=OFF;
-    'lslib empty' and 'lslib flash' too. There the board copies such code from
-    memory to its flash in the background, one second for each 4 KB. The next
-    start runs it from there. In memory it then takes a few hundred bytes, and
-    a library also what its data starts with. When a program starts from a copy
-    that no other runs from yet, the copy is compared with the file first.
+    'progmem empty' and 'progmem flash' too. There the board copies such code
+    from memory to its flash in the background, one second for each 4 KB. The
+    next start runs it from there. In memory it then takes a few hundred bytes,
+    and a library also what its data starts with. When a program starts from a
+    copy that no other runs from yet, the copy is compared with the file first.
 
     One program or library is copied at a time, and only that one is kept in
     memory for it. Those that still run then follow. One that has ended
@@ -66,7 +66,7 @@ COPIES IN FLASH
     A program or library made with 'cc -private-code' is never copied. Each is
     marked for itself: a marked program's libraries may be copied.
 
-    'lslib' then also says:
+    'progmem' then also says:
 
         (in flash)               the code runs from a copy
         being copied to flash    below the file, among who uses it
@@ -83,24 +83,26 @@ COPIES IN FLASH
     average, and as much again after a start of the board: after much copying,
     the next copy may wait for hours.
 
-    'lslib empty' erases all copies, in up to 75 seconds, without asking, and
+    'progmem empty' erases all copies, in up to 75 seconds, without asking, and
     says how many. Those that programs run from stay until the programs end; if
     the board restarts before that, run it again. Until they are erased,
     whoever has the board and a cable can read these programs' code and names,
-    on a secured board too. Unless 'lslib flash' is off, a program started
+    on a secured board too. Unless 'progmem flash' is off, a program started
     after that is copied again. Neither 'config reset' nor 'sd format' erases
     the copies; 'shred' does.
 
-    'lslib flash off' switches it off, at once and after every restart: nothing
-    is copied any more, and no program starts from a copy. One that runs from
-    a copy already does so until it ends. The copies stay in flash, where they
-    can be read: the answer says how many there are. So that no code can be
-    read there, run 'lslib empty' too; it works while this is off. 'lslib' and
-    'config' say that it is off. If the board's settings are damaged and can't
-    be read, it is off too, until 'setup' replaces them: then it is on.
+    'progmem flash off' switches it off, at once and after every restart:
+    nothing is copied any more, and no program starts from a copy. One that
+    runs from a copy already does so until it ends. The copies stay in flash,
+    where they can be read: the answer says how many there are. So that no code
+    can be read there, run 'progmem empty' too; it works while this is off.
+    'progmem' and 'config' say that it is off. If the board's settings are
+    damaged and can't be read, it is off too, until 'setup' replaces them: then
+    it is on.
 
-    'lslib flash on' switches it on again, as on a new board and after 'config
-    reset'. Copies that are still there are compared with their files and used.
+    'progmem flash on' switches it on again, as on a new board and after
+    'config reset'. Copies that are still there are compared with their files
+    and used.
 
 SEE ALSO
     ps, native, mem, pkg, kill

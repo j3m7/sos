@@ -223,10 +223,10 @@ flash: the code finds its data by r9.
   worth at each start of the board. What was used longest ago makes room.
 - **Firmware updates:** nothing is copied or emptied during `update install` and the trial of new firmware.
 - **Who has the board and a cable can read the copies,** also with an encrypted card. `SOS_NOTE_PRIVATE` (§3) keeps a file out, root's
-  `lslib empty` erases all, and so does `shred`. This holds for a secured board too.
-- **Root's switch:** `lslib flash off`, a saved setting, on when never set. Off, nothing is copied, a copy under way is given up, and no start gets
+  `progmem empty` erases all, and so does `shred`. This holds for a secured board too.
+- **Root's switch:** `progmem flash off`, a saved setting, on when never set. Off, nothing is copied, a copy under way is given up, and no start gets
   a copy or joins a program that runs from one; that program runs on. A start that is comparing at that moment reads the file again, for PSRAM; one that
-  has its code or a library's by then keeps it. The copies stay, and `lslib empty` works. On again, they are compared and used.
+  has its code or a library's by then keeps it. The copies stay, and `progmem empty` works. On again, they are compared and used.
   Settings that are stored and can't be read count as off: somebody may have turned it off so that no code can be read.
 
 Measured on a Plus 2 W at 218 MHz (2027-01-01), over SSH, medians of 8 starts:
@@ -241,7 +241,7 @@ Measured on a Plus 2 W at 218 MHz (2027-01-01), over SSH, medians of 8 starts:
 
 - **Starts until all runs from flash:** irc, mail, cc and Tetris started in turn, 5 s between the end of one and the next start, with nothing in flash: the 4th, 6th, 9th and 3rd start of
   each, 195 s after the first of all.
-- **The network meanwhile:** no ping lost. Sending 2 MB to the board took 5.7 s, 6.0 s during copying, and 13.3 s beside `lslib empty` (632 KB, 13 s).
+- **The network meanwhile:** no ping lost. Sending 2 MB to the board took 5.7 s, 6.0 s during copying, and 13.3 s beside `progmem empty` (632 KB, 13 s).
 - **Resets** in the middle of copying and erasing (14, by `crash panic`, all but one at 150 MHz): no damaged copy afterwards.
 - **Power cuts** by the plug (6, at 218 MHz): no damaged copy, every program right afterwards, the card writable. The four during copying came
   in time; for the two during erasing the board can't tell, as the headers go first.
