@@ -21,7 +21,7 @@ static uint32_t cut(uint32_t bytes) {
 // A request with a path of the program's, its other numbers in `x`.
 static native_look_t with_path(const box_mem_t *mem, uint32_t number, const uint32_t a[4], uint32_t x0,
                                uint32_t x1) {
-    if (a[1] > SOS_PATH_MAX)
+    if (a[1] > SOS_PATH_LONG)
         return answer(-SOS_ENAMETOOLONG);
     if (!box_may(mem, a[0], a[1], false))
         return answer(-SOS_EFAULT);
@@ -108,17 +108,40 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         return with_path(mem, number, a, 0, 0);
     case SOS_CALL_STAT:
         return into(mem, with_path(mem, number, a, cut(a[3]), 0), a[2], a[3]);
-    case SOS_CALL_RENAME:
+    case SOS_CALL_PROGRESS:
+        if (a[1] > SOS_PROGRESS_MAX)
+            return answer(-SOS_EINVAL);
+        return with_path(mem, number, a, a[2], 0);
+    case SOS_CALL_KEEP:
+        return with_path(mem, number, a, a[2], 0);
+    case SOS_CALL_MKDIR_STAT:           // the mode and the bytes in one word
+        return into(mem, with_path(mem, number, a, a[2] & 0xffff, a[2] >> 16), a[3], a[2] >> 16);
+    case SOS_CALL_SETATTR_IF:
         l = with_path(mem, number, a, a[1], 0);
         if (l.what != NATIVE_ASK)
             return l;
-        if (a[3] > SOS_PATH_MAX)
-            return answer(-SOS_ENAMETOOLONG);
+        if (a[3] != sizeof(sos_attr_if_t))
+            return answer(-SOS_EINVAL);
         if (!box_may(mem, a[2], a[3], false))
             return answer(-SOS_EFAULT);
         l.in[1] = (native_part_t){ a[2], a[3] };
         l.req.len += a[3];
         return l;
+    case SOS_CALL_RENAME_AS:            // the second path's bytes, with the flags over them, and a name behind it (SOS_RENAME_PERM)
+    case SOS_CALL_RENAME: {
+        uint32_t flags = number == SOS_CALL_RENAME ? 0 : a[3] & ~0xffffu, bytes = a[3] - flags;
+        l = with_path(mem, number, a, a[1], flags);
+        if (l.what != NATIVE_ASK)
+            return l;
+        if (bytes > SOS_PATH_LONG)
+            return answer(-SOS_ENAMETOOLONG);
+        bytes += flags >> 24;
+        if (!box_may(mem, a[2], bytes, false))
+            return answer(-SOS_EFAULT);
+        l.in[1] = (native_part_t){ a[2], bytes };
+        l.req.len += bytes;
+        return l;
+    }
     case SOS_CALL_SCREEN_OPEN:
         return into(mem, by_number(number, cut(a[1]), 0), a[0], a[1]);
     case SOS_CALL_SCREEN_DRAW:          // too long is refused, not cut: half a row is no draw
