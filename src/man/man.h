@@ -10,9 +10,9 @@
 #include "fs/fs.h"
 #include "shell/shell.h"
 
-// `man [<topic>]`: the manual pages on the SD card (/sys/man/<topic>.txt, from the repository's man/
-// directory: `man install` downloads them from GitHub, tools/man-install.sh copies them over
-// SFTP). Without a topic, lists the pages; with one, shows it in the pager (edit/edit.h).
+// `man install`: puts the manual pages on the SD card (/sys/man/<topic>.txt, from the repository's man/
+// directory), downloaded from GitHub or from an archive that tools/man-install.sh copies over SFTP.
+// Any other word says how to read a page.
 void man_command(shell_t *sh, char *args);
 
 // Tab after `man` (a shell_values_fn, shell.h): `install` and the topics of the pages on the

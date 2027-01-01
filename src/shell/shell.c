@@ -3559,7 +3559,7 @@ static const shell_cmd_t commands[] = {
     {"k1time", NULL, k1time_command, NULL, SHELL_ROOT | SHELL_HIDDEN},  // core/k1time.c
 #endif
 #if SOS_HAVE_FILES
-    {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},      // `man install`; the rest is a program's (byname.h)
+    {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), 0},      // `man install`; the rest is a program's (byname.h)
 #endif
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
     {"passwd", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES},

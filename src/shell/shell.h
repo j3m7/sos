@@ -101,8 +101,8 @@ typedef struct {
                                // (shell_read_in(), docs/design/binary-pipes.md)
 #define SHELL_NOSPACE  0x20    // a word Tab ends with nothing, not a space ("https://")
 #define SHELL_VALUES   0x40    // marks a shell_values_t (below); not for other entries
-#define SHELL_SCREEN   0x80    // runs only in the foreground: a full-screen program (edit, more,
-                               // man), chat, logout, attach, the job commands. Refused with `&`,
+#define SHELL_SCREEN   0x80    // runs only in the foreground: a full-screen command (watch),
+                               // chat, logout, attach, the job commands. Refused with `&`,
                                // and not stopped by Ctrl-Z (docs/design/jobs.md §3.1, §3.4)
 #define SHELL_GLOB     0x100   // its argument words are paths: a pattern that can't be looked up
                                // refuses the line. In any other command it stays as typed then

@@ -43,7 +43,7 @@ Ctrl-L. UTF-8 is fine, wide characters take two columns, and CRLF line ends are 
 - **Saving** writes a `<file>.~save`, renames it to `<file>.~edit` once whole and then replaces
   the file, so an interrupted save never leaves half a file; after a power cut, `edit <file>` picks
   the text up from the `.~edit` copy if the save got that far.
-- While the editor runs on the console, log messages wait (the status bar counts them) and appear
+- While the editor runs on the console, log messages wait and appear
   when it quits; `wall` and `chat` messages wait too.
 - It opens what its user may read and saves what they may write: most files under `/sys` and `/var/conf` only as root.
 

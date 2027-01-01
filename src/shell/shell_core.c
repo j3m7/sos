@@ -1706,7 +1706,7 @@ const char *shell_capture_refused(shell_t *sh, const words_t *w) {
         // All the tables, whatever the console's lock: watch goes on behind it (#701).
         if (!name || !prompt_only(flags_in(shell_all_tables(), name), w->v + i))
             continue;
-        if (!strcmp(name, "more") || !strcmp(name, "man"))     // captured, they print the text
+        if (!strcmp(name, "more"))          // captured, it prints the text
             continue;
         if (!strcmp(name, "jobs") && !w->v[i + 1])  // the plain list only reads the table
             continue;
@@ -4907,6 +4907,14 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
     return why;
 }
 
+// The table entry of the command at w->v[i]. NULL: none, or its words are a program's (`man ls`: byname_passed_on()).
+static const shell_cmd_t *command_at(const words_t *w, int i) {
+    int argc = 0;
+    while (i + argc < w->n && w->v[i + argc])
+        argc++;
+    return byname_passed_on(argc, w->v + i) ? NULL : cmd_find(w->v[i]);
+}
+
 // The command at w->v[i] and the words after it, against its table entry. `sh` is the shell the
 // line will run in, or NULL for a check of rights alone (sub_check_name()).
 static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w, int i,
@@ -4916,7 +4924,7 @@ static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w
         snprintf(why, size, "more needs the screen: not in a script");
         return why;
     }
-    const shell_cmd_t *c = cmd_find(name);
+    const shell_cmd_t *c = command_at(w, i);
     if (!c)
         return sub_check_name(sh, w, i, first, cwd_unsure, why, size);
     if (prompt_only(c->flags, w->v + i)) {
@@ -5050,7 +5058,7 @@ unsigned shell_line_unknown_words(const char *line, char *word, size_t size) {
             return 0;
         for (int i = 0; i < w.n; i++) {
             const char *name = w.v[i];
-            if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) ||
+            if (!name || (i && w.kind[i - 1] != WORD_PIPE) || command_at(&w, i) ||
                 (i && pipe_is_stage(name)) || byname_is_system_path(name))
                 continue;
             if (!n++)

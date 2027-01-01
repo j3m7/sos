@@ -1,5 +1,5 @@
 name: tar
-version: 1.0.0
+version: 1.0.1
 about: tar and unzip: archives with files, directories, dates and modes
 needs: libc >= 1.0, libcompress >= 1.0
 board: psram

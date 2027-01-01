@@ -1422,6 +1422,12 @@ TEST(usage_dirs_memory_one_at_a_time) {
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         run(bad[i]);
         CHECK_HAS("usage: tar tf <archive>\n");
+        CHECK_NOT("one archive");
+    }
+    static const char *const two[] = {"tar xf u.tar v.tar", "tar tf u.tar v.tar", "tar xf u.tar -C / v.tar"};
+    for (size_t i = 0; i < sizeof(two) / sizeof(two[0]); i++) {
+        run(two[i]);
+        CHECK_HAS("tar: v.tar: one archive at a time, and no names of entries after it\n");
     }
     run("tar xf u.tar -C /nowhere");
     CHECK_HAS("tar: /nowhere: no such directory\n");

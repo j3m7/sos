@@ -89,7 +89,7 @@ def prep_unmount(c):
 
 def prep_cron(c):
     # cron's configuration changes only on the console
-    out = boardio.clean(c.con.run(f"cron add every 24h -- gzip -c {TMP}/t.txt", timeout=20))
+    out = boardio.clean(c.con.run(f"cron add every 24h -- 'gzip -c {TMP}/t.txt | wc'", timeout=20))
     m = re.search(r"cron: entry (\d+) added", out)
     if not m:
         raise boardio.Error("cron add: " + out.strip())
@@ -121,7 +121,7 @@ def prep_nested(c, depth=4):
     """Shell scripts calling each other `depth` deep, the last compressing a file."""
     c.ssh.run(f"mkdir {TMP}/nest", timeout=20)
     for i in range(depth):
-        body = f"sh {TMP}/nest/s{i + 1}.sh" if i + 1 < depth else f"gzip -c {TMP}/t.txt"
+        body = f"sh {TMP}/nest/s{i + 1}.sh" if i + 1 < depth else f"gzip -c {TMP}/t.txt | wc"
         c.ssh.run(f"echo '{body}' > {TMP}/nest/s{i}.sh", timeout=20)
     return [f"sh {TMP}/nest/s0.sh"]
 

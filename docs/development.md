@@ -868,17 +868,14 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 |---|---|---|---|
 | `lua` | 131072 bytes (65536 on the Plus 2 W) | 16 KB to 8 MB | the heap a script may allocate, read when the script starts; on the Plus 2 W the size of a `lua -s` script's arena |
 | `lua-psram` | 2097152 bytes | 16 KB to 8 MB | the size of a script's arena in PSRAM, the default on the Plus 2 W (2 MB since #1169) |
-| `tar` | 4096 paths (16384 on the Plus 2 W) | 512 to 65536, in 512s | the paths `tar x` remembers (8 bytes each), taken when a `tar` starts; a test build sizes the array for the ceiling |
-| `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` and `tar cz` |
-| `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` and `tar cz` check before they start |
-| `edit` | 131072 bytes | 16 KB to 2 MB | the largest file the editor opens (and the most text typed into one), taken at each open; an open allocates the file's size plus at most 32 KB of typing room, not the limit, so a larger limit costs only for larger files (psram.md §5, phase 5) |
+| `tar` | 4096 paths (16384 on the Plus 2 W) | 512 to 65536, in 512s | nothing any more: `tar` is a program with memory of its own |
+| `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` and `pkg pack` |
+| `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` and `pkg pack` check before they start |
+| `edit` | 131072 bytes | 16 KB to 2 MB | nothing any more: `edit` is a program with memory of its own |
 
 `mem` adds a `limit:` line for each limit that isn't at its default (`limit: lua 524288 bytes
 (test; default 131072)`), so a measurement's output records the limits it ran under. Raising a
 limit doesn't give it the memory: what's over the heap's room is refused as before.
-
-A test build at the default limits isn't quite the release build: tar's job holds 128 block
-pointers instead of 8. Compare against a test build at the defaults, not a release one.
 
 Each prints what it holds, the bytes left unallocated and the largest block that still fits
 (found by trying allocations). Sizes may have a fraction (`7.5`). The commands work in a root shell

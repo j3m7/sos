@@ -1711,7 +1711,7 @@ static const shell_cmd_t t_files[] = {
     {"head", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"grep", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"wc", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
-    {"man", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
+    {"man", NULL, NULL, NULL, SHELL_HIDDEN},
     {"cp", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
     {"mv", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
     {"rm", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
@@ -16853,6 +16853,14 @@ TEST(a_ported_command_that_is_not_installed_names_its_package) {
     CHECK(!strcmp(checked("edit a"), "edit is a program now: sudo pkg install base"));
     CHECK(!strcmp(checked("http get https://a/"), "http is a program now: sudo pkg install http"));
     CHECK(!strcmp(checked("less a"), ""));              // a script may start it, as any program
+    CHECK(!strcmp(checked("man ls"), "") && !strcmp(checked("man install"), ""));   // and so `man`, the firmware's too
+    bn_card = false;
+    CHECK(!strcmp(checked("man ls"), "man is a program now: sudo pkg install base"));
+    CHECK(!strcmp(checked("man install"), ""));
+    bn_card = true;
+    char unknown[16];
+    CHECK_EQ(shell_line_unknown_words("man ls; man install; echo a | man x", unknown, sizeof(unknown)), 2);
+    CHECK(!strcmp(unknown, "man"));
     CHECK(!strcmp(checked("more a"), "more needs the screen: not in a script"));
     type("nosuch\r");
     CHECK_HAS("nosuch: unknown command (try 'help')\n");

@@ -79,8 +79,7 @@ LIMITS
 
     Not in the background: full-screen programs ('more', and a
     line ending in '| more'), chat, logout and exit, attach, and jobs,
-    'kill %<n>', fg and bg themselves. 'man install' is
-    refused with '&' too. A background job has
+    'kill %<n>', fg and bg themselves. A background job has
     no terminal: no progress lines, as with 'ssh -T'. A command that asks a
     question in the background (a confirmation, a password) stops, with
     "[n] stopped: ... (asks a question)", until 'fg %n' poses the question;

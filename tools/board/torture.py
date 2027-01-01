@@ -2022,6 +2022,8 @@ class Run:
                 # Programs from their packages: a Pico 2 W runs none, and the lanes then do without.
                 self.programs = {n for n in ("tar", "unzip", "edit")
                                  if re.search(rf"^{n}: /\S+ \(native(?!, not)", sh.run(f"which {n}"), re.M)}
+                if u == self.users[0] and len(self.programs) < 3:
+                    self.note("without " + ", ".join(sorted({"tar", "unzip", "edit"} - self.programs)) + ": not on the card")
                 sh.run(f"rm -r {home}", timeout=600)
                 for line in (f"mkdir {home}", f'echo "tools/board/torture.py" > {home}/{MARK}',
                              f"mkdir {home}/seed"):

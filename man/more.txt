@@ -5,9 +5,10 @@ SYNOPSIS
     more <file>
     <command> | more
 
-    DESCRIPTION 'less' is a program of its own, on a Pico Plus 2 W ('sudo pkg
-    install base'), with these keys and no options: it reads a pipe while more
-    of it comes, and keeps 256 KB of that. 'more' is in every image.
+DESCRIPTION
+    'less' is a program of its own, on a Pico Plus 2 W ('sudo pkg install
+    base'), with these keys and no options: it reads a pipe while more of it
+    comes, and keeps 256 KB of that. 'more' is in every image.
 
     Shows the file a screen at a time, on the same kind of terminal as 'edit'
     and with the same screen size handling (over SSH it follows the window;

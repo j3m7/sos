@@ -5,13 +5,9 @@
 // the repository (man/) and copied to the card either over SFTP (tools/man-install.sh) or by
 // `man install`, which downloads them from GitHub over HTTPS. The firmware holds no page.
 //
-// `man <topic>` shows a page in the pager (edit_view_file: the file is read as you move, so a
-// page can't send the terminal a sequence). When the output is piped (`man wifi | head 12`) it
-// prints the page as `cat` does instead (files_cat, a job). `man` alone lists the pages: a job
-// (shell/shell.h) that reads the directory, sorts the names and prints each page's one-line
-// description from its NAME section, a few pages per pass. Without any pages, both offer to
-// download them. The user's own pages live in /var/man (#979): `man <topic>` looks there after
-// /sys/man, the list shows them in a section of their own, and no install touches them.
+// What shows the pages is a program (apps/base/man.c), which byname_passed_on() starts for every
+// other word; on a board that runs none, man_command() names the line with `more`. The user's own
+// pages live in /var/man (#979), and no install touches them.
 //
 // `man install` fetches one file, man/pages.tar.gz, built from the repository's pages by
 // tools/man-bundle.sh: a gzipped tar of <topic>.txt files (#991). It is taken from the commit the
@@ -42,7 +38,6 @@
 #include "core/loopwake.h"
 #include "core/repo_url.h"
 #include "core/version.h"
-#include "edit/edit.h"
 #include "files/files.h"
 #include "files/asdir.h"
 #include "files/path.h"
@@ -633,7 +628,8 @@ static bool install_end(shell_t *sh, install_job_t *j, bool ok) {
         shell_eprintf(sh, "man install: %u page%s installed in " MAN_DIR "%s\n", j->pages,
                      j->pages == 1 ? "" : "s", j->skipped ? " (some skipped, see above)" : "");
         if (j->pages)
-            shell_eprintf(sh, "'man' lists them, 'man <topic>' shows one\n");
+            shell_eprintf(sh, "'ls " MAN_DIR "' lists them, 'more " MAN_DIR "/<topic>" MAN_EXT "' shows one%s\n",
+                          SOS_HAVE_NATIVE ? ", and so does 'man <topic>' with the package base" : "");
         if (complete && scan_start(sh, j))
             return true;
         if (j->clean && !complete)
@@ -1203,8 +1199,7 @@ static bool take_clean(const char **s) {
 }
 
 static void install_usage(shell_t *sh) {
-    shell_eprintf(sh, "usage: man [<topic>]   a topic is a command name, like 'man wifi'\n"
-                      "       man install [--clean]   download the pages from GitHub\n");
+    shell_eprintf(sh, "usage: man install [--clean]   download the pages from GitHub\n");
     shell_eprintf(sh, "       man install [--clean] --from <file>   install an archive on the "
                       "card (console)\n"
                       "       --clean: then remove the pages the archive doesn't have, after a "

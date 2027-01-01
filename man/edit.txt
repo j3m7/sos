@@ -97,8 +97,8 @@ KEYS
     If the SSH connection drops, the editor is kept with its unsaved changes
     until you 'attach' to it (see attach); if the console locks itself, the
     editor waits behind the lock and redraws after the next login. Log
-    messages aren't printed on the console while the editor runs there: the
-    status bar counts them and they appear when you quit. A file opens if
+    messages aren't printed on the console while the editor runs there: they
+    appear when you quit. A file opens if
     you may read it and saves if you may write it, by its owner and mode
     and its directory's: most files under /sys and /var/conf are open to
     read and saved only by root. A file that was deleted while root edited it

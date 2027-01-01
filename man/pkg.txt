@@ -211,8 +211,8 @@ FILES
     /var/conf/pkg/source   the repository's address, if not the built-in one
 
 MEMORY
-    About as much as 'tar x', and one of the two at a time. 'pkg pack' takes
-    as much as 'tar cz', and 7 KB more to sign.
+    About 64 KB, and one archive job (gzip, gunzip, fetch, pkg) at a time.
+    'pkg pack' takes about 71 KB, and 7 KB more to sign.
 
 SEE ALSO
     lua, native, make, tar, fetch, which, man

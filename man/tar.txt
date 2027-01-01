@@ -28,6 +28,8 @@ DESCRIPTION
     cvf) prints each name as it is extracted or added. When 'tar cv' writes
     the archive to its output (below), the names go to the terminal, not
     into the archive.
+    'tar t' and 'tar x' take one archive, and no names of entries after it:
+    'tar xf *.tar' with several archives there is refused.
     Archives made by GNU tar, bsdtar and others are read: ustar, GNU (long
     names), pax (long names and sizes) and old v7 headers.
 
