@@ -2942,9 +2942,9 @@ static int lines_run_of_a_paste(const char *line, bool drops, int steps, size_t 
     type_n(line, strlen(line));
     raw_drops = drops;
     raw_then = steps;
-    static char in[3000];
+    static char in[9000];
     size_t n = (size_t)snprintf(in, sizeof in, "\x11");
-    while (n < sizeof in - 20)
+    while (n < (drops ? sizeof in : 3000) - 20)     // those that run are all shown
         n += (size_t)snprintf(in + n, sizeof in - n, "l1 of a paste\r");
     int before = n_executed;
     feed(in);
@@ -2969,7 +2969,7 @@ static int lines_run_of_a_paste(const char *line, bool drops, int steps, size_t 
 }
 TEST(the_rest_of_a_paste_is_not_for_the_prompt) {
     CHECK(lines_run_of_a_paste("raw\r", false, 0, 1000) > 0);
-    for (size_t each = 30; each <= 3000; each *= 10)
+    for (size_t each = 30; each <= 30000; each *= 10)
         for (int steps = 0; steps <= 10; steps += steps ? 9 : 1) {
             CHECK_EQ(lines_run_of_a_paste("raw\r", true, steps, each), 0);
             CHECK_EQ(lines_run_of_a_paste("raw ; l3\r", true, steps, each), 0);
