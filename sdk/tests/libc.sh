@@ -112,7 +112,8 @@ done
 # The heap, with every block looked at after each call.
 for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/heap.c -o "out/heap$level"
-    MEM=$((40 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" > "$work/sos$level" || true
+    MEM_SHOW=1 MEM=$((40 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" > "$work/sos$level" 2> "$work/said" || true
+    grep -q '^it says: 0 in use, 3670040 at most, heap 24[0-9]*$' "$work/said" || { echo "heap, $level: what SOS is told:"; cat "$work/said"; failed=1; }
     status=0
     said=$("${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" spoil 2>&1) || status=$?
     if [ "$said, $status" != "the heap is damaged, 134" ]; then

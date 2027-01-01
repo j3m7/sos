@@ -125,7 +125,7 @@ Each is a pull request of its own.
 ## 8. Decisions (2026-12-29)
 
 1. **The `core1` command goes, with step 2.** `ps` and `kill` do all it does. Two ways to say the same would have to be explained and kept alike. What only test builds have (`core1 resets`, `core1 box`, `core1 user`) stays there.
-2. **Everybody may see everybody's state, processor time and memory,** but not the path or arguments. Before, others saw that something runs, whose it is and for how long. The name was hidden too until decision 5.
+2. **Everybody may see everybody's state, processor time and memory,** but not the path or arguments. Before, others saw that something runs, whose it is and for how long. The name was hidden too until decision 5. Since #2152 this holds for the memory in use as well, which is said to two digits and no finer. `shows_use()` in `ps_cmd.c` alone decides it.
 3. **Core 0's background jobs too (step 3).** Without them `ps` leaves out what most often runs for long: `tar`, `fetch`, `mail sync`. A person's commands in the foreground stay out: they have Ctrl-C, and their session is in `who`.
 4. **A plain number is always an ID, and a job needs the `%`,** as on Linux. The note had recommended to keep `kill 2` for job 2. Decided against: one number would have reached every shell and the other only one's own, with nothing to show the difference.
 5. **Everybody may see the names of everybody's programs and scripts** (the user, 2026-12-31). Before, others saw `-`. Paths and arguments stay as in 2, and who may stop what is unchanged.

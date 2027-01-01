@@ -212,7 +212,24 @@ TEST(heap) {
     meter_drop(&a);
 }
 
+TEST(the_memory_of_the_one_that_used_most) {
+    meter_figures_t f;
+    meter_id_t a = meter_take(), b = meter_take();
+    CHECK(meter_read(a, 0, &f) && !f.memory.most);
+    meter_memory(a, &(meter_memory_t){.name = "first", .most = 500, .given = 900});
+    meter_memory(a, &(meter_memory_t){.name = "small", .most = 499, .given = 5000});
+    meter_memory(0, &(meter_memory_t){.name = "nobody's", .most = 9999});
+    CHECK(meter_read(a, 0, &f) && f.memory.most == 500 && f.memory.given == 900 && !strcmp(f.memory.name, "first"));
+    CHECK(meter_read(b, 0, &f) && !f.memory.most);
+    meter_drop(&a);
+    a = meter_take();
+    CHECK(meter_read(a, 0, &f) && !f.memory.most);
+    meter_drop(&a);
+    meter_drop(&b);
+}
+
 TEST_MAIN(
+    RUN(the_memory_of_the_one_that_used_most);
     RUN(heap);
     RUN(sectors);
     RUN(connection_bytes);

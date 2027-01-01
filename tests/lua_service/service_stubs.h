@@ -8,11 +8,13 @@
 #ifndef SOS_SERVICE_STUBS_H
 #define SOS_SERVICE_STUBS_H
 
+#include "core/meter.h"
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "shell/shell.h"
 
+extern meter_memory_t stub_used_most;      // what the last script said for `time`
 extern shell_t stub_sh;
 extern bool stub_piped_in, stub_piped_out;
 extern unsigned stub_line;             // the number of the shell's line: a job of `&` has another than what follows it

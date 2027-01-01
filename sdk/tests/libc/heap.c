@@ -49,7 +49,9 @@ static void *room_sbrk(intptr_t n) {
 #define posix_memalign h_posix_memalign
 #define malloc_usable_size h_usable
 #define sbrk room_sbrk
+#define __sos_use h_use
 #include "../../libc/heap/heap.c"
+struct __sos_use h_use;
 #undef malloc
 #undef free
 
@@ -81,6 +83,10 @@ static void whole(void) {
     for (; SIZE(b); b = AT(b, SIZE(b)))
         seen += b->size & FREE;
     MUST(b == end && MEMORY(end) == room + at && seen == listed);
+    size_t used = 0;
+    for (b = first; SIZE(b); b = AT(b, SIZE(b)))
+        used += b->size & FREE ? 0 : SIZE(b);
+    MUST(h_use.now == used && h_use.most >= used && h_use.most <= at);
 }
 
 static void holds(int i, size_t n) {
@@ -88,6 +94,18 @@ static void holds(int i, size_t n) {
     for (size_t k = 0; k < n; k += k < 64 ? 1 : 61)
         MUST(p[k] == c);
     MUST(!n || p[n - 1] == c);
+}
+
+// What `ps` and `time` are told, also when the heap is in several pieces: what is in use now, and the most after any call. In a
+// realloc() that moves a block both are in use for a moment, which only `most` has seen.
+static size_t highest_seen;
+static void told(void) {
+    size_t used = 0;
+    for (int i = 0; i < BLOCKS; i++)
+        used += mine[i].p ? h_usable(mine[i].p) + 4 : 0;
+    if (used > highest_seen)
+        highest_seen = used;
+    MUST(h_use.now == used && h_use.most >= highest_seen);
 }
 
 // Blocks that were freed, some to be freed once more. Not those whose memory the program got again since.
@@ -111,6 +129,8 @@ static void again(size_t size) {
     memset(some, 0, sizeof some);
     memset(mine, 0, sizeof mine);
     memset(gone, 0, sizeof gone);
+    memset(&h_use, 0, sizeof h_use);
+    highest_seen = 0;
     end = first = NULL;
 }
 
@@ -170,9 +190,11 @@ static void walk(size_t size, int shift, int between, int calls) {
             mine[i].p = NULL;
         }
         whole();
+        told();
         if (!rnd(4)) {
             h_free(gone[rnd(32)]);
             whole();
+            told();
         }
     }
     for (int i = 0; i < BLOCKS; i++) {
@@ -181,6 +203,7 @@ static void walk(size_t size, int shift, int between, int calls) {
         h_free(mine[i].p);
         whole();
     }
+    MUST(!h_use.now && h_use.most >= highest_seen);
     while (pieces--)
         for (size_t k = 0; k < its[pieces].n; k++)
             MUST(its[pieces].p[k] == 0x5A);

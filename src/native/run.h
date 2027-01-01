@@ -50,6 +50,7 @@ typedef struct {
     openfiles_req_t req;                // req.len is that of the two parts of `in` together
     native_part_t in[2];                // one after the other
     native_part_t out;                  // the most the answer's data may be
+    uint32_t use;                       // NATIVE_HEAP: where the program keeps its sos_use_t, checked; 0: it has none
 } native_look_t;
 
 // What the call `number` with the words `a` asks for. Every span is checked before anyone touches it, and
@@ -60,6 +61,26 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
 // multiple of 8, or 0 for more than NATIVE_ARGS_MAX or NATIVE_WORDS. With `out` NULL it only counts.
 // argv is at `at`, envp after argv's NULL.
 uint32_t native_args(uint8_t *out, uint32_t at, int argc, char *const *argv, int envc, char *const *env);
+
+// --- what it uses of its memory (run_call.c) ---------------------------------------------------------
+
+// The program's sos_use_t at `at`, copied by the core that runs it: no other one ever reads at an address of a program's choice. The
+// address is checked again, and each word read once, as the program may share it with who knows what. False: nothing was copied.
+bool native_use_copy(const box_mem_t *mem, uint32_t at, volatile sos_use_t *to);
+
+// How much of its stack has been used, by the lowest word that isn't 0 any more: it was all 0 at the start. `sp`: the lowest stack
+// pointer seen at a call (0: none), which has to do for a stack larger than NATIVE_STACK_LOOK. That one is read in about 2.5 ms.
+#define NATIVE_STACK_LOOK (64u * 1024)
+uint32_t native_stack_used(const load_t *l, uint32_t sp);
+
+typedef struct {
+    uint32_t given;                     // what it has for itself: what lslib shows isn't in it
+    bool known;                         // the rest is: it said what it uses
+    uint32_t now, most;                 // of `given`; `most` goes by how far the heap went, which is what it needs to have
+    uint32_t heap, blocks, stack;       // how far the heap went, the most in use in it at once (0: not known), the stack at its deepest
+} native_used_t;
+// `code`: bytes of code beside the arena that are its own; `stack`: native_stack_used(). Whatever is in `use`, nothing is above `given`.
+native_used_t native_used(const load_t *l, uint32_t code, const sos_use_t *use, uint32_t stack);
 
 // --- the two sides ---------------------------------------------------------------------------------
 
@@ -95,6 +116,11 @@ typedef struct {
     volatile int32_t status;
     fault_info_t fault;                 // NATIVE_FAULTED: what is known of it
     box_regs_t regs;
+    // What it uses (native_use_copy()): `use` is as of its last call, and of its end.
+    uint32_t use_at;                    // where the program has it; 0: nowhere
+    volatile sos_use_t use;
+    volatile uint32_t low_sp;           // the lowest stack pointer at a call, in its stack; 0: no call yet
+    volatile uint32_t stack_used;       // at its end; 0: not known
     uint32_t doubles[CORE1_DOUBLES_WORDS];  // the double coprocessor's state while another one's is in it
     volatile uint32_t head;             // bytes ever put into aside->out
     volatile bool err;                  // what is in it went to file 2; changes only while it is empty

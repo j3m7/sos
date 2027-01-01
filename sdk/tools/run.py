@@ -87,7 +87,7 @@ def loader(sos):
 class Program:
     def __init__(self, sos, root, argv):
         self.root, self.files, self.dirs, self.status = os.path.realpath(root), {}, {}, None
-        self.calls = self.most = 0
+        self.calls = self.most = self.use = 0
         with open(argv[0], "rb") as f:
             image = f.read()
         self.apart = APART if image[:4] == b"\x7fELF" and image[7] == 65 else 0
@@ -384,6 +384,9 @@ class Program:
         print(f"memory: program {self.heap - BASE - self.apart}, heap {len(room)}, stack {len(stack)} of {self.top - self.low}, "
               f"files open at once {self.most}, calls {self.calls}"
               + (f", {self.code / 1e6:.1f} MB of code run" if self.code else ""), file=sys.stderr)
+        if self.use:                    # what it tells SOS for `ps` and `time`
+            now, most, to = struct.unpack("<III", self.uc.mem_read(self.use, 12))
+            print(f"it says: {now} in use, {most} at most, heap {to - self.heap}", file=sys.stderr)
 
     def trap(self, uc, number, _):
         pc = uc.reg_read(A.UC_ARM_REG_PC)
@@ -553,6 +556,7 @@ class Program:
             return 0
         if n == 36:
             put(a[0], struct.pack("<II", self.heap, self.low))
+            self.use = a[1] if a[2] == 12 else 0
             return 0
         return -38
 

@@ -49,6 +49,8 @@ typedef struct core1_row {
     uint32_t age_s;
     uint64_t cpu_us;                    // of core 1
     uint32_t mem_bytes;                 // 0: not known
+    uint32_t used_bytes;                // ... and what of it is in use; 0: not known
+    bool looks;                         // core1_row_look() has something to do for it
     bool slow_stack;                    // its stack is in PSRAM for want of SRAM (a script's)
     char what[176];                     // its path and arguments: for its user and root
     uint8_t name_at, name_len;          // everybody's part of `what`: its name. Length 0: there is none to show
@@ -113,6 +115,7 @@ typedef struct {
     // For core1_row(): what it says of the task `i`, from 0; false past the last. A task that is alone finds its number,
     // state and times filled in. NULL: `ps` shows the name.
     bool (*row)(unsigned i, core1_row_t *r);
+    void (*look)(unsigned i);           // core1_row_look(); NULL: no row has anything for it
     // `kill` (shell/ps_cmd.c), which has looked the number up in the rows and checked the rights: ask that one to end.
     // NULL, or why it goes on. Without it the task can't be stopped (a test's).
     const char *(*kill)(uint32_t id);
@@ -197,6 +200,9 @@ uint32_t core1_task_seconds(void);
 
 // What runs, one after the other from i = 0; false past the last.
 bool core1_row(unsigned i, core1_row_t *r);
+// For `ps`, before it asks for row i: what takes too long to do for every row at once, up to 2.5 ms (a program's stack). The row
+// has it then. Not for who only looks for a number.
+void core1_row_look(unsigned i);
 // Everybody may see `what` from `at` up to `end`.
 static inline void core1_row_name(core1_row_t *r, size_t at, size_t end) {
     r->name_at = (uint8_t)at;

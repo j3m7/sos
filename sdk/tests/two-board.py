@@ -110,7 +110,7 @@ def rows(s):
         return {}
     found = {}
     for line in out[head.end():].splitlines():
-        m = re.match(r" *(\d+)  (\S+) +(\S+(?: %\d)?) +(\w+) +(\S+) +(\S+) +(-|\d+ \w+)  (.*)", line)
+        m = re.match(r" *(\d+)  (\S+) +(\S+(?: %\d)?) +(\w+) +(\S+) +(\S+) +(-|(?:[\d.]+ (?:\w+ )?of )?[\d.]+ \w+)  (.*)", line)
         if m:
             found[int(m[1])] = dict(zip(("user", "where", "state", "age", "cpu", "memory", "what"), m.groups()[1:]))
     return found

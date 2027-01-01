@@ -803,6 +803,8 @@ unsigned fake_core0_run(const fake_job_t *job, wrong_t w, unsigned at) {
     size_t error_len = strnlen(script_left.error, sizeof(script_left.error));
     if (error_len == sizeof(script_left.error))
         broke("an error with no end");
+    if (script_left.mem_used[0] || script_left.mem_used[1] != script_left.mem_peak)     // all is given back
+        broke("what it used isn't what it says");
     // Not the exact peak: Lua's tables with keys that go by address grow a step earlier or later.
     bool sane = script_left.mem_peak > limit / 16 && script_left.mem_peak <= limit;
     say(" ok %u, peak %s, %" PRIu32 " ms, waiting %u, beats %" PRIu32 " waits %" PRIu32

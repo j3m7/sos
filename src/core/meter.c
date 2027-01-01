@@ -57,6 +57,12 @@ void meter_drop(meter_id_t *id) {
     *id = 0;
 }
 
+void meter_memory(meter_id_t id, const meter_memory_t *m) {
+    int k = place(id);
+    if (k >= 0 && m->most > table[k].f.memory.most)
+        table[k].f.memory = *m;
+}
+
 // The time and the sectors since the last change go to the meter entered then.
 static void count(uint64_t now_us) {
     int k = place(active);

@@ -17,9 +17,9 @@ DESCRIPTION
     session:
 
         alice$ ps
-         ID  USER   WHERE  STATE  AGE   CPU   MEMORY  WHAT
-        104  alice  1      waits  12m  3.1s  2920 KB  /var/bin/mail
-        107  alice  2 %1   runs    3s  2.8s  4708 KB  /var/bin/cc
+         ID  USER   WHERE  STATE  AGE   CPU         MEMORY  WHAT
+        104  alice  1      waits  12m  3.1s  1.1 of 2.9 MB  /var/bin/mail
+        107  alice  2 %1   runs    3s  2.8s  3.2 of 4.6 MB  /var/bin/cc
 
     ID      Its number. No other gets the same before the board restarts.
     WHERE   The session, by its number in 'who': 0 is the console, d1 a
@@ -33,10 +33,17 @@ DESCRIPTION
     CPU     How long it has computed on core 1. What SOS does for it on the
             first core isn't in it ('man time'). For a card job, and for a
             script on a Pico 2 W, it is sampled, so less exact.
-    MEMORY  What it has been given: for a script, its limit. Code that several
-            programs can share isn't in it: 'lslib' lists that. 'slow stack'
-            behind it: the heap was short when the script started, so its
-            stack is in PSRAM too and it runs slower ('man lua').
+    MEMORY  What it uses, of what it has been given; for a script, of its
+            limit. For a program: its code and variables, its stack at the
+            deepest so far, and what it had from malloc() at its last call to
+            SOS, such as a print or a read. 'time' shows the most it used. One
+            size alone is what it was given: the program doesn't say what it
+            uses. That is so for one that never called malloc(), one built
+            before this or without our C library, and a script in Python. Code
+            that several programs can share isn't in it: 'lslib' lists that.
+            'slow stack' behind it: the heap was short when the script
+            started, so its stack is in PSRAM too and it runs slower
+            ('man lua').
     WHAT    A program's path, a script's path and arguments, or how far a card
             job has got; the first 95 bytes of a path. Only its user and root
             see all of this. Others see the name alone: the last part of the

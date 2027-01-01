@@ -614,6 +614,10 @@ char *script_job_error(size_t *cap) {
     return script_left.error;
 }
 
+volatile uint32_t *script_mem_used(void) {
+    return script_left.mem_used;
+}
+
 void script_job_end(bool ok, uint32_t mem_peak, uint32_t run_ms) {
     script_left.ok = ok;
     script_left.mem_peak = mem_peak;

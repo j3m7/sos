@@ -22,6 +22,14 @@
 
 typedef uint8_t meter_id_t;
 
+// What a program that is over used of its memory at most, in bytes (native/run.h's native_used_t).
+typedef struct {
+    char name[24];
+    uint32_t most, given;
+    uint32_t heap, blocks, stack;       // 0: not known
+    bool at_least;                      // `stack` may have been deeper
+} meter_memory_t;
+
 typedef struct {
     uint64_t cpu_us;            // core 0, inside the line's code (interrupts during it included)
     bool core1;                 // it started a task on core 1
@@ -29,6 +37,7 @@ typedef struct {
     uint64_t card_read, card_written;   // sectors the card moved while core 0 was in its code
     uint64_t net_in, net_out;   // bytes its connections took and queued (tls/tls.c)
     uint32_t heap_peak[2];      // the most the heap grew by what it allocated and freed: SRAM, PSRAM
+    meter_memory_t memory;      // of the program or script of the line that used most; `most` 0: none said
 } meter_figures_t;
 
 meter_id_t meter_take(void);                    // 0: the table is full
@@ -40,6 +49,8 @@ void meter_leave(meter_id_t was, uint64_t now_us);
 // The figures so far, the present call's part included. False for a number with no meter.
 bool meter_read(meter_id_t id, uint64_t now_us, meter_figures_t *out);
 unsigned meter_in_use(void);
+// A program of that line has ended. The line keeps the one that used most.
+void meter_memory(meter_id_t id, const meter_memory_t *m);
 
 // Core 1's runner (core/core1.c): a task starts, for the meter entered now if any; and is over.
 // meter_core1_start() for a program that may take turns with another (core/core1_places.h) in two: core 0 says that the
