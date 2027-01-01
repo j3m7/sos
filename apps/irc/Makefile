@@ -5,6 +5,9 @@
 #
 # The options are in files because a line of SOS's shell has 256 bytes; a new source file goes into OBJS and link.opts.
 
+# The shared library: the package libscreen.
+SCREEN = /var/lib/libscreen.so.1
+
 OBJS = \
   irc.o \
   setup.o \
@@ -13,18 +16,10 @@ OBJS = \
   irc_client.o \
   irc_session.o \
   irc_msg.o \
-  ../../sdk/view/view.o \
-  ../../sdk/view/line.o \
-  ../../src/edit/screen.o \
-  ../../src/edit/prompt.o \
-  ../../src/edit/list.o \
-  ../../src/shell/lineedit.o \
-  ../../src/shell/keys.o \
-  ../../src/shell/termtext.o \
-  ../../src/shell/charwidth.o
+  ../../src/shell/termtext.o
 
 irc: $(OBJS) link.opts
-	$(CC) @link.opts -o $@
+	$(CC) @link.opts $(SCREEN) -o $@
 
 %.o: %.c compile.opts
 	$(CC) @compile.opts -c $< -o $@
@@ -32,8 +27,6 @@ irc: $(OBJS) link.opts
 .PHONY: clean
 clean:
 	-rm *.o *.d
-	-rm ../../sdk/view/*.o ../../sdk/view/*.d
-	-rm ../../src/edit/*.o ../../src/edit/*.d
 	-rm ../../src/shell/*.o ../../src/shell/*.d
 	-rm irc
 

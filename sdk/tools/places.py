@@ -158,6 +158,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sos-places-") as d:
         log = f"{d}/log"
         env = {**os.environ, "PLACES": log, "PYTHON": python}
+        if "SOS_ZLIB" not in env and os.path.exists(f"{sdk}/../.git"):      # the copies aren't checkouts: compress.sh can't ask git there
+            deps = f"{sdk}/../tools/deps.sh"
+            pins = subprocess.run([deps, "pins"], capture_output=True, text=True, check=True).stdout
+            commit = next(line.split()[1] for line in pins.splitlines() if line.split()[0] == "zlib")
+            env["SOS_ZLIB"] = subprocess.run([deps, "copy", d, "zlib", commit], capture_output=True, text=True, check=True).stdout.strip()
         jobs = []
         for n, command in (("mail", ["apps/mail/tests/write.sh", tcc]), ("irc", ["apps/irc/tests/test.sh", tcc]),
                            ("cc", ["bash", "-c", CC, "cc", "sdk", tcc])):
