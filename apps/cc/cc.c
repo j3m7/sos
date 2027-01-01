@@ -47,7 +47,8 @@ static void find_base(const char *self) {
 }
 
 #ifdef __FDPIC__                        // made as its programs are, and so is the library beside it
-// Would this link a program in one part? The last -m option counts; with these others nothing is linked with the library.
+// Would this link a program in one part? The last of these options counts; with the others nothing is linked with the library.
+// (-static with -mfdpic is the compiler's to refuse.)
 static int is_one_part(int argc, char **argv) {
     static const char *const others[] = { "-c", "-E", "-S", "-r", "-ar", "-nostdlib" };
     int one = 0;
@@ -55,8 +56,10 @@ static int is_one_part(int argc, char **argv) {
         for (size_t k = 0; k < sizeof others / sizeof *others; k++)
             if (!strcmp(argv[i], others[k]))
                 return 0;
-        if (!strcmp(argv[i], "-mno-fdpic") || !strcmp(argv[i], "-mfdpic"))
-            one = argv[i][2] == 'n';
+        if (!strcmp(argv[i], "-mno-fdpic") || !strcmp(argv[i], "-static"))
+            one = 1;
+        if (!strcmp(argv[i], "-mfdpic"))
+            one = 0;
     }
     return one;
 }
@@ -65,7 +68,7 @@ static int is_one_part(int argc, char **argv) {
 int main(int argc, char **argv) {
 #ifdef __FDPIC__
     if (is_one_part(argc, argv)) {
-        fputs("cc: -mno-fdpic: the C library here is only for programs that can share their code; leave the option out\n", stderr);
+        fputs("cc: the C library here is only for programs that can share their code: leave out -mno-fdpic and -static\n", stderr);
         return 1;
     }
 #endif

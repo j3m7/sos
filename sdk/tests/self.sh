@@ -50,9 +50,11 @@ cc $small -v > said || fail "-v: exit status $?"
 grep -q version said || fail "-v: $(cat said)"
 # A cc in two parts has a library of that form: a program in one part is refused before anything is made; an object file isn't.
 if [ "$(od -An -tu1 -j7 -N1 "$sdk/out/cc" | tr -d ' ')" = 65 ]; then
-    status=0
-    cc $small -mno-fdpic w/hello.c -o w/one 2> said || status=$?
-    if [ "$status" != 1 ] || ! grep -q 'the C library here is only for' said || [ -e w/one ]; then fail "-mno-fdpic: $status, $(cat said)"; fi
+    for o in -mno-fdpic -static; do
+        status=0
+        cc $small $o w/hello.c -o w/one 2> said || status=$?
+        if [ "$status" != 1 ] || ! grep -q 'the C library here is only for' said || [ -e w/one ]; then fail "$o: $status, $(cat said)"; fi
+    done
     cc $small -mno-fdpic -c w/hello.c -o w/one.o
     [ "$(od -An -tu1 -j7 -N1 w/one.o | tr -d ' ')" = 0 ] || fail "-mno-fdpic -c makes the other form"
     cc $small -mno-fdpic -mfdpic w/hello.c -o w/last
