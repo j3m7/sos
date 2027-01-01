@@ -481,6 +481,11 @@ static void say_undated(shell_t *sh, extract_t *x) {
     x->said_undated = true;
 }
 
+// Has the mode every bit that a directory made on the way to an entry has?
+static bool whole_mode(unsigned mode) {
+    return (mode & FS_MODE_DIR) == FS_MODE_DIR;
+}
+
 // The directory x->dest, made by this run, has the entry `e`: its date and mode kept for the end
 // (dir_finish()). `before`: it was there when the entry came, made on the way to an entry in it
 // (make_parents(): as any new directory, FS_MODE_DIR, and only an entry for it sets its mode) or
@@ -505,6 +510,11 @@ static void dir_from(shell_t *sh, extract_t *x, const extract_entry_t *e, bool b
     if (!e->dated)
         say_undated(sh, x);
     uint8_t *rec = kept_find(x, rel, len), *end = x->dates + x->dates_used;
+    // One made on the way is open to all (FS_MODE_DIR), and what is in it with it. A stop makes it as narrow as its entry says
+    // (stop_dirs()); where a run may end without one, it is so from here on, and opened again if a later entry is wider.
+    bool open = before && (!rec || kept_mode(rec) & DIR_OPEN);
+    if (EXTRACT_ENDS_AT_ONCE && open && (!whole_mode(mode) || (rec && !whole_mode(kept_mode(rec)))))
+        dir_set(sh, x, x->dest, NULL, (mode & FS_MODE_DIR) | 0700u);
     if (rec) {
         kept_put(rec, e, mode | (before ? kept_mode(rec) & DIR_OPEN : 0), len,
                  before ? NULL : &x->id);

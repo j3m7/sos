@@ -477,6 +477,14 @@ fs_err_t files_open_new(fs_file_t *f, const fs_cred_t *who, const char *path, fs
     (void)who;
     *made = (fs_id_t){ 0 };
     fs_err_t err = open_as(f, path, SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL | SOS_O_UNFINISHED);
+    if (err == FS_OK) {                 // the open doesn't say on which card it is
+        sos_stat_t st;
+        err = status(SOS_CALL_FSTAT, (uintptr_t)number_of(f), 0, &st);
+        if (err != FS_OK) {
+            (void)on(SOS_CALL_KEEP, path, 1, 0);
+            (void)fs_close(f);
+        }
+    }
     f->flags = MADE;
     return err;
 }

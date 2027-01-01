@@ -18,6 +18,13 @@ typedef enum { EXTRACT_OURS, EXTRACT_OTHER, EXTRACT_UNKNOWN } extract_ours_t;   
 
 #define EXTRACT_KEEP_MODE (~0u)
 
+// A program (apps/tar/): a stop ends it where it is, and nothing of it runs any more.
+#ifdef SOS_PROGRAM
+#define EXTRACT_ENDS_AT_ONCE 1
+#else
+#define EXTRACT_ENDS_AT_ONCE 0
+#endif
+
 // The directory made, private or as any new one. *look: FS_OK, and *id is which one it is; or why the card didn't say, though it was made.
 fs_err_t extract_dir_make(const fs_cred_t *who, const char *path, bool is_private, fs_id_t *id, fs_err_t *look);
 // A date (NULL: none), then a mode, for the directory `id`. What the two sets answer isn't told: then it stays as it was.

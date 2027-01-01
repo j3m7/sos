@@ -3165,13 +3165,11 @@ set(TAR_BUILT_IN_ONLY
     a_card_changed_while_directories_are_dated_is_a_stop
     c_to_the_output_past_a_skipped_path
     c_to_the_output_stopped
-    cf_depth_and_name_limits
     cf_draws_a_progress_line_and_says_its_rate
     cf_leaves_another_file_in_the_temporarys_place
     cf_skips
     cf_stops
     cf_stops_when_the_card_changes_and_deletes_nothing
-    czf_round_trip
     one_log_line_at_the_end
     stops_leave_no_part
     tf_is_paced_by_the_terminal
@@ -3210,7 +3208,7 @@ set(TAR_BUILT_IN_ONLY
     xf_takes_a_directory_made_on_the_way_without_its_identity_as_one_that_was_there
     xf_takes_deep_names_a_directory_at_a_time)
 set(TAR_AT_EACH_CALL program_stopped_at_each_call_leaves_whole_files program_stopped_at_each_call_leaves_the_old_archive_or_the_new
-    program_changes_nothing_on_another_card program_leaves_what_somebody_puts_there_meanwhile)
+    program_changes_nothing_on_another_card program_writes_nothing_on_another_card program_leaves_what_somebody_puts_there_meanwhile)
 add_test(NAME tar_program COMMAND test_tar_program --except ${TAR_BUILT_IN_ONLY} ${TAR_AT_EACH_CALL})
 foreach (each ${TAR_AT_EACH_CALL})
     add_test(NAME tar_${each} COMMAND test_tar_program ${each})

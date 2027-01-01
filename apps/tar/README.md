@@ -10,8 +10,13 @@ They need a firmware without the two commands: with them, `pkg` refuses this pac
 **What is different**
 
 - **Ctrl-C** ends the program at once: no counts and no `stopped:` line. The file it was writing goes, and what was extracted whole stays.
-  The directories it had made, and hadn't given their date and mode yet, stay private (0700), all of them. Extracting again doesn't open
-  those, as a directory that is there is only narrowed. Remove what was extracted first, or use `chmod`.
+  Directories it had made for an entry of their own, and hadn't given their date and mode yet, stay private (0700), all of them. One that
+  a file in it needed first has the ordinary mode (0755) until its own entry comes, and from then on is no wider than that says.
+  Extracting again doesn't open a private one, as a directory that is there is only narrowed. Remove what was extracted first, or use
+  `chmod`.
+- **Names** (`-v`, `tar t`, `unzip -l`) come a few at a time, within about a quarter of a second while it works.
+- **`tar c` to the output** that fails or is stopped: the command behind it isn't told that the archive is cut. In a script or a job
+  without a terminal it writes the archive to the output also where nothing takes it, for want of `f`.
 - **No line in the log** at the end.
 - **Another user's command may run between two of its steps.** So each step says which file it is about: what somebody else puts in the
   place of a file or a directory that tar made keeps its contents, owner and mode, and tar says that it skipped the entry. What is in an
@@ -29,4 +34,6 @@ exactly the same path on the other card is removed.
 
 On a PC: `just packages` makes the package. `apps/tar/build.sh` makes the two programs, after `sdk/tools/build-self.sh`. Two files are
 only the program's: `card.c` has the firmware's file layer by a program's calls, and `host.c` its shell. `tests/` has what is tried in
-the emulator; the tests of every rule are the command's own (`tests/test_tar.c`, `tests/test_unzip.c`), run over the programs too.
+the emulator. The command's own tests (`tests/test_tar.c`, `tests/test_unzip.c`) run over the programs too, but for those that count a
+job's steps, log lines or the firmware's memory (`tests/CMakeLists.txt` lists them); tests of their own stop a program, change the card or
+let somebody else act before each of its calls.

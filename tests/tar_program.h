@@ -17,6 +17,7 @@ int tar_program_run(const char *module, shell_t *sh, int argc, char **argv);
 extern unsigned tar_program_calls;              // it has made, or with the last run
 // Before each call is served: another user's turn. true: it isn't served, SOS ends the program there, as after a Ctrl-C.
 extern bool (*tar_program_before)(int number, const char *path);
+extern bool tar_program_write_fails;            // nobody reads its output any more
 extern bool tar_program_terminal;               // it has one for a progress line
 extern unsigned tar_program_lines;              // progress lines drawn
 

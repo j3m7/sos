@@ -20,10 +20,11 @@
 #include "files/openfiles_abi.h"
 #include "files/rm.h"
 #include "native/abi.h"
+#include "net/progconn_abi.h"
 
 unsigned tar_program_calls, tar_program_lines;
 bool (*tar_program_before)(int number, const char *path);
-bool tar_program_terminal;
+bool tar_program_terminal, tar_program_write_fails;
 
 // The program's random numbers, for the tests the predictable ones (stubs/pico/rand.h).
 #define get_rand_64 stub_rand_64
@@ -44,6 +45,7 @@ static openfiles_paths_t paths;
 static openfiles_mark_path_t marks[OPENFILES_MARKS];
 static shell_t *shell;
 static jmp_buf over;
+static int exit_status;                 // of a program that ends itself; -1: it was stopped
 
 __attribute__((visibility("default"))) int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d);
 
@@ -77,6 +79,9 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
             longjmp(over, 1);
     }
     switch (number) {
+    case SOS_CALL_EXIT:
+        exit_status = (int)a;
+        longjmp(over, 1);
     case SOS_CALL_READ:
         if (!a) {
             int n;
@@ -88,6 +93,8 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
         return serve(number, (uint32_t)a, (uint32_t)(c < SOS_IO_MAX ? c : SOS_IO_MAX), 0, 0, NULL, 0, NULL, 0, (void *)b);
     case SOS_CALL_WRITE: {
         size_t n = c < SOS_IO_MAX ? c : SOS_IO_MAX;
+        if (a == 1 && tar_program_write_fails)
+            return -SOS_EIO;
         if (a == 1)
             shell_write(shell, (const char *)b, n);
         else if (a == 2)
@@ -121,7 +128,15 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     case SOS_CALL_RENAME_AS:
         return serve(number, (uint32_t)b, (uint32_t)d & ~0xffffu, 0, 0, path, b, (const void *)c, (d & 0xffff) + (uint32_t)d / (1u << 24), NULL);
     case SOS_CALL_ISATTY:
-        return a == 0 ? !shell_input_piped(shell) : a == 1 && !shell_output_piped(shell);
+        return a == 0 ? !shell_input_piped(shell) && tar_program_terminal : a == 1 && !shell_output_piped(shell);
+    case SOS_CALL_POLL:                 // one, the input (net/progconn.c)
+        if (((sos_poll_t *)a)->handle != SOS_POLL_INPUT || b != 1)
+            abort();
+        return shell_input_piped(shell) ? 0 : -SOS_EBADF;
+    case SOS_CALL_RANDOM:
+        for (size_t i = 0; i < b; i++)
+            ((uint8_t *)a)[i] = (uint8_t)stub_rand_64();
+        return (int)b;
     case SOS_CALL_GETCWD:
         snprintf((char *)a, b, "%s", shell->cwd);
         return (int)strlen(shell->cwd) + 1;
@@ -160,10 +175,12 @@ int tar_program_run(const char *module, shell_t *sh, int argc, char **argv) {
     files.mark_paths = marks;
     files.busy = works_in;
     files.changes_of = &files;
-    volatile int status = -1;
+    volatile int status = exit_status = -1;
     LEAKS(false);
     if (!setjmp(over))
         status = start(argc, argv);
+    else
+        status = exit_status;
     LEAKS(true);
     fs_err_t err;
     while (openfiles_close_one(&files, &err)) {}

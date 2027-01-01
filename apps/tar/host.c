@@ -25,6 +25,7 @@
 #include "files/sdcard.h"
 #include "files/unz_apart.h"
 #include "native/abi.h"
+#include "net/progconn_abi.h"
 #include "shell/progline.h"
 #include "time/tzshow.h"
 #ifdef UNZIP
@@ -43,6 +44,11 @@ static void *job;
 
 // Each look at the clock is a call. The sources look at it with every piece of work, for a progress line four times a second.
 #define LOOKS 16
+
+static void flush(void);
+static size_t out_len;
+static uint64_t flushed_us;             // names don't wait longer than this for more of them
+#define HELD_US 250000u
 
 static uint64_t clock_us;
 static unsigned looks;
@@ -65,6 +71,8 @@ uint64_t shell_now_us(void) { return time_us_64(); }
 // A step ends when the progress line may be due.
 bool loop_step_more(uint64_t t0, uint64_t now, uint64_t budget, unsigned rounds) {
     (void)rounds;
+    if (out_len && now - flushed_us >= HELD_US)
+        flush();
     return now - t0 < budget && !files_card_changed(0);      // that is asked at each step's beginning
 }
 
@@ -73,6 +81,10 @@ static const char *zone(void) { return getenv("TZ"); }
 // For names nobody uses yet and for hashes that an archive's author can't foresee.
 uint64_t get_rand_64(void) {
     static uint64_t key[2];
+    static bool seeded;
+    if (!seeded)
+        sos(SOS_CALL_RANDOM, (uintptr_t)key, sizeof key, 0, 0);     // without it the clocks are left
+    seeded = true;
     look_at_clock();
     key[0] ^= clock_us;
     int64_t now[2] = { 0, 0 };
@@ -121,21 +133,22 @@ void unz_apart_end(unz_t *u) { (void)u; }
 // --- input and output ---
 
 static char out[SOS_IO_MAX];            // what goes to the output, in whole pieces
-static size_t out_len;
 
 static void put(int file, const char *buf, size_t len) {
     while (len) {
         int n = sos(SOS_CALL_WRITE, (uintptr_t)file, (uintptr_t)buf, len, 0);
         if (n <= 0)
-            exit(1);                    // nobody reads any more
+            sos(SOS_CALL_EXIT, 1, 0, 0, 0);     // nobody reads any more
         buf += n;
         len -= (size_t)n;
     }
+    looks = 0;                          // it may have waited for the reader
 }
 
 static void flush(void) {
     size_t n = out_len;
     out_len = 0;
+    flushed_us = clock_us;
     put(1, out, n);
 }
 
@@ -182,12 +195,21 @@ void say_all(shell_t *sh, ...) {
     shell_ewrite(sh, buf, n);
 }
 
-bool shell_input_piped(const shell_t *sh) { (void)sh; return !sos(SOS_CALL_ISATTY, 0, 0, 0, 0); }
+// Not a terminal is not yet a pipe: a script's line and one with its output in a file have neither.
+bool shell_input_piped(const shell_t *sh) {
+    (void)sh;
+    sos_poll_t in = { SOS_POLL_INPUT, SOS_POLL_READ, 0 };
+    return sos(SOS_CALL_POLL, (uintptr_t)&in, 1, 0, 0) >= 0;
+}
+
+// For `tar c` alone, which doesn't write an archive to a person's terminal.
 bool shell_output_piped(const shell_t *sh) { (void)sh; return !sos(SOS_CALL_ISATTY, 1, 0, 0, 0); }
 
 int shell_read_in(shell_t *sh, void *buf, size_t len) {
     (void)sh;
+    flush();                            // it may wait for long
     int n = sos(SOS_CALL_READ, 0, (uintptr_t)buf, len, 0);
+    looks = 0;
     return n > 0 ? n : n ? SHELL_IN_FAILED : SHELL_IN_END;
 }
 
