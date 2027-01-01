@@ -166,7 +166,7 @@ DESCRIPTION
     takes 1, 6 or 11, whichever has the fewest and weakest access points on
     or near it. A scan hears who is there, not how much they send: a channel
     with one busy network may be worse than one with three quiet ones, and
-    then it is yours to set. The start takes 0.7 s longer, 5 s at most; if
+    then it is yours to set. The start takes 0.7 s longer, 8 s at most; if
     the scan fails or hears nothing the channel is 6. It is chosen at the
     start only, as a move would interrupt the clients: 'wifi ap off' and
     'on', or 'reboot', choose again.

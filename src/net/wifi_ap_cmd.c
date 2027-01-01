@@ -79,7 +79,8 @@ static void show(shell_t *sh) {
         if (channel)
             shell_printf(sh, "           %u from the next start on%s\n", channel, when);
         else
-            shell_printf(sh, "           chosen automatically from the next start on%s\n", when);
+            shell_printf(sh, join ? "           chosen automatically at a start with no network joined\n"
+                             : "           chosen automatically from the next start on\n");
     }
     char now[PREFIX_TEXT + 4];
     address_text(s.address, s.prefix, now, sizeof(now));

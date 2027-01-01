@@ -438,9 +438,9 @@ Wi-Fi starts. Its longest is 848 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
 - **A scan hears beacons, not traffic,** so this is the channel with the fewest and weakest neighbours, which
   need not be the quietest. Measuring how busy each one is would take longer, on a radio that waits.
 - **The network isn't on the air yet,** so no client loses anything. It starts 0.7 s later, at boot too. The
-  scan has 5 s: if it doesn't end, doesn't start or hears nothing, the channel is 6 and the network starts.
+  scan has 8 s: if it doesn't end, doesn't start or hears nothing, the channel is 6 and the network starts.
 - **At the start only.** A move later would interrupt the clients for 1 to 1.5 s. A restart by itself, for an
-  address that collides, keeps the channel.
+  address that collides, keeps the channel it was on, and a start that fails and is tried again the one chosen.
 - With another network joined its channel is used, and nothing is scanned for it.
 - A channel that root set stays, 6 included.
 
