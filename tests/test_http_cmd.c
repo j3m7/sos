@@ -263,6 +263,7 @@ static progconn_t conns;
 static jmp_buf over;
 static int calls, exit_status;
 static int refuse_at = -1, refuse_with; // this call is answered with that
+static bool refused_print;              // ... and it was to print something
 static bool no_reader;                  // of the output
 
 // The program's memory: an allocation from `fail_from` on, `fail_many` of them, is refused.
@@ -297,8 +298,10 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
         CHECK(!"it goes on without end");
         longjmp(over, 1);
     }
-    if (calls++ == refuse_at && number != SOS_CALL_EXIT && number != SOS_CALL_CLOSE)
+    if (calls++ == refuse_at && number != SOS_CALL_EXIT && number != SOS_CALL_CLOSE) {
+        refused_print = number == SOS_CALL_WRITE && a <= 2;
         return refuse_with;
+    }
     progconn_tick(&conns);
     openfiles_req_t q = { .number = (uint32_t)number, .arg = { (uint32_t)a } };
     void *to = NULL;
@@ -705,20 +708,22 @@ TEST(slow_ends) {
 }
 
 #ifdef SOS_HTTP_PROGRAM
-// Whatever a call answers, the program ends by itself and says something, or all went well.
+// Whatever a call answers, all goes well, or the program ends by itself and says why. Only when it can't print it ends without a word.
 TEST(program_each_call_refused_once) {
     static const int with[] = { -SOS_EAGAIN, -SOS_EIO, -SOS_EBADF, -SOS_ENOMEM, -SOS_ENOSYS, 0 };
     for (size_t w = 0; w < sizeof with / sizeof *with; w++) {
         refuse_with = with[w];
         for (refuse_at = 0; ; refuse_at++) {
             serves(OK "Content-Length: 6\r\n\r\n", "hello\n");
+            refused_print = false;
             run("post https://a/ text");
             if (calls <= refuse_at)
                 break;
             bool whole = !strcmp(out.text, "hello\n") && strstr(err.text, "--- 200, 6 bytes");
-            if (!whole && !failed)
+            bool said = failed && (refused_print || strstr(err.text, "http: "));
+            if (!whole && !said)
                 printf("call %d answered %d: [%s] [%s]\n", refuse_at, refuse_with, out.text, err.text);
-            CHECK(whole || failed);
+            CHECK(whole || said);
         }
         CHECK(refuse_at > 8);
     }

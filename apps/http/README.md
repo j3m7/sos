@@ -13,7 +13,10 @@ SOS's own `http` comes first for now. The program is started by its path, `/var/
 - **A connection lost while the request goes out** is said as one that ended before the answer did, as SOS takes the request whole and
   sends it while the program already waits.
 - **Ctrl-C** ends it where it is.
-- On a firmware from before it, the handshake's time is 0, the certificate's end is `?`, and a root that is missing isn't named.
+- **A pattern** (`*`) in the text of `post` may stand for more names than fit in a line of 256 bytes: SOS's own refuses that, the program
+  sends them.
+- On a firmware from before it, the handshake's time is 0, the certificate's end is `?`, and of a root that is
+  missing nothing more is said than the error.
 
 ## Building it
 
