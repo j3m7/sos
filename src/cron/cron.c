@@ -1658,8 +1658,10 @@ static const char GIVE_PATH[] = "give the path (lua <file>, sh <file>, native <f
 static __attribute__((noinline)) void put_paths(char *what, size_t size, const fs_cred_t *who, uint16_t uid) {
     char word[BYNAME_NAME_MAX + 2], longer[SHELL_LINE_MAX + 1];
     const size_t dir = sizeof(BYNAME_SYSTEM_DIR "/") - 1;
-    unsigned left;
-    while ((left = shell_line_unknown_words(what, word, sizeof(word))) && byname_name_ok(word) && cron_port_installed(who, uid, word)) {
+    for (;;) {
+        const unsigned left = shell_line_unknown_words(what, word, sizeof(word));
+        if (!left || !byname_name_ok(word) || !cron_port_installed(who, uid, word))
+            return;
         const size_t len = strlen(what), n = strlen(word);
         const char *at = what;
         if (len + dir >= size || len + dir >= sizeof(longer))
