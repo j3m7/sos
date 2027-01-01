@@ -780,7 +780,7 @@ target_include_directories(test_progconn PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
 set(NATIVE_HOST_SRC test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c
-    ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
+    ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/progrun.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/native/codeload.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/files/filehash.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/maystart.c
     ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c

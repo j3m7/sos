@@ -121,7 +121,7 @@ static bool start(shell_t *sh, watch_t *w, uint64_t now) {
     w->started = now;
     w->next = now + (uint64_t)w->f.interval * 100000;
     const char *why = shell_capture_start(sh, w->run, sizeof(w->run), cap);
-    if (why && !strcmp(why, "not enough free memory for its output")) {
+    if (why == shell_capture_no_memory) {
         w->f.note = "not enough memory";    // the last frame stays; tried again next time
         screen_changed(&w->scr);
         return true;

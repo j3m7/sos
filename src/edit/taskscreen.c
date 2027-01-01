@@ -320,6 +320,8 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
 
 static void lscr_stop(fshost_t *h, void *self, bool cancel) {
     lscr_t *s = self;
+    if (s->ops->ends)
+        s->ops->ends(s->job);
     if (cancel)
         return;
     // The rest of a paste isn't typed at the prompt. Who ended it knows that the keys before that are gone.

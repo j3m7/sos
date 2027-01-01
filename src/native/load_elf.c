@@ -99,11 +99,17 @@ bool elf_private(const uint8_t *more) {
     return n.finds & SOS_NOTE_PRIVATE;
 }
 
+bool elf_runs_lines(const uint8_t *more) {
+    note_t n;
+    memcpy(&n, more, sizeof n);
+    return n.finds & SOS_NOTE_RUNS_LINES;
+}
+
 static const char *note(note_t *n, const uint8_t *more, bool lib) {
     memcpy(n, more, sizeof *n);
     if (n->name_len != 4 || n->len != (lib ? 44 : 12) || n->type != 1 || memcmp(n->name, "SOS", 4))
         return NOT_OURS;
-    if (n->calls != ELF_CALLS || (n->finds & ~SOS_NOTE_PRIVATE))
+    if (n->calls != ELF_CALLS || (n->finds & ~(SOS_NOTE_PRIVATE | (lib ? 0 : SOS_NOTE_RUNS_LINES))))
         return "the program is built for another version of SOS";
     return NULL;
 }

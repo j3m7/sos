@@ -700,6 +700,7 @@ set(SOS_SOURCES_NATIVE
     src/native/run_call.c
     src/native/run_core1.c
     src/native/run_host.c
+    src/native/progrun.c
     src/native/codeload.c
     src/shell/progmem_cmd.c
     src/shell/progmem_text.c

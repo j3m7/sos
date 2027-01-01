@@ -91,6 +91,8 @@ uint32_t load_code(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
 
 // Such a file, or a library, is marked: its code is never to be written to flash (SOS_NOTE_PRIVATE).
 bool load_private(const uint8_t more[LOAD_MORE]);
+// Such a program is marked: it may run command lines (SOS_NOTE_RUNS_LINES). Of a file that load_layout() takes.
+bool load_runs_lines(const uint8_t more[LOAD_MORE]);
 
 // The layout of such a file with its code at `code`; the arena has the rest, and load_wish() less load_code() is enough for it.
 // Only addresses of the code depend on `code`. NULL, or why not.

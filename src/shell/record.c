@@ -18,7 +18,7 @@ void shell_by_as(const shell_t *sh, uint16_t uid, char *out, size_t len) {
         return;
     }
     const char *user = shell_login_user(sh)[0] ? shell_login_user(sh) : "a script";
-    if (shell_is_console(sh)) {
+    if (sh->io->console) {              // which channel it is, not what may be done there
         snprintf(out, len, "%s on the console", shell_login_user(sh)[0] ? shell_login_user(sh) : "root");
         return;
     }

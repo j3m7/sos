@@ -232,6 +232,9 @@ TEST(notes) {
         { 24, SOS_NOTE_PRIVATE | 1, "the program is built for another version of SOS" },
         { 24, SOS_NOTE_PRIVATE | SOS_NOTE_OWN_CODE, "the program is built for another version of SOS" },
         { 24, SOS_NOTE_PRIVATE, NULL },
+        { 24, SOS_NOTE_RUNS_LINES, NULL },
+        { 24, SOS_NOTE_RUNS_LINES | SOS_NOTE_PRIVATE, NULL },
+        { 24, SOS_NOTE_RUNS_LINES >> 1, "the program is built for another version of SOS" },
         { 20, 4096, NULL },
     };
     for (unsigned i = 0; i < sizeof E / sizeof *E; i++) {
