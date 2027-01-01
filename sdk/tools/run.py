@@ -124,6 +124,9 @@ class Program:
         self.code = 0
         if os.environ.get("COUNT"):         # bytes of code run: about 3 an instruction. Slow.
             uc.hook_add(UC_HOOK_BLOCK, self.count)
+        if os.environ.get("PLACES"):        # what a model of the cache says, for places.py. Slow.
+            import places
+            places.watch(self, BASE, os.path.basename(argv[0]), args)
         self.entry = entry
         keys = os.environ.get("KEYS")
         self.keys = None if keys is None else [w for k in keys.split() for w in self.repeat(k)]
