@@ -13,9 +13,9 @@ for musl's internal headers, where SOS has no threads and no kernel (`atomic.h`,
 streams, networks, processes, time zones and `setlocale()`; in place of the last two are `libc/zone.c` and
 `libc/locale.c`, which are ours.
 
-`libc/heap/aeabi_mem.c` is from https://github.com/matgla/yasos_libc, commit 7b5cd5f13995b43a1d3fb2d7d4a1c1f28991e07c (2026-11-25), by
-Mateusz Stadnik, under the MIT licence it has at its top. The heap itself, `libc/heap/heap.c`, is ours, by the method of TLSF
-(M. Masmano, I. Ripoll, A. Crespo and J. Real, 2004) but with no code of others. The code of `libc/setjmp.S` is ours too.
+The heap, `libc/heap/heap.c`, is ours, by the method of TLSF (M. Masmano, I. Ripoll, A. Crespo and J. Real, 2004) but with no code of
+others. The code of `libc/setjmp.S` and `libc/aeabi.S` is ours too. (Packages that have a file `LICENCE.yasos_libc` were made when one
+file of the library was from https://github.com/matgla/yasos_libc, under the MIT licence.)
 So is that of `libc/sqrt.S`, but for its sequence of instructions for the coprocessor, which is the Raspberry Pi Pico SDK's: BSD-3-Clause, with the text in that file.
 
 Not in this repository, but fetched by `tools/build-cc.sh` from https://github.com/j3m7/tinycc (the commit is in that script): our compiler, TinyCC
