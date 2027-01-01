@@ -31,7 +31,7 @@ static void *more(size_t n) { return sbrk((intptr_t)n); }   // the program's own
 
 static char *room;
 static size_t at, top;
-static void *room_sbrk(intptr_t n) {
+void *room_sbrk(intptr_t n) {
     if (n < 0 || (size_t)n > top - at) {
         errno = ENOMEM;
         return (void *)-1;
@@ -48,10 +48,12 @@ static void *room_sbrk(intptr_t n) {
 #define aligned_alloc h_aligned_alloc
 #define posix_memalign h_posix_memalign
 #define malloc_usable_size h_usable
-#define sbrk room_sbrk
+#define __sbrk room_sbrk
+#define __refused h_refused
 #define __sos_use h_use
 #include "../../libc/heap/heap.c"
 struct __sos_use h_use;
+void h_refused(uint32_t to) { (void)to; }
 #undef malloc
 #undef free
 

@@ -94,6 +94,12 @@ typedef struct {
 // `code`: bytes of code beside the arena that are its own; `stack`: native_stack_used(). Whatever is in `use`, nothing is above `given`.
 native_used_t native_used(const load_t *l, uint32_t code, const sos_use_t *use, uint32_t stack);
 
+// The arena in which a program would have got what it was refused, in bytes: `wish` is its address, which may be any number.
+// 0: it is none behind its heap. NATIVE_TOO_MUCH: no program can have that.
+#define NATIVE_TOO_MUCH UINT32_MAX
+uint32_t native_arena(const load_t *l);
+uint32_t native_needed(const load_t *l, uint32_t wish);
+
 // --- the two sides ---------------------------------------------------------------------------------
 
 typedef enum { NATIVE_CLEARING, NATIVE_READY, NATIVE_LOADED } native_stage_t;
@@ -147,6 +153,7 @@ typedef struct {
     volatile sos_use_t use;
     volatile uint32_t low_sp;           // the lowest stack pointer at a call, in its stack; 0: no call yet
     volatile uint32_t stack_used;       // at its end; 0: not known
+    volatile uint32_t refused;          // the highest address it asked for behind its heap (SOS_CALL_HEAP_TO); 0: it never did
     uint32_t doubles[CORE1_DOUBLES_WORDS];  // the double coprocessor's state while another one's is in it
     volatile uint32_t head;             // bytes ever put into aside->out
     volatile bool err;                  // what is in it went to file 2; changes only while it is empty

@@ -141,6 +141,39 @@ for step in 1000 65536 65537 300000 900000; do
         [ "$said" = "all of it" ] || { echo "grow $step${old:+, an older SOS}: $said"; failed=1; }
     done
 done
+# What it was refused goes to SOS, which has no more: the library's own count (MEM_SHOW), and the same end with an older SOS.
+tools/cc.sh "$tcc" --libc -O2 examples/libc/words.c -o out/words-O2
+mkdir -p "$work/root/w"
+seq 1 9000 > "$work/root/w/numbers"
+for old in "" 1; do
+    code=0
+    SOS_OLD=$old MEM_SHOW=1 MEM=$((256 << 10)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/words-O2 w/numbers > "$work/said" 2>&1 || code=$?
+    [ "$code" = 1 ] && grep -q "out of memory" "$work/said" && [ "$(grep -c '^it was refused memory: [1-9][0-9]* bytes' "$work/said")" = "$([ -n "$old" ] && echo 0 || echo 1)" ] ||
+        { echo "words, refused memory${old:+, an older SOS}: $code"; cat "$work/said"; failed=1; }
+done
+MEM_SHOW=1 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/words-O2 w/numbers > "$work/said" 2>&1 || { echo "words: it failed with enough memory"; failed=1; }
+! grep -q "refused" "$work/said" || { echo "words: refused memory that it has"; failed=1; }
+# ... and only when the program got nothing. With so much more, rounded up as SOS's line does, the same is given.
+tools/cc.sh "$tcc" --libc -O2 tests/libc/refused.c -o out/refused-O2
+refused() {     # <KB> <case>: its status, and how many bytes were missing, 0: none were asked for
+    local code=0
+    MEM_SHOW=1 MEM=$(($1 << 10)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/refused-O2 "$2" > "$work/said" 2>&1 || code=$?
+    echo "$code $(sed -n 's/^it was refused memory: \([0-9]*\) bytes.*/\1/p' "$work/said" | grep . || echo 0)"
+}
+for how in large sbrk grows; do
+    most=200000; if [ "$how" = grows ]; then most=60000; fi
+    read -r code missing < <(refused 256 "$how")
+    ((code == 1 && missing > 9000 && missing < most)) || { echo "refused, $how: $code, $missing bytes"; failed=1; }
+    at=$((256 + (missing + 1023) / 1024))
+    [ "$(refused $(((at + 3) / 4 * 4)) "$how")" = "0 0" ] || { echo "refused, $how: with $at KB it isn't enough"; failed=1; }
+done
+for how in back moved; do
+    [ "$(refused 256 "$how")" = "1 0" ] || { echo "refused, $how: $(refused 256 "$how")"; failed=1; }
+done
+for how in huge times aligned; do
+    read -r code missing < <(refused 256 "$how")
+    ((code == 1 && missing > 3 << 30)) || { echo "refused, $how: $code, $missing bytes"; failed=1; }
+done
 # The heap, with every block looked at after each call.
 for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/heap.c -o "out/heap$level"

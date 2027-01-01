@@ -741,8 +741,15 @@ TEST(clears_as_it_is_asked) {
             CHECK_EQ(go(name, (call_t[]){ ASKS, TO(low + 1), TO(0xffffffff), TO(0x20000000), TO(all[i]), TO(low), { .number = SOS_CALL_CLOCK, .a = { end - 4 } }, EXIT(0) }, 8), NATIVE_EXITED);
             for (int k = 1; k < 4; k++)
                 CHECK_EQ((int32_t)answers[k], -SOS_ENOMEM);
+            CHECK_EQ(t.refused, 0xffffffff);    // the highest, not the last
             CHECK(answers[4] == low && answers[5] == low && !answers[6] && opened == 1 && !t.at.mem.gap.end);
         }
+        fresh();
+        CHECK_EQ(go(name, (call_t[]){ ASKS, TO(low + 9), TO(low + 1), TO(low), TO(heap), TO(0), EXIT(0) }, 7), NATIVE_EXITED);
+        CHECK_EQ(t.refused, low + 9);
+        fresh();
+        CHECK_EQ(go(name, (call_t[]){ ASKS, TO(low), TO(0), EXIT(0) }, 4), NATIVE_EXITED);
+        CHECK_EQ(t.refused, 0);
         // One that says nothing of it, or something else, has all of it from then on; what it says later changes nothing.
         static const uint32_t OTHER[] = { 0, 1, SOS_HEAP_ASKS + 1, SOS_HEAP_ASKS ^ 0x80000000u, 0x11202000, 0xffffffff };
         for (unsigned i = 0; i < sizeof OTHER / sizeof *OTHER; i++) {
