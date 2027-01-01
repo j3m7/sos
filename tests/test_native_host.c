@@ -2907,7 +2907,7 @@ TEST(the_memory_it_uses) {
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!n_used && !step(false));
     CHECK(n_used == 1 && !strcmp(used_most.name, "prog") && used_most.most == rest + 67000 && used_most.given == 2 * 1024 * 1024);
-    CHECK(used_most.heap == 60000 && used_most.blocks == 50000 && used_most.stack == 7000);
+    CHECK(used_most.heap == 60000 && used_most.blocks == 50000 && used_most.stack == 7000 && !used_most.at_least);
     native("native /prog");                     // the next one: nothing of the last one's, not even how deep its stack was
     memset((void *)(uintptr_t)t->at.stack_low, 1, 64);          // the loader's
     kind->look(jobs_of_places[0].of);
@@ -2925,10 +2925,21 @@ TEST(the_memory_it_uses) {
     t->use_at = t->at.heap;
     t->use.to = t->at.heap + 1000;
     t->low_sp = t->at.stack_top - 300;
-    CHECK(!step(true) && n_used == 2 && used_most.most == rest + 1300 && used_most.stack == 300 && !used_most.blocks);
+    CHECK(!step(true) && n_used == 2 && used_most.most == rest + 1300 && used_most.stack == 300 && !used_most.blocks && used_most.at_least);
     core1_ends(NATIVE_STOPPED, 0);
     native_poll();
     CHECK_EQ(n_used, 3);                        // its line's number finds nothing by now (core/meter.h)
+    // A stack too large to search: not sure, unless all of it was used.
+    for (int all = 0; all < 2; all++) {
+        native("native /prog");
+        loaded();
+        t->at.stack_low = t->at.stack_top - NATIVE_STACK_LOOK - 8;
+        t->use_at = t->at.heap;
+        t->use.to = t->at.heap + 1000;
+        t->stack_used = all ? NATIVE_STACK_LOOK + 8 : 500;
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false) && used_most.stack == (all ? NATIVE_STACK_LOOK + 8 : 500) && used_most.at_least == !all);
+    }
     nothing_held();
 }
 

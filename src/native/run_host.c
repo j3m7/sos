@@ -191,13 +191,18 @@ static native_used_t used(const prog_t *p, uint32_t stack) {
 
 // What it used, for `time`, while its memory is still its own. Before its end that is as of its last call.
 static void note_memory(const prog_t *p) {
+    const uint32_t whole = p->task->at.stack_top - p->task->at.stack_low;
     uint32_t stack = p->task->stack_used;
-    if (!stack && p->task->low_sp)      // it still runs, or core 1 was reset
+    bool at_least = whole > NATIVE_STACK_LOOK;
+    if (!stack && p->task->low_sp) {    // it still runs, or core 1 was reset
         stack = p->task->at.stack_top - p->task->low_sp;
+        at_least = true;
+    }
     native_used_t u = used(p, stack);
     if (!u.known)
         return;
-    meter_memory_t m = { .most = u.most, .given = u.given, .heap = u.heap, .blocks = u.blocks, .stack = u.stack };
+    meter_memory_t m = { .most = u.most, .given = u.given, .heap = u.heap, .blocks = u.blocks, .stack = u.stack,
+                         .at_least = at_least && u.stack < whole };
     utf8_copy(m.name, sizeof m.name, short_name(p));
     termtext_line(m.name, sizeof m.name - 1, m.name);
     meter_memory(p->meter, &m);

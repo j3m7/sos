@@ -27,6 +27,7 @@ typedef struct {
     char name[24];
     uint32_t most, given;
     uint32_t heap, blocks, stack;       // 0: not known
+    bool at_least;                      // `stack` may have been deeper
 } meter_memory_t;
 
 typedef struct {

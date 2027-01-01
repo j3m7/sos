@@ -66,7 +66,9 @@ DESCRIPTION
             program doesn't ask for another size), however little it used. One
             that went beyond its stack shows all of it. For a program that
             Ctrl-C or the end of a pipe stopped it is the state at its last
-            call to SOS, and so is a stack over 64 KB. The line is left out
+            call to SOS. Then, and for a stack over 64 KB, the stack is the
+            deepest seen at such a call: 'at least'. For a script it is what
+            Lua took for it, without Lua's own stack. The line is left out
             for a program that doesn't say what it uses ('man ps').
 
     'card' and 'net' are left out when there was none. Times are always in
