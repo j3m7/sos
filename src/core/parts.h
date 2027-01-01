@@ -24,12 +24,16 @@
 #define PARTS_HASH 32u
 #ifndef PARTS_MAX
 // Parts at once: programs' and libraries'. One that finds no line is loaded all the same, and nobody shares it.
+#ifdef SOS_CODE_IN_FLASH
+#define PARTS_MAX  9u                    // one that only the writer of copies has (native/codecopy.c)
+#else
 #define PARTS_MAX  8u
+#endif
 #endif
 #ifndef PARTS_USERS
 // References there can be at once. At least as many, or parts_broken() takes a list that is in order for a broken one, and SOS
 // stops. Where the records are (native/run_host.c) the build checks it.
-#define PARTS_USERS 20u
+#define PARTS_USERS 21u
 #endif
 
 // What only `lslib` needs. It lies with the part, in memory that no program can write.
@@ -38,6 +42,7 @@ typedef struct {
     uint64_t size;
     int64_t mtime;
     const char *path;                   // never NULL
+    bool stays_out;                     // no copy of it in flash: the file says so
 } part_file_t;
 
 typedef struct part_ref part_ref_t;
@@ -50,6 +55,7 @@ typedef struct {
     part_ref_t *users;                  // the latest first; never empty
     uint32_t serial;                    // no other part has had it
     bool ready;                         // else it is being loaded, by its only user
+    bool retired;                       // nobody else gets it: parts_retire()
     uint8_t hash[PARTS_HASH];           // once it is ready
 } part_t;
 
@@ -79,7 +85,7 @@ void parts_alone(part_ref_t *r);
 // itself? Then it is a user of it now. False: parts_next() says PARTS_LOAD from now on.
 bool parts_join(part_ref_t *r, uint32_t id, uint64_t file_len, uint32_t code, const uint8_t hash[PARTS_HASH]);
 // The caller knows that part `p` is ready and of the very file it has open, which nobody has changed since it was read
-// (native/codeload.c): a user of it without a hash. Only for libraries. False: it isn't ready, or r has one already.
+// (native/codeload.c): a user of it without a hash. For libraries, and for who copies the code itself. False: it isn't ready, or r has one already.
 bool parts_join_file(part_ref_t *r, uint32_t id, part_t *p);
 
 // A new part in `bytes` of memory the caller took for it, its `code` bytes of code at address `at`, being loaded. False: the list is full, or r has a part already, or there is
@@ -89,6 +95,14 @@ bool parts_new(part_ref_t *r, uint32_t id, uint64_t file_len, void *mem, uint32_
 // It is loaded. If another start has made the same one meanwhile, r is a user of that one now, and the memory of its own
 // comes back, for the caller to free. NULL: it stays. Look at r->part->mem only after this.
 void *parts_loaded(part_ref_t *r, const uint8_t hash[PARTS_HASH]);
+
+// It is being loaded, and its code will be elsewhere than was said: other memory, for the same start. Who waits for it goes on waiting
+// for it. What it had comes back, for the caller to free. NULL: it is ready, or none (a bug), and nothing was changed.
+void *parts_move(part_ref_t *r, void *mem, uint32_t bytes, uint32_t at, const part_file_t *file);
+
+// It is ready, and who starts from now on is to get its code elsewhere: it stays for those who have it, and for a start that is
+// comparing with it already.
+void parts_retire(part_t *p);
 
 // The program is over, or its start: nothing of it runs any more, on either core. If it was the last user, the part's memory
 // comes back, for the caller to free. Right at any time, with whatever r has, and again.

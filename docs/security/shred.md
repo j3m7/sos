@@ -87,7 +87,9 @@ What opens the most goes first, so that being cut off early still destroys nearl
 6. The card: its headers if step 3 couldn't, then all of it with the card's erase command, minutes at most. Sectors
    spread over it are read back, and the report says how many still held something. With `full`, every sector is overwritten first
    with random bytes.
-7. On a Plus 2 W, flash 0x810000 to 0x812fff, the update area's copies and record. **Nothing else outside the
+7. On a Plus 2 W, flash 0x810000 to 0x812fff, the update area's copies and record. Also 0x9f0000 to 0xfeffff,
+   the area for copies of programs' code (`SOS_CODE_IN_FLASH`), whether this build makes any or not: each sector that isn't blank, whatever it holds, up
+   to 75 s for a full one. **Nothing else outside the
    stores is erased:** the partition table is at the start of flash, and without it the board doesn't start.
 8. The history once more, as each start wrote to it.
 9. On a secured board whose root secret was overwritten, the new one (§5). It comes last, so once it is there all else is done.

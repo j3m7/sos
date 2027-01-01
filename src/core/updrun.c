@@ -190,6 +190,9 @@ static void __no_inline_not_in_flash_func(confirm)(void *param) {
     for (unsigned i = 0; i < count_of(pads); i++)
         pads[i] = pads_qspi_hw->io[i];
     uint32_t timing = qmi_hw->m[0].timing, rfmt = qmi_hw->m[0].rfmt, rcmd = qmi_hw->m[0].rcmd;
+#ifdef SOS_CODE_IN_FLASH
+    uint32_t code[2] = { qmi_hw->atrans[2], qmi_hw->atrans[3] };       // core/codeflash.c: core 1 may be in there
+#endif
     __compiler_memory_barrier();
     // Both also empty the QMI's receive queue. With the byte that the SDK's PSRAM setup leaves in
     // it, the ROM reads each flash status one late, and programs a flash that is still erasing.
@@ -202,6 +205,10 @@ static void __no_inline_not_in_flash_func(confirm)(void *param) {
     qmi_hw->m[0].timing = timing;
     qmi_hw->m[0].rfmt = rfmt;
     qmi_hw->m[0].rcmd = rcmd;
+#ifdef SOS_CODE_IN_FLASH
+    qmi_hw->atrans[2] = code[0];
+    qmi_hw->atrans[3] = code[1];
+#endif
     __compiler_memory_barrier();
     (void)*(const volatile uint32_t *)XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE;
     // What it returned says nothing about the sector.

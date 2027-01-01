@@ -9,10 +9,12 @@
 // secret, or with `lock` nothing starts; and a record that nobody but the board could write is needed
 // for any of it.
 
+#include <setjmp.h>
 #include <string.h>
 
 #include "core/secureburn.h"
 #include "core/shredlock.h"
+#include "core/codeflash.h"
 #include "core/shredrun.h"
 #include "core/statecheck.h"
 #include "test.h"
@@ -592,7 +594,89 @@ TEST(a_cut_with_a_spent_page) {
         }
 }
 
+// --- the copies of programs' code ---------------------------------------------------------------------------------
+
+#define SECTORS 4096u                   // 16 MB
+static uint8_t holds[SECTORS];          // 1: something, 0: blank
+static unsigned n_erased, n_alive, until_cut;       // until_cut: erases until the cut
+static uint32_t wont;
+static jmp_buf cut_here;
+static bool s_blank(uint32_t at) { CHECK(at % 4096 == 0); return !holds[at / 4096]; }
+static bool s_erase(uint32_t at) {
+    CHECK(at >= CODEFLASH_OFFSET && at < CODEFLASH_END && at % 4096 == 0);
+    if (!until_cut--)
+        longjmp(cut_here, 1);           // in the middle of it: what the sector holds then is anything but blank
+    n_erased++;
+    if (at != wont)
+        holds[at / 4096] = 0;
+    return at != wont;
+}
+static void s_alive(void) { n_alive++; }
+static const shredrun_sectors_t sectors = { s_blank, s_erase, s_alive };
+static bool code_goes(void) { return shredrun_sectors(&sectors, CODEFLASH_OFFSET, CODEFLASH_END, 4096); }
+static unsigned left_inside(void) {
+    unsigned n = 0;
+    for (uint32_t i = CODEFLASH_OFFSET / 4096; i < CODEFLASH_END / 4096; i++)
+        n += holds[i];
+    return n;
+}
+static void flash_full(unsigned every) {
+    for (uint32_t i = 0; i < SECTORS; i++)
+        holds[i] = i < CODEFLASH_OFFSET / 4096 || i >= CODEFLASH_END / 4096 || i % every == 0;
+    n_erased = n_alive = 0;
+    until_cut = UINT32_MAX;
+    wont = UINT32_MAX;
+}
+static void outside_untouched(void) {
+    for (uint32_t i = 0; i < SECTORS; i++)
+        if (i < CODEFLASH_OFFSET / 4096 || i >= CODEFLASH_END / 4096)
+            CHECK(holds[i]);
+}
+
+TEST(all_copies_go_and_nothing_else) {
+    const unsigned all = (CODEFLASH_END - CODEFLASH_OFFSET) / 4096;
+    CHECK(all == 1536 && CODEFLASH_OFFSET == 0x9f0000 && CODEFLASH_END == 0xff0000);
+    for (unsigned every = 1; every < 4; every++) {
+        flash_full(every);
+        unsigned had = left_inside();
+        CHECK(code_goes() && !left_inside() && n_erased == had && n_alive == all);
+        CHECK(code_goes() && n_erased == had);          // blank ones aren't erased again
+        outside_untouched();
+    }
+}
+
+TEST(a_sector_of_the_copies_that_wont_erase) {
+    const uint32_t at[] = { CODEFLASH_OFFSET, CODEFLASH_OFFSET + 700 * 4096, CODEFLASH_END - 4096 };
+    for (unsigned i = 0; i < 3; i++) {
+        flash_full(1);
+        wont = at[i];
+        CHECK(!code_goes() && left_inside() == 1 && holds[wont / 4096]);
+        CHECK(!code_goes());                            // it is said each time
+        wont = UINT32_MAX;
+        CHECK(code_goes() && !left_inside());
+        outside_untouched();
+    }
+}
+
+TEST(a_cut_among_the_copies) {
+    for (volatile unsigned k = 0; k < 1536; k += k < 5 || k > 1530 ? 1 : 61) {
+        flash_full(1);
+        until_cut = k;
+        if (!setjmp(cut_here)) {
+            (void)code_goes();
+            CHECK(!"it was cut");
+        }
+        CHECK(left_inside() == 1536 - k);
+        until_cut = UINT32_MAX;
+        CHECK(code_goes() && !left_inside() && n_erased == 1536);
+        outside_untouched();
+    }
+}
+
 TEST_MAIN(
+    RUN(all_copies_go_and_nothing_else);
+    RUN(a_sector_of_the_copies_that_wont_erase);
+    RUN(a_cut_among_the_copies);
     RUN(no_new_secret_the_first_time);
     RUN(two_cuts_around_the_new_secret);
     RUN(waiting_says_for_what);

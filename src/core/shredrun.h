@@ -29,7 +29,7 @@ typedef enum {
     SHRED_IDENTITY,                     // owner secret, console password, SSH host key: both copies
     SHRED_SYSTEM, SHRED_NETWORK,        // both copies
     SHRED_FAILCOUNT, SHRED_HISTORY,
-    SHRED_UPDATE,                       // what an update keeps beside its slots (Plus 2 W)
+    SHRED_UPDATE,                       // what an update keeps beside its slots, and the copies of programs' code (Plus 2 W)
     SHRED_AREAS,
 } shred_area_t;
 
@@ -83,6 +83,15 @@ void shredrun_waiting(char out[SHREDRUN_WAITING_MAX], const shred_report_t *repo
 
 // The last words on the console before the restart, for a `shred` without `lock` or `again`.
 const char *shredrun_ending(const shred_report_t *report);
+
+// Every sector from `from` up to `end` that isn't blank, by what is in the flash: so a run that was cut goes on where there is
+// something left. False if one still holds something; the others are erased all the same. `alive` once for each: the watchdog.
+typedef struct {
+    bool (*blank)(uint32_t at);
+    bool (*erase)(uint32_t at);                                     // and seen to be empty
+    void (*alive)(void);
+} shredrun_sectors_t;
+bool shredrun_sectors(const shredrun_sectors_t *ops, uint32_t from, uint32_t end, uint32_t sector);
 
 // The writes that a new root secret needs.
 bool shredrun_burn_allowed(unsigned row, uint32_t old, uint32_t bits);

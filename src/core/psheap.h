@@ -18,7 +18,8 @@
 //   block costs at most a header and the alignment's slack more (docs/design/psram.md §7).
 // - One lock around each call (psheap_lock_enter/exit: core/psheap_board.c's recursive mutex;
 //   none in a host test). The allocation calls walk no list, so the time they hold the lock is
-//   bounded; psheap_largest_block() and psheap_check() walk the whole pool, for `health` only.
+//   bounded; psheap_largest_block(), psheap_check() and psheap_stretch_with() walk the whole pool: for
+//   `health`, and when a request found no room.
 // - Pure C: the host tests run it over an ordinary buffer.
 
 // Set the pool up over [base, base + size). False (no pool) if the region is too small or
@@ -56,6 +57,10 @@ size_t psheap_free_bytes(void);
 size_t psheap_largest_free(void);
 // The largest free block's size, by walking the whole pool: for `health`, not for admissions.
 size_t psheap_largest_block(void);
+// How long the free stretch would be if `p` were freed, by walking the pool as well. 0: it isn't a block of it.
+size_t psheap_stretch_with(const void *p);
+// Would a request for n bytes fit in such a stretch, wherever it has to begin in it?
+bool psheap_fits_with(const void *p, size_t n);
 // TLSF's consistency checks over the free lists and the whole pool: true when both pass.
 bool psheap_check(void);
 

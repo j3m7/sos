@@ -27,6 +27,7 @@ typedef enum {
     FLASHOP_HISTORY,
     FLASHOP_UPDATE,         // the update slots, and what is kept beside them
     FLASHOP_SHRED,          // `shred`: its record, and all the others erased
+    FLASHOP_CODE,           // the copies of programs' code (core/codeflash.h)
 } flashop_store_t;
 bool flashop_run(flashop_store_t store, void (*fn)(void *), void *param);
 
