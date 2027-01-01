@@ -381,6 +381,10 @@ void fshost_run(fshost_t *h, shell_t *s, const fsview_ops_t *ops, void *self, sc
 }
 void fshost_close(fshost_t *h, int result) { (void)h, (void)result; fs.closing = true; }
 void fshost_ask_size(fshost_t *h) { (void)h; sizes_asked++; }
+static bool pass_full;
+static unsigned input_drops;
+void fshost_pass_full(fshost_t *h) { (void)h; pass_full = true; }
+void fshost_drop_input(fshost_t *h) { (void)h; input_drops++; }
 static uint32_t wake_on;
 void fshost_wake_on(fshost_t *h, uint32_t classes) { (void)h; wake_on = classes; }
 void fshost_say(fshost_t *h, bool bad, const char *fmt, ...) {
@@ -2470,7 +2474,7 @@ TEST(ctrl_c_is_a_key) {
     now += 60000000;
     CHECK(view());
     // With no room among the keys that wait it takes the last one's.
-    for (int i = 0; i < 200; i++)
+    for (int i = 0; i < 300; i++)
         key('x');
     key(0x03);
     int got_c = 0;
@@ -2510,6 +2514,83 @@ TEST(ctrl_c_is_a_key) {
     CHECK(!strstr(said, "^C"));
     now += 200000;
     CHECK(ctrl_c_ends());
+}
+
+// A pass over `n` keys that the session has, each a number of its own: those the view lets in.
+static int pass_of_keys(int next, int n) {
+    pass_full = fs.ops->keys_wait(fs.self);
+    while (n-- && !pass_full)
+        key('0' + next++ % 64);
+    CHECK(view());
+    return next;
+}
+
+TEST(a_paste_waits_for_the_program) {
+    uint32_t k[SOS_SCREEN_KEYS_MAX];
+    fresh();
+    screen_open();
+    // 2,000 at once: the program gets all of them, in their order, however long it thinks in between.
+    int sent = 0, got = 0;
+    for (int pass = 0; got < 2000 && pass < 10000; pass++) {
+        sent = pass_of_keys(sent, 2000 - sent);
+        now += 100000;
+        if (pass % 40)
+            continue;
+        screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * SOS_SCREEN_KEYS_MAX, 0, NULL, 0);
+        CHECK(view());
+        int n = answer();
+        memcpy(k, t->aside->data + 4, 4 * (size_t)n);
+        for (int i = 0; i < n; i++)
+            CHECK_EQ(k[i], '0' + got++ % 64);
+    }
+    CHECK_EQ(got, 2000);
+    // It takes none: nothing is lost for 5 s, and a new size still has room.
+    sent = pass_of_keys(0, 1000);
+    CHECK(sent >= 240 && sent <= 256);
+    now += 4900000;
+    CHECK_EQ(pass_of_keys(sent, 1000), sent);
+    fs.ops->resize(fs.self, 24, 80);
+    // Then the rest comes in, and a Ctrl-C behind it is found and has its own 5 s.
+    now += 200000;
+    CHECK_EQ(pass_of_keys(sent, 1000), sent + 1000);
+    key(0x03);
+    now += 4900000;
+    CHECK(view());
+    bool size = false, c = false;
+    for (int n = 1; n > 0;) {
+        screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * SOS_SCREEN_KEYS_MAX, 0, NULL, 0);
+        CHECK(view());
+        n = answer();
+        memcpy(k, t->aside->data + 4, 4 * (size_t)n);
+        for (int i = 0; i < n; i++) {
+            size = size || k[i] == SOS_KEY_RESIZE;
+            c = c || k[i] == 0x03;
+        }
+    }
+    CHECK(size && c);
+    CHECK_EQ(input_drops, 0);
+    // That keys were lost is said, once it is over.
+    said[0] = '\0';
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    CHECK(!view());
+    CHECK_EQ(answer(), 0);
+    CHECK(strstr(said, "keys that it didn't take were dropped"));
+    CHECK_EQ(input_drops, 0);
+    // It ends in the middle of a paste: the rest isn't for the prompt.
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops);
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+    pass_of_keys(0, 1000);
+    said[0] = '\0';
+    core1_prints("fine\n");
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!view());
+    CHECK_EQ(input_drops, 1);
+    CHECK(strstr(said, "5 bytes printed") && strstr(said, "and keys that it didn't take"));
+    step(false);
+    nothing_held();
 }
 
 // The time that core 0 works on its calls isn't its own: a save on a slow card is no hang. What it waits for is.
@@ -4318,6 +4399,7 @@ TEST_MAIN(
     RUN(a_forgotten_screen_and_the_next);
     RUN(screen_stops);
     RUN(ctrl_c_is_a_key);
+    RUN(a_paste_waits_for_the_program);
     RUN(ctrl_c_and_a_slow_call);
     RUN(two_at_once);
     RUN(all_places_taken);

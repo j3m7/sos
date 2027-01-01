@@ -92,6 +92,11 @@ EOF
     has "stopped"
     keys "60x6 e ctrl-r l enter L enter show ctrl-g ctrl-q ctrl-q q" t end
     has "replace? Y yes, N no, A all, Ctrl-G stop"
+    # A Ctrl-C that ends the program is found behind more keys than one answer has; without one all of them are typed.
+    keys "60x6 [ j*100 ctrl-c ]" t end
+    has "line 1 of the text"
+    keys "60x6 e [ x*200 ] ctrl-o ctrl-q q" n end
+    [ "$(head -1 "$work/root/n")" = "$(printf 'x%.0s' {1..200})1" ] || { echo "$level: typed at once: $(head -1 "$work/root/n")"; exit 1; }
     # The editor over it: typed characters past ASCII, a selection with Shift, cut and pasted, saved; the list has the new text.
     keys "30x6 e é 漢 enter ctrl-o show ctrl-q q" u
     has "saved"

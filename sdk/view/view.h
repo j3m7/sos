@@ -40,7 +40,7 @@ uint64_t view_now_us(void);
 // as its bytes one after another; KEYS_NONE when the time is over; or VIEW_FAILED.
 int view_key(screen_t *s, int ms);
 
-// From now on Ctrl-C makes view_key() fail, at once and every time after, whatever keys came with it (64): each loop leaves
+// From now on Ctrl-C makes view_key() fail, at once and every time after, whatever keys wait before it (256): each loop leaves
 // as for a screen that is gone. view_interrupted() then says that it was that. The list, the pager and the editor then name
 // Ctrl-G as the key that stops a search, and Ctrl-C otherwise.
 void view_ctrl_c_ends(void);

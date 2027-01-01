@@ -1103,6 +1103,8 @@ void shell_run_elevated(shell_t *sh, char *line);
 // The question just asked is answered by what is typed from now on: what has arrived already (the rest
 // of a pasted block) is dropped.
 void shell_input_fresh(shell_t *sh);
+// The same for the prompt, from the last step of a job: its rest isn't typed there.
+void shell_input_drop(shell_t *sh);
 // The shell's connection has gone, or someone else's takes it over: its root questions and full-screen
 // programs end, and so does a password being asked for or checked. Root jobs that run go on, and end if
 // they ask or want the screen later (§5.3).

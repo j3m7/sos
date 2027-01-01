@@ -2905,6 +2905,11 @@ void shell_input_fresh(shell_t *sh) {
     sh->in.dropped = false;
 }
 
+void shell_input_drop(shell_t *sh) {
+    shell_input_fresh(sh);
+    sh->in.cut = true;                  // this pass reads no more: the next one's too
+}
+
 // The words are known to shell_args_line() while the handlers start, and only then: put back
 // as they were after (a handler may run a line of its own, as watch's capture does).
 static bool run_words(shell_t *sh, words_t *w, int argc) {

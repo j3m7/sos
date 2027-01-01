@@ -9,7 +9,7 @@ checks no memory protection, and calls the firmware refuses may work here. A fil
 how much memory was touched. With DCP set the program has the double-precision coprocessor, a model of it (dcp.py), and stderr says at the end how many of its instructions ran.
 With KEYS set there is a full screen of 24 x 80, and time passes only while the program waits. KEYS is what is typed, words with
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
-(`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, and
+(`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, `[ a b ]` is there all at once, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
 the program is ended, as by Ctrl-\\; `ctrl-c` is a key. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. TAKEN=3: SOS says nothing of the place in the first file, as when another user took it over. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
@@ -215,6 +215,7 @@ class Program:
         self.entry = entry
         keys = os.environ.get("KEYS")
         self.keys = None if keys is None else [w for k in keys.split() for w in self.repeat(k)]
+        self.together = False
         self.size = (24, 80)
         self.rows, self.clock, self.frames = None, int(os.environ.get("CLOCK", 1_000_000_000)) * 1_000_000, 0
         net = os.environ.get("NET")         # <port> of this PC: every connection goes there, TLS or not
@@ -294,6 +295,17 @@ class Program:
                 return self.resize(k, a)
             self.put(a[0], size + struct.pack("<I", self.key_code(k)))
             return 1
+        if self.together or self.keys[:1] == ["["]:     # `[ a b c ]`: all there at once, and some answers' worth if many
+            if not self.together:
+                self.keys.pop(0)
+            codes = []
+            while self.keys[0] != "]" and len(codes) < min(64, a[1] // 4 - 1):
+                codes.append(self.key_code(self.keys.pop(0)))
+            self.together = self.keys[0] != "]"
+            if not self.together:
+                self.keys.pop(0)
+            self.put(a[0], size + struct.pack(f"<{len(codes)}I", *codes))
+            return len(codes)
         if not self.keys:
             print("^\\")
             self.status = 131

@@ -25,6 +25,7 @@ static int draw_error;
 static screen_t *shown;                         // the one on the terminal
 static int n_rows, n_cols;
 static struct { uint16_t rows, cols; uint32_t key[SOS_SCREEN_KEYS_MAX]; } got;
+static uint32_t keys[4 * SOS_SCREEN_KEYS_MAX];    // those of some answers
 static int n_keys, next_key;
 static unsigned char rest[3];                   // of a character's bytes
 static int n_rest;
@@ -240,20 +241,24 @@ int view_key(screen_t *s, int ms) {
         return VIEW_FAILED;
     if (next_key == n_keys) {
         n_keys = next_key = 0;
-        int n = ask(SOS_CALL_SCREEN_KEY, &got, sizeof got, ms < 0 ? SOS_SCREEN_FOREVER : (unsigned)ms);
-        if (n < 0)
-            return VIEW_FAILED;
-        n_rows = got.rows;
-        n_cols = got.cols;
-        if (!n)
+        int n;
+        do {        // a Ctrl-C that ends the program may be behind more keys than an answer has
+            n = ask(SOS_CALL_SCREEN_KEY, &got, sizeof got, n_keys ? 0 : ms < 0 ? SOS_SCREEN_FOREVER : (unsigned)ms);
+            if (n < 0)
+                return VIEW_FAILED;
+            n_rows = got.rows;
+            n_cols = got.cols;
+            memcpy(keys + n_keys, got.key, (size_t)n * sizeof keys[0]);
+            n_keys += n;
+        } while (n == SOS_SCREEN_KEYS_MAX && ctrl_c_ends && !in_turn && n_keys + n <= (int)(sizeof keys / sizeof keys[0]));
+        if (!n_keys)
             return KEYS_NONE;
-        n_keys = n;
     }
     if (ctrl_c_ends)
         for (int i = next_key; i < (in_turn ? next_key + 1 : n_keys); i++)
-            if (got.key[i] == 0x03)
+            if (keys[i] == 0x03)
                 return was_interrupted();
-    return key_of(got.key[next_key++]);
+    return key_of(keys[next_key++]);
 }
 
 // --- what the three need of the firmware -------------------------------------------------------------------

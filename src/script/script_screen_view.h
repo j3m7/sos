@@ -18,7 +18,8 @@
 
 #include "edit/screen.h"
 
-#define LSV_KEYS 64                 // keys waiting at most; more are dropped
+#define LSV_KEYS 256                // keys waiting at most; more are dropped (lsv_t.lost)
+#define LSV_KEYS_FULL (LSV_KEYS - 8)    // lsv_full(): room is left for a new size and a Ctrl-C
 
 typedef struct {
     char *text;                     // the row's bytes as the script sent them (heap, HEAP_EDIT)
@@ -31,6 +32,7 @@ typedef struct {
     bool cshown;
     uint32_t keys[LSV_KEYS];        // a ring
     unsigned khead, ktail;
+    bool lost;                      // a key was dropped
     uint32_t cp;                    // a UTF-8 character under way: its bits so far
     int need;                       // ... and the continuation bytes still to come
 } lsv_t;
@@ -54,6 +56,8 @@ void lsv_resized(lsv_t *v);
 // Up to max keys from the queue into out; how many.
 int lsv_take(lsv_t *v, uint32_t *out, int max);
 bool lsv_has_keys(const lsv_t *v);
+// The next keys had better wait where they are.
+bool lsv_full(const lsv_t *v);
 bool lsv_has_key(const lsv_t *v, uint32_t k);
 // Every row's memory back to the heap.
 void lsv_free(lsv_t *v);

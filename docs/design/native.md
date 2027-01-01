@@ -752,8 +752,12 @@ script doesn't: there it ends the script, as before.
 - **One that takes its keys and ignores Ctrl-C** is ended by Ctrl-\, as on Linux, at once and whatever it does. The
   program never sees that key. `kill` from another session does the same.
 - **`ssh` to another machine** isn't such a program. There both keys go to the other side, and `~.` leaves.
-- **SOS drops nothing that was typed before a Ctrl-C,** since it may be a key like the others. When the 64 keys that wait
-  leave no room, it takes the last one's place.
+- **SOS drops nothing that was typed before a Ctrl-C,** since it may be a key like the others.
+- **Keys wait for the program.** SOS keeps about 250; the rest of a paste stays in the session, and then with the sender,
+  until the program takes some. One that has taken none for 5 s, without the time core 0 works for it, holds nothing back any more,
+  so that a Ctrl-C or Ctrl-\ behind a paste is found. What has no room then is dropped, a Ctrl-C takes the
+  last one's place, and a line at the end says so. When a program ends with that many waiting, the rest of the
+  paste is dropped too: it isn't typed at the prompt.
 - **The rest of the typed line doesn't run** (`tetris; rm x`) when Ctrl-\ or the 5 s end a program, or when it ends itself
   with 130, as one does that answers Ctrl-C by it.
 - **A program built before this** ignores the key, so its own way to quit or Ctrl-\ ends it.

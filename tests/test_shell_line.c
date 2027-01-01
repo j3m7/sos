@@ -278,6 +278,7 @@ static bool chunky_step(shell_t *sh, void *arg, bool cancel) {
 static int raw_keys_got[64], n_raw_keys, raw_steps, raw_cancels;
 static bool raw_quit;
 static uint64_t raw_key_us;                 // what each key takes
+static bool raw_drops;                      // it ends with shell_input_drop()
 static int raw_holds;                       // steps that say the next pass gives no key
 
 static void fake_raw_key(shell_t *sh, int key, void *arg) {
@@ -305,6 +306,8 @@ static bool fake_raw_step(shell_t *sh, void *arg, bool cancel) {
         raw_cancels++;
         return false;
     }
+    if (raw_quit && raw_drops)
+        shell_input_drop(sh);
     return !raw_quit;
 }
 
@@ -2905,6 +2908,34 @@ static void ctrl_c_behind_page_keys(const shell_io_t *io, int keys) {
 TEST(ctrl_c_overtakes_the_keys_that_wait) {
     ctrl_c_behind_page_keys(&io_drop, 256);
     ctrl_c_behind_page_keys(&io_plain, 40);     // all in the type-ahead: no drop_to needed
+}
+
+// A program that ends in the middle of a paste: with shell_input_drop() no line of the rest runs, in the type-ahead
+// or behind it, and what is typed later does.
+TEST(the_rest_of_a_paste_is_not_for_the_prompt) {
+    for (int drops = 0; drops < 2; drops++) {
+        start(&io_plain);
+        type("raw\r");
+        raw_drops = drops;
+        raw_key_us = 200000;
+        static char in[1000];
+        size_t n = (size_t)snprintf(in, sizeof in, "\x11");
+        while (n < sizeof in - 20)
+            n += (size_t)snprintf(in + n, sizeof in - n, "l1 of a paste\r");
+        int before = n_executed;
+        feed(in);
+        for (int i = 0; i < 50; i++)
+            shell_poll(&sh);
+        raw_key_us = 0;
+        raw_drops = false;
+        CHECK(!shell_job_running(&sh));
+        CHECK_EQ(fake.in_pos, fake.in_len);
+        CHECK((n_executed == before) == (drops == 1));
+        fake_now_us += 200000;
+        before = n_executed;
+        type("l2\r");
+        CHECK_EQ(n_executed, before + 1);
+    }
 }
 
 // The same while the program's work holds every key (a page of a very tall terminal): the next pass.
@@ -16360,6 +16391,7 @@ TEST_MAIN(
     RUN(a_raw_pass_ends_after_100_ms_of_keys);
     RUN(a_raw_step_can_hold_the_keys_for_a_pass);
     RUN(ctrl_c_overtakes_the_keys_that_wait);
+    RUN(the_rest_of_a_paste_is_not_for_the_prompt);
     RUN(ctrl_c_overtakes_work_that_holds_the_keys);
     RUN(ctrl_c_waits_its_turn_in_other_programs);
     RUN(a_raw_pass_does_not_end_inside_a_sequence);

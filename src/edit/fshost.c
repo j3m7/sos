@@ -139,6 +139,10 @@ void fshost_ask_size(fshost_t *h) {
     fsterm_ask_size(&h->term);
 }
 
+void fshost_drop_input(fshost_t *h) {
+    shell_input_drop(h->sh);
+}
+
 // The top view, closed: stopped while its screen is still the terminal's, then the screen given
 // back (the last view) or the next one shown, then freed. False when it was the last: the host
 // is freed too.

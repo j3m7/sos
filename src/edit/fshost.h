@@ -154,6 +154,8 @@ void fshost_pass_full(fshost_t *h);
 
 // Ask the terminal for its size again (Ctrl-L, a view's "resize").
 void fshost_ask_size(fshost_t *h);
+// From a view's stop: what is typed or pasted behind its keys, until nothing comes for a moment, is dropped.
+void fshost_drop_input(fshost_t *h);
 // From a view's step that has nothing to do now: a wake of these classes (core/loopwake.h) steps it before its time.
 void fshost_wake_on(fshost_t *h, uint32_t classes);
 // A message on the top view's bottom line (its prompt_t), until the next key.
