@@ -596,6 +596,10 @@ codeload_step_t __wrap_codeload_step(codeload_t *c, const load_t *l, uint8_t *bu
 codeload_step_t __wrap_codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint32_t room, bool cleared, uint64_t at, uint64_t *due, const char **why) {
     CHECK(room == 4096 || room == 8192);
     CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM) >= 8192, room == 8192);      // it is there, and only then
+    bool beside = false;                // the buffer and its size belong together: the one beside a program's memory has 4 KB
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        beside = beside || (tasks[i] && buf == tasks[i]->aside->data);
+    CHECK_EQ(beside, room == 4096);
     memset(buf, 0xa5, room);            // nobody counts on what an earlier step left
     codeload_step_t is = __real_codeload_step(c, l, buf, room_is && room_is < room ? room_is : room, cleared, at, due, why);
     *(room == 8192 ? &steps_large : &steps_small) += 1;
