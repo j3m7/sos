@@ -12,8 +12,9 @@ string and arithmetic functions of the C library. Some minutes on the PC (--jobs
 the emulator Python's `unicorn`; `expect` also gcc with -m32, and clang.
 
 The cases: hard/corners/ and hard/found/ (programs that once showed a fault), TinyCC's own tests and the generators of random programs from the
-compiler's sources, which build-cc.sh fetches at a fixed commit. hard/random.txt has the seeds, with a hash of each program, as another generator makes
-another program of the same seed. hard/expected.json has what each has to print. EXTRA=<directory> adds programs, <name>.c with <name>.expect.
+compiler's sources, which build-cc.sh fetches at a fixed commit; SOS_TINYCC=<directory> takes those of a compiler under work. hard/random.txt
+has the seeds, with a hash of each program, as another generator makes another program of the same seed. hard/expected.json has what each
+has to print. EXTRA=<directory> adds programs, <name>.c with <name>.expect.
 
 Each case is compiled by itself, the object as it is; its main() gets another name and its other names are made local, so that one
 program can hold many. Those programs run with the shared C library and with -static, from PSRAM, and the first ones also from flash, where SOS
@@ -41,6 +42,7 @@ PC = ["-w", "-std=gnu11", "-fwrapv", "-funsigned-char", "-fno-strict-aliasing", 
 GENERATOR = {"leaf": "leaf", "div": "leaf", "index": "index", "calls": "calls", "stmt": "stmtexpr", "vars": "vars"}
 WHOLE = {"zero": ["thumb-zero-test.py"], "jump": ["thumb-jump-test.py"], **{f"types-{s}": ["thumb-types-test.py", str(s), "120", "3"] for s in (9, 20, 23, 35)}}
 ANY = "(open)"
+CLANG = {"minus_zero_bits"}                                                # where GCC is wrong, as the program says: what clang prints
 OURS = {"rt": None, "neg": None, "unaligned": None, "inline": "right"}      # the compiler's tests/thumb-<name>-test.c; what GCC can't compile has to say that
 HEAP, STACK = 1 << 20, 1 << 18
 MARK = re.compile(r"^#(\d+) begins\n(.*?)\n#\1 ends, (-?\d+)$", re.M | re.S)
@@ -73,7 +75,8 @@ class Work:
     def __init__(self, a):
         self.dir, self.jobs = Path(a.out).resolve(), a.jobs
         self.cc = self.dir / "cc"
-        self.tests = self.cc / "source/tests"
+        self.source = Path(os.environ.get("SOS_TINYCC") or self.cc / "source").resolve()    # as build-cc.sh takes it
+        self.tests = self.source / "tests"
         self.src, self.obj, self.bin = self.dir / "tests2", self.dir / "obj", self.dir / "bin"
         self.root = self.dir / "root"
 
@@ -239,6 +242,8 @@ def make_expected(w, a):
             except subprocess.TimeoutExpired:
                 said.append(None)
         gcc, clang = said
+        if name in CLANG and clang:
+            return name, {"text": plain(clang[0]), "rc": clang[1], "by": "clang"}, ""
         if OURS.get(name):
             return name, {"text": OURS[name], "rc": 0, "by": "the test itself"}, ""
         file = w.tests / "tests2" / (name + ".expect")
@@ -284,7 +289,10 @@ def build(w, a):
     for d in os.environ.get("EXTRA", "").split():
         for f in Path(d).glob("*.expect"):
             want[f.stem] = {"text": plain(f.read_text()), "rc": 0, "by": "its file"}
-    names = [n for n in have if n in want]
+    skip = [n for n in a.skip.split(",") if n]
+    if unknown := set(skip) - set(have):
+        sys.exit(f"--skip: no such case: {sorted(unknown)}")
+    names = [n for n in have if n in want and n not in skip]
     sizes, bad = {}, {}
     for n, r in zip(names, w.map(w.compile, names)):
         (bad if isinstance(r, str) else sizes)[n] = r
@@ -304,7 +312,7 @@ def build(w, a):
     rest = sorted((n for n in sizes if shared[n] and n not in singles), key=lambda n: sha(b"x" + n.encode()))
     singles += rest[:max(0, a.singles - len(singles))]
     plan = {"groups": groups, "forms": forms, "singles": sorted(singles), "want": {n: want[n] for n in sizes}, "not compiled": bad, "sos": need(sh("git", "-C", SOS, "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"), "git").strip(),
-            "compiler": need(sh("git", "-C", w.cc / "source", "rev-parse", "HEAD"), "git").strip(), "cc": sha(SDK / "out/cc"), "libc": sha(SDK / "out/libc.so.1"), "made": {}}
+            "compiler": need(sh("git", "-C", w.source, "describe", "--always", "--dirty", "--abbrev=40", "--exclude", "*"), "git").strip(), "cc": sha(SDK / "out/cc"), "libc": sha(SDK / "out/libc.so.1"), "made": {}, "skipped": skip}
     (w.dir / "plan.json").write_text(json.dumps(plan))
     size = sum(f.stat().st_size for f in w.bin.iterdir())
     print(f"{len(sizes)} cases in {len(groups)} programs, twice ({size >> 10} KB); {len(singles)} for cc itself")
@@ -357,14 +365,17 @@ def main():
     ap.add_argument("--out", default=str(SOS / "build-hard"))
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--singles", type=int, default=150, help="how many cases `cc` compiles on the board")
+    ap.add_argument("--skip", default="", help="build: cases to leave out, with commas")
     ap.add_argument("--board")
     ap.add_argument("--who")
-    ap.add_argument("--user", default="claude", help="who runs the programs; root installs those for flash")
+    ap.add_argument("--user", help="board: who runs the programs, a user of the board; root installs those for flash")
     ap.add_argument("--image", help="the file that was flashed, for its hash")
     ap.add_argument("--parts", default="shared,static,cc,flash")
     ap.add_argument("--minutes", type=float, default=20, help="stop then; --run goes on")
     ap.add_argument("--run", help="a run's directory: go on with it")
     a = ap.parse_args()
+    if a.what in ("board", "all") and not (a.board and a.user):
+        ap.error("a board run needs --board and --user")
     if a.what == "compare":
         sys.path.insert(0, str(HARD))
         from board import compare

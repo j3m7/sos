@@ -12,6 +12,7 @@ from pathlib import Path
 
 SOS = Path(__file__).resolve().parents[3]
 HOME = "hard"                               # the directory in the user's home; removed at the end
+ENDLESS = 45                                # seconds: a program that holds cases takes two or three; it ends with its connection
 FLASHED = 2                                 # how many of the programs root installs, for flash: each copy is some 300 KB of it
 
 
@@ -139,7 +140,7 @@ def board(w, a, verdict, through):
 
         def ask(i):
             for again in (1, 0):
-                text, rc = b.ex(f"{command} {i + at}")
+                text, rc = b.ex(f"{command} {i + at}", limit=ENDLESS)
                 if rc != 255 or "begins" in text or not again:
                     break
                 time.sleep(3)
@@ -159,11 +160,13 @@ def board(w, a, verdict, through):
             lines = [f"cd {HOME}"]
             for k, n in enumerate(names):
                 lines += [f'-own/cc -w -heap-size={w.heap} -stack-size={w.stack} tests2/{n}.c -o tests2/{n}', f"-sha256sum tests2/{n}", f'echo "#{k} begins"',
-                          f'tests2/{n} && echo "#{k} ends, 0" || echo "#{k} ends, $?"', f"-rm tests2/{n}"]
+                          f'native tests2/{n} && echo "#{k} ends, 0" || echo "#{k} ends, $?"', f"-rm tests2/{n}"]
             (run / "lines").write_text("\n".join(lines) + "\n")
-            b.sftp([f"put {run}/lines {HOME}/lines"])
+            b.sftp([f"put {run}/lines {HOME}/lines", f"chmod 755 {HOME}/lines"])
             text, rc = b.ex(f"sh {HOME}/lines", limit=240)
             text = text.replace("\r", "")
+            if "nothing ran" in text:
+                sys.exit(f"the board's sh refuses the lines: {text[-200:]!r}")
             if rc:
                 say(f"sh: status {rc}: {text[-200:]!r}")
                 still_up()
@@ -172,7 +175,7 @@ def board(w, a, verdict, through):
                 m = re.search(rf"^#{k} begins\n(.*?)\n?#{k} ends, (\d+)$", text, re.M | re.S)
                 h = sums.get(f"tests2/{n}")
                 write(f"cc {n}", "no file" if not h else f"another file than in the emulator: {h[:12]}" if h != plan["made"][n] else
-                      verdict(plan["want"][n], (m[1], int(m[2]))) if m else "no end")
+                      verdict({**plan["want"][n], "rc": min(plan["want"][n]["rc"], 1)}, (m[1], min(int(m[2]), 1))) if m else "no end")   # SOS's $?: it failed, no number of its own
             say(f"cc: {len(names)} compiled and run, {time.monotonic() - t:.1f} s")
         (run / "lines").unlink(missing_ok=True)
 
@@ -182,27 +185,53 @@ def board(w, a, verdict, through):
             return
         command = "progmem" if b.ex("progmem")[1] == 0 else "lslib"
         b.sftp([x for k in ks for x in (f"put {w.bin}/shared{k} /var/bin/hard-{k}", f"chmod 755 /var/bin/hard-{k}")], root=True)
-        t = time.monotonic()
-        while True:                         # one is copied at a time, and only while it is in memory: start again those that have no copy yet
-            text = b.ex(command)[0]
-            copies = text.partition("COPY IN FLASH")[2]
-            left = [k for k in ks if not re.search(rf"\bhard-{k}\b", copies)] + ([] if "libc.so.1" in copies else [0])
-            if not left and "being copied" not in text:
-                break
+        t, hashes, ready = time.monotonic(), {}, False
+
+        def watched(run):
+            """Runs it, and lists the programs again and again meanwhile. All lists."""
+            seen, over = [], threading.Event()
+
+            def look():
+                while not over.is_set():
+                    seen.append(b.ex(command)[0])
+            looker = threading.Thread(target=look)
+            looker.start()
+            try:
+                run()
+            finally:
+                over.set()
+                looker.join()
+            return seen
+
+        def rows(seen, k):
+            """(hash, in flash?) of the program in each list that has it whole. An older program of this name has another hash."""
+            return [(m[1], bool(m[2])) for text in seen for m in re.finditer(rf"^ *\S+ \wB +([0-9a-f]{{8}}) +\d+ +/var/bin/hard-{k}( \(in flash\))?", text.partition("COPY IN FLASH")[0], re.M)]
+
+        def copied(name, h, text):
+            return re.search(rf"^ *\S+ \wB +{h} .*\b{re.escape(name)}$", text.partition("COPY IN FLASH")[2], re.M)
+
+        while not ready:                    # one is copied at a time, and only while it is in memory: start again those that have no copy yet
             if time.monotonic() - t > 420 or late():
-                say(f"not in flash after {time.monotonic() - t:.0f} s: {text}")
+                say(f"not in flash after {time.monotonic() - t:.0f} s: {b.ex(command)[0]}")
                 return
+            for k in ks:
+                if k not in hashes:
+                    got = rows(watched(lambda: b.ex(f"hard-{k}")), k)
+                    if got:
+                        hashes[k] = got[-1][0]
+            text = b.ex(command)[0]
+            left = [k for k in ks if k not in hashes or not copied(f"hard-{k}", hashes[k], text)]
+            ready = not left and "being copied" not in text
             if left and "being copied" not in text:
                 b.ex(f"hard-{left[0]} 0 1")
-            time.sleep(4)
-        say(f"in flash after {time.monotonic() - t:.0f} s")
+            if not ready:
+                time.sleep(4)
+        say(f"in flash after {time.monotonic() - t:.0f} s: {hashes}")
         for k in ks:
-            seen = []
-            look = threading.Thread(target=lambda: (time.sleep(1), seen.append(b.ex(command)[0])))
-            look.start()
-            program("flash", k, f"/var/bin/hard-{k}")
-            look.join()
-            say(f"hard-{k} from flash while it ran: {'yes' if re.search(rf'hard-{k} .in flash', seen[0]) else 'not seen'}")
+            got = rows(watched(lambda: program("flash", k, f"/var/bin/hard-{k}")), k)
+            good = got and all(x == (hashes[k], True) for x in got)
+            write(f"flash where hard-{k} ran from", "" if good else f"not always from flash: {got[:4]}")
+            say(f"hard-{k} while it ran: {len(got)} times in the list, {'always' if good else 'NOT always'} from flash")
 
     def chip():
         """The coprocessor itself, against the functions in software and against this PC: a sum over all results."""
