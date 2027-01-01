@@ -538,7 +538,8 @@ static const char *no_memory(size_t arena, bool apart) {
 }
 
 // A program of root's is about to change `path`: recorded as a command's change is (files_note_change()), the first protected
-// path and then once that there are more.
+// path and then once that there are more. What SOS removes at its end (an unfinished file) was recorded as it was made: so this
+// writes nothing when the line has gone and there is no owner to name.
 static void notes_change(void *of, const char *path) {
     prog_t *p = of;
     if (p->noted > 1 || !path_is_protected(path))
@@ -1093,11 +1094,13 @@ static void say_files(prog_t *p, shell_t *sh) {
             continue;
         char *name = (char *)p->aside->data;    // nobody's any more
         termtext_line(name, OPENFILES_PATH - 1, p->aside->marks[i]);
-        shell_eprintf(sh, "native: %s: %s is left (remove it)\n", p->desc, name);
+        shell_eprintf(sh, "native: %s: ", p->desc);     // in pieces: the path alone may be longer than it takes
+        shell_ewrite(sh, name, strlen(name));
+        shell_eprintf(sh, " is left (remove it)\n");
     }
 }
 
-#define LEFT_PIECE 100
+#define LEFT_PIECE 80                   // what LOG_LINE_MAX leaves beside the time and the words
 
 // The end without the shell's job: what report() would have said of its files goes to the log.
 static void finish_unseen(prog_t *p) {

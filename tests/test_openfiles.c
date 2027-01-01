@@ -942,14 +942,14 @@ TEST(marks_and_their_number) {
         CHECK_EQ(c_open(name, UNFINISHED, 0644), 3);
         CHECK_EQ(c_close(3), 0);
     }
-    CHECK_EQ(c_open("e", UNFINISHED, 0644), -SOS_EMFILE);
+    CHECK_EQ(c_open("e", UNFINISHED, 0644), -SOS_ENFILE);
     CHECK(!is_there("/pub/e"));
     CHECK_EQ(on_path(SOS_CALL_UNLINK, "a", 0, 0), 0);               // its own removal frees one
     CHECK_EQ(c_open("e", UNFINISHED, 0644), 3);
     CHECK_EQ(c_close(3), 0);
     CHECK_EQ(two(SOS_CALL_RENAME, "old", "b", 0), 0);               // and so does a file that replaced it
     CHECK_EQ(c_open("f", UNFINISHED, 0644), 3);
-    CHECK_EQ(c_open("g", UNFINISHED, 0644), -SOS_EMFILE);
+    CHECK_EQ(c_open("g", UNFINISHED, 0644), -SOS_ENFILE);
     CHECK_EQ(on_path(SOS_CALL_KEEP, "old", 0, 0), -SOS_ENOENT);
     CHECK_EQ(on_path(SOS_CALL_KEEP, "b", 1, 0), -SOS_ESTALE);
     CHECK_EQ(on_path(SOS_CALL_KEEP, "c", 2, 0), -SOS_EINVAL);
@@ -972,6 +972,27 @@ TEST(marks_and_their_number) {
     setup_pub(&ALICE);
     CHECK_EQ(c_open("sub/a", UNFINISHED, 0644), -SOS_ENOENT);
     CHECK_EQ(ends(), 0);
+}
+
+// Two programs and one name: the second gets none, and its end leaves the first one's alone.
+TEST(two_programs_mark_one_name) {
+    static openfiles_t other;
+    static openfiles_paths_t other_paths;
+    static openfiles_mark_path_t other_marks[OPENFILES_MARKS];
+    setup_pub(&ALICE);
+    CHECK(openfiles_begin(&other, &other_paths, &BOB, "/pub"));
+    other.mark_paths = other_marks;
+    CHECK_EQ(c_open("a", UNFINISHED, 0644), 3);
+    memcpy(data, "a", 1);
+    openfiles_req_t req = { SOS_CALL_OPEN, { UNFINISHED, 0644 }, 1 };
+    CHECK(openfiles_serve(&other, &req, data, &ans));
+    CHECK_EQ(ans.value, -SOS_EEXIST);
+    CHECK_EQ(c_close(3), 0);
+    fs_err_t err;
+    CHECK(!openfiles_close_one(&other, &err));
+    CHECK(is_there("/pub/a"));
+    ends();
+    CHECK(!is_there("/pub/a"));
 }
 
 TEST(a_rename_that_takes_care) {
@@ -1090,6 +1111,12 @@ TEST(hostile_looks_and_changes) {
     a.flags = 2;
     CHECK_EQ(set_if("d", &a), -SOS_EINVAL);
     a = good;
+    a.mode = 010000;                                    // refused before the date is set
+    a.sec = 1000;
+    a.nsec = 0;
+    CHECK_EQ(set_if("d", &a), -SOS_EINVAL);
+    CHECK(date_of("/pub/d") != 1000);
+    a = good;
     a.nsec = 1000000000;
     CHECK_EQ(set_if("d", &a), -SOS_EINVAL);
     CHECK_EQ(set_if("d", &good), 0);                    // nothing to change
@@ -1166,6 +1193,7 @@ TEST_MAIN(
     RUN(an_unfinished_file_goes_at_the_end);
     RUN(only_what_it_made_goes);
     RUN(marks_and_their_number);
+    RUN(two_programs_mark_one_name);
     RUN(a_rename_that_takes_care);
     RUN(a_directory_is_finished_only_if_it_is_still_that_one);
     RUN(a_mode_that_only_loses_bits);

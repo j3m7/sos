@@ -164,7 +164,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
             abort();
         // Every number but those of refusals made before the layer is asked has the layer's error with it.
         bool own = ans.value >= 0 || ans.value == -SOS_EBADF || ans.value == -SOS_EINVAL ||
-                   ans.value == -SOS_EMFILE || ans.value == -SOS_EFBIG || ans.value == -SOS_ENOSYS ||
+                   ans.value == -SOS_EMFILE || ans.value == -SOS_ENFILE || ans.value == -SOS_EFBIG || ans.value == -SOS_ENOSYS ||
                    ans.value == -SOS_ENAMETOOLONG || ans.value == -SOS_ENOENT || ans.value == -SOS_EISDIR ||
                    ans.value == -SOS_EEXIST || ans.value == -SOS_ESTALE;
         if (ans.err == FS_OK ? !own : ans.value >= 0 || -openfiles_errno(ans.err) != ans.value)

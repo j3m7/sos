@@ -551,7 +551,7 @@ class Program:
                 return -22
             unfinished = a[2] & O_UNFINISHED
             if unfinished and len(self.marks()) == 4:
-                return -24
+                return -23
             # Who writes a file has it alone, as in the firmware (fs/fs_table.c).
             name, writes = path(a[0], a[1]), a[2] & 3 != 0
             if any((writes or fcntl.fcntl(fd, fcntl.F_GETFL) & 3) and self.same(fd, name) for fd in self.files.values()):

@@ -268,12 +268,17 @@ void shell_printf(shell_t *s, const char *fmt, ...) {
     say(said, sizeof said, fmt, ap);
     va_end(ap);
 }
+static void err_say(const char *buf, size_t len);
 void shell_eprintf(shell_t *s, const char *fmt, ...) {
     (void)s;
+    char buf[256];                      // what the shell's own takes: SHELL_PRINTF_MAX
     va_list ap;
     va_start(ap, fmt);
-    say(said, sizeof said, fmt, ap);
+    vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
+    size_t n = strlen(said);
+    snprintf(said + n, sizeof said - n, "%s", buf);
+    err_say(buf, strlen(buf));
 }
 void shell_write(shell_t *s, const char *buf, size_t len) {
     (void)s;
@@ -287,14 +292,14 @@ int shell_write_space(shell_t *s) { (void)s; return space; }
 static int err_space = 4096;        // the terminal's, for messages
 static char err_out[4096];
 int shell_ewrite_space(shell_t *s) { (void)s; return err_space; }
-void shell_ewrite(shell_t *s, const char *buf, size_t len) {
-    (void)s;
+static void err_say(const char *buf, size_t len) {
     size_t n = strlen(err_out);
     if (len < sizeof err_out - n) {
         memcpy(err_out + n, buf, len);
         err_out[n + len] = '\0';
     }
 }
+void shell_ewrite(shell_t *s, const char *buf, size_t len) { (void)s; err_say(buf, len); }
 void shell_job_failed(shell_t *s) { (void)s; failed = true; }
 static int dropped_rest;
 void shell_drop_rest(shell_t *s) { (void)s; dropped_rest++; }
@@ -344,7 +349,7 @@ bool shell_input_piped(const shell_t *s) { (void)s; return in_pipe; }
 bool shell_errors_kept(shell_t *s) { (void)s; return errors_kept; }
 bool shell_output_piped(const shell_t *s) { (void)s; return out_pipe; }
 unsigned shell_width(shell_t *s) { (void)s; return 40; }
-void shell_term_ctl(shell_t *s, const char *seq) { shell_eprintf(s, "%s", seq); shell_ewrite(s, seq, strlen(seq)); }
+void shell_term_ctl(shell_t *s, const char *seq) { shell_eprintf(s, "%s", seq); }
 static const char *worked_in;           // somebody's working directory
 const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *s, const char *path, const char **who) {
     CHECK(cred && !s);
@@ -474,12 +479,15 @@ void loop_due_now(void) {
         due_at = 0;
 }
 static char logged[256];
+static char log_all[2048];               // each as the log keeps it: cut behind the time and "warning: "
 void log_msg(int pri, const char *fmt, ...) {
     (void)pri;
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(logged, sizeof logged, fmt, ap);
     va_end(ap);
+    size_t n = strlen(log_all);
+    snprintf(log_all + n, sizeof log_all - n, "%.139s\n", logged);
 }
 static char recorded[4][256];           // the changes to protected paths
 static unsigned records;
@@ -1541,7 +1549,7 @@ TEST(unfinished_files) {
     for (int how = 0; how < 7; how++) {
         for (int closed = 0; closed < 2; closed++) {
             fresh();
-            logged[0] = '\0';
+            logged[0] = log_all[0] = err_out[0] = '\0';
             CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
             native("native /prog");
             loaded();
@@ -1569,9 +1577,9 @@ TEST(unfinished_files) {
             CHECK_EQ(ends, 1);
             CHECK_EQ(fs_stat(&FS_ROOT, "/a.part", &st) == FS_OK, how >= 5);
             if (how == 5)
-                CHECK(failed && strstr(said, "native: /prog: /a.part is left (remove it)\n"));
+                CHECK(failed && strstr(err_out, "native: /prog: /a.part is left (remove it)\n"));
             else
-                CHECK(!strstr(said, "is left") && !strstr(logged, "is left"));
+                CHECK(!strstr(err_out, "is left") && !strstr(log_all, "left, remove"));
             job = NULL;
         }
     }
@@ -1585,7 +1593,7 @@ TEST(unfinished_files) {
     fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_IO);
     core1_ends(NATIVE_EXITED, 0);
     while (step(false)) {}
-    CHECK(strstr(said, "/a.part is left") && strstr(said, "/b.part is left"));
+    CHECK(strstr(err_out, "/a.part is left") && strstr(err_out, "/b.part is left"));
     // Nobody there to be told: the log.
     fresh();
     logged[0] = '\0';
@@ -1598,6 +1606,54 @@ TEST(unfinished_files) {
     core1_ends(NATIVE_STOPPED, 0);
     polls(5);
     CHECK(strstr(logged, "left, remove it: /a.part"));
+    job = NULL;
+    // A path of 400 bytes is said whole, in the message and, in pieces, in the log.
+    for (int seen = 0; seen < 2; seen++) {
+        char path[402], *end = path, whole[420] = "";
+        fresh();
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+        native("native /prog");
+        loaded();
+        for (int i = 0; i < 4; i++) {
+            end += sprintf(end, "/%c%098d", 'a' + i, i);
+            if (i < 3)
+                CHECK_EQ(call(SOS_CALL_MKDIR, 0755, 0, path).value, 0);
+        }
+        CHECK_EQ(strlen(path), 400);
+        CHECK_EQ(call(SOS_CALL_OPEN, FLAGS, 0644, path).value, 3);
+        fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_IO);
+        log_all[0] = err_out[0] = '\0';
+        if (seen) {
+            core1_ends(NATIVE_EXITED, 0);
+            while (step(false)) {}
+            const char *at = strstr(err_out, path);
+            CHECK(at && !strncmp(at + 400, " is left (remove it)\n", 21));
+            continue;
+        }
+        CHECK(!step(true));
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(5);
+        for (char *l = log_all; (l = strstr(l, "remove it: ")); ) {
+            l += strlen("remove it: ");
+            l += strncmp(l, "...", 3) ? 0 : 3;
+            strncat(whole, l, strcspn(l, "\n"));
+        }
+        CHECK(!strcmp(whole, path));
+        job = NULL;
+    }
+    // Root's, ended by Ctrl-C: recorded once, as it was made (shell_log_change_as() above wants an owner).
+    fresh();
+    by_root();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/sys"), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, FLAGS, 0644, "/sys/a.part").value, 3);
+    log_all[0] = '\0';
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(5);
+    CHECK(fs_stat(&FS_ROOT, "/sys/a.part", &st) != FS_OK);
+    CHECK(records == 1 && !strcmp(recorded[0], "native: /prog: asks to change /sys/a.part"));
     job = NULL;
 }
 

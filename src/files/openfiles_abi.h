@@ -61,7 +61,7 @@ enum {
 #define SOS_O_TRUNC  01000u
 #define SOS_O_APPEND 02000u             // every write goes to the end
 // Only with CREAT and EXCL: SOS removes the file when the program ends, however that is, unless a rename of it or SOS_CALL_KEEP
-// came before. One that isn't where it was made any more (a directory above it was renamed) stays. A close doesn't count. Not after a reset or a power cut. 4 at once, then -SOS_EMFILE.
+// came before. One that isn't where it was made any more (a directory above it was renamed) stays. A close doesn't count. Not after a reset or a power cut. 4 at once, then -SOS_ENFILE.
 #define SOS_O_UNFINISHED 0x10000000u
 
 #define SOS_RENAME_NEW  0x10000u        // -SOS_EEXIST if the second name is there

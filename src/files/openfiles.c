@@ -233,7 +233,7 @@ static int32_t do_open(openfiles_t *c, ending_t end, uint32_t flags, uint32_t mo
         return -SOS_EMFILE;
     openfiles_mark_t *mark = flags & SOS_O_UNFINISHED ? mark_free(c) : NULL;
     if ((flags & SOS_O_UNFINISHED) && !mark)
-        return -SOS_EMFILE;
+        return -SOS_ENFILE;             // not EMFILE, for which the C library closes other files and asks again
     openfile_t *n = &c->files[i];
     memset(n, 0, sizeof *n);
     fs_err_t err = FS_EXIST;
@@ -431,7 +431,7 @@ static int32_t do_setattr_if(openfiles_t *c, uint32_t first, uint32_t len, const
         return -SOS_EINVAL;
     memcpy(&a, data + first, sizeof a);
     bool dated = a.nsec != SOS_UTIME_OMIT, narrow = a.flags & SOS_ATTR_NARROW;
-    if (!a.card || (a.flags & ~SOS_ATTR_NARROW) || (narrow && a.mode == SOS_MODE_KEEP) || (dated && date_in(a.sec, a.nsec, &t)))
+    if (!a.card || (a.mode != SOS_MODE_KEEP && a.mode > 07777) || (a.flags & ~SOS_ATTR_NARROW) || (narrow && a.mode == SOS_MODE_KEEP) || (dated && date_in(a.sec, a.nsec, &t)))
         return -SOS_EINVAL;
     int32_t e = path_in(c, data, first, c->paths->path, &end);
     if (e)
