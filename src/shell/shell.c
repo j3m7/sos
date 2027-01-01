@@ -3330,7 +3330,7 @@ static const shell_word_t log_words[] = {
     END};
 #ifdef SOS_CODE_IN_FLASH
 static const shell_word_t progmem_flash_words[] = {W("on"), W("off"), END};
-static const shell_word_t progmem_words[] = {{"empty", NULL, SHELL_ROOT}, {"flash", progmem_flash_words, SHELL_ROOT}, END};
+static const shell_word_t progmem_words[] = {W("-v"), {"empty", NULL, SHELL_ROOT}, {"flash", progmem_flash_words, SHELL_ROOT}, END};
 #define PROGMEM_WORDS progmem_words
 #else
 #define PROGMEM_WORDS NULL

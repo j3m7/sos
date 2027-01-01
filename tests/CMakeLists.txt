@@ -584,7 +584,7 @@ add_test(NAME pin_cmd COMMAND test_pin_cmd)
 
 # `ps` and `kill`: the table, and what of it whom is shown (docs/design/ps-kill.md).
 add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/script/script_opts.c
-    ${SOS_ROOT}/src/shell/progmem_cmd.c ${SOS_ROOT}/src/shell/progmem_text.c ${SOS_ROOT}/src/core/parts.c)
+    ${SOS_ROOT}/src/shell/progmem_cmd.c ${SOS_ROOT}/src/shell/progmem_text.c ${SOS_ROOT}/src/core/sensors.c ${SOS_ROOT}/src/core/parts.c)
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
 add_test(NAME ps_cmd COMMAND test_ps_cmd)
@@ -683,16 +683,21 @@ add_executable(test_codearea test_codearea.c ${SOS_ROOT}/src/core/codearea.c ${S
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_codearea PRIVATE ${SOS_ROOT}/src)
 add_test(NAME codearea COMMAND test_codearea)
+# src/core/codeuse.c: how often programs were started, and when last (`progmem -v`).
+add_executable(test_codeuse test_codeuse.c ${SOS_ROOT}/src/core/codeuse.c)
+target_include_directories(test_codeuse PRIVATE ${SOS_ROOT}/src)
+add_test(NAME codeuse COMMAND test_codeuse)
+
 # src/shell/codecopy_cmd.c: what `progmem` says of the copies, and `progmem empty`.
 add_executable(test_codecopy_cmd test_codecopy_cmd.c ${SOS_ROOT}/src/shell/codecopy_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/progmem_text.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/codeuse.c ${SOS_ROOT}/src/core/sensors.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_codecopy_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_codecopy_cmd PRIVATE SOS_CODE_IN_FLASH=1)
 add_test(NAME codecopy_cmd COMMAND test_codecopy_cmd)
 
 # src/core/parts.c, which the test includes: what programs share, in every order of starts and ends
 # (docs/design/shared-code.md §5). And src/shell/progmem_text.c.
-add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/progmem_text.c ${SOS_ROOT}/src/shell/termtext.c)
+add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/progmem_text.c ${SOS_ROOT}/src/core/sensors.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_parts PRIVATE ${SOS_ROOT}/src)
 add_test(NAME parts COMMAND test_parts)
 
@@ -770,7 +775,7 @@ set(NATIVE_HOST_SRC test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c
     ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/progline.c ${FS_MEM_SRC})
 add_executable(test_native_host ${NATIVE_HOST_SRC})
 # And as a test build, which times the program's calls (`load polls`).
 add_executable(test_native_host_timed ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/core/polltime.c)
@@ -778,7 +783,7 @@ target_compile_definitions(test_native_host_timed PRIVATE SOS_TEST_COMMANDS=1)
 # And without shared libraries, as the switch has it.
 add_executable(test_native_host_one ${NATIVE_HOST_SRC})
 # And with code that runs from flash (#2153): all of it once more, and what only that has.
-add_executable(test_native_host_flash ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/native/codecopy.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+add_executable(test_native_host_flash ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/native/codecopy.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/codeuse.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 target_compile_definitions(test_native_host_flash PRIVATE SOS_SHARED_LIBS=1 SOS_CODE_IN_FLASH=1)
 foreach(t native_host native_host_timed native_host_one native_host_flash)
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)

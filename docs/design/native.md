@@ -498,7 +498,7 @@ way to a DMA channel, so what was checked stays as it was.
 | `open` to append | the position is the size at each write |
 | `open` with a mode | made with `FS_O_EXCL` first; only if this call made the file, `fs_set_mode()` with the mode under 022 |
 | `open` to empty a file that must exist | a check, then create and empty: the layer refuses emptying without creating |
-| `rename` | with `FS_RENAME_REPLACE` |
+| `rename` | with `FS_RENAME_REPLACE`. A directory that a shell or a script works in, or one above it, answers `EBUSY` (`rm_cwd_used()`), for `rmdir` too: without saying whose it is |
 | `unlink`, `rmdir` | the first refuses a directory, the second anything else: the layer's remove takes both |
 | `readdir` | up to 32 names and kinds per request, since a request costs a pass of core 0's loop |
 | `fstat` | new in the layer, by the open file; asking by the path is wrong after a rename |
@@ -518,6 +518,20 @@ way to a DMA channel, so what was checked stays as it was.
   had begun is finished or fails as a whole request of at most 4 KB, so no lock of the file system is
   left; only one behind a gap can end half way, with some of the gap's zeros and none of its bytes; the program's files stay locked for others only until these closes. An error at a close is
   printed. No other core 1 task starts before that is done.
+
+- **Looking and changing in one request.** Between two requests of a program another user's command may run, between two
+  steps of a request never. So what `tar` looks at before it changes it has calls of its own (`openfiles_abi.h`):
+
+| Call | What it does in one pass |
+|---|---|
+| `open` with `SOS_O_UNFINISHED` | makes a file that SOS removes when the program ends, in any way, unless a rename or `KEEP` came first. SOS keeps its inode, generation and card, and looks at them again in the pass that removes it: another's file under that name stays |
+| `SOS_CALL_KEEP` | this file is done, or goes now |
+| `SOS_CALL_RENAME_AS` | a rename that replaces nothing, or only of an unfinished file of this program's. With `SOS_RENAME_PERM` the file first takes the mode of one in the directory it goes to, and for root's program its owner and group (`fs_take_mode()`): so a file that root saves stays its owner's |
+| `SOS_CALL_SETATTR_IF` | a date and a mode, if the name still leads to the file that a `stat` gave. `SOS_ATTR_NARROW`: the mode only loses bits |
+| `SOS_CALL_MKDIR_STAT` | makes a directory and says which one |
+
+  A path in a call may have 511 bytes, as on the card; the C library's `PATH_MAX` stays 256. `SOS_CALL_PROGRESS` shows a
+  progress line as `tar`'s is (`shell/progline.h`), through the same filter as everything a program prints.
 
 ### 12.4 Starting and stopping
 
