@@ -65,6 +65,7 @@ endif()
 foreach(f LUA HTTPD WIREGUARD NATIVE PYTHON AP FORWARD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
+add_compile_definitions(SOS_HAVE_PROGRAMS_ONLY=0)      # this one leaves commands out
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
 # sets the property SOS_BOARD_PLUS2 (test_pin_cmd_plus2).
 add_compile_definitions(
@@ -187,6 +188,15 @@ add_executable(test_shell_line test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 target_link_options(test_shell_line PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 add_test(NAME shell_line COMMAND test_shell_line)
+# The build that leaves the ported commands to their programs (SOS_FEATURE_PROGRAMS_ONLY): cases of its own.
+add_executable(test_shell_line_programs_only test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_shell_line_programs_only PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_shell_line_programs_only PRIVATE -Wl,--wrap=heap_zalloc_in)
+target_compile_options(test_shell_line_programs_only PRIVATE -USOS_HAVE_PROGRAMS_ONLY -DSOS_HAVE_PROGRAMS_ONLY=1 -Wno-unused-function -Wno-unused-variable)
+add_test(NAME shell_line_programs_only COMMAND test_shell_line_programs_only)
 # What a build without Lua says of a script and of `lua`: one case of its own.
 add_executable(test_shell_line_no_lua test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -1494,6 +1504,18 @@ target_include_directories(test_cron PRIVATE ${SOS_ROOT}/src)
 # heap_alloc() wrapped: the table loaded while small allocations fail (#889).
 target_link_options(test_cron PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron COMMAND test_cron)
+# The same with SOS_FEATURE_PROGRAMS_ONLY: a case of its own.
+add_executable(test_cron_programs_only stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
+    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_cron_programs_only PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_cron_programs_only PRIVATE -Wl,--wrap=heap_alloc)
+target_compile_options(test_cron_programs_only PRIVATE -USOS_HAVE_PROGRAMS_ONLY -DSOS_HAVE_PROGRAMS_ONLY=1 -Wno-unused-function -Wno-unused-variable)
+add_test(NAME cron_programs_only COMMAND test_cron_programs_only)
 # And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the task's runner in the
 # pool, then that it lands there and a full pool's fallback to SRAM.
 add_executable(test_cron_psram stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
@@ -1654,6 +1676,28 @@ target_include_directories(test_http_gzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/st
 target_compile_options(test_http_gzip PRIVATE -O2)  # a hundred answers a byte at a time, the sanitizers on
 target_link_libraries(test_http_gzip PRIVATE zlib_host)
 add_test(NAME http_gzip COMMAND test_http_gzip)
+# The command `http`, over a fake connection.
+add_executable(test_http_cmd test_http_cmd.c ${SOS_ROOT}/src/net/http.c ${SOS_ROOT}/src/net/http_msg.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c)
+target_include_directories(test_http_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_link_libraries(test_http_cmd PRIVATE zlib_host)
+add_test(NAME http_cmd COMMAND test_http_cmd)
+# The program http (apps/http), a module which the same suite loads, its calls served by the firmware's net/progconn.c.
+add_library(http_program MODULE ${SOS_ROOT}/apps/http/host.c ${SOS_ROOT}/apps/http/conn.c ${SOS_ROOT}/src/net/http.c ${SOS_ROOT}/src/net/http_msg.c
+    ${SOS_ROOT}/src/shell/termtext.c)
+set_source_files_properties(${SOS_ROOT}/apps/http/host.c PROPERTIES COMPILE_DEFINITIONS "malloc=program_malloc;calloc=program_calloc;realloc=program_realloc")
+target_include_directories(http_program PRIVATE ${SOS_ROOT}/apps/http ${SOS_ROOT} ${SOS_ROOT}/src)
+target_compile_definitions(http_program PRIVATE SOS_PROGRAM)
+target_compile_options(http_program PRIVATE -USOS_HAVE_FILES -DSOS_HAVE_FILES=0)
+set_target_properties(http_program PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+target_link_options(http_program PRIVATE -Wl,-Bsymbolic)
+add_executable(test_http_program test_http_cmd.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_http_program PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_compile_definitions(test_http_program PRIVATE SOS_HTTP_PROGRAM="$<TARGET_FILE:http_program>")
+target_link_libraries(test_http_program PRIVATE ${CMAKE_DL_LIBS})
+set_target_properties(test_http_program PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(test_http_program http_program)
+add_test(NAME http_program COMMAND test_http_program)
 
 # src/httpd: the web server's request head and the path it names (docs/design/httpd.md §4).
 add_executable(test_http_req test_http_req.c ${SOS_ROOT}/src/httpd/http_req.c)
@@ -2876,6 +2920,24 @@ if (TARGET wolfcrypt_host)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
     target_link_libraries(test_man_install PRIVATE zlib_host wolfcrypt_host)
     add_test(NAME man_install COMMAND test_man_install)
+    # The same with SOS_FEATURE_PROGRAMS_ONLY, which keeps `man install` alone.
+    add_executable(test_man_install_programs_only ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
+        ${SOS_ROOT}/src/files/untrusted.c
+        ${SOS_ROOT}/src/files/untrusted_warn.c
+        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
+        ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
+        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/bigjob.c
+        ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
+    target_compile_definitions(test_man_install_programs_only PRIVATE FS_MEM_ENTRIES=256)
+    target_include_directories(test_man_install_programs_only PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    target_link_libraries(test_man_install_programs_only PRIVATE zlib_host wolfcrypt_host)
+    add_test(NAME man_install_programs_only COMMAND test_man_install_programs_only)
+    target_sources(test_man_install_programs_only PRIVATE stub_shell_waits.c)
+    target_compile_options(test_man_install_programs_only PRIVATE -USOS_HAVE_PROGRAMS_ONLY -DSOS_HAVE_PROGRAMS_ONLY=1 -Wno-unused-function -Wno-unused-variable)
 endif()
 # src/time/tzzone.c's install through the file layer over its card in memory (FS_MEM_SRC; over
 # ext4 as its twin), with a scripted HTTP client (#994): the commit's tz/zones.bundle.gz
@@ -2983,6 +3045,15 @@ target_include_directories(test_byname_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_byname_fs PRIVATE FS_MEM_ENTRIES=1024)   # a directory of 300 names
 add_test(NAME byname_fs COMMAND test_byname_fs)
+# The same with SOS_FEATURE_PROGRAMS_ONLY: a case of its own.
+add_executable(test_byname_fs_programs_only test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_byname_fs_programs_only PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_byname_fs_programs_only PRIVATE FS_MEM_ENTRIES=1024)
+target_compile_options(test_byname_fs_programs_only PRIVATE -USOS_HAVE_PROGRAMS_ONLY -DSOS_HAVE_PROGRAMS_ONLY=1 -Wno-unused-function -Wno-unused-variable)
+add_test(NAME byname_fs_programs_only COMMAND test_byname_fs_programs_only)
 # The same in a build without native programs (docs/design/native.md §8).
 add_executable(test_byname_fs_plain test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
     ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
@@ -4011,6 +4082,9 @@ add_test(NAME fs_ext4_cuts_rewrites COMMAND test_fs_ext4_cuts --rewrites)
 add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
 add_test(NAME fs_ext4_cuts_rewrites_smallest
     COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
+# Saves over a file that is there, with room on the card and without.
+add_test(NAME fs_ext4_cuts_replaces COMMAND test_fs_ext4_cuts --replaces)
+add_test(NAME fs_ext4_cuts_replaces_full COMMAND test_fs_ext4_cuts --replaces --full 160)
 # The mix of calls under the 64 KB budget of a board without PSRAM, with the cache's clean and
 # checkpoint-waiting blocks given back to make room: cut at every write, so also between a
 # trim's write of a block to its place and the journal's superblock update.
@@ -4513,7 +4587,7 @@ endif()
 # fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change. The last three
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
-    "^fs_ext4_cuts_(appends|rewrites|soak)" "^stage_ext4_replace_cuts$"
+    "^fs_ext4_cuts_(appends|rewrites|replaces|soak)" "^stage_ext4_replace_cuts$"
     "^fs_ext4(_part_[0-9]+)?$" "^fs_ext4_(small_)?(grouped_)?failures$" "^stage_ext4$")
 
 # Nothing is compiled before the libraries' pins are checked against the ones CMake resolved

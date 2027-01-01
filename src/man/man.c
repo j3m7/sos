@@ -96,12 +96,13 @@ static void from_hint(shell_t *sh) {
                       "root: man install --from " CARD_CONF "/man.tgz\n");
 }
 
+#if !SOS_HAVE_PROGRAMS_ONLY
 static void how_to_install(shell_t *sh) {
     shell_eprintf(sh, "no manual pages on the card: 'man install' downloads them from GitHub (the "
                       "board needs\nthe network); or ");
     from_hint(sh);
 }
-
+#endif
 
 static void page_path(char *out, size_t cap, const char *dir, const char *topic) {
     snprintf(out, cap, "%s/%s" MAN_EXT, dir, topic);
@@ -130,6 +131,7 @@ static __attribute__((noinline)) fs_err_t next_entry(fs_dir_t *d, char *topic, c
     return FS_OK;
 }
 
+#if !SOS_HAVE_PROGRAMS_ONLY
 // Is there at least one page in `dir`? (A /sys/man left empty by a failed download counts as no
 // pages, so the offer to download comes again.) Read as `sh` asks (files_cred()). Not inlined,
 // so that its handle isn't on its callers' frames.
@@ -145,6 +147,7 @@ static __attribute__((noinline)) bool have_pages(shell_t *sh, const char *dir) {
     return found;
 }
 
+#endif
 // --- installing ----------------------------------------------------------------------------------
 //
 // The archive comes from GitHub (`man install`, any shell: a fixed source, the firmware's own
@@ -1191,6 +1194,9 @@ static void install(shell_t *sh, bool clean) {
     j->phase = PHASE_DOWNLOAD;
     shell_run_job(sh, install_step, j);
 }
+
+// From here to the topics for Tab: what shows pages. Left out where that is a program's (shell/byname.h).
+#if !SOS_HAVE_PROGRAMS_ONLY
 // No pages on the card: offer the download.
 static void on_install_answer(shell_t *sh, char *answer, void *arg) {
     (void)arg;
@@ -1446,6 +1452,8 @@ static void show_page(shell_t *sh, const char *topic) {
     edit_view_file(sh, path, name);
 }
 
+#endif // !SOS_HAVE_PROGRAMS_ONLY
+
 // Tab after `man`: `install`, and the topics of the pages on the card, installed and the user's
 // own. They come through the file lister (files.c): only while the card is mounted, at most 256
 // entries a directory.
@@ -1489,10 +1497,17 @@ static void install_usage(shell_t *sh) {
 }
 
 void man_command(shell_t *sh, char *args) {
+#if SOS_HAVE_PROGRAMS_ONLY              // only `man install` gets here (byname_passed_on())
+    if (!args) {
+        install_usage(sh);
+        return;
+    }
+#else
     if (!args || !*args) {
         list_pages(sh);
         return;
     }
+#endif
     if (!strncmp(args, "install", 7) && (args[7] == ' ' || !args[7])) {
         // man install [--clean] [--from <file>], or --clean after the file.
         const char *a = args + 7;
@@ -1528,9 +1543,13 @@ void man_command(shell_t *sh, char *args) {
             install(sh, clean);
         return;
     }
+#if SOS_HAVE_PROGRAMS_ONLY
+    install_usage(sh);
+#else
     if (strchr(args, ' ') || !man_topic_ok(args)) {
         install_usage(sh);
         return;
     }
     show_page(sh, strcmp(args, "less") ? args : "more");     // `less` is `more` (#989)
+#endif
 }

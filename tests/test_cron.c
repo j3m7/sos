@@ -266,11 +266,12 @@ byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path
     snprintf(path, psize, "%s", word);
     return BYNAME_NATIVE;
 }
+static bool tar_there;              // the package tar is installed
 static const char *own_bin;         // a name that alice has in her own bin
 // irc and plot-2 are programs in /var/bin; plot is a script there.
 bool cron_port_installed(const fs_cred_t *who, uint16_t uid, const char *name) {
     (void)who;
-    return (!strcmp(name, "irc") || !strcmp(name, "plot-2")) && !(uid == 1000 && own_bin && !strcmp(own_bin, name));
+    return (!strcmp(name, "irc") || !strcmp(name, "plot-2") || (tar_there && !strcmp(name, "tar"))) && !(uid == 1000 && own_bin && !strcmp(own_bin, name));
 }
 const char *cron_port_may_run(const fs_cred_t *who, const char *path) {
     probes++;
@@ -895,9 +896,9 @@ TEST(add_checks) {
         {"cron add every 1m -- 'say a | plot'", GIVE_PATH},
         {"cron add every 1m -- 'say a | ./plot x'", GIVE_PATH},
         {"cron add every 1m -- 'say a | grep a | /var/bin/plot'", GIVE_PATH},
-        // Not a name and no '/': unknown, as before.
-        {"cron add every 1m -- -x", "cron: -x: unknown command"},
-        {"cron add every 1m -- .hidden", "cron: .hidden: unknown command"},
+        // Nor is any other word that is no command.
+        {"cron add every 1m -- -x", GIVE_PATH},
+        {"cron add every 1m -- .hidden", GIVE_PATH},
         {"cron add every 1m -- \"say 'open\"", "cron: "},
         {"cron add every 1m -- lua -e 'print(1)'", LUA_USE ", nothing else"},
         {"cron add every 1m -- lua", LUA_USE ", nothing else"},
@@ -2494,6 +2495,32 @@ TEST(an_installed_program_by_its_name) {
     CHECK(says(&con, &con_chan, "cron add every 1m -- /var/bin/plot", GIVE_PATH));
     CHECK(says(&con, &con_chan, "cron add every 1m -- '\"irc\" x'", GIVE_PATH));
     CHECK(says(&con, &con_chan, "cron add every 1m -- 'irc; plot'", GIVE_PATH));
+    // Each word that stands for a command is looked at, however it is written and whatever stands before it.
+    static const char *const no[] = {
+        "say a | %%; say b | plot", "%% | plot", "say a | %%; say b | %%; ./plot", "say a | %%", "say a;plot", "say a|plot", "say a && plot", "say a || plot", "say a |  plot",
+        "  plot", "plot>f", "say a; plot > f", "pl\"o\"t", "pl\\ot", "say a | \"plot\"", "pl?t", "p*", "say a | pl?t", "say a; p*", "./p*", "/var/bin/p*", "\"p*\"",
+        "plot$?", "say a | plot$?", "say a; $?", "say a | $?", "/var/bin/plot$?", "~/bin/plot", "say a | ~/bin/plot", "say a | irc; pl?t",
+    };
+    for (unsigned i = 0; i < sizeof(no) / sizeof(*no); i++) {
+        fresh();
+        char line[200];
+        snprintf(line, sizeof(line), "cron add every 1m -- '%s'", no[i]);
+        const bool refused = says(&con, &con_chan, line, GIVE_PATH);
+        if (!refused)
+            printf("not refused: %s\n", no[i]);
+        CHECK(refused);
+        // And one that stands in a table is set aside as the table is read.
+        snprintf(tab_file, sizeof(tab_file), "1 every 1m on %s\n", no[i]);
+        tab_len = (int)strlen(tab_file);
+        cron_reset();
+        log_clear();
+        cron_poll();
+        const bool aside = strstr(logged, "give the path") != NULL;
+        if (!aside)
+            printf("not set aside: %s\n", no[i]);
+        CHECK(aside);
+    }
+    fresh();
     own_bin = "irc";
     CHECK(as_says(1000, "cron add every 1h -- irc", GIVE_PATH));
     CHECK(as_says(1001, "cron add every 1h -- irc", "entry 1 added"));
@@ -3735,6 +3762,44 @@ TEST(a_full_pool_sends_the_runner_to_sram) {
 #define POOL_CASES
 #endif
 
+#if SOS_HAVE_PROGRAMS_ONLY
+// An entry from before, with a command that is a program now: kept, listed with what to do, never run, for its owner too.
+TEST(an_entry_with_a_ported_command_is_refused_and_says_so) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "cron: tar is a program now: sudo pkg install tar"));
+    snprintf(tab_file, sizeof(tab_file), "1 every 1m on say a; tar cf b c\n2 every 1m user=1000 on unzip x\n3 every 1m on say fine\n");
+    tab_len = (int)strlen(tab_file);
+    for (int there = 0; there < 2; there++) {           // installed or not
+        tar_there = there;
+        cron_reset();
+        log_clear();
+        cron_poll();
+        CHECK(in_log("cron: entry 1 won't run: tar is a program now: once its package, tar, is installed, add the entry again"));
+        CHECK(in_log("cron: entry 2 won't run: unzip is a program now"));
+        CHECK(!strstr(logged, "cron: entry 3 won't run"));
+        CHECK(in_log("cron: 3 entries loaded"));
+        CHECK(says(&con, &con_chan, "cron", "    refused: tar is a program now: once its package, tar, is installed, add the entry again\n"));
+        CHECK(as_says(1000, "cron", "    refused: unzip is a program now: once its package, tar, is installed"));
+        log_clear();
+        pass(61);
+        pass(5);
+        CHECK(in_log("refused: tar is a program now"));
+        CHECK(in_log("cron 3: fine") && !strstr(logged, "cron 1: a"));
+    }
+    CHECK(says(&con, &con_chan, "cron del 1", "entry 1 deleted"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "entry 1 added"));
+    CHECK(says(&con, &con_chan, "cron", "/var/bin/tar tf a"));
+    // Her own `tar` comes first for alice: the package is there, so it's the path that is asked for.
+    own_bin = "tar";
+    CHECK(as_says(1000, "cron add every 1h -- tar tf a", GIVE_PATH));
+    tar_there = false;
+    CHECK(as_says(1000, "cron add every 1h -- tar tf a", "cron: tar is a program now: sudo pkg install tar"));
+    own_bin = NULL;
+    // Behind another unknown word it is refused as that one is.
+    CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | %%; say b | tar x'", GIVE_PATH));
+}
+TEST_MAIN(RUN(an_entry_with_a_ported_command_is_refused_and_says_so);)
+#else
 TEST_MAIN(
     OVER_THE_POOL
     RUN(add_list_and_file); RUN(a_lua_task_in_a_build_without_lua);
@@ -3815,3 +3880,4 @@ TEST_MAIN(
     RUN(add_warns_of_each_script);
     POOL_CASES
 )
+#endif

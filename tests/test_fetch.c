@@ -57,6 +57,7 @@ const char *http_error(const http_req_t *r) { (void)r; return "failed"; }
 const tls_stats_t *http_tls_stats(const http_req_t *r) { (void)r; return NULL; }
 bool http_plain(const http_req_t *r) { (void)r; return false; }
 unsigned http_redirects(const http_req_t *r) { (void)r; return 0; }
+void http_root_hint(shell_t *sh, const char *command, const http_req_t *r) { (void)sh; (void)command; (void)r; }
 const char *http_url(const http_req_t *r) { (void)r; return "https://h/f"; }
 void http_close(http_req_t *r) { (void)r; }
 
