@@ -331,6 +331,26 @@ TEST(arguments_that_do_not_fit) {
 }
 
 // The figures: 4 KB of code, 1000 bytes of variables, a heap of 10000, a stack of 4096, 96 bytes of arguments.
+// What a refused wish would have taken: the address may be any number.
+TEST(what_was_refused) {
+    for (int apart = 0; apart < 2; apart++) {
+        load_t l = { .apart = apart, .heap = 0x11020000, .stack_low = 0x11100000, .stack_top = 0x11108000 };
+        l.mem.code = (core1_span_t){ apart ? 0x11700000 : 0x11000000, apart ? 0x11710000 : 0x11010000 };
+        l.mem.data = (core1_span_t){ 0x11010000, 0x11109000 };
+        const uint32_t has = apart ? 0xf9000 : 0x109000, most = 8u << 20;
+        CHECK_EQ(native_arena(&l), has);
+        static const uint32_t none[] = { 0, 1, 0x11020000, 0x110fffff, 0x11100000 };
+        for (unsigned i = 0; i < sizeof none / sizeof *none; i++)
+            CHECK_EQ(native_needed(&l, none[i]), 0);
+        CHECK_EQ(native_needed(&l, 0x11100001), has + 1);
+        CHECK_EQ(native_needed(&l, 0x11100000 + (most - has)), most);
+        CHECK_EQ(native_needed(&l, 0x11100001 + (most - has)), NATIVE_TOO_MUCH);
+        CHECK_EQ(native_needed(&l, 0xffffffff), NATIVE_TOO_MUCH);
+        l.mem.data.end = 0x11000000 + most + (apart ? 0x10000 : 0);     // all that there is: nothing more is possible
+        CHECK_EQ(native_needed(&l, 0x11100001), NATIVE_TOO_MUCH);
+    }
+}
+
 TEST(what_is_used) {
     enum { CODE = 0x11200000, DATA = CODE + 4096, HEAP = DATA + 1000, LOW = HEAP + 10000, TOP = LOW + 4096, END = TOP + 96, REST = 4096 + 1000 + 96 };
     const uint32_t NONE = 0xffffffff;
@@ -365,6 +385,7 @@ TEST(what_is_used) {
 }
 
 TEST_MAIN(
+    RUN(what_was_refused);
     RUN(what_is_used);
     RUN(numbers);
     RUN(nothing_in_the_gap);

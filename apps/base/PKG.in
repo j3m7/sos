@@ -1,5 +1,5 @@
 name: base
-version: 1.0.1
+version: 1.0.2
 about: less, edit and man: a pager, an editor and the manual
 needs: libc >= 1.0, libscreen >= 1.2
 board: psram

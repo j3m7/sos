@@ -7,6 +7,7 @@
 
 #include <string.h>
 
+#include "core/memlimit.h"
 #include "net/progconn_abi.h"
 
 static native_look_t answer(int32_t value) {
@@ -269,6 +270,17 @@ uint32_t native_stack_used(const load_t *l, uint32_t sp) {
 
 static uint32_t least(uint32_t a, uint32_t b) {
     return a < b ? a : b;
+}
+
+uint32_t native_arena(const load_t *l) {
+    return l->mem.data.end - (l->apart ? l->mem.data.start : l->mem.code.start);
+}
+
+uint32_t native_needed(const load_t *l, uint32_t wish) {
+    if (wish <= l->stack_low)
+        return 0;
+    uint64_t n = (uint64_t)native_arena(l) + (wish - l->stack_low);
+    return n <= MEMLIMIT_LUA_MAX ? (uint32_t)n : NATIVE_TOO_MUCH;
 }
 
 native_used_t native_used(const load_t *l, uint32_t code, const sos_use_t *use, uint32_t stack) {

@@ -15226,16 +15226,19 @@ TEST(time_reports_how_long_a_line_took) {
     CHECK_HAS("step 3\ntime: 1.234 s\ncpu:  0.000 s\nheap: 0 KB at most\nsos> ");
     CHECK_EQ(count_in_out("time: "), 1);
     clear_out();
-    for (int i = 0; i < 3; i++) {               // the line of its program's memory, after the others
+    for (int i = 0; i < 5; i++) {               // the line of its program's memory, after the others
         job_steps = 3;
         type("time job\r");
         meter_memory(sh.job.meter, &(meter_memory_t){.name = "mail", .most = 1300001, .given = 4 << 20, .heap = i < 2 ? 1200000 : 0,
-                                                     .blocks = i ? 0 : 1100000, .stack = i < 2 ? 9000 : 0, .at_least = i == 1});
+                                                     .blocks = i ? 0 : 1100000, .stack = i < 2 ? 9000 : 0, .at_least = i == 1,
+                                                     .refused = i == 3 ? (5u << 20) + 1 : i == 4 ? UINT32_MAX : 0});
         idle(5);
     }
     CHECK_HAS("heap: 0 KB at most\nmem:  mail 1270 of 4096 KB at most (heap 1172, 1075 in use, stack 9)\nsos> ");
     CHECK_HAS("heap: 0 KB at most\nmem:  mail 1270 of 4096 KB at most (heap 1172, stack at least 9)\nsos> ");
     CHECK_HAS("heap: 0 KB at most\nmem:  mail 1270 of 4096 KB at most\nsos> ");
+    CHECK_HAS("mem:  mail 1270 of 4096 KB at most, refused at 5121 KB\nsos> ");
+    CHECK_HAS("mem:  mail 1270 of 4096 KB at most, refused more than a program can have\nsos> ");
     clear_out();
     fake_now_us += 75012000;
     type("time job\r");
