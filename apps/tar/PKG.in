@@ -1,7 +1,7 @@
 name: tar
 version: 1.0.0
 about: tar and unzip: archives with files, directories, dates and modes
-needs: libc >= 1.1, libcompress >= 1.0
+needs: libc >= 1.0, libcompress >= 1.0
 board: psram
 bin: tar sdk/out/tar unzip sdk/out/unzip
 tree: sdk/out/card/licences-compress
