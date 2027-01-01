@@ -10,7 +10,8 @@ these and 64 others for data and stack. Ends with 3 if that is over 20 %, with 1
 the sources in a directory of its own, and takes one to two minutes.
 
 What it can't see: a program compiled on a board, any other program of ours, and what the tests don't do; SOS's own code and
-the other core, which use the same cache; code against code, as both move together here. The times are estimates: 9 ns for each line of
+the other core, which use the same cache; code against code, as both move together here; where
+the shared C library's code lies on a board: here it moves with the stack. The times are estimates: 9 ns for each line of
 the cache in use and 400 ns for each that has to be fetched, set by one program on a Pico Plus 2 W.
 
 run.py calls watch() when PLACES names a file, which gets a line for each run."""
@@ -87,7 +88,9 @@ set -- "$(cd "$1" && pwd)" "$2"
 "$1/tools/build-self.sh" "$2"
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-mkdir "$root/var" "$root/w"
+mkdir -p "$root/var/lib" "$root/w"
+[ ! -e "$1/out/card/var/lib" ] || cp "$1"/out/card/var/lib/* "$root/var/lib/"
+export LIBS=$root/var/lib
 cp -R "$1/out/card/var/cc" "$root/var/"
 cp "$1"/../apps/tetris/*.[ch] "$root/w/"
 cd "$root"
