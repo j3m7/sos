@@ -97,6 +97,20 @@ EOF
     has "line 1 of the text"
     keys "60x6 e [ x*200 ] ctrl-o ctrl-q q" n end
     [ "$(head -1 "$work/root/n")" = "$(printf 'x%.0s' {1..200})1" ] || { echo "$level: typed at once: $(head -1 "$work/root/n")"; exit 1; }
+    # A paste is drawn once for each 64 keys, not for each key, and shows what a draw for each would: also the rows that
+    # the cursor has pulled along, back up too.
+    paste="x*70 enter*9 up*12 y*40 backspace*3 enter*2 left*5"
+    drawn=()
+    for how in "$paste" "[ $paste ]"; do
+        keys "60x6 e ctrl-end $how show ctrl-q ctrl-q q" n end
+        drawn+=("$(sed -n 's/^(\([0-9]*\) frames)$/\1/p' "$work/out")")
+        grep -v ' frames)$' "$work/out" > "$work/shown${#drawn[@]}"
+    done
+    diff "$work/shown1" "$work/shown2" || { echo "$level: a paste ends with another screen"; exit 1; }
+    [ "${drawn[*]}" = "147 9" ] || { echo "$level: draws: ${drawn[*]}"; exit 1; }
+    # A question that one of its keys opens is there before the program waits for the next.
+    keys "60x6 [ j*3 / l i n ] show ctrl-g q" t end
+    has "Search: lin"
     # The editor over it: typed characters past ASCII, a selection with Shift, cut and pasted, saved; the list has the new text.
     keys "30x6 e é 漢 enter ctrl-o show ctrl-q q" u
     has "saved"

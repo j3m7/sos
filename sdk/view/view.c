@@ -237,8 +237,13 @@ int view_key(screen_t *s, int ms) {
     }
     if (n_rest)
         return rest[--n_rest];
-    if (show(s) < 0)
-        return VIEW_FAILED;
+    // Not after each key of a paste: once for an answer's worth, and always before it asks for more, so before it waits.
+    if (next_key == n_keys || next_key % SOS_SCREEN_KEYS_MAX == 0) {
+        if (show(s) < 0)
+            return VIEW_FAILED;
+    } else if (!screen_drawn(s) && s->begin) {
+        s->begin(s->ctx);               // the rows follow the cursor at every key: the same ones are there in the end
+    }
     if (next_key == n_keys) {
         n_keys = next_key = 0;
         int n;
