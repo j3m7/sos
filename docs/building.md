@@ -234,7 +234,7 @@ A build directory from before 2027-01-01 keeps all three off, and `just build` d
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
 
-**Only the programs, without the commands they replace:** `tar`, `unzip`, `less`, `edit`, `man` and `http` are in the firmware and
+**Only the programs, without the commands they replace:** `tar`, `unzip`, `less`, `edit`, `man`, `watch` and `http` are in the firmware and
 are also programs that a Pico Plus 2 W starts from the card. The built-in ones come first, so the programs are only used in
 a build that leaves those out. `SOS_FEATURE_PROGRAMS_ONLY` is that build. It is there to try the programs before the built-in
 commands go, off by default and in no preset, and needs `SOS_FEATURE_NATIVE`:
@@ -244,7 +244,7 @@ cmake --preset plus2w-release -DSOS_FEATURE_PROGRAMS_ONLY=ON
 cmake --build --preset plus2w-release
 ```
 
-The programs are in the packages `tar` (`tar`, `unzip`), `base` (`less`, `edit`, `man`) and `http`, which aren't published yet.
+The programs are in the packages `tar` (`tar`, `unzip`), `base` (`less`, `edit`, `man`, `watch`) and `http`, which aren't published yet.
 Install them first, then flash, and the board is never without an editor. Make them on a PC and install them from the card:
 
 ```sh
@@ -276,7 +276,7 @@ way. The Pico 2 W always has that one.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager, `gzip`, and, without `SOS_FEATURE_PROGRAMS_ONLY`, the editor, `man`, `tar`, `unzip` and the command `http`.
+commands, `who`/`wall`/`chat`, the pager, `gzip`, and, without `SOS_FEATURE_PROGRAMS_ONLY`, the editor, `man`, `watch`, `tar`, `unzip` and the command `http`.
 Nothing else needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 

@@ -105,6 +105,10 @@ SOS may keep a copy of a program's code in the board's flash, where anybody who 
 `cc -private-code hello.c -o hello` marks a program whose code is never to be copied there. Say it where the program is linked; a shared
 library is marked in the same way, by itself (`-shared -private-code`).
 
+SOS runs a command line for a program (`SOS_CALL_RUN`, [docs/design/program-lines.md](../docs/design/program-lines.md)) only if the program was linked
+with `cc -runs-lines`, and only while it has the full screen. Such a line can do nearly all that the user can do at the prompt. So no program whose work is to read
+files or the network gets this mark here, and `pkg install` names each that has it.
+
 `+`, `-`, `*`, `/` and `sqrt()` of doubles use the chip's coprocessor when the firmware opens it to programs, and software otherwise, with the same
 results to the last bit. The math functions are made of them; those for floats (`sinf`) are faster still, and `sqrtf()` is one
 instruction of the processor.

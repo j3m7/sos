@@ -153,7 +153,7 @@ MAKING ONE
     packs, on a board that has 'make'. <file> is where a computer's build has
     it. 'pkg pack' takes the program as it is, but refuses one that is older
     than a .c, .h or .S file there.
-    Two or three programs are one line, 'bin: <name> <file> <name> <file>',
+    Two to four programs are one line, 'bin: <name> <file> <name> <file>',
     and one 'make' of all.
     'tree: sdk/out/card/licences' adds the licences that have to go with the
     program, from the package cc, which has to be installed.
