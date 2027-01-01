@@ -527,7 +527,7 @@ static files_install_t install_part(shell_t *sh, const char *cmd, const char *wh
     }
     call_ahead();               // each look is a walk of the path
     if (err == FS_OK)
-        err = from ? fs_take_perm(who, part, from->mode, from->uid, from->gid) : fs_take_mode(who, part, dest, fresh);
+        err = from ? fs_take_perm(who, part, from->mode, from->uid, from->gid, false) : fs_take_mode(who, part, dest, fresh);
     if (err == FS_OK) {
         call_ahead();
         err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);

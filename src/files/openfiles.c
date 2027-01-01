@@ -586,7 +586,9 @@ static fs_err_t take_perm(const openfiles_t *c, const fs_stat_t *of) {
 }
 
 // SOS_CALL_TAKE_PERM. By the open file and not by a name, where somebody else may have put a file of their own.
-static int32_t do_take_perm(openfiles_t *c, ending_t end, uint32_t number) {
+static int32_t do_take_perm(openfiles_t *c, ending_t end, uint32_t number, uint32_t flags) {
+    if (flags & ~SOS_PERM_SAME)
+        return -SOS_EINVAL;
     fs_stat_t st, from;
     const openfile_t *n = file_of(c, number);
     if (!n)
@@ -596,12 +598,17 @@ static int32_t do_take_perm(openfiles_t *c, ending_t end, uint32_t number) {
         return answer(c, err);
     if (!mark_of(c, &st.id))
         return -SOS_ESTALE;
+    for (const openfile_t *o = c->files; o < c->files + OPENFILES_FILES; o++) {
+        fs_id_t id;
+        if (o->open && fs_file_id(&o->f, &id) == FS_OK && same_file(&id, &st.id))
+            return -SOS_EBUSY;
+    }
     tell(c, c->paths->path);
     err = fs_fstat(&n->f, &from);
     if (err == FS_OK && (st.mode & 07777u) != FS_MODE_FILE_PRIVATE)
         err = fs_set_mode(c->who, c->paths->path, FS_MODE_FILE_PRIVATE);
     if (err == FS_OK)
-        err = fs_take_perm(c->who, c->paths->path, from.mode, from.uid, from.gid);
+        err = fs_take_perm(c->who, c->paths->path, from.mode, from.uid, from.gid, flags & SOS_PERM_SAME);
     return answer(c, err);
 }
 
@@ -656,7 +663,7 @@ static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
     case SOS_CALL_MKDIR:   return do_mkdir(c, end, arg[0]);
     case SOS_CALL_MKDIR_STAT: return do_mkdir_stat(c, end, arg[0], arg[1], data, len);
     case SOS_CALL_KEEP:    return do_keep(c, end, arg[0]);
-    case SOS_CALL_TAKE_PERM: return do_take_perm(c, end, arg[0]);
+    case SOS_CALL_TAKE_PERM: return do_take_perm(c, end, arg[0], arg[1]);
     case SOS_CALL_CHMOD:   return do_chmod(c, end, arg[0]);
     case SOS_CALL_UTIMENS: return do_utimens(c, end, arg[0], arg[1]);
     case SOS_CALL_OPENDIR: return do_opendir(c);

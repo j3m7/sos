@@ -100,6 +100,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         l.req.arg[3] = a[3];
         return l;
     case SOS_CALL_UTIMENS:
+    case SOS_CALL_TAKE_PERM:
     case SOS_CALL_OPEN:
         return with_path(mem, number, a, a[2], a[3]);
     case SOS_CALL_ACCESS:
@@ -117,7 +118,6 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
             return answer(-SOS_EINVAL);
         return with_path(mem, number, a, a[2], 0);
     case SOS_CALL_KEEP:
-    case SOS_CALL_TAKE_PERM:
         return with_path(mem, number, a, a[2], 0);
     case SOS_CALL_MKDIR_STAT:           // the mode and the bytes in one word
         return into(mem, with_path(mem, number, a, a[2] & 0xffff, a[2] >> 16), a[3], a[2] >> 16);

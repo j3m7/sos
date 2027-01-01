@@ -547,7 +547,7 @@ way to a DMA channel, so what was checked stays as it was.
 | `SOS_CALL_SETATTR_IF` | a date and a mode, if the name still leads to the file that a `stat` gave. `SOS_ATTR_NARROW`: the mode only loses bits |
 | `SOS_CALL_MKDIR_STAT` | makes a directory and says which one |
 | `SOS_CALL_UNLINK_IF` | removes a file, if the name still leads to the one that a `stat` or `fstat` gave. For a command that deletes what it has read, as `gunzip` does |
-| `SOS_CALL_TAKE_PERM` | an unfinished file takes mode and, for root's program, owner of a file that the program has open, by the rule `gunzip` has (`fs_take_perm()`). Not by a name: with `SOS_RENAME_PERM` somebody could put a file of their own there and would get root's output |
+| `SOS_CALL_TAKE_PERM` | an unfinished file takes mode and, for root's program, owner of a file that the program has open, by the rule `gunzip` has (`fs_take_perm()`), or with `SOS_PERM_SAME` its whole mode, for a copy that is to replace it. Not by a name: with `SOS_RENAME_PERM` somebody could put a file of their own there and would get root's output |
 
   A path in a call may have 511 bytes, as on the card; the C library's `PATH_MAX` stays 256. `SOS_CALL_PROGRESS` shows a
   progress line as `tar`'s is (`shell/progline.h`), through the same filter as everything a program prints.

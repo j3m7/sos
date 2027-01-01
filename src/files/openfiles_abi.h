@@ -45,10 +45,14 @@ enum {
     SOS_CALL_CLOSEDIR = 22,             // directory
     SOS_CALL_MKDIR_STAT = 23,           // path, mode | bytes << 16, to: as MKDIR, and the new directory's sos_stat_t; how many bytes
     SOS_CALL_UNLINK_IF = 24,            // path of a file, sos_file_is_t; its bytes in r3: as UNLINK, if the name still leads to that file
-    SOS_CALL_TAKE_PERM = 25,            // path of an unfinished file of this program's, closed; a file it has open: the first takes the mode of
+    SOS_CALL_TAKE_PERM = 25,            // path of an unfinished file of this program's, closed; a file it has open; 0 or SOS_PERM_SAME: the first takes the mode of
                                         // the second without write permission for group and others, and for root's program its
                                         // owner and group; in a user's, a group that isn't the user's own gets no more than others.
                                         // Private until then. -SOS_ESTALE: none of this program's is there
+                                        // (on the card that is in now). -SOS_EBADF: no open file (a directory never is one). -SOS_EIO: it was
+                                        // opened on another card. There is one file system at a time, so the two can't lie on different ones.
+                                        // -SOS_EBUSY: the first is open in this program. Give it its name by RENAME_AS with SOS_RENAME_MINE: between
+                                        // the two calls somebody may have put another file in its place
     // From 30 on: native/abi.h.
 };
 
@@ -68,6 +72,8 @@ enum {
 // Only with CREAT and EXCL: SOS removes the file when the program ends, however that is, unless a rename of it or SOS_CALL_KEEP
 // came before. One that isn't where it was made any more (a directory above it was renamed) stays. A close doesn't count. Not after a reset or a power cut. 4 at once, then -SOS_ENFILE.
 #define SOS_O_UNFINISHED 0x10000000u
+
+#define SOS_PERM_SAME 1u                // the whole mode, write permission and all: for a copy that is to replace the open file
 
 #define SOS_RENAME_NEW  0x10000u        // -SOS_EEXIST if the second name is there
 #define SOS_RENAME_MINE 0x20000u        // -SOS_ESTALE unless the first is one of this program's unfinished files

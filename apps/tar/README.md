@@ -16,9 +16,9 @@ With a firmware that has the two commands these come first, and the programs run
   `chmod`.
 - **Names** (`-v`, `tar t`, `unzip -l`) come a few at a time, within about a quarter of a second while it works.
 - **`tar c` to the output** in a script or a job without a terminal writes the archive to the output also where nothing takes it, for want
-  of `f`. If it stops before the archive is complete, the command behind it is told so, as with the built-in one; a name that it skipped
-  is a failure too, but the archive is whole. An older SOS
-  doesn't know that call (`SOS_CALL_OUTPUT_CUT`), and there nobody is told.
+  of `f`. If it fails with the archive cut, or with a file in it that couldn't be read whole, the command behind it is told so, as with
+  the built-in one. A name that it skipped is a failure too, but nobody is told. An older SOS doesn't know that call
+  (`SOS_CALL_OUTPUT_CUT`), and there nobody is told of any.
 - **No line in the log** at the end.
 - **Another user's command may run between two of its steps.** So each step says which file it is about: what somebody else puts in the
   place of a file or a directory that tar made keeps its contents, owner and mode, and tar says that it skipped the entry. What is in an

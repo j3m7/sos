@@ -1090,15 +1090,15 @@ fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, 
     return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, path, mode);
 }
 
-fs_err_t fs_take_perm(const fs_cred_t *who, const char *path, unsigned mode, uint16_t uid, uint16_t gid) {
-    mode &= 0777u & ~FS_UMASK;
+fs_err_t fs_take_perm(const fs_cred_t *who, const char *path, unsigned mode, uint16_t uid, uint16_t gid, bool same) {
+    mode &= same ? 0777u : 0777u & ~FS_UMASK;
     if (fs_cred_is_root(who)) {
         if (uid || gid) {
             fs_err_t err = fs_set_owner(who, path, uid, gid);
             if (err != FS_OK)
                 return err;
         }
-    } else if (gid != who->gid) {
+    } else if (!same && gid != who->gid) {
         mode = (mode & ~0070u) | (mode & (mode << 3) & 0070u);
     }
     return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, path, mode);

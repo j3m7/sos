@@ -1247,9 +1247,9 @@ TEST(a_file_goes_only_if_it_is_still_that_one) {
 
 // What the built-in gzip gives its output: fs_take_perm(). Private until then, and by the open file, whatever its name leads to.
 TEST(a_file_takes_the_mode_and_owner_of_an_open_one) {
-    static const struct { const fs_cred_t *who; unsigned mode; uint16_t uid, gid; unsigned want; } S[] = {
-        { &FS_ROOT, 0666, 1001, 1002, 0644 }, { &FS_ROOT, 0640, 0, 0, 0640 }, { &FS_ROOT, 0600, 1001, 1001, 0600 }, { &FS_ROOT, 0777, 0, 1002, 0755 },
-        { &ALICE, 0664, 1001, 1002, 0644 }, { &ALICE, 0654, 1001, 1002, 0644 },
+    static const struct { const fs_cred_t *who; unsigned mode; uint16_t uid, gid; unsigned want, same; } S[] = {
+        { &FS_ROOT, 0666, 1001, 1002, 0644, 0666 }, { &FS_ROOT, 0640, 0, 0, 0640, 0640 }, { &FS_ROOT, 0600, 1001, 1001, 0600, 0600 }, { &FS_ROOT, 0777, 0, 1002, 0755, 0777 },
+        { &ALICE, 0664, 1001, 1002, 0644, 0664 }, { &ALICE, 0654, 1001, 1002, 0644, 0654 },
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
         setup_pub(S[i].who);
@@ -1259,6 +1259,8 @@ TEST(a_file_takes_the_mode_and_owner_of_an_open_one) {
         int32_t out = c_open("new", UNFINISHED, 0666);              // wider than private at first
         int32_t in = c_open("in", SOS_O_RDONLY, 0);
         CHECK(out == 3 && in == 4);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)in, 0), -SOS_EBUSY);        // still written
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)out, 0), -SOS_EBUSY);
         CHECK_EQ(c_close(out), 0);
         // Somebody puts another file at the input's name.
         CHECK_EQ(fs_rename(&FS_ROOT, "/pub/in", "/pub/away", 0), FS_OK);
@@ -1269,6 +1271,9 @@ TEST(a_file_takes_the_mode_and_owner_of_an_open_one) {
         CHECK_EQ(n_told, 1);
         bool root = S[i].who == &FS_ROOT;
         who_has("/pub/new", root ? S[i].uid : S[i].who->uid, root ? S[i].gid : S[i].who->gid, S[i].want);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)in, 2), -SOS_EINVAL);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)in, SOS_PERM_SAME), 0);
+        who_has("/pub/new", root ? S[i].uid : S[i].who->uid, root ? S[i].gid : S[i].who->gid, S[i].same);
         CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", 9, 0), -SOS_EBADF);
         CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "nothing", (uint32_t)in, 0), -SOS_ENOENT);
         CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "away", (uint32_t)in, 0), -SOS_ESTALE);      // not one it is making
@@ -1276,6 +1281,30 @@ TEST(a_file_takes_the_mode_and_owner_of_an_open_one) {
         ends();
         CHECK(!is_there("/pub/new"));           // still unfinished
     }
+    // Somebody else's input of any mode: a user's file stays the user's, root's goes with the input. What isn't a plain file is never open
+    // as one. An input on the card that was in before: nothing is changed on this one; an output there: it isn't this one's.
+    setup_pub(&ALICE);
+    CHECK_EQ(c_close(c_open("new", UNFINISHED, 0600)), 0);
+    CHECK_EQ(c_open("/pub", SOS_O_RDONLY, 0), -SOS_EISDIR);
+    int32_t dir = on_path(SOS_CALL_OPENDIR, "/pub", 0, 0);
+    CHECK(dir >= 0);
+    CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)dir, 0), -SOS_EBADF);
+    for (uint32_t std = 0; std < 3; std++)
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", std, 0), -SOS_EBADF);
+    who_has("/pub/new", ALICE.uid, ALICE.gid, 0600);
+    ends();
+    setup_pub(&FS_ROOT);
+    CHECK_EQ(fs_mem_put("/pub/in", "in", 2), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/in", BOB.uid, BOB.gid), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/in", 0644), FS_OK);
+    int32_t before = c_open("in", SOS_O_RDONLY, 0);
+    CHECK_EQ(c_close(c_open("old", UNFINISHED, 0600)), 0);
+    fs_mem_card_change(true);
+    CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "old", (uint32_t)before, 0), -SOS_ESTALE);
+    CHECK_EQ(c_close(c_open("new", UNFINISHED, 0600)), 0);
+    CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)before, 0), -SOS_EIO);
+    who_has("/pub/new", 0, 0, 0600);
+    ends();
     // A failure on the way leaves it private.
     for (int what = 0; what < 2; what++) {
         setup_pub(&FS_ROOT);

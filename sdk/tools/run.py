@@ -762,7 +762,9 @@ class Program:
             mode = os.fstat(self.fd(a[2])).st_mode
             if os.stat(path(a[0], a[1])).st_ino not in self.marks():
                 return -116
-            os.chmod(path(a[0], a[1]), mode & 0o755)
+            if any(self.same(fd, path(a[0], a[1])) for fd in self.files.values()):
+                return -16
+            os.chmod(path(a[0], a[1]), mode & (0o777 if a[3] & 1 else 0o755))
             return 0
         if n == 24:                     # a file goes, if it is still that one
             at = path(a[0], a[1])
