@@ -23,6 +23,7 @@ import fcntl
 import base64
 import ctypes as C
 import os
+import re
 import select
 import socket
 import struct
@@ -31,7 +32,7 @@ import sys
 import tempfile
 import time
 
-from unicorn import UC_ARCH_ARM, UC_HOOK_BLOCK, UC_HOOK_INTR, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
+from unicorn import UC_ARCH_ARM, UC_HOOK_BLOCK, UC_HOOK_CODE, UC_HOOK_INTR, UC_MODE_MCLASS, UC_MODE_THUMB, Uc, UcError
 from unicorn import arm_const as A
 
 import dcp
@@ -207,6 +208,9 @@ class Program:
                            (A.UC_ARM_REG_SP, top), (A.UC_ARM_REG_LR, 0xFFFFFFFF)):
             uc.reg_write(reg, value)
         uc.hook_add(UC_HOOK_INTR, self.trap)
+        for m in re.finditer(rb"[\x40-\x4f\xc0-\xcf]\xe8", bytes(uc.mem_read(BASE, SIZE))):     # strex, or data that looks like one
+            if not m.start() & 1:
+                uc.hook_add(UC_HOOK_CODE, self.strex, begin=BASE + m.start(), end=BASE + m.start())
         self.code = 0
         if os.environ.get("COUNT"):         # bytes of code run: about 3 an instruction. Slow.
             uc.hook_add(UC_HOOK_BLOCK, self.count)
@@ -491,6 +495,20 @@ class Program:
         if self.use:                    # what it tells SOS for `ps` and `time`
             now, most, to = struct.unpack("<III", self.uc.mem_read(self.use, 12))
             print(f"it says: {now} in use, {most} at most, heap {to - self.heap}", file=sys.stderr)
+
+    def strex(self, uc, at, size, _):
+        """A program's data is in PSRAM on a board, and there strex never stores (RP2350 datasheet, 2.1.6)."""
+        one, two = struct.unpack("<HH", uc.mem_read(at, 4))
+        if one & 0xFFF0 == 0xE840 and one & 15 != 15:                       # the word; with pc it is tt
+            to = two >> 8 & 15
+            if to == 15:
+                return                                                      # tt
+        elif one & 0xFFF0 == 0xE8C0 and two >> 4 & 15 in (4, 5, 7, 12, 13, 14):
+            to = two & 15
+        else:
+            return
+        uc.reg_write(REGS[to], 1)
+        uc.reg_write(A.UC_ARM_REG_PC, at + 4 | 1)
 
     def trap(self, uc, number, _):
         pc = uc.reg_read(A.UC_ARM_REG_PC)
