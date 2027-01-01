@@ -10,6 +10,14 @@ SYNOPSIS
     <command> | lua -e <code>
 
 DESCRIPTION
+    Not in the image of a Pico Plus 2 W for now: Lua is to become a program
+    of its own there. Until then whatever would start a script says "this
+    image has no Lua": 'lua', an app in Lua by its name, a 'lua' entry of
+    cron (it stays in the list) and the boot script, in the log. 'pkg' takes
+    no app in Lua. Scripts and their files stay on the card as they are. An
+    image built with -DSOS_FEATURE_LUA=ON has it; 'version' shows which an
+    image is. What this page says of a Pico Plus 2 W is for such an image.
+
     Lua 5.5 runs on core 1, so a script can compute flat out without slowing
     the console, SSH or the watchdog. Core 1 is started for the first script
     with 32 KB of heap for its stack ('mem' shows it under 'core1') and parked
