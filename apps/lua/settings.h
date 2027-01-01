@@ -22,4 +22,9 @@
 // os.execute(): no shell. Lua's own hook, as it has it for iOS, but with an errno: the answer is then nil, "Function not implemented", 38.
 #define l_system(cmd) ((cmd) == NULL ? 0 : (errno = ENOSYS, -1))
 
+// How lua.c opens the libraries, in a function where argv and script are at hand: start.c does that, and sets what `lua` has on SOS.
+struct lua_State;
+void sos_lua_open(struct lua_State *L, char **argv, int script);
+#define luai_openlibs(L) sos_lua_open(L, argv, script)
+
 #endif

@@ -11,8 +11,9 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 sos=$(cd "$here/../../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+umask 022
 "$sos/apps/lua/build.sh" "$tcc" -O2 "$work"
-export MEM=2621440              # its heap, stack and data, and its code, which on a board lies elsewhere
+export MEM=1568768              # its heap, stack and data, and its code, which on a board lies elsewhere
 
 # The licence in the package is the one in lua.h.
 diff <(sed -n '/^\* Copyright (C)/,/^\*\*\*/p' "$sos/sdk/out/lua-source/lua.h" | sed '/^\*\*\*/d; s/^\* \{0,1\}//') <(sed 1,2d "$here/../LICENCE.lua")
@@ -50,6 +51,52 @@ run memory_end 1 -e 'local function f() return 1 + f() end f()'
 deep=(gsub_captures overflow_handler close_coroutine parse_tables)
 for name in "${deep[@]}"; do run "$name" 0 stack.lua "$name"; done
 run traceback 1 -e 'function f() return (("a"):gsub("a", f)) end f()'
+run strings 0 strings.lua 750
+for job in words whole records; do run "job_$job" 0 typical.lua "$job"; done    # in the heap as it is
+
+# The places of `require`. app/main.lua says where `one`, `two` and `three` came from.
+places() {                      # <name>: its directory, with the modules that lie in more than one place
+    local d=$work/$1 at
+    mkdir -p "$d/app" "$d/home/ann/lib" "$d/root/lib" "$d/var/lua/lib"
+    echo 'local one, file = require "one" print(one, (require "two"), (require "three"), file)' > "$d/app/main.lua"
+    for at in app home/ann/lib root/lib var/lua/lib; do echo "return '$at'" > "$d/$at/three.lua"; done
+    rm "$d/app/three.lua"
+    for at in app home/ann/lib root/lib; do echo "return '$at'" > "$d/$at/one.lua"; done
+    echo 'return "app"' > "$d/app/two.lua"
+    echo 'return "here"' > "$d/one.lua"
+}
+path='print((package.path:gsub("/var/lua/lib.*", "...")))'
+for name in user path_e path_stdin path_odd root_ok root_sticky root_file root_dir root_above root_owner root_card root_loads user_file; do places "$name"; done
+mkdir "$work/path_odd/a;b"
+echo "$path" > "$work/path_odd/a;b/p.lua"
+export AT=/home/ann
+run user 0 app/main.lua
+run path_e 0 -e "$path"
+input=$path run path_stdin 0 -
+run path_odd 0 'a;b/p.lua'
+chmod 666 "$work/user_file/app/one.lua"
+run user_file 0 app/main.lua
+AT='' run no_home 0 -e "$path"
+export AT=/root AS=root OWNER=0
+run root_ok 0 app/main.lua
+chmod 1777 "$work/root_sticky/app"
+run root_sticky 0 app/main.lua
+chmod 666 "$work/root_file/app/one.lua"
+run root_file 1 app/main.lua
+chmod 775 "$work/root_dir/app"
+run root_dir 1 app/main.lua
+mkdir -p "$work/root_above/open/app"
+cp "$work"/root_above/app/* "$work/root_above/open/app/"
+chmod 777 "$work/root_above/open"
+run root_above 1 open/app/main.lua
+OWNER=1001 run root_owner 1 app/main.lua
+echo 'return 1' > "$work/root_loads/mine.lua"
+chmod 666 "$work/root_loads/mine.lua"        # the working directory, and a module on the command line
+run root_loads 1 -l mine -e 'print(1)'
+AT='' run root_card 1 app/main.lua
+AT='' AS=nobody run root_nobody 1 -l there
+run root_none 0 -e 'print(select(2, pcall(require, "no.such")))  package.path = nil print(select(2, pcall(require, "x")))'
+unset AT AS OWNER
 for pid in "${pids[@]}"; do wait "$pid"; done
 
 bad() { echo "lua: $1: $2"; cat "$work/$1".*; exit 1; }
@@ -71,4 +118,20 @@ for name in gsub_captures close_coroutine; do out "$name" 'false\tC stack overfl
 out overflow_handler 'false\terror in error handling\t5\n'
 out parse_tables 'false\tC stack overflow\t1\n'
 has traceback 'C stack overflow'; has traceback "in method 'gsub'"
+out strings 'ok\n'
+has job_words 'true'; has job_whole 'true	LINE 1 HAS'; has job_records 'true	1000,name1000,370.0,0,'
+out user 'app\tapp\thome/ann/lib\t/app/one.lua\n'
+out user_file 'app\tapp\thome/ann/lib\t/app/one.lua\n'
+for name in path_e path_stdin path_odd; do out "$name" '/home/ann/lib/?.lua;/home/ann/lib/?/init.lua;...\n'; done
+out no_home '...\n'
+for name in root_ok root_sticky; do out "$name" 'app\tapp\troot/lib\t/app/one.lua\n'; done
+refused() { has "$1" "cannot read '$2': it $3: root's scripts don't load it"; }
+refused root_file /app/one.lua "isn't root's, or group or others can write it"
+refused root_owner /app/one.lua "isn't root's, or group or others can write it"
+refused root_dir /app/one.lua "is in a directory that isn't root's alone"
+refused root_above /open/app/one.lua "is below a directory that isn't root's alone"
+refused root_loads ./mine.lua "isn't root's, or group or others can write it"
+refused root_card /app/one.lua "is on a card that isn't adopted, or root has no /root"
+refused root_nobody /var/lua/lib/there.lua "is on a card that isn't adopted, or root has no /root"
+has root_none "no file '/root/lib/no/such.lua'"; has root_none "'package.path' must be a string"
 echo "lua: passed"
