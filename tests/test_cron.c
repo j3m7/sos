@@ -406,6 +406,10 @@ const char *cron_port_boot_refused(char *todo, size_t size) {
     snprintf(todo, size, "%s", boot_todo);
     return boot_why;
 }
+static unsigned boot_notes;
+void cron_port_boot_note(void) { boot_notes++; }
+static bool no_lua;
+bool cron_port_has_lua(void) { return !no_lua; }
 static const char *lua_refuse;
 static char lua_path[64], lua_tag[16];
 static int lua_state = CRON_LUA_RUNNING, lua_stops;
@@ -2996,6 +3000,26 @@ TEST(the_list_says_that_the_boot_script_is_refused) {
     cron_reset();
 }
 
+// Without Lua an entry isn't taken, but one that the card's table has stays, for an image with it.
+TEST(a_lua_task_in_a_build_without_lua) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /var/conf/t.lua", "entry 1 added"));
+    no_lua = true;
+    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /var/conf/t.lua", "this image has no Lua"));
+    const unsigned notes = boot_notes;
+    cron_reset();                                       // a boot: the table is read again
+    lua_refuse = "this image has no Lua";
+    log_clear();
+    pass(61);
+    CHECK_EQ(boot_notes, notes + 1);
+    CHECK(says(&con, &con_chan, "cron", "lua /var/conf/t.lua"));
+    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' refused: this image has no Lua"));
+    CHECK(says(&con, &con_chan, "cron", "refused: its Lua script didn't start (the log says why)"));
+    lua_refuse = NULL;
+    no_lua = false;
+    cron_reset();
+}
+
 static bool lacks(const char *what) {
     as_user(0);
     return !strstr(type(&ssh, &ssh_chan, "cron"), what);
@@ -3632,7 +3656,7 @@ TEST(a_full_pool_sends_the_runner_to_sram) {
 
 TEST_MAIN(
     OVER_THE_POOL
-    RUN(add_list_and_file);
+    RUN(add_list_and_file); RUN(a_lua_task_in_a_build_without_lua);
     RUN(a_backslash_is_kept);
     RUN(add_checks);
     RUN(root_over_ssh_edits_the_table);
