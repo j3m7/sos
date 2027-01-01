@@ -142,12 +142,14 @@ static int sets(const seen_t *is, const seen_t *like) {
 }
 
 // ... gets the mode of the file at `path`, and for root its owner: of `known`, by opening it, and of no other file that came to that name.
-// 1: another is there. 0 or -errno.
+// 1: another is there. 2: somebody writes it, and the copy has the mode but isn't of its owner and group. 0 or -errno.
 static int takes(const seen_t *is, const char *path, const seen_t *known) {
     sos_stat_t st = { 0 };
     int fd = sos_call(SOS_CALL_OPEN, (int)path, (int)strlen(path), SOS_O_RDONLY, 0);
-    if (fd == -ENOENT || fd == -EACCES || fd == -EBUSY)     // gone, not ours to read, or somebody writes it
-        return sets(is, known);
+    if (fd == -ENOENT || fd == -EACCES || fd == -EBUSY) {   // gone, not ours to read, or somebody writes it
+        int r = sets(is, known);
+        return r >= 0 && fd == -EBUSY && (is->uid != known->uid || is->gid != known->gid) ? 2 : r;
+    }
     if (fd < 0)
         return fd;
     int r = sos_call(SOS_CALL_FSTAT, fd, (int)&st, sizeof st, 0);
@@ -201,7 +203,7 @@ static void drop_left(void) {
     if (!left.there)
         return;
     seen_t is = now_at(half_name(left_n));
-    if (!is.there || !same(&is, &left) || removes(half, &left) >= 0)
+    if (!is.there || !same(&is, &left) || removes(half, &is) >= 0)
         left.there = false;
 }
 
@@ -212,7 +214,7 @@ static int changed(const seen_t *before, seen_t *now) {
     if (r)
         return r == -ENOENT ? 0 : r;
     *now = as_seen(&st);
-    return !is_file(&st) || !same(now, before);
+    return !is_file(&st) ? -EISDIR : !same(now, before);
 }
 
 // ... then it isn't replaced unasked, and the next Ctrl-S is the answer, for this one.
@@ -221,7 +223,7 @@ static void asks(ui_edit *e, const seen_t *now, const char *when) {
     if (!file.there)
         ui_edit_saved(e, false, "not saved: there is a file of that name now; Ctrl-S again replaces it");
     else if (!same_one(now, &file))
-        ui_edit_saved(e, false, words("not saved: another file%s has that name now; Ctrl-S again replaces it", now->uid != file.uid ? ", another user's," : ""));
+        ui_edit_saved(e, false, words("not saved: another file%s has that name now; Ctrl-S again replaces it", was.there && now->uid != was.uid ? ", another user's," : ""));
     else
         ui_edit_saved(e, false, words("not saved: the file changed %s; Ctrl-S again saves over it", when));
 }
@@ -281,7 +283,8 @@ static void save(ui_edit *e) {
     }
     const seen_t new = { .mode = NEW_MODE, .gid = is.gid };
     r = ours ? takes(&is, name, &before) : 0;
-    if (r > 0) {
+    const bool busy = r == 2;           // then it isn't replaced: its owner would lose it
+    if (r == 1) {
         r = changed(&before, &now);
         goes(half);
         return r ? refuses(e, r, &now) : ui_edit_saved(e, false, "not saved: the file is being changed; try again");
@@ -293,7 +296,9 @@ static void save(ui_edit *e) {
     }
     if (kept.there) {                   // just before it is replaced: another at its name is in the way
         seen_t at = now_at(whole);
-        kept.there = same(&at, &kept);
+        if (!same(&at, &kept))
+            at.there = false;
+        kept = at;                      // with the card's number of today, by which it is removed
     }
     if (r >= 0)
         r = kept.there ? installs(half, whole, SOS_RENAME_MINE, &kept) : renames(half, whole, SOS_RENAME_MINE | SOS_RENAME_NEW);
@@ -322,8 +327,8 @@ static void save(ui_edit *e) {
         }
         return refuses(e, r, &now);
     }
+    r = busy ? -EBUSY : installs(whole, name, 0, &before);
     drop_left();
-    r = installs(whole, name, 0, &before);
     if (r < 0) {
         kept = is;
         kept_mine = true;
