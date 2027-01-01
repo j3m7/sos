@@ -652,6 +652,8 @@ class Program:
             name, writes = path(a[0], a[1]), a[2] & 3 != 0
             if any((writes or fcntl.fcntl(fd, fcntl.F_GETFL) & 3) and self.same(fd, name) for fd in self.files.values()):
                 return -16
+            if os.path.isdir(name):
+                return -21
             fd = os.open(name, a[2] & O_KNOWN, a[3])
             m = next((i for i in range(3, 9) if i not in self.files), None)      # 6 files, as the firmware
             if m is None:

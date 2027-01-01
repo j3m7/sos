@@ -142,14 +142,16 @@ static int sets(const seen_t *is, const seen_t *like) {
 }
 
 // ... gets the mode of the file at `path`, and for root its owner: of `known`, by opening it, and of no other file that came to that name.
-// 1: another is there. 2: somebody writes it, and the copy has the mode but isn't of its owner and group. 0 or -errno.
+// 1: another is there. 2: somebody writes it, and the copy has the mode but isn't of its owner and group. 3: it is gone. 0 or -errno.
 static int takes(const seen_t *is, const char *path, const seen_t *known) {
     sos_stat_t st = { 0 };
     int fd = sos_call(SOS_CALL_OPEN, (int)path, (int)strlen(path), SOS_O_RDONLY, 0);
     if (fd == -ENOENT || fd == -EACCES || fd == -EBUSY) {   // gone, not ours to read, or somebody writes it
         int r = sets(is, known);
-        return r >= 0 && fd == -EBUSY && (is->uid != known->uid || is->gid != known->gid) ? 2 : r;
+        return r < 0 ? r : fd == -ENOENT ? 3 : fd == -EBUSY && (is->uid != known->uid || is->gid != known->gid) ? 2 : 0;
     }
+    if (fd == -EISDIR)
+        return 1;
     if (fd < 0)
         return fd;
     int r = sos_call(SOS_CALL_FSTAT, fd, (int)&st, sizeof st, 0);
@@ -284,6 +286,7 @@ static void save(ui_edit *e) {
     const seen_t new = { .mode = NEW_MODE, .gid = is.gid };
     r = ours ? takes(&is, name, &before) : 0;
     const bool busy = r == 2;           // then it isn't replaced: its owner would lose it
+    const uint32_t gone = r == 3 ? SOS_RENAME_NEW : 0;      // ... nor if it comes back
     if (r == 1) {
         r = changed(&before, &now);
         goes(half);
@@ -327,7 +330,7 @@ static void save(ui_edit *e) {
         }
         return refuses(e, r, &now);
     }
-    r = busy ? -EBUSY : installs(whole, name, 0, &before);
+    r = busy ? -EBUSY : installs(whole, name, gone, &before);
     drop_left();
     if (r < 0) {
         kept = is;
