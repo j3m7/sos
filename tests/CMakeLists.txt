@@ -768,7 +768,10 @@ add_executable(test_native_host_timed ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/core/po
 target_compile_definitions(test_native_host_timed PRIVATE SOS_TEST_COMMANDS=1)
 # And without shared libraries, as the switch has it.
 add_executable(test_native_host_one ${NATIVE_HOST_SRC})
-foreach(t native_host native_host_timed native_host_one)
+# And with code that runs from flash (#2153): all of it once more, and what only that has.
+add_executable(test_native_host_flash ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/native/codecopy.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+target_compile_definitions(test_native_host_flash PRIVATE SOS_SHARED_LIBS=1 SOS_CODE_IN_FLASH=1)
+foreach(t native_host native_host_timed native_host_one native_host_flash)
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_${t} PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
     target_link_libraries(test_${t} PRIVATE wolfcrypt_host)

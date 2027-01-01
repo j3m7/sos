@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julio Martinez
+//
+// The copies of programs' and libraries' code in flash (core/codearea.h), as a launch sees them: which one a file may run from.
+// A copy is only ever a proposal: native/codeload.c compares all of it with the file it reads, at each launch that nobody else's
+// code serves. Core 0's main loop only, whichever core the program runs on: the list of copies belongs to it, as core/parts.h does.
+//
+// Built with SOS_CODE_IN_FLASH only. Without it nothing of this is in the image.
+
+#ifndef SOS_CODECOPY_H
+#define SOS_CODECOPY_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "core/codearea.h"
+#include "fs/fs.h"
+
+#ifdef SOS_CODE_IN_FLASH
+#define CODECOPY 1
+#else
+#define CODECOPY 0
+#endif
+
+#if CODECOPY
+// The copy to compare an open file with that root alone can change: of `len` bytes, `code` of them its code, which is to lie `at`
+// bytes into a way of the cache. `key`: what it goes by in the list of shared code, if that is known before it is read (a library's);
+// else the one the same file had at its last launch is taken, or for one not seen yet the newest that fits. NULL: none.
+// It is in use from here on, until codecopy_unuse().
+codearea_copy_t *codecopy_take(const fs_stat_t *st, uint32_t code, uint32_t at, const uint8_t *key);
+void codecopy_unuse(codearea_copy_t *c);
+// Where a program finds its code.
+uint32_t codecopy_at(const codearea_copy_t *c);
+// It has its file's key and other bytes: no launch takes it any more. Unless the window was lost: then that is why.
+void codecopy_damaged(codearea_copy_t *c);
+// What this file's code goes by, for its next launch. A wrong memory costs a second reading of the file, and nothing else.
+void codecopy_remember(const fs_stat_t *st, const uint8_t key[CODEAREA_HASH]);
+// All of this is forgotten, and looked for again at the next launch: after the area was erased by somebody else. Nobody uses one.
+void codecopy_forget(void);
+codearea_t *codecopy_area(void);        // NULL: nothing was looked for yet, or there was no memory for it
+#else
+static inline codearea_copy_t *codecopy_take(const fs_stat_t *st, uint32_t code, uint32_t at, const uint8_t *key) {
+    (void)st, (void)code, (void)at, (void)key;
+    return NULL;
+}
+static inline void codecopy_unuse(codearea_copy_t *c) { (void)c; }
+static inline uint32_t codecopy_at(const codearea_copy_t *c) { (void)c; return 0; }
+static inline void codecopy_damaged(codearea_copy_t *c) { (void)c; }
+static inline void codecopy_remember(const fs_stat_t *st, const uint8_t key[CODEAREA_HASH]) { (void)st, (void)key; }
+#endif
+
+#endif

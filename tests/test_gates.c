@@ -677,7 +677,7 @@ TEST(every_saving_command_is_flagged_or_says_why_not) {
 // Who writes flash. The settings' six sectors are core/settings.c's alone: only it asks where they are,
 // and core/shred_board.c, which erases them.
 static const char *const flash_writers[] = {
-    "core/failflash.c", "core/flashop.c", "core/flashslot.c", "core/history_board.c",
+    "core/codeflash.c", "core/failflash.c", "core/flashop.c", "core/flashslot.c", "core/history_board.c",
     "core/rootflash.c", "core/settings.c", "core/shred_board.c", "core/updrun.c",
     "shell/update_install.c",
 };
