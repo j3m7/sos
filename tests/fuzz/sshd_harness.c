@@ -133,6 +133,8 @@ void sh_command_stays(bool stays) {
     command_stays = stays;
 }
 
+bool sh_reads_nothing;
+
 static void app_pass(void) {
     for (unsigned i = 0; i < MAX_SESSIONS; i++) {
         ssh_session_t *ss = ssh_server_session(st, i);
@@ -152,7 +154,7 @@ static void app_pass(void) {
             ssh_session_disconnect(ss);
             continue;
         }
-        int n = ssh_session_read(ss, buf, sizeof(buf));
+        int n = sh_reads_nothing ? 0 : ssh_session_read(ss, buf, sizeof(buf));
         if (n > 0) {
             if (memmem(buf, (size_t)n, "exit", 4)) {
                 ssh_session_disconnect(ss);
@@ -385,6 +387,7 @@ static void run_event(const uint8_t **d, size_t *n) {
 // --- the interface (sshd_harness.h) --------------------------------------------------------------
 
 void sh_begin(int start_state) {
+    sh_reads_nothing = false;
     init_once();
     stack_room = SIZE_MAX;
     command_stays = false;

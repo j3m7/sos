@@ -13,7 +13,7 @@ Unset, wolfSSH behaves as upstream. A candidate for upstream as it is.
 
 --- src/internal.c
 +++ src/internal.c
-@@ -14800,6 +14800,7 @@
+@@ -16347,6 +16347,7 @@
      byte aeadMode = ssh->peerAeadMode;
      byte bufferConsumed = 0;
      byte alignBlockSz;
@@ -21,10 +21,10 @@ Unset, wolfSSH behaves as upstream. A candidate for upstream as it is.
  
      switch (ssh->processReplyState) {
          case PROCESS_INIT:
-@@ -14832,7 +14833,21 @@
- 
-             /* Peek at the packet_length field. */
-             ato32(ssh->inputBuffer.buffer + ssh->inputBuffer.idx, &ssh->curSz);
+@@ -16400,7 +16401,21 @@
+                 ato32(ssh->inputBuffer.buffer + ssh->inputBuffer.idx,
+                         &ssh->curSz);
+             }
 -            if (ssh->curSz > MAX_PACKET_SZ - (word32)peerMacSz - UINT32_SZ) {
 +            maxPacketSz = MAX_PACKET_SZ;
 +#if defined(WOLFSSH_PREAUTH_MAX_PACKET_SZ) && !defined(NO_WOLFSSH_SERVER)
@@ -43,4 +43,4 @@ Unset, wolfSSH behaves as upstream. A candidate for upstream as it is.
 +            if (ssh->curSz > maxPacketSz - (word32)peerMacSz - UINT32_SZ) {
                  WLOG(WS_LOG_DEBUG, "Packet length overflow: size = %u",
                          ssh->curSz);
-                 ssh->error = WS_OVERFLOW_E;
+                 return RejectPacket(ssh, peerBlockSz, WS_OVERFLOW_E);

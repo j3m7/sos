@@ -2091,6 +2091,9 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     target_compile_definitions(wolfssh_host PUBLIC WOLFSSH_USER_IO)
     target_include_directories(wolfssh_host SYSTEM PUBLIC ${WOLFSSH_ROOT})
     target_link_libraries(wolfssh_host PUBLIC wolfssl_host)
+    if (SOS_FUZZ)          # the fuzzers steer by the paths taken inside wolfSSH too
+        target_compile_options(wolfssh_host PRIVATE -fsanitize=fuzzer-no-link)
+    endif()
     target_compile_options(wolfssh_host PRIVATE -w)
 
     # wolfSSH's SFTP server as the firmware builds it: wolfsftp.c through src/ssh/sftp_wolf.c,
@@ -2100,11 +2103,7 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c AND EXISTS ${WOLFSSH_ROOT}/src/in
     set(WOLFSSH_HOST_SFTP_SRC ${SOS_ROOT}/src/shell/record.c ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/ssh/sftp_wolf.c ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c
         ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
         ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
-    # wolfSSH 1.6.0's GetAndCleanPath() copies an empty path with memcpy(r, NULL, 0) (fuzz_sftp,
-    # tests/fuzz/corpus/sftp/crash-empty-path): undefined, harmless, upstream's. UBSan's nonnull
-    # check is off for wolfsftp.c alone; a copy of more than nothing from NULL still faults (ASan).
-    set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS
-        "-w;-fno-sanitize=nonnull-attribute")
+    set_source_files_properties(${SOS_ROOT}/src/ssh/sftp_wolf.c PROPERTIES COMPILE_OPTIONS -w)
     # The patched wolfsftp.c (cmake/wolfssh_patch.cmake), as the firmware's.
     sos_wolfsftp_patched(${WOLFSSH_ROOT})
     set_property(SOURCE ${SOS_ROOT}/src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
