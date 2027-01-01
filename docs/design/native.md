@@ -285,8 +285,8 @@ works over a fixed heap. All of it is built the way §6 ends up needing. The lib
 and the startup code live on the card, under `/var` like other installed files; where exactly is
 settled with the layout (fs-layout.md).
 
-**Since then:** musl took its place, function by function and then as a whole; of yasos_libc one
-small file is left (`sdk/LICENCES.md`). The heap is SOS's own, by TLSF's method (`sdk/libc/heap/heap.c`).
+**Since then:** musl took its place, function by function and then as a whole; nothing of
+yasos_libc is left. The heap is SOS's own, by TLSF's method (`sdk/libc/heap/heap.c`).
 
 ## 8. Starting a program
 

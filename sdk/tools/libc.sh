@@ -17,7 +17,7 @@ for name in $(grep -ohE '\b(tzrule|timeconv)_[a-z_]+\(' ../src/time/tzrule.h ../
     flags+=("-D$name=__libc_$name")
 done
 objects=()
-for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/setjmp.S libc/sqrt.S libc/sqrtf.S; do
+for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/setjmp.S libc/sqrt.S libc/sqrtf.S libc/aeabi.S; do
     [ "$c" = libc/start.c ] && continue             # out/start.o, in every program
     o=out/libc/$(basename "$(dirname "$c")")_$(basename "${c%.*}").o
     text=()

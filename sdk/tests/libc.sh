@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, stdio.c, ends.c, numbers.c, walk.c, maths.c, sqrt.c and sqrtf-all.c with the PC's library and, in
+# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, aeabi.c, dates.c, more.c, stdio.c, ends.c, numbers.c, walk.c, maths.c, sqrt.c and sqrtf-all.c with the PC's library and, in
 # the emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours. The outputs must agree.
 # edges.c, ours alone, must print edges.txt; heap.c looks into the heap; connect.c has a connection. starts.c: constructors and destructors.
 # maths.c and sqrt.c run once more there, with a model of the double-precision coprocessor (tools/dcp.py).
@@ -38,6 +38,18 @@ for level in "${levels[@]}"; do
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/plain$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "plain, $level: $(wc -l < "$work/pc") lines agree" || failed=1
 done
+# The functions that the compiler calls to copy and to clear.
+gcc -w -O1 -fno-builtin tests/libc/aeabi.c -o "$work/aeabi"
+"$work/aeabi" > "$work/pc"
+tools/cc.sh "$tcc" --libc -O2 tests/libc/aeabi.c -o out/aeabi-O2
+"${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/aeabi-O2 > "$work/sos" || true
+# All twelve are the library's own: one that is missing would come from the compiler's library, and work too.
+for lib in out/libc.a out/so/library.a; do
+    [ -e "$lib" ] || continue                       # no shared library with SOS_CC_FORM=one
+    n=$(readelf -sW "$lib" | grep -cE ' FUNC .* [0-9]+ __aeabi_mem(cpy|move|set|clr)[48]?$' || true)
+    [ "$n" = 12 ] || { echo "$lib: $n of the 12 __aeabi_mem functions"; failed=1; }
+done
+diff "$work/pc" "$work/sos" && echo "aeabi: $(wc -l < "$work/pc") lines agree" || failed=1
 # Dates in zones north and south of the equator, without daylight saving time and with one that is behind, and the locale.
 gcc -w -O1 -D_GNU_SOURCE tests/libc/dates.c -o "$work/dates"
 for level in "${levels[@]}"; do
