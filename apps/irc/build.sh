@@ -8,5 +8,5 @@ tcc=$(cd "${1:?usage: build.sh <compiler\'s directory> <level> <file>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # The heap: only what the C library takes; all else is static. Also in link.opts.
 "$sos/sdk/tools/cc.sh" "$tcc" --libc "$2" -heap-size=16384 "-I$sos/src" "-I$sos/sdk/view" -DPROMPT_IN_PROGRAM -DLINEEDIT_MAX=510 "$sos"/apps/irc/{irc,setup,irc_conf,irc_view,irc_client,irc_session,irc_msg}.c \
-    "$sos/sdk/view/view.c" "$sos"/src/edit/{screen,prompt,list}.c "$sos"/src/shell/{lineedit,keys,termtext,charwidth}.c -o "$3"
+    "$sos"/sdk/view/{view,line}.c "$sos"/src/edit/{screen,prompt,list}.c "$sos"/src/shell/{lineedit,keys,termtext,charwidth}.c -o "$3"
 python3 -I "$sos/sdk/tools/apart.py" "$3" > /dev/null

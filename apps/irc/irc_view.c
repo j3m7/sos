@@ -8,13 +8,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "core/utf8cut.h"
 #include "shell/keys.h"
-#include "shell/termtext.h"
 
 #define CTRL(c) ((c) & 0x1f)
 #define PROMPT  "> "
-#define PROMPT_COLS 2
 #define INDENT  2               // columns in front of a line's second row and on
 
 // The log's rows on screen: all but the status row and the typed line.
@@ -104,17 +101,6 @@ static void scroll(irc_view_t *v, int rows) {
 
 // --- drawing -----------------------------------------------------------------------------------------
 
-// The column of the typed line the cursor is on, and what is shown of it moved to have it.
-static size_t show_cursor(irc_view_t *v) {
-    size_t room = (size_t)v->scr.cols - PROMPT_COLS - 1;    // the cursor's own column
-    size_t col = lineedit_columns(&v->edit, 0, v->edit.cursor);
-    if (col < v->left)
-        v->left = col > room / 2 ? col - room / 2 : 0;
-    if (col > v->left + room)
-        v->left = col - room / 2;
-    return col;
-}
-
 static void begin(void *ctx) {
     irc_view_t *v = ctx;
     if (v->follow)
@@ -123,7 +109,7 @@ static void begin(void *ctx) {
         v->top = (irc_row_t){.line = v->c->log.first};
     v->next = v->top;
     v->seen = irc_log_end(&v->c->log);
-    show_cursor(v);
+    ui_line_cursor(&v->typed, PROMPT, (size_t)v->scr.cols);
 }
 
 static size_t status_row(const irc_view_t *v, char *out, size_t n) {
@@ -148,24 +134,14 @@ static size_t status_row(const irc_view_t *v, char *out, size_t n) {
     if (others)
         w += snprintf(right + w, sizeof(right) - (size_t)w, "%u more with news | ", others);
     snprintf(right + w, sizeof(right) - (size_t)w, "%s ", v->follow ? "/help" : "scrolled: PgDn");
-    size_t rused, used;
-    screen_put_text(NULL, 0, right, cols, &rused);
-    n = screen_put(out, n, "\x1b[7m", 4);
-    n = screen_put_text(out, n, left, cols - rused, &used);
-    for (; used < cols - rused; used++)
-        out[n++] = ' ';
-    n = screen_put_text(out, n, right, rused, NULL);
-    return screen_put(out, n, "\x1b[m", 3);
+    return ui_status_row(out, n, cols, left, right);
 }
 
 static size_t render(void *ctx, int row, char *out) {
     irc_view_t *v = ctx;
     size_t n = screen_row_start(row, out), cols = (size_t)v->scr.cols;
-    if (row == v->scr.rows - 1) {
-        n = screen_put(out, n, PROMPT, PROMPT_COLS);
-        return screen_text(out, n, (const unsigned char *)v->edit.text, v->edit.len, v->left,
-                           cols - PROMPT_COLS);
-    }
+    if (row == v->scr.rows - 1)
+        return ui_line_row(&v->typed, PROMPT, out, n, cols);
     if (row == v->scr.rows - 2)
         return status_row(v, out, n);
     const irc_log_t *l = &v->c->log;
@@ -188,7 +164,7 @@ static size_t render(void *ctx, int row, char *out) {
 static void cursor(void *ctx, int *row, int *col, bool *shown) {
     irc_view_t *v = ctx;
     *row = v->scr.rows;
-    *col = (int)(PROMPT_COLS + show_cursor(v) - v->left + 1);
+    *col = ui_line_cursor(&v->typed, PROMPT, (size_t)v->scr.cols);
     *shown = true;
 }
 
@@ -199,7 +175,7 @@ void irc_view_init(irc_view_t *v, const irc_client_t *c, const char *where) {
     v->c = c;
     v->where = where;
     v->follow = true;
-    lineedit_limit(&v->edit, IRC_VIEW_LINE);
+    ui_line_init(&v->typed, IRC_VIEW_LINE);
     prompt_init(&v->prompt);
     screen_init(&v->scr, begin, render, cursor, v);
 }
@@ -221,37 +197,16 @@ void irc_view_log_changed(irc_view_t *v) {
 }
 
 bool irc_view_line(const irc_view_t *v, char *out) {
-    memcpy(out, v->edit.text, v->edit.len);
-    out[v->edit.len] = '\0';
-    return !v->edit.lost;
+    return ui_line_text(&v->typed, out);
 }
 
 void irc_view_clear_line(irc_view_t *v) {
-    lineedit_clear(&v->edit);
-    v->left = 0;
+    ui_line_clear(&v->typed);
     screen_changed(&v->scr);
-}
-
-// A typed byte: a character goes in once it is whole, if a terminal shows it as itself.
-static void type(irc_view_t *v, unsigned char c) {
-    if (!utf8_continuation((char)c))
-        v->part_len = 0;
-    else if (!v->part_len)
-        return;
-    v->part[v->part_len++] = c;
-    if (v->part_len < utf8_seq_len((char)v->part[0]))
-        return;
-    char out[2 * sizeof(v->part) + 4];
-    termtext_t t = TERMTEXT_INIT;
-    size_t n = termtext_filter(&t, v->part, v->part_len, out);
-    if (n == v->part_len && !memcmp(out, v->part, n))
-        lineedit_insert(&v->edit, out, n);
-    v->part_len = 0;
 }
 
 irc_view_did_t irc_view_key(irc_view_t *v, int key) {
     (void)prompt_key(&v->prompt, key);      // a message goes with the next key
-    lineedit_t *e = &v->edit;
     int page = (int)log_rows(v) - 1;
     screen_changed(&v->scr);
     switch (keys_unshift(key)) {
@@ -282,24 +237,8 @@ irc_view_did_t irc_view_key(irc_view_t *v, int key) {
     case CTRL('Q'):
     case CTRL('X'):
         return IRC_VIEW_LEAVE;
-    case KEY_LEFT: case CTRL('B'):  lineedit_left(e); break;
-    case KEY_RIGHT: case CTRL('F'): lineedit_right(e); break;
-    case KEY_WORD_LEFT:             lineedit_word_left(e); break;
-    case KEY_WORD_RIGHT:            lineedit_word_right(e); break;
-    case KEY_HOME: case CTRL('A'):  lineedit_home(e); break;
-    case KEY_END: case CTRL('E'):   lineedit_end(e); break;
-    case 0x7f: case CTRL('H'):      lineedit_backspace(e); break;
-    case KEY_DELETE: case CTRL('D'): lineedit_delete(e); break;
-    case CTRL('T'):                 lineedit_transpose(e); break;
-    case CTRL('W'):                 lineedit_kill_word_back_ws(e); break;
-    case KEY_WORD_BACKSPACE:        lineedit_kill_word_back(e); break;
-    case KEY_WORD_DELETE:           lineedit_kill_word_forward(e); break;
-    case CTRL('U'):                 lineedit_kill_to_start(e); break;
-    case CTRL('K'):                 lineedit_kill_to_end(e); break;
-    case CTRL('Y'):                 lineedit_yank(e); break;
     default:
-        if (key >= 0x20 && key <= 0xff)
-            type(v, (unsigned char)key);
+        ui_line_key(&v->typed, key);
         break;
     }
     return IRC_VIEW_NONE;

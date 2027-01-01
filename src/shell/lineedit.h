@@ -30,6 +30,7 @@
 #define LINEEDIT_MAX 256            // room for the text, bytes: SHELL_LINE_MAX (src/shell/shell.h)
 #endif
 
+// All zero before its first use (lineedit_wipe() isn't enough: it keeps the limit).
 typedef struct {
     char text[LINEEDIT_MAX];
     size_t len;

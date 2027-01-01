@@ -68,11 +68,22 @@ EOF
     # A match in the pager, in reverse between plain text.
     keys "30x6 enter / 4 0 enter marks q q" t
     has "line <8>40<0> of the text"
+    # A page of text over it, left with q; nothing else of it stays.
+    keys "30x6 h show q show q" t
+    has "e edits it"
+    [ "$(grep -c '^e edits it$' "$work/out")" = 1 ] && [ "$(grep -c '^line 3 of the text$' "$work/out")" = 2 ]
+    for key in h "?" left enter; do                                     # each leaves it: the list is there again
+        keys "30x6 h $key show q" t
+        has "line 3 of the text"
+        ! grep -qxF "e edits it" "$work/out" || { echo "$level: $key doesn't leave the page"; exit 1; }
+    done
     # A search of more rows than one step has: its progress names the key that stops it here, and that does.
     seq 5000 > "$work/root/n"
     keys "60x6 / n o enter !show !ctrl-c show q" n
     has "searching: 64 of 5000 rows (Ctrl-C stops)"
     has "stopped"
+    keys "60x6 / 4 9 9 9 enter marks q" n                # one that goes on to its match, far behind the first step
+    grep -q '^<8>4999 *<0>$' "$work/out" || { echo "$level: not found: 4999"; cat "$work/out"; exit 1; }
     keys "60x6 e ctrl-r l enter L enter show ctrl-g ctrl-q ctrl-q q" t
     has "replace? Y yes, N no, A all, Ctrl-C stop"
     # In a program that Ctrl-C ends it is Ctrl-G.

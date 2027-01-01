@@ -22,7 +22,7 @@
 #include "edit/prompt.h"
 #include "edit/screen.h"
 #include "irc_client.h"
-#include "shell/lineedit.h"
+#include "libscreen.h"
 
 #define IRC_VIEW_LINE 510       // the most bytes of a typed line
 _Static_assert(LINEEDIT_MAX >= IRC_VIEW_LINE, "irc is built with -DLINEEDIT_MAX=510 (build.sh, compile.opts)");
@@ -44,10 +44,7 @@ typedef struct {
 typedef struct {
     screen_t scr;
     prompt_t prompt;        // a message, in the status row's place
-    lineedit_t edit;
-    unsigned char part[4];  // a character's bytes so far
-    unsigned part_len;
-    size_t left;            // the first column of the typed line shown
+    ui_line_t typed;
     const irc_client_t *c;
     const char *where;      // the server's name, for the status row
     char state[24];         // "connecting" and the like; "" once logged in

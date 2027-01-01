@@ -247,6 +247,47 @@ TEST(typing) {
     CHECK_EQ(key(CTRL('Q')), IRC_VIEW_LEAVE);
 }
 
+// sdk/view/line.c by itself: which keys are the line's, and both ends of a status row.
+TEST(a_line_and_a_status_row) {
+    ui_line_t l;
+    char out[SCREEN_ROW_BYTES], text[9];
+    ui_line_init(&l, 8);
+    CHECK(ui_line_empty(&l));
+    static const int not[] = { '\r', '\n', KEY_UP, KEY_DOWN, KEY_PGUP, KEY_PGDN, CTRL('C'), CTRL('G'), CTRL('N'), 0x1b, KEYS_NONE, KEY_RESIZED };
+    for (size_t i = 0; i < sizeof(not) / sizeof(*not); i++)
+        CHECK(!ui_line_key(&l, not[i]));
+    CHECK(ui_line_empty(&l));
+    for (const char *p = "abcdefgh"; *p; p++)
+        CHECK(ui_line_key(&l, *p));
+    CHECK(ui_line_text(&l, text));
+    EQ(text, "abcdefgh");
+    CHECK(ui_line_key(&l, 'i'));                    // the line's key, and the line is full
+    CHECK(!ui_line_text(&l, text));
+    EQ(text, "abcdefgh");
+    // Six columns: "$ ", three and the cursor's own. It goes to the middle when it was outside.
+    CHECK_EQ(ui_line_cursor(&l, "$ ", 6), 4);
+    out[ui_line_row(&l, "$ ", out, 0, 6)] = '\0';
+    EQ(out, "$ h");
+    CHECK(ui_line_key(&l, KEY_HOME));
+    CHECK_EQ(ui_line_cursor(&l, "$ ", 6), 3);
+    out[ui_line_row(&l, "$ ", out, 0, 6)] = '\0';
+    EQ(out, "$ abcd");
+    ui_line_clear(&l);
+    CHECK(ui_line_empty(&l) && ui_line_text(&l, text));
+    ui_line_init(&l, 0);                            // not "no limit"
+    CHECK(ui_line_key(&l, 'a') && ui_line_key(&l, 'b'));
+    CHECK(!ui_line_text(&l, text));
+    EQ(text, "a");
+    out[ui_status_row(out, 0, 10, "left", "right")] = '\0';
+    EQ(out, "\x1b[7mleft right\x1b[m");
+    out[ui_status_row(out, 0, 10, "longer", "right")] = '\0';
+    EQ(out, "\x1b[7mlongeright\x1b[m");
+    out[ui_status_row(out, 0, 4, "left", "right")] = '\0';
+    EQ(out, "\x1b[7mrigh\x1b[m");
+    out[ui_status_row(out, 0, 6, "\x1b[2J", "")] = '\0';   // nothing a terminal would act on
+    EQ(out, "\x1b[7m?[2J  \x1b[m");
+}
+
 TEST(rows_keep_to_their_room) {
     // Every width, with the characters that take the most bytes a column.
     for (int cols = SCREEN_COLS_MIN; cols <= 90; cols++) {
@@ -272,5 +313,6 @@ TEST_MAIN(
     RUN(the_same_size_moves_nothing);
     RUN(the_log_moves_on_under_a_frame);
     RUN(typing);
+    RUN(a_line_and_a_status_row);
     RUN(rows_keep_to_their_room);
 )
