@@ -245,6 +245,12 @@ def has_lua(version):
     return not m or "LUA" in m[1].split("(off:")[0].split()
 
 
+def programs_only(version):
+    """Whether the image leaves tar, unzip, less, edit, man and http to their programs (docs/building.md)."""
+    m = re.search(r"^features: +(.*)$", version, re.M)
+    return bool(m) and "PROGRAMS_ONLY" in m[1].split("(off:")[0].split()
+
+
 def starts_lua(step):
     return isinstance(step[1], str) and step[1].split()[:1] == ["lua"]
 
@@ -465,11 +471,11 @@ def needs_card(mod):
     return getattr(mod, "NEEDS_CARD", True) is not False
 
 
-def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False, no_lua=False):
+def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False, no_lua=False, no_edit=False):
     """A module's steps in its scratch directory, which is made first and removed after. On a
     board without a card (a module with NEEDS_CARD = False), there is no scratch directory. A
     step with the option card_code (a command an image built for no carrier leaves out) is left
-    out on such an image."""
+    out on such an image, and one with built_in_edit where `edit` is a program."""
     def steps():
         for step_name, spec in mod.STEPS:
             if callable(spec):
@@ -477,7 +483,8 @@ def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False, no_lua=Fa
             else:
                 cmd, patterns, *rest = spec
                 opts = rest[0] if rest else {}
-                if no_carrier and opts.get("card_code") or no_lua and starts_lua((step_name, cmd)):
+                if no_carrier and opts.get("card_code") or no_lua and starts_lua((step_name, cmd)) or \
+                        no_edit and opts.get("built_in_edit"):
                     continue
 
                 def fn(ssh, cmd=cmd, patterns=patterns, opts=opts):
@@ -635,7 +642,7 @@ def main():
         for name, mod in mods.items():
             if name in wanted:
                 module_steps(run, ssh, name, mod, no_card=args.no_card, no_carrier=no_carrier,
-                             no_lua=no_lua)
+                             no_lua=no_lua, no_edit=programs_only(version))
         if "core" in wanted and not args.no_console:
             console_steps(run, args.port, password, ssh)
     finally:

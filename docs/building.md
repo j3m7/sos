@@ -232,14 +232,50 @@ A build directory from before 2027-01-01 keeps all three off, and `just build` d
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
 
+**Only the programs, without the commands they replace:** `tar`, `unzip`, `less`, `edit`, `man` and `http` are in the firmware and
+are also programs that a Pico Plus 2 W starts from the card. The built-in ones come first, so the programs are only used in
+a build that leaves those out. `SOS_FEATURE_PROGRAMS_ONLY` is that build. It is there to try the programs before the built-in
+commands go, off by default and in no preset, and needs `SOS_FEATURE_NATIVE`:
+
+```sh
+cmake --preset plus2w-release -DSOS_FEATURE_PROGRAMS_ONLY=ON
+cmake --build --preset plus2w-release
+```
+
+The programs are in the packages `tar` (`tar`, `unzip`), `base` (`less`, `edit`, `man`) and `http`, which aren't published yet.
+Install them first, then flash, and the board is never without an editor. Make them on a PC and install them from the card:
+
+```sh
+just packages                                         # on the PC: apps/out/<name>-<version>.tgz, not signed
+scp apps/out/{libc,libcompress,libscreen,tar,base,http}-*[0-9].tgz <user>@<board>:        # without the -source ones
+```
+
+```
+sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz base-<version>.tgz http-<version>.tgz
+```
+
+`pkg` says of each of the six that the built-in command comes first, until a firmware without it. Then flash the image. A firmware from
+before 1 January 2027 has a `pkg` that refuses these names: there, flash first and install then.
+
+What is different in such a build:
+
+- A name whose program isn't installed says which package has it: `less is a program now: sudo pkg install base`. `which` says it too.
+- `more` and `<command> | more` stay, and so does `man install`, which fetches the manual's pages for any user.
+- **Scheduled lines** from before that use one of these names don't run any more (a line `sh <file>` does: its script may use
+  them, and starts the programs). They stay in the table, `cron` shows
+  each as refused, and the log says so when the table is read and at each run. Once the package is installed, remove the entry and
+  add it again: `cron add` then writes the program's path into it.
+- The boot script is a Lua script and can't run a command line, so nothing changes for it.
+- `mem limit tar` and `mem limit edit` are still there and change nothing: a program has memory of its own.
+
 `SOS_FAST_FLASH` isn't a feature but how the Pico Plus 2 W reads its flash: at half the system clock, on by
 default ([design/clocks.md](design/clocks.md) §10). `-DSOS_FAST_FLASH=OFF` goes back to the boot ROM's slower
 way. The Pico 2 W always has that one.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager, the editor, `man`, and `gzip`/`tar`/`unzip`.
-Nothing needs another option, so any mix configures. A build directory configured before the
+commands, `who`/`wall`/`chat`, the pager, `gzip`, and, without `SOS_FEATURE_PROGRAMS_ONLY`, the editor, `man`, `tar`, `unzip` and the command `http`.
+Nothing else needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 
 The card's file system is ext4 in every image with a card, the release images included

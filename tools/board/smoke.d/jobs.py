@@ -112,7 +112,7 @@ STEPS = [
     ("&: held output, jobs, jobs -o, kill", held_then_killed),
     ("&: the pager refused", ("more /x &", [r"^&: more runs only in the foreground$"])),
     ("&: the editor refused", ("edit /x &", [r"^&: edit runs only in the foreground$"],
-                                {"card_code": True})),
+                                {"card_code": True, "built_in_edit": True})),
     ("kill: no such job", ("kill %3", [r"^kill: no job %3 in this shell \('jobs'\)$"])),
     ("Ctrl-Z, bg, kill", ctrl_z_then_bg),
     ("&: a question stops the job", question_stops),

@@ -266,11 +266,12 @@ byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path
     snprintf(path, psize, "%s", word);
     return BYNAME_NATIVE;
 }
+static bool tar_there;              // the package tar is installed
 static const char *own_bin;         // a name that alice has in her own bin
 // irc and plot-2 are programs in /var/bin; plot is a script there.
 bool cron_port_installed(const fs_cred_t *who, uint16_t uid, const char *name) {
     (void)who;
-    return (!strcmp(name, "irc") || !strcmp(name, "plot-2")) && !(uid == 1000 && own_bin && !strcmp(own_bin, name));
+    return (!strcmp(name, "irc") || !strcmp(name, "plot-2") || (tar_there && !strcmp(name, "tar"))) && !(uid == 1000 && own_bin && !strcmp(own_bin, name));
 }
 const char *cron_port_may_run(const fs_cred_t *who, const char *path) {
     probes++;
@@ -3761,6 +3762,44 @@ TEST(a_full_pool_sends_the_runner_to_sram) {
 #define POOL_CASES
 #endif
 
+#if SOS_HAVE_PROGRAMS_ONLY
+// An entry from before, with a command that is a program now: kept, listed with what to do, never run, for its owner too.
+TEST(an_entry_with_a_ported_command_is_refused_and_says_so) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "cron: tar is a program now: sudo pkg install tar"));
+    snprintf(tab_file, sizeof(tab_file), "1 every 1m on say a; tar cf b c\n2 every 1m user=1000 on unzip x\n3 every 1m on say fine\n");
+    tab_len = (int)strlen(tab_file);
+    for (int there = 0; there < 2; there++) {           // installed or not
+        tar_there = there;
+        cron_reset();
+        log_clear();
+        cron_poll();
+        CHECK(in_log("cron: entry 1 won't run: tar is a program now: once its package, tar, is installed, add the entry again"));
+        CHECK(in_log("cron: entry 2 won't run: unzip is a program now"));
+        CHECK(!strstr(logged, "cron: entry 3 won't run"));
+        CHECK(in_log("cron: 3 entries loaded"));
+        CHECK(says(&con, &con_chan, "cron", "    refused: tar is a program now: once its package, tar, is installed, add the entry again\n"));
+        CHECK(as_says(1000, "cron", "    refused: unzip is a program now: once its package, tar, is installed"));
+        log_clear();
+        pass(61);
+        pass(5);
+        CHECK(in_log("refused: tar is a program now"));
+        CHECK(in_log("cron 3: fine") && !strstr(logged, "cron 1: a"));
+    }
+    CHECK(says(&con, &con_chan, "cron del 1", "entry 1 deleted"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "entry 1 added"));
+    CHECK(says(&con, &con_chan, "cron", "/var/bin/tar tf a"));
+    // Her own `tar` comes first for alice: the package is there, so it's the path that is asked for.
+    own_bin = "tar";
+    CHECK(as_says(1000, "cron add every 1h -- tar tf a", GIVE_PATH));
+    tar_there = false;
+    CHECK(as_says(1000, "cron add every 1h -- tar tf a", "cron: tar is a program now: sudo pkg install tar"));
+    own_bin = NULL;
+    // Behind another unknown word it is refused as that one is.
+    CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | %%; say b | tar x'", GIVE_PATH));
+}
+TEST_MAIN(RUN(an_entry_with_a_ported_command_is_refused_and_says_so);)
+#else
 TEST_MAIN(
     OVER_THE_POOL
     RUN(add_list_and_file); RUN(a_lua_task_in_a_build_without_lua);
@@ -3841,3 +3880,4 @@ TEST_MAIN(
     RUN(add_warns_of_each_script);
     POOL_CASES
 )
+#endif
