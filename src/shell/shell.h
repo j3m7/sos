@@ -455,7 +455,7 @@ struct shell {
     uint16_t rec_hash;
     bool rec_more;
     // Who logged in (docs/design/users.md §6.1), set when it is bound: root on the console, the
-    // session's user over SSH (shell_set_user()), nobody for the shells of cron and Lua. It stays
+    // session's user over SSH (shell_set_user()), nobody until then. It stays
     // with the shell when it moves to another channel (shell_rebind()). Read through shell_uid() or
     // shell_login_uid(), and shell_user() or shell_login_user(), never here: they say which is meant.
     uint16_t login_uid;

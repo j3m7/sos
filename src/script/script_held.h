@@ -22,8 +22,7 @@
 // SCRIPT_HELD_IDLE_US after the script's last request.
 //
 // Files and directories are read through the file layer (src/fs, docs/design/ext4.md §8 phase 2)
-// as the script (`who`, docs/design/permissions.md §8): its starter's credential, with root's
-// turned into "nobody" (script_host.c, script_uid()). Results are the layer's (fs_strerror() words them), or one of script_held's own
+// as the script (`who`, docs/design/permissions.md §8): its starter's credential. Results are the layer's (fs_strerror() words them), or one of script_held's own
 // three below.
 //
 // No SDK, so the host tests run it over the layer's card in memory (src/fs/fs_mem.c) and over

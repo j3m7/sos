@@ -43,13 +43,15 @@ typedef struct {
 } openfiles_paths_t;
 
 // One program's. It must not move while anything is open (fs_file_t).
+typedef void openfiles_told_t(void *of, const char *path);
+
 typedef struct {
     const fs_cred_t *who;
     openfiles_paths_t *paths;           // the caller's, as long as this is used
     openfile_t files[OPENFILES_FILES];
     opendir_t dirs[OPENFILES_DIRS];
     fs_err_t err;                       // of the call being served
-    void (*changes)(void *of, const char *path);    // told before a call changes what is at `path`, or tries to; NULL: nobody
+    openfiles_told_t *changes;    // told before a call changes what is at `path`, or tries to; NULL: nobody
     void *changes_of;                   // both the caller's to set after openfiles_begin()
 } openfiles_t;
 

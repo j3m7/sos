@@ -470,22 +470,41 @@ bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *wh
     return true;
 }
 const fs_cred_t *files_cred_of(uint16_t uid) { (void)uid; return &FS_USER; }
+static fs_cred_t users[4];
+static bool user_gone[4];
+void stub_user_deleted(uint16_t uid) {
+    users[uid % 4] = FS_USER;
+    user_gone[uid % 4] = true;
+}
+const fs_cred_t *files_cred(const shell_t *sh) { return sh && sh->io ? files_cred_own(shell_uid(sh)) : &FS_USER; }
+char stub_change[256];
+unsigned stub_changes;
+void shell_log_change_as(const shell_t *sh, uint16_t uid, const char *fmt, ...) {
+    int n = snprintf(stub_change, sizeof(stub_change), "%s %u: ", sh ? "shell" : "none", (unsigned)uid);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(stub_change + n, sizeof(stub_change) - (size_t)n, fmt, ap);
+    va_end(ap);
+    stub_changes++;
+}
 const fs_cred_t *files_cred_own(uint16_t uid) {
-    static fs_cred_t user;
     if (uid == FS_USER.uid)
         return &FS_USER;
     if (uid == SHELL_UID_ROOT)
         return &FS_ROOT;
-    user = FS_USER;
-    user.uid = user.gid = uid;
-    return &user;
+    fs_cred_t *c = &users[uid % 4];
+    if (!user_gone[uid % 4]) {
+        *c = FS_USER;
+        c->uid = c->gid = uid;
+    }
+    return user_gone[uid % 4] ? NULL : c;
 }
 bool files_warn_untrusted(shell_t *sh, const char *cmd, const char *path) {
     shell_eprintf(sh, "%s %s", cmd, path);
     return false;
 }
 void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
-    snprintf(out, cap, uid == SHELL_UID_ROOT ? "/" : "/home/%s", name);
+    snprintf(out, cap, uid == SHELL_UID_ROOT ? "/root" : user_gone[uid % 4] ? "/" : "/home/%s", name);
 }
 const char *cron_port_user_log(const fs_cred_t *who, const char *home, const char *line) {
     (void)who;
@@ -578,6 +597,9 @@ void stub_reset(void) {
     stub_room = 512;
     stub_card = 1;
     stub_runner = false;
+    memset(user_gone, 0, sizeof(user_gone));
+    stub_changes = 0;
+    stub_change[0] = '\0';
     stub_refuses = NULL;
 }
 

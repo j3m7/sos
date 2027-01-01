@@ -262,7 +262,7 @@ static const char *gate_refusal(const shell_t *sh) {
     fs_err_t err = FS_OK;
     if (!g)
         return "there is no gate for it: it can't be started";
-    if (stage_gate_allows(files_cred_of(script_gate_uid(sh, SHELL_UID_NOBODY)), g, &err))
+    if (stage_gate_allows(files_cred_of(program_uid(sh)), g, &err))
         return NULL;
     if (err == FS_OK)
         snprintf(why, sizeof why, "not allowed (ls -l %s)", g->path);

@@ -120,18 +120,18 @@ typedef struct {
     bool by_cron;                       // script_host_start_bg()
     // Who started it (permissions.md §8, §10), recorded at its start: `kill` and the path and
     // arguments `ps` shows are for them and root. The uid is kept, since `owner` goes with its shell; the
-    // name is what `ps` says. A script of cron's or the boot's is "nobody"'s. `sched_started` is
-    // "started by root's schedule or the boot": the only scripts that may call sos.reboot and sos.dmesg.
+    // name is what `ps` says. One of root's schedule or the boot's is root's.
     uint16_t starter_uid;
     char starter_name[SHELL_USER_MAX + 1];
-    bool sched_started;
 #if SOS_HAVE_FILES
-    // Who it is to the file layer (permissions.md §8): its starter's record, with root's turned into
-    // "nobody" (script_uid()), taken from files_cred_own() at the start and kept with the job, since a
+    // Who it is to the file layer (permissions.md §8): its starter's record, root's too, taken from
+    // files_cred_own() at the start and kept with the job, since a
     // `lua -b` script outlives its shell. A fixed record (files.c): `user del` turns a removed user's
     // into "nobody"'s. Every file call a request makes (core 1 asks, core 0 serves here,
     // docs/design/ext4.md §4.6 rule 9) is as this one, by cred_of().
     const fs_cred_t *cred;
+    uint32_t noted_path;                // a hash of the protected path that was recorded (notes_change())
+    uint8_t noted;                      // lines written of them, 2 at most
 #endif
     job_more_t *more;                   // there from its start until core 1 has let go of it; NULL: no script
     // The words after its name, core 0's own copy for `ps`, freed when the script ends. What the script
@@ -226,6 +226,15 @@ static bool roots_unattended(const shell_t *sh, const script_by_t *by) {
     return sh ? cron_is_runner(sh) && shell_is_root(sh) : by->kind != SCRIPT_BY_USERS_ENTRY;
 }
 #endif
+
+// Has it root's rights? What the file layer goes by, for what isn't a file.
+static bool is_roots(const job_t *j) {
+#if SOS_HAVE_FILES
+    return j->cred && fs_cred_is_root(j->cred);
+#else
+    return shell_user_is_root(j->starter_uid);
+#endif
+}
 
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(const job_t *j);
@@ -497,13 +506,28 @@ static const fs_cred_t *cred_of(const job_t *j) {
     return j->cred ? j->cred : &FS_USER;
 }
 
+// A script of root's is about to change `path`: recorded as a command's change is (files_note_change()), the first
+// protected path and then once that there are more; a program's are in native/run_host.c.
+static void notes_change(void *of, const char *path) {
+    job_t *j = of;
+    if (!fs_cred_is_root(cred_of(j)) || j->noted > 1 || !path_is_protected(path))
+        return;
+    uint32_t h = 2166136261u;
+    for (const char *c = path; *c; c++)
+        h = (h ^ (unsigned char)*c) * 16777619u;
+    if (j->noted && j->noted_path == h)
+        return;
+    const char *more = j->noted++ ? "more protected paths: " : "";
+    j->noted_path = h;
+    shell_log_change_as(j->owner, SHELL_UID_ROOT, "%s: asks to change %s%.100s", j->more->tag, more, path);
+}
+
+// Whether the script may change what is at `path` is the file layer's to say, which tests each call as cred_of()
+// (permissions.md §8). Here only: is its session still there?
 static bool req_may_write(job_t *j, const char *path) {
-    // A script never has root's rights, even when root started it: the console's extra rights are
-    // for what the person there types, not for code they run. So every file layer call a script's
-    // request makes is as cred_of(), whose owners and modes the layer tests (permissions.md §8).
-    (void)path;
     if (!script_alive(j))
         return req_error(j, "not allowed to change this path");
+    notes_change(j, path);
     return true;
 }
 
@@ -834,7 +858,7 @@ static bool serve_call(job_t *j) {
     }
     openfiles_ans_t a;
     const char *why;
-    if (!script_files_serve(&j->files, cred_of(j), &q, j->job->data, &a, &why))
+    if (!script_files_serve(&j->files, cred_of(j), &q, j->job->data, &a, &why, notes_change, j))
         return false;
     j->ans->len = a.len;
     if (a.value < 0) {
@@ -939,9 +963,9 @@ static void serve_reboot(job_t *j) {
         req_error(j, "the script's session has ended");
         return;
     }
-    if (!j->sched_started) {
-        req_error(j, "not allowed: only a script started by root's schedule or the boot may reboot");
-        reboot_refused(j, ": refused, not started by root's schedule or the boot");
+    if (!is_roots(j)) {
+        req_error(j, "not allowed: only a script of root's may reboot");
+        reboot_refused(j, ": refused, not root's");
         return;
     }
     if (up_s < SCRIPT_REBOOT_MIN_S) {
@@ -1036,9 +1060,8 @@ static void serve_random(job_t *j) {
 
 // sos.sensors, sos.mem, ...: a read-only table (script_health.c).
 static void serve_info(job_t *j) {
-    if (j->ans->offset == LH_DMESG && !j->sched_started) {  // the log is root's (permissions.md §10)
-        req_error(j, "not allowed: only a script started by root's schedule or the boot may read "
-                  "the log");
+    if (j->ans->offset == LH_DMESG && !is_roots(j)) {  // the log is root's (permissions.md §10)
+        req_error(j, "not allowed: only a script of root's may read the log");
         return;
     }
     size_t n = j->ans->offset < LH_TABLES
@@ -1088,7 +1111,7 @@ static http_req_t *start_http(job_t *j, const char **err) {
     if (!script_http_unpack(ask, len, &o) || !script_run_owns(&j->run, o.body, o.body_len)) {
         *err = "not a request";
     } else {
-        o.root = shell_user_is_root(j->starter_uid);    // not what the script says of itself
+        o.root = is_roots(j);    // not what the script says of itself
         r = http_start(&o, err);
     }
     heap_release(HEAP_HTTP, ask);
@@ -2044,7 +2067,8 @@ static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
 }
 
 static void repl_ask(job_t *j, shell_t *sh) {
-    shell_ask_eof(sh, j->repl_more ? ">> " : "> ", repl_answer, job_arg(j));
+    // "# ": it is root's until it ends, `sudo lua` too.
+    shell_ask_eof(sh, j->repl_more ? ">> " : is_roots(j) ? "# " : "> ", repl_answer, job_arg(j));
     shell_ask_complete_chars(sh, repl_tab, j->lang->name_chars);
     shell_ask_history(sh, j->repl_hist, j->repl_hist ? SHELL_HISTORY_BYTES : 0);
 }
@@ -2203,8 +2227,7 @@ static const char *may_run(const fs_cred_t *who, const char *path) {
 }
 
 // Whether a script of language `l` may be started by this start (docs/design/groups.md §5): NULL, or why not. The
-// gate is the file /sys/bin/<its name>, tested with the STARTER's credential, never the script's (root's
-// script runs as "nobody", and root starts it). Where there is no gate to
+// gate is the file /sys/bin/<its name>, tested with the starter's credential. Where there is no gate to
 // read (no card, one not adopted, the file missing, a read error) the
 // language is closed to all but root. Kept out of start_job()'s frame: the shell's stack is tight.
 static __attribute__((noinline)) const char *gate_refusal(const script_lang_t *l, uint16_t uid) {
@@ -2231,15 +2254,15 @@ static __attribute__((noinline)) const char *gate_refusal(const script_lang_t *l
 #if SOS_HAVE_FILES
 // The home whose lib directory is on the script's package.path (docs/design/run-by-name.md §7):
 // /home/<name> of the user it runs as, only when it is theirs (files_home_dir(), as `cd` and the
-// search of `bin` ask). Empty for root's scripts and "nobody"'s (the boot script, root's schedule,
-// a shell with no channel), and for a user with no home of their own. A shell's start is its user's
+// search of `bin` ask); root's is /root. Empty for "nobody"'s (a shell with no channel), and for a user with no home
+// of their own. A shell's start is its user's
 // (shell_user(sh)); a task's is the entry's (`by`). Its own frame: the card's answer.
 static __attribute__((noinline)) void job_home(char *out, size_t cap, const shell_t *sh, const script_by_t *by) {
-    uint16_t uid = script_uid_of(starter(sh, by));
+    uint16_t uid = starter(sh, by);
     const char *name = sh ? shell_user(sh) : by->name;
     char home[SCRIPT_HOME_MAX];
     out[0] = '\0';
-    if (uid == SHELL_UID_NOBODY || !name[0])        // (root's script runs as nobody)
+    if (uid == SHELL_UID_NOBODY || !name[0])
         return;
     files_home_dir(uid, name, home, sizeof(home));
     if (home[1])                        // "/": none
@@ -2299,7 +2322,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
 #if SOS_HAVE_FILES
     // Its starter's credential, kept with the job (`cred`). None for this uid (the table is
     // full, permissions.md §8): refused, never run as someone else, "nobody" included.
-    const fs_cred_t *cred = files_cred_own(script_uid_of(starter(sh, by)));
+    const fs_cred_t *cred = files_cred_own(starter(sh, by));
     if (!cred)
         return "no credential record for this user: the board needs a restart";
     // A script file needs the execute flag for the credential it will run as (§3): said here, at
@@ -2311,7 +2334,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
         if (no_run)
             return no_run;
         // A root shell's `lua <file>` or `lua -b <file>`: say so if the file isn't root's alone
-        // to change (it runs as "nobody", but it is what root typed).
+        // to change: it gets root's rights.
         if (sh)
             files_warn_untrusted(sh, l->name, path);
     }
@@ -2398,9 +2421,9 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     j->meter = j->owner ? meter_enter(0, 0) : 0;    // the line's, which runs now
     j->starter_uid = starter(sh, by);
     snprintf(j->starter_name, sizeof(j->starter_name), "%s", sh ? shell_user(sh) : by ? by->name : "");
-    j->sched_started = false;
 #if SOS_HAVE_FILES
-    j->sched_started = j->more->held.alone = roots_unattended(sh, by);
+    j->more->held.alone = roots_unattended(sh, by);
+    j->noted = 0;
     j->cred = cred;
     j->more->held.who = cred;
 #endif
@@ -2533,10 +2556,10 @@ const char *script_host_cwd(unsigned i, const shell_t **sh) {
 
 const char *script_host_start_bg(const script_lang_t *l, const char *path, const char *tag,
                                  const script_opts_t *opts, const script_by_t *by, uint32_t *handle) {
-    // An ordinary user's task is that user's (§8.1), and starts in their home.
+    // An ordinary user's task is that user's (§8.1). It starts in its user's home, root's too, as an `sh` task does.
     const bool user_task = by->kind == SCRIPT_BY_USERS_ENTRY;
     char home[SHELL_PATH_MAX] = "/";
-    if (user_task)
+    if (user_task || by->kind == SCRIPT_BY_ROOTS_SCHEDULE)
         files_home_dir(by->uid, by->name, home, sizeof(home));
     job_t *j = NULL;
     const char *err = start_job(l, NULL, NULL, path, 0, NULL, home, true, tag, by, opts, &j);
@@ -2716,7 +2739,7 @@ bool script_kind_at_prompt(void) {
 }
 #endif
 
-// A script `uid` started, the first from `j` on; NULL: none. Never root's or "nobody"'s.
+// A script `uid` started, the first from `j` on; NULL: none. Never root's or "nobody"'s (a shell's without a channel).
 static job_t *job_by(uint16_t uid, job_t *j) {
     if (shell_user_is_root(uid) || uid == SHELL_UID_NOBODY)
         return NULL;
@@ -2844,7 +2867,7 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
         }
         if (!sdcard_mount(sh))
             return;                             // said why and failed it
-        fs_err_t walk = asdir_check(files_cred_of(script_uid(sh)), sh->cwd, file, path);
+        fs_err_t walk = asdir_check(files_cred(sh), sh->cwd, file, path);
         if (walk != FS_OK) {
             shell_eprintf(sh, "%s: %s: %s\n", l->name, file, fs_strerror(walk));
             shell_job_failed(sh);

@@ -33,6 +33,9 @@ extern const char *stub_no_restart;     // why a restart is refused; NULL: it is
 // SCRIPT_REBOOT_MIN_S.
 void stub_reset(void);
 extern unsigned stub_logged;                    // lines, whatever their level
+extern char stub_change[256];                    // the last recorded change, and who of (shell_log_change_as())
+extern unsigned stub_changes;
+void stub_user_deleted(uint16_t uid);           // its record is nobody's from now on (files_cred_removed())
 extern char stub_log_end[400];                  // the end of them
 extern bool stub_runner;                        // the shell is the schedule's runner
 extern const char *stub_refuses;                // cron_refuses(): the path root's schedule doesn't run

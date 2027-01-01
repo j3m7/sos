@@ -40,8 +40,7 @@ unsigned script_host_in_psram(void);
 // with `tag` ("cron 3") instead of the path, with the task's `-p`, `-s` and `-m` (`opts`, script_opts.h).
 // `by`: whose it is, said by the caller and looked at again here: root's schedule with uid 0, or the entry of an
 // ordinary user, who must be one now (docs/design/permissions.md §8.1). Anything else is refused.
-// An ordinary user's task runs with that user's credential, starts in their home, is theirs for `kill` and `ps`,
-// and may not call sos.reboot or sos.dmesg.
+// A task runs with its user's credential, root's too, starts in their home and is theirs for `kill` and `ps`.
 // NULL with *handle set, or why it can't start (no place, not enough memory, -p on a
 // board without PSRAM). Its state by handle until another one that took its place has ended: running,
 // then how it ended. script_host_bg_stop() asks it to stop, as `kill` does; it ends at the next

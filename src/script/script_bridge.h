@@ -55,8 +55,8 @@ typedef struct {
     size_t args_len;                // by script_args_pack() (core 0 owns them); NULL, 0: none
     char cwd[SCRIPT_REQ_PATH_MAX];         // working directory for relative paths in the script
     // A user's home ("/home/<name>"), whose lib directory is on the script's package.path
-    // (lua_script_path()): the user the script runs as, when the home is theirs. Empty: root's
-    // scripts, "nobody"'s, a card with no such home. Set by core 0 at the start.
+    // (lua_script_path()): the user the script runs as, when the home is theirs. /root for root. Empty:
+    // "nobody"'s script, a card with no such home. Set by core 0 at the start.
     char home[SCRIPT_HOME_MAX];
     // The time zone when the script started (os.date, os.time, sos.zone; #240):
     // copied from the configuration here, so a change on core 0 meanwhile can't tear the rule

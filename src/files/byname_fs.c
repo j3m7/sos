@@ -16,7 +16,6 @@
 #include "files/sdcard.h"
 #include "files/stage.h"
 #if SOS_HAVE_LUA || SOS_HAVE_NATIVE
-#include "script/script_rights.h"
 #endif
 #include "fs/fs.h"
 #include "shell/byname.h"
@@ -118,24 +117,15 @@ static bool in_build(byname_kind_t kind) {
 }
 
 // May the file run as `kind` says: read and execute for the credential the run tests (may_run() in
-// script_host.c, script_fs.c; start() in native/run_host.c). A Lua script's is the
-// one it runs as, "nobody" for root's shell (script_uid()), so what root can run by name is what that can
-// read and execute; a shell script's and a native program's is the caller's. A small handle, in SRAM as head()'s.
+// script_host.c, script_fs.c; start() in native/run_host.c). The caller's. A small handle, in SRAM as head()'s.
 static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     const lookup_t *l = ctx;
     if (!in_build(kind))
         return false;
-    const fs_cred_t *who = l->who;
-#if SOS_HAVE_LUA
-    if (kind == BYNAME_LUA)
-        who = files_cred_own(script_uid(l->sh));
-#endif
-    if (!who)
-        return false;
     fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
     if (!f)
         return false;
-    bool ok = fs_open(f, who, path, FS_O_READ | FS_O_EXEC) == FS_OK;
+    bool ok = fs_open(f, l->who, path, FS_O_READ | FS_O_EXEC) == FS_OK;
     if (ok)
         fs_close(f);
     heap_release(HEAP_FILES, f);

@@ -22,6 +22,7 @@
 #include "script/script_bridge.h"
 #include "script/script_host.h"
 #include "script/script_hash.h"
+#include "script/script_health.h"
 #include "script/script_mem.h"
 #include "script/script_opts.h"
 #include "script/script_run.h"
@@ -700,6 +701,10 @@ static const char *start_task(uint16_t uid, const char *name, uint32_t *handle) 
     return script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, &(script_by_t){SCRIPT_BY_USERS_ENTRY, uid, name}, handle);
 }
 
+static const char *start_task_of(const script_by_t *by, uint32_t *handle) {
+    return script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, by, handle);
+}
+
 static size_t sram = 400 * 1024;        // the fake heap's figure (weak in heaptag.c)
 extern bool fake_core1_stack;
 size_t heap_free(void) { return sram - (fake_core1_stack ? 12 * 1024 : 0); }
@@ -711,6 +716,182 @@ static void end_all(void) {
         fake_core1_end();
     }
     collect();
+}
+
+// --- whose rights a script has (permissions.md §8) ---
+
+// One request of the current script: NULL, or what core 0 says against it.
+static const char *asks(uint8_t type, const char *path, uint32_t offset, const char *data) {
+    fake_core1_ask(type, path, offset, 0, data, data ? (uint32_t)strlen(data) : 0);
+    script_host_poll(true);
+    CHECK(answered());
+    return script_ans.result < 0 ? script_ans.error : NULL;
+}
+
+static void put_file(const char *path, uint16_t uid, uint16_t mode) {
+    CHECK_EQ(fs_mem_put(path, "x", 1), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, path, uid, uid), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, path, mode), FS_OK);
+}
+
+// What each has of root's: a file only root reads, one only root changes, the log and a restart.
+static void has_rights(bool root, bool own) {
+    const char *no = asks(LR_READ, "/roots", 0, NULL);
+    CHECK(root ? !no : no && strstr(no, "permission denied"));
+    no = asks(LR_WRITE, "/roots", LR_WRITE_FIRST, "y");
+    CHECK(root ? !no : no && strstr(no, "permission denied"));
+    CHECK(!asks(LR_READ, "/anns", 0, NULL) == (root || own));
+    no = asks(LR_INFO, "", LH_DMESG, NULL);
+    CHECK(!no == root || (root && !strstr(no, "not allowed")));
+    stub_no_restart = "not now";                // who may restart the board hears this instead
+    no = asks(LR_REBOOT, "", 0, "");
+    CHECK(no && !strcmp(no, root ? "not now" : "not allowed: only a script of root's may reboot"));
+    stub_no_restart = NULL;
+    fs_stat_t st;
+    no = asks(LR_WRITE, "/open/new", LR_WRITE_NEW, "z");
+    CHECK(!no && fs_stat(&FS_SYSTEM, "/open/new", &st) == FS_OK);
+    CHECK_EQ(st.uid, root ? 0 : own ? 1000 : FS_UID_NOBODY);
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/open/new"), FS_OK);
+}
+
+static void rights_card(void) {
+    begin();
+    collect();
+    roots_dir("/"), roots_dir("/open");
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/open", 01777), FS_OK);
+    put_file("/f.lua", 0, 0755);
+    put_file("/roots", 0, 0600);
+    put_file("/anns", 1000, 0600);
+}
+
+TEST(a_script_has_its_starters_rights) {
+    rights_card();
+    static char file[] = "/f.lua";
+    for (int round = 0; round < 2; round++)             // in turns, each in the place of the one before
+        for (int who = 0; who < 7; who++) {
+            uint32_t handle;
+            stub_sh.login_uid = 1000;
+            stub_sh.job.elevated = 0;
+            char lua[] = "lua", bg[] = "-b", *argv[] = {lua, file}, *bg_argv[] = {lua, bg, file};
+            switch (who) {
+            case 0: root_types(file); break;
+            case 1: lua_command(&stub_sh, 2, argv); break;
+            case 2: stub_sh.job.elevated = SHELL_ELEVATED; lua_command(&stub_sh, 2, argv); break;     // ann's sudo
+            case 3: CHECK(!script_host_start_bg(&lua_lang, file, "cron 3", &(script_opts_t){0}, &ROOTS, &handle)); break;
+            case 4: CHECK(!script_host_start_bg(&lua_lang, file, "cron 3", &(script_opts_t){0}, &ANN, &handle)); break;
+            case 5: stub_sh.login_uid = SHELL_UID_NOBODY; lua_command(&stub_sh, 2, argv); break;
+            case 6: stub_sh.job.elevated = SHELL_ELEVATED; lua_command(&stub_sh, 3, bg_argv); break;
+            }
+            CHECK(script_host_running());
+            stub_sh.job.elevated = 0;                   // the line's: what has started keeps what it has
+            core1_row_t r = {0};
+            const bool root = who % 3 == 0 || who == 2;
+            CHECK(fake_core1_row(&r) && r.uid == (root ? 0 : who == 5 ? SHELL_UID_NOBODY : 1000));
+            CHECK(!strcmp(fake_core1_job()->home, root ? "/root" : who == 5 ? "" : "/home/ann"));
+            CHECK(!strcmp(fake_core1_job()->cwd, who == 3 ? "/root" : who == 4 ? "/home/ann" : "/"));
+            has_rights(root, who == 1 || who == 4);
+            CHECK(!script_host_stop_user(0) && !script_host_stop_user(SHELL_UID_NOBODY) && !fake_core1_stopping());
+            collect();
+        }
+}
+
+// The user is deleted while their task runs: it goes on with nobody's rights, never more, and none of theirs start again.
+TEST(a_deleted_users_script_is_nobodys) {
+    rights_card();
+    uint32_t handle;
+    CHECK(!start_task_of(&ANN, &handle));
+    has_rights(false, true);
+    stub_user_deleted(1000);
+    has_rights(false, false);
+    if (SEVERAL) {                                      // one of root's beside it changes nothing for it
+        CHECK(!start_task_of(&ROOTS, &handle));
+        has_rights(true, false);
+        fake_core1_who(0);
+        has_rights(false, false);
+    }
+    end_all();
+    const char *why = start_task_of(&ANN, &handle);
+    CHECK(why && strstr(why, "no credential record"));
+    CHECK(!script_host_running());
+}
+
+// What a script of root's asked for as it ended, or was cut, isn't done for the next one in its place.
+TEST(a_request_left_by_roots_script_is_nobodys) {
+    for (int cut = 0; cut < 2; cut++) {
+        rights_card();
+        uint32_t handle;
+        CHECK(!start_task_of(&ROOTS, &handle));
+        const unsigned place = fake_core1_current();
+        fake_core1_ask(LR_WRITE, "/left", LR_WRITE_FIRST, 0, "y", 1);
+        if (cut)
+            fake_core1_cut("stopped: core 1 was reset");
+        else
+            fake_core1_end();
+        for (int i = 0; i < 20 && script_host_running(); i++)
+            script_host_poll(true);
+        CHECK(!script_host_running());
+        fs_stat_t st;
+        if (fs_stat(&FS_SYSTEM, "/left", &st) == FS_OK)         // done as root's own while it ended: that is no leftover
+            CHECK_EQ(fs_remove(&FS_SYSTEM, "/left"), FS_OK);
+        CHECK(!start_task_of(&ANN, &handle));
+        CHECK_EQ(fake_core1_current(), place);
+        for (int i = 0; i < 3; i++)
+            script_host_poll(true);
+        CHECK_EQ(fs_stat(&FS_SYSTEM, "/left", &st), FS_NOENT);
+        has_rights(false, true);
+        collect();
+    }
+}
+
+// Root's prompt shows that it is root's, and a session that is dropped takes it along; `sudo lua`'s too.
+TEST(roots_prompt_shows_it_and_ends_with_its_session) {
+    for (int who = 0; who < 3; who++) {                 // ann, root, ann's sudo
+        begin();
+        collect();
+        stub_sh.login_uid = who == 1 ? 0 : 1000;
+        stub_sh.job.elevated = who == 2 ? SHELL_ELEVATED : 0;
+        char lua[] = "lua", *argv[] = {lua}, line[] = "x = 1";
+        lua_command(&stub_sh, 1, argv);
+        stub_sh.job.elevated = 0;
+        CHECK(stub_shell_question() && !strcmp(stub_asked, who ? "# " : "> "));
+        stub_shell_answer(line);
+        stub_shell_step();
+        CHECK(!stub_shell_question() && !strcmp((const char *)fake_core1_job()->repl_line, "x = 1"));
+        stub_shell_gone();
+        script_host_poll(true);
+        CHECK(fake_core1_stopping() || fake_core1_job()->repl_quit);
+        fake_core1_end();
+        for (int i = 0; i < 4; i++)
+            script_host_poll(true);
+        CHECK(!script_host_running());
+    }
+}
+
+// What root's script changes in the system's directories is in the log, as what root's commands change: the first path, and
+// once that there are more. Nothing of other places, and nothing of another user's script.
+TEST(the_log_has_what_roots_script_changes) {
+    static const script_by_t *const by[] = {&ROOTS, &ANN};
+    for (int who = 0; who < 2; who++) {
+        rights_card();
+        roots_dir("/var"), roots_dir("/var/conf");
+        uint32_t handle;
+        CHECK(!start_task_of(by[who], &handle));
+        (void)asks(LR_WRITE, "/open/a", LR_WRITE_FIRST, "y");
+        CHECK_EQ(stub_changes, 0);
+        (void)asks(LR_WRITE, "/var/conf/a", LR_WRITE_FIRST, "y");
+        CHECK_EQ(stub_changes, who ? 0 : 1);
+        CHECK(who || !strcmp(stub_change, "none 0: cron 3: asks to change /var/conf/a"));
+        (void)asks(LR_WRITE, "/var/conf/a", LR_WRITE_MORE, "y");
+        CHECK_EQ(stub_changes, who ? 0 : 1);
+        fake_core1_ask(LR_FILES, "", 0, 0, "/var/conf/b", 11);
+        script_req.call = (script_call_t){.number = SOS_CALL_UNLINK};
+        script_host_poll(true);
+        CHECK_EQ(stub_changes, who ? 0 : 2);
+        CHECK(who || !strcmp(stub_change, "none 0: cron 3: asks to change more protected paths: /var/conf/b"));
+        (void)asks(LR_WRITE, "/var/conf/c", LR_WRITE_FIRST, "y");
+        CHECK_EQ(stub_changes, who ? 0 : 2);
+        collect();
+    }
 }
 
 TEST(as_many_as_there_are_places) {
@@ -1281,7 +1462,9 @@ TEST_MAIN(RUN(the_boot_script_is_roots_alone);          // first: the boot comes
           RUN(refused_reboots_have_the_scripts_limit); RUN(an_errors_lines_have_a_limit);
           RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
-          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(the_name_in_a_scripts_row); RUN(a_killed_script); RUN(a_start_without_a_shell_says_whose_it_is); RUN(what_runs_unattended_as_root_is_roots_alone); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
+          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(the_name_in_a_scripts_row); RUN(a_killed_script); RUN(a_script_has_its_starters_rights); RUN(a_deleted_users_script_is_nobodys);
+          RUN(a_request_left_by_roots_script_is_nobodys); RUN(roots_prompt_shows_it_and_ends_with_its_session); RUN(the_log_has_what_roots_script_changes);
+          RUN(a_start_without_a_shell_says_whose_it_is); RUN(what_runs_unattended_as_root_is_roots_alone); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
           RUN(each_has_its_own_file_and_hash); RUN(a_question_goes_with_its_script); RUN(a_sessions_end_ends_all_of_its_own);
           RUN(a_shells_job_serves_its_own); RUN(one_that_is_over_keeps_no_connection); RUN(messages_to_all_have_one_limit);
           RUN(each_has_its_own_user); RUN(a_session_has_several); RUN(a_script_does_not_read_another); RUN(an_end_while_anothers_files_are_closed); RUN(a_screen_is_one_scripts); RUN(two_prompts_in_one_session); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
