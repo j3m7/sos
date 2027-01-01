@@ -73,13 +73,13 @@ const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at,
 
 
 def loader(sos):
-    d = tempfile.mkdtemp()
-    with open(f"{d}/shim.c", "w") as f:
-        f.write(SHIM)
     src = [f"{sos}/src/{x}" for x in ("native/load.c", "native/load_elf.c", "native/load_fix.c", "native/box_check.c", "core/core1_regions.c")]
-    subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", f"-DLOAD_APART={APART}u", f"-I{sos}/src", f"{d}/shim.c",
-                    *[s for s in src if os.path.exists(s)], "-o", f"{d}/shim.so"], check=True)
-    lib = C.CDLL(f"{d}/shim.so")
+    with tempfile.TemporaryDirectory(prefix="sos-run-") as d:       # a library stays loaded without its file
+        with open(f"{d}/shim.c", "w") as f:
+            f.write(SHIM)
+        subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", f"-DLOAD_APART={APART}u", f"-I{sos}/src", f"{d}/shim.c",
+                        *[s for s in src if os.path.exists(s)], "-o", f"{d}/shim.so"], check=True)
+        lib = C.CDLL(f"{d}/shim.so")
     lib.shim.restype = C.c_char_p
     return lib
 
@@ -484,6 +484,18 @@ class Program:
             return self.stat(os.fstat(self.fd(a[0])), a[1], a[2])
         if n == 14:
             os.fsync(self.fd(a[0]))
+            return 0
+        if n in (15, 16):               # a date; an open file's mode and date
+            sec, nsec = a[2:4]
+            if nsec not in (0x3fffffff, 0x3ffffffe) and (nsec > 999999999 or sec > 0x7fffffff):
+                return -22
+            at = path(a[0], a[1]) if n == 15 else self.fd(a[0])
+            if n == 16 and fcntl.fcntl(at, fcntl.F_GETFL) & 3 == os.O_RDONLY:
+                return -13
+            if n == 16 and a[1] != 0xffffffff:
+                os.fchmod(at, a[1] & 0o777)     # as SOS: no set-uid, set-gid or sticky
+            if nsec != 0x3ffffffe:
+                os.utime(at, ns=(time.time_ns() if nsec == 0x3fffffff else sec * 10**9 + nsec,) * 2)
             return 0
         if n == 8:
             os.stat(path(a[0], a[1]))

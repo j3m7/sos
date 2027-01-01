@@ -675,6 +675,13 @@ def main(argv=None):
     out = args.out or default_out(board["name"])
     os.makedirs(out, exist_ok=True)
     soak = Soak(args, board["name"], host, out)
+    try:
+        return run(soak, args, board, host, out)
+    finally:
+        soak.close()            # however it ends: what a failure is judged by is in `out`
+
+
+def run(soak, args, board, host, out):
     resumed = soak.resumed = soak.load_state()
     if resumed and soak.state["failed"]:
         print(f"perm-soak: going on after a failure ({soak.state['failed']['check']}): the trees "
@@ -749,7 +756,6 @@ def main(argv=None):
         if soak.stop:
             print("perm-soak: stopped; cleaning up", flush=True)
         soak.cleanup()
-    soak.close()
     t = soak.totals
     print(f"{'FAILED' if failure else 'done'}: {rounds_done} rounds in {time.monotonic() - t0:.0f} s, "
           f"{t['ops_shell']} shell and {t['ops_sftp']} sftp ops, {t['sep_refused']}/{t['sep_tries']} "

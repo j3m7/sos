@@ -309,6 +309,39 @@ static int32_t do_chmod(openfiles_t *c, ending_t end, uint32_t mode) {
     return answer(c, err == FS_OK ? fs_set_mode(c->who, c->path, mode) : err);
 }
 
+// SOS_EINVAL, or 0 with *t. The layer looks at the rest of it.
+static int32_t date_in(uint32_t sec, uint32_t nsec, fs_time_t *t) {
+    *t = nsec == SOS_UTIME_NOW ? fs_now() : (fs_time_t){ .sec = sec, .nsec = nsec };
+    return t->nsec > 999999999 ? SOS_EINVAL : 0;
+}
+
+static int32_t do_utimens(openfiles_t *c, ending_t end, uint32_t sec, uint32_t nsec) {
+    fs_time_t t;
+    fs_stat_t st;
+    if (date_in(sec, nsec, &t))
+        return -SOS_EINVAL;
+    fs_err_t err = stat_as(c, end, &st);
+    if (err == FS_OK)
+        err = fs_set_times(c->who, c->path, t);
+    // One the program has open to write would get the clock's time as it closes.
+    for (int i = 0; i < OPENFILES_FILES && err == FS_OK; i++) {
+        openfile_t *n = &c->files[i];
+        fs_id_t id;
+        if (n->open && (n->f.flags & FS_O_WRITE) && fs_file_id(&n->f, &id) == FS_OK && id.ino == st.id.ino && id.gen == st.id.gen)
+            err = fs_set_open(&n->f, c->who, &t, NULL);
+    }
+    return answer(c, err);
+}
+
+static int32_t do_fsetattr(openfiles_t *c, openfile_t *n, const uint32_t *arg) {
+    fs_time_t t;
+    unsigned mode = arg[1];
+    bool dated = arg[3] != SOS_UTIME_OMIT;
+    if (dated && date_in(arg[2], arg[3], &t))
+        return -SOS_EINVAL;
+    return answer(c, fs_set_open(&n->f, c->who, dated ? &t : NULL, mode != SOS_MODE_KEEP ? &mode : NULL));
+}
+
 static int32_t do_mkdir(openfiles_t *c, ending_t end, uint32_t asked) {
     unsigned mode = asked & 01777 & ~FS_UMASK;
     fs_stat_t st;
@@ -397,7 +430,7 @@ static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
     if (e)
         return -e;
     if (req->number == SOS_CALL_UNLINK || req->number == SOS_CALL_RMDIR || req->number == SOS_CALL_MKDIR ||
-        req->number == SOS_CALL_CHMOD)
+        req->number == SOS_CALL_CHMOD || req->number == SOS_CALL_UTIMENS)
         tell(c, c->path);
     switch (req->number) {
     case SOS_CALL_OPEN:    return do_open(c, end, arg[0], arg[1]);
@@ -406,6 +439,7 @@ static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
     case SOS_CALL_RMDIR:   return do_remove(c, end, true);
     case SOS_CALL_MKDIR:   return do_mkdir(c, end, arg[0]);
     case SOS_CALL_CHMOD:   return do_chmod(c, end, arg[0]);
+    case SOS_CALL_UTIMENS: return do_utimens(c, end, arg[0], arg[1]);
     case SOS_CALL_OPENDIR: return do_opendir(c);
     default: {                          // SOS_CALL_STAT
         fs_stat_t st;
@@ -426,6 +460,8 @@ static int32_t by_file(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
         return answer(c, file_close(n));
     case SOS_CALL_FSYNC:
         return answer(c, fs_sync(&n->f));
+    case SOS_CALL_FSETATTR:
+        return do_fsetattr(c, n, arg);
     case SOS_CALL_READ:
         return !(n->f.flags & FS_O_READ) ? -SOS_EBADF
              : do_read(c, n, arg[1] < SOS_IO_MAX ? arg[1] : SOS_IO_MAX, data, ans);
@@ -461,6 +497,7 @@ static bool serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, ope
     case SOS_CALL_RMDIR:
     case SOS_CALL_MKDIR:
     case SOS_CALL_CHMOD:
+    case SOS_CALL_UTIMENS:
     case SOS_CALL_OPENDIR:
         ans->value = by_path(c, req, data, &ans->len);
         return true;
@@ -474,6 +511,7 @@ static bool serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, ope
     }
     case SOS_CALL_CLOSE:
     case SOS_CALL_FSYNC:
+    case SOS_CALL_FSETATTR:
     case SOS_CALL_READ:
     case SOS_CALL_LSEEK:
     case SOS_CALL_FSTAT:

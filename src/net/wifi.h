@@ -158,6 +158,8 @@ void wifi_forget(const char *ssid);
 const char *wifi_security(void);
 // The saved network isn't joined as only less than WPA3 is on offer, with which it was joined before.
 bool wifi_wpa3_missing(const char *ssid);
+// It had only WPA or WEP on offer when it was last its turn, so it wasn't joined.
+bool wifi_old_only(const char *ssid);
 // Has this saved network a stored key that a join would use (net/wifi_psk.h)? Never the key.
 bool wifi_key_stored(const config_wifi_net_t *net);
 

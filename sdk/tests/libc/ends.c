@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static long size_of(const char *path) {
@@ -196,6 +197,73 @@ static void grow(unsigned behind) {
     printf("grow %u: %d\n", behind, bad);
 }
 
+static void shown(const char *what, int r, const char *path) {
+    struct stat st = {0};
+    int e = r < 0 ? errno : 0;
+    stat(path, &st);
+    printf("%s: %d %d, %lld.%09ld %o\n", what, r, e, (long long)st.st_mtime, st.st_mtim.tv_nsec, (unsigned)st.st_mode & 07777);
+}
+
+// utimensat(), futimens() and fchmod().
+static void attributes(void) {
+    struct timespec t[2] = { { 5, 0 }, { 1500000000, 123456000 } };
+    struct stat st;
+    int fd = open("a", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    write(fd, "text", 4);
+    shown("futimens", futimens(fd, t), "a");
+    shown("fchmod", fchmod(fd, 0640), "a");
+    close(fd);
+    shown("after the close", 0, "a");
+    fd = open("a", O_WRONLY);
+    write(fd, "more", 4);
+    close(fd);
+    stat("a", &st);
+    printf("written again: %d\n", st.st_mtime > 1500000000);
+    t[1].tv_sec = 1600000000;
+    shown("utimensat", utimensat(AT_FDCWD, "a", t, 0), "a");
+    t[1].tv_nsec = UTIME_OMIT;
+    shown("omit", utimensat(AT_FDCWD, "a", t, AT_SYMLINK_NOFOLLOW), "a");
+    shown("omit, no file", utimensat(AT_FDCWD, "none", t, 0), "a");
+    t[1].tv_nsec = 1000000000;
+    shown("no time", utimensat(AT_FDCWD, "a", t, 0), "a");
+    t[1].tv_nsec = 0;
+    shown("no file", utimensat(AT_FDCWD, "none", t, 0), "a");
+    shown("not open", futimens(99, t), "a");
+    shown("not open", fchmod(99, 0600), "a");
+    mkdir("dated", 0755);
+    shown("a directory", utimensat(AT_FDCWD, "dated", t, 0), "dated");
+    rmdir("dated");
+    t[1].tv_nsec = UTIME_NOW;
+    for (int i = 0; i < 2; i++) {
+        time_t from = time(NULL);
+        int r = utimensat(AT_FDCWD, "a", i ? NULL : t, 0);
+        stat("a", &st);
+        printf("now: %d %d\n", r, st.st_mtime >= from - 1 && st.st_mtime <= time(NULL) + 1);
+    }
+    t[0].tv_nsec = t[1].tv_nsec = UTIME_OMIT;
+    int fd2 = open("a", O_RDONLY);
+    printf("nothing: %d\n", futimens(fd2, t));
+    // Dated while a reader has it, which the library may have put aside for the others.
+    char text[4];
+    int more[7];
+    read(fd2, text, 2);
+    for (int i = 0; i < 7; i++) {
+        char name[3] = { 'n', (char)('0' + i), 0 };
+        close(open(name, O_WRONLY | O_CREAT, 0600));
+        more[i] = open(name, O_RDONLY);
+    }
+    t[1] = (struct timespec){ 1400000000, 0 };
+    shown("read meanwhile", utimensat(AT_FDCWD, "a", t, 0), "a");
+    printf("%d\n", (int)read(fd2, text, 2));
+    close(fd2);
+    for (int i = 0; i < 7; i++) {
+        char name[3] = { 'n', (char)('0' + i), 0 };
+        close(more[i]);
+        unlink(name);
+    }
+    unlink("a");
+}
+
 int main(int argc, char **argv) {
     const char *part = argc > 1 ? argv[1] : "";
     if (!strcmp(part, "return") || !strcmp(part, "exit"))
@@ -210,6 +278,8 @@ int main(int argc, char **argv) {
         order();
     if (!strcmp(part, "closed"))
         closed();
+    if (!strcmp(part, "attributes"))
+        attributes();
     if (!strcmp(part, "rest")) {
         full();
         path();
