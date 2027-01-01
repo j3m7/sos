@@ -142,6 +142,10 @@ fresh
 DO="mv x.~save mine; echo theirs > x.~save" FAIL=18:1:do keys 0 "N $S ctrl-q ctrl-q" x
 has "not saved: "
 is x old 640; is x.~save theirs; files mine x x.~save
+fresh; put x.~edit whole 600 10             # nor the recovered text
+DO="mv x.~save mine; echo theirs > x.~save" FAIL=18:1:do keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: "
+is x old 640; is x.~edit whole 600; is x.~save theirs
 fresh
 DO="echo theirs > x" FAIL=14:1:do keys 0 "N $S $S do M $S ctrl-q ctrl-q" x
 has "saved, 5 bytes"; has "the file changed since it was opened"

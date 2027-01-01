@@ -12,15 +12,18 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 headers=(-nostdinc "-I$here/libc/include" "-I$here/libc/musl/include" "-I$tcc/include")
 # A program's data is in PSRAM, where strex never stores: atomic operations by plain instructions (the compiler's lib/thumb-atomic.S).
 runtime=("$tcc/thumb-plain-atomics.a" "$tcc/thumb-libtcc1.a")
+# -mno-dcp: a start file that doesn't turn the double-precision coprocessor on. The last of the two options counts, as in the compiler.
+dcp=""
+for a in "$@"; do case $a in -mno-dcp) dcp=-no-dcp ;; -mdcp) dcp="" ;; esac; done
 own=("$tcc/thumb-tcc" "-B$tcc" -nostdlib "${headers[@]}")
 if [ "${1:-}" = --libc ]; then
     shift
     # shellcheck source=sdk/tools/shared-default.sh
     . "$here/tools/shared-default.sh"
     if [ "$SOS_SHARED" ]; then
-        exec "${own[@]}" -D__SOS_SHARED__ "$here/out/start-so.o" "$here/out/note.o" "$@" "$here/out/libc.so.1" "$here/out/libc-local.a" \
+        exec "${own[@]}" -D__SOS_SHARED__ "$here/out/start-so$dcp.o" "$here/out/note.o" "$@" "$here/out/libc.so.1" "$here/out/libc-local.a" \
             "${runtime[@]}"
     fi
-    exec "${own[@]}" "$here/out/start.o" "$here/out/note.o" "$@" "$here/out/libc.a" "${runtime[@]}"
+    exec "${own[@]}" "$here/out/start$dcp.o" "$here/out/note.o" "$@" "$here/out/libc.a" "${runtime[@]}"
 fi
-exec "${own[@]}" "-I$here/start" "-I$here/../src" "$here/start/start.c" "$here/start/note.c" "$@" "${runtime[@]}" "$tcc/memory.a"
+exec "${own[@]}" "-I$here/start" "-I$here/../src" ${dcp:+-DSOS_NO_DCP} "$here/start/start.c" "$here/start/note.c" "$@" "${runtime[@]}" "$tcc/memory.a"
