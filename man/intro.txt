@@ -195,6 +195,8 @@ RUNNING A SCRIPT BY ITS NAME
     must be readable and marked to run for whoever runs it ('chmod +x
     <file>': a new file isn't), as 'lua <file>' and 'sh <file>' need.
 
+    An image without Lua ('man lua') runs no Lua script and says so.
+
     In an image with native programs, a compiled one runs by its name in
     the same way ('man native'): with words, and after a '|' as a Lua script.
 

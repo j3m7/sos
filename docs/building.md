@@ -192,14 +192,27 @@ Which number a release bumps:
 
 Four parts of SOS can be left out of the image at compile time
 ([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
-default (`NATIVE` on the Pico Plus 2 W with a card only):
+default (`NATIVE` on the Pico Plus 2 W with a card only, `LUA` on the Pico 2 W only):
 
 | Option | What it is |
 |---|---|
-| `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua` |
+| `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua`: off by default on the Pico Plus 2 W, see below |
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
 | `SOS_FEATURE_NATIVE` | programs compiled from C, `native` ([design/native.md](design/native.md) §12): the Pico Plus 2 W with a card only, refused elsewhere |
+
+**Lua and Python on the Pico Plus 2 W:** both are to become programs of their own, and until then its image has
+neither. That leaves 265 KB more of an update slot and 2.2 KB more SRAM than an image with Lua. What stops: `lua`, the
+apps in Lua (`web`, `vlm`, `foil`, `geom`, `airfoils`, `vpnconf`), `lua` entries of `cron`, and `/var/lua/autorun.lua` after boot;
+nothing on the card changes. Programs in C, `sh`, `make`, `watch` and `httpd` need neither. To have them:
+
+```sh
+cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON                            # Lua
+cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON    # both
+cmake --build --preset plus2w-release
+```
+
+A build directory from before 2027-01-01 keeps Lua on, until it is configured with `-DSOS_FEATURE_LUA=OFF` or made again.
 
 One more is off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_PYTHON`, Python scripts,
 `python` ([design/micropython.md](design/micropython.md) §7), which also needs `SOS_FEATURE_LUA`.
@@ -252,8 +265,7 @@ from the Adalogger build, and configure refuses it. Use a fresh directory, or ad
 
 `PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or
 `pimoroni_pico_plus2_w_rp2350`, and `SOS_CARRIER` `adalogger` or `none`; any other is refused
-at configure time. The Plus 2 W builds
-with the Pico 2 W's features and has its own pin table (GPIO40-43, 45 and 47 are the board's) and
+at configure time. The Plus 2 W has programs in C in place of Lua ([above](#build-features)), and its own pin table (GPIO40-43, 45 and 47 are the board's) and
 VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just build <preset>`
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).

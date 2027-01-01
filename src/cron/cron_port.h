@@ -107,6 +107,10 @@ const char *cron_port_lua_start(const char *path, const char *tag, const script_
 // Why the boot script, as it is now, isn't run, and what to do first (script_host_boot_refused()), or NULL.
 #define CRON_BOOT_TODO 96
 const char *cron_port_boot_refused(char *todo, size_t size);
+// A card's table was read. In a build without Lua the log says once a boot that a boot script isn't started;
+// with Lua its start says what there is to say.
+void cron_port_boot_note(void);
+bool cron_port_has_lua(void);
 int cron_port_lua_state(uint32_t handle);
 // Core 1, for a line that starts a compiled program: ENDING is a program that was stopped and is gone soon.
 typedef enum { CRON_CORE1_FREE, CRON_CORE1_TAKEN, CRON_CORE1_ENDING } cron_core1_t;

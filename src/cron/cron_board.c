@@ -143,11 +143,27 @@ const char *cron_port_boot_refused(char *todo, size_t size) {
     _Static_assert(CRON_BOOT_TODO == SCRIPT_BOOT_TODO, "what cron.c gives is what the service fills");
     return script_host_boot_refused(todo, size);
 #else
-    (void)todo;
-    (void)size;
-    return NULL;
+    fs_stat_t st;
+    if (fs_card_not_adopted() || fs_stat(&FS_ROOT, CARD_AUTORUN, &st) != FS_OK)
+        return NULL;
+    snprintf(todo, size, "install an image with Lua");
+    return "needs Lua, and " NO_LUA;
 #endif
 }
+
+void cron_port_boot_note(void) {
+#if !SOS_HAVE_LUA
+    static bool said;
+    char todo[CRON_BOOT_TODO];
+    const char *why = said ? NULL : cron_port_boot_refused(todo, sizeof(todo));
+    if (why) {
+        said = true;
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: %s not started: it %s", CARD_AUTORUN, why);
+    }
+#endif
+}
+
+bool cron_port_has_lua(void) { return SOS_HAVE_LUA; }
 
 const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
                                 uint16_t uid, const char *name, uint32_t *handle) {
@@ -161,7 +177,7 @@ const char *cron_port_lua_start(const char *path, const char *tag, const script_
     (void)uid;
     (void)name;
     (void)handle;
-    return "this build has no Lua";
+    return NO_LUA;
 #endif
 }
 
