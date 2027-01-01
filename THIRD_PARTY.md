@@ -261,7 +261,9 @@ reach it. Not reported upstream unless an item says so.
     - `src/ssh/patches/wolfssh-client.patch`, SOS's own, for its SSH client
       (docs/design/ssh-client.md): the password callback may say that it has none yet
       (`WS_AUTH_PENDING`, and the request is made at a later call), and a client refuses a packet
-      larger than `WOLFSSH_CLIENT_MAX_PACKET_SZ` (`tests/test_sshc.c`).
+      larger than `WOLFSSH_CLIENT_MAX_PACKET_SZ` (`tests/test_sshc.c`);
+    - `src/ssh/patches/wolfssh-rekey-no-memory.patch`, for the client too: with no memory for a new
+      exchange of keys the session ends (`tests/test_sshc.c`).
 12. Changes of SOS's own to wolfSSL (`cmake/wolfssl_patch.cmake`, checked against the file's
     SHA-256; the patched copy takes the place of upstream's file in the firmware and the host
     tests): `src/tls/patches/wolfssl-internal-tls12-curve.patch`, applied to `internal.c`: a TLS
