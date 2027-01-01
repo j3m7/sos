@@ -138,11 +138,12 @@ const char *cron_port_untrusted(uint16_t uid, const char *path, char *at, size_t
     return who ? files_untrusted_why(who, uid, path, at, at_size) : NULL;
 }
 
-const char *cron_port_boot_refused(char *at, size_t size) {
+const char *cron_port_boot_refused(char *todo, size_t size) {
 #if SOS_HAVE_LUA
-    return script_host_boot_refused(at, size);
+    _Static_assert(CRON_BOOT_TODO == SCRIPT_BOOT_TODO, "what cron.c gives is what the service fills");
+    return script_host_boot_refused(todo, size);
 #else
-    (void)at;
+    (void)todo;
     (void)size;
     return NULL;
 #endif

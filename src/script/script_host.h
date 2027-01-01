@@ -53,10 +53,11 @@ typedef struct {
 } script_by_t;
 const char *script_host_start_bg(const script_lang_t *l, const char *path, const char *tag,
                                  const script_opts_t *opts, const script_by_t *by, uint32_t *handle);
-// Why the boot doesn't run its script (CARD_AUTORUN) as it is now: someone other than root can change it, or `at`, the
-// directory on the way to it; or, with an empty `at`, it isn't marked to run (`sd adopt` takes the mark off). NULL: nothing
-// of that, or there is none. For the log at the boot and root's `cron`.
-const char *script_host_boot_refused(char *at, size_t at_size);
+// Why the boot doesn't run its script (CARD_AUTORUN) as it is now, and in `todo` what root does first: someone other than root
+// can change it or a directory on the way to it, that can't be looked at, or it isn't marked to run (`sd adopt` takes the mark
+// off). NULL: nothing of that, or there is none. For the log at the boot and root's `cron`.
+#define SCRIPT_BOOT_TODO 96
+const char *script_host_boot_refused(char *todo, size_t size);
 script_bg_state_t script_host_bg_state(uint32_t handle);
 void script_host_bg_stop(uint32_t handle);
 

@@ -2470,25 +2470,31 @@ static uint64_t autorun_due(void) {
     return autorun_done ? UINT64_MAX : autorun_next_us;
 }
 
-const char *script_host_boot_refused(char *at, size_t at_size) {
+const char *script_host_boot_refused(char *todo, size_t size) {
     fs_stat_t st;
     if (fs_card_not_adopted() || fs_stat(&FS_ROOT, AUTORUN_PATH, &st) != FS_OK)
         return NULL;
-    const char *why = files_untrusted_why(&FS_ROOT, 0, AUTORUN_PATH, at, at_size);
-    return why ? why : st.kind == FS_KIND_FILE && !(st.mode & 0111) ? "isn't marked to run" : NULL;
+    char at[sizeof(AUTORUN_PATH)];          // it, or a directory above it
+    const char *why = files_untrusted_why(&FS_ROOT, 0, AUTORUN_PATH, at, sizeof(at));
+    if (why && at[0]) {
+        snprintf(todo, size, "'chown root' and 'chmod go-w' %s", at);
+    } else if (why) {                       // no owner or mode is known to be wrong
+        snprintf(todo, size, "look for the card's errors in the log ('dmesg')");
+    } else if (st.kind == FS_KIND_FILE && !(st.mode & 0111)) {
+        why = "isn't marked to run";
+        snprintf(todo, size, "look at it and at what it loads, then 'chmod +x' it");
+    }
+    return why;
 }
 
 // True: it is refused, and the log says why and what to do. Its own frame: the path isn't there under the start.
 static __attribute__((noinline)) bool boot_refused(void) {
-    char at[SHELL_PATH_MAX];
-    const char *why = script_host_boot_refused(at, sizeof(at));
+    char todo[SCRIPT_BOOT_TODO];
+    const char *why = script_host_boot_refused(todo, sizeof(todo));
     if (!why)
         return false;
     log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: it %s", AUTORUN_PATH, why);
-    if (at[0])
-        log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: first 'chown root' and 'chmod go-w' %s", at);
-    else
-        log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: first look at it and at what it loads, then 'chmod +x' %s", AUTORUN_PATH);
+    log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: first %s", todo);
     return true;
 }
 
