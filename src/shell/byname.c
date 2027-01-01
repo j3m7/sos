@@ -222,12 +222,14 @@ bool byname_which(const char *word, const char *user, const byname_card_t *card,
     else if (kind == BYNAME_REFUSED)
         snprintf(out, size, "%s (unknown interpreter '%s')", path, shown);
     else {
-        // A run's order: the gate first (start_job() and native's start()), then the execute mark, for
-        // the credential it runs as.
-        const char *no = byname_is_app(kind) && card->gate ? card->gate(ctx, kind) : NULL;
+        // A run's order. A script: the gate first (start_job()), then the execute mark, for the credential it runs as.
+        // A native program: the mark first, as its gate asks about the open file (native's start()).
+        const bool marked = !card->may_exec || card->may_exec(ctx, path, kind);
+        const char *no = !byname_is_app(kind) || !card->gate || (kind == BYNAME_NATIVE && !marked)
+                             ? NULL : card->gate(ctx, kind, path);
         if (no)
             snprintf(out, size, "%s (%s, not allowed: %s)", path, byname_runner(kind), no);
-        else if (card->may_exec && !card->may_exec(ctx, path, kind))
+        else if (!marked)
             snprintf(out, size, "%s (not marked to run)", path);
         else
             snprintf(out, size, "%s (%s)", path, byname_runner(kind));
@@ -305,15 +307,17 @@ size_t byname_names(const char *prefix, size_t limit, const char *user, const by
             if (byname_is_app(kind)) {
                 const int g = kind == BYNAME_NATIVE;
                 if (!asked[g] && card->gate) {
-                    shut[g] = card->gate(ctx, kind) != NULL;
+                    shut[g] = card->gate(ctx, kind, NULL) != NULL;
                     asked[g] = true;
                 }
-                if (shut[g])
+                if (shut[g] && !(g && dir == 1))
                     continue;
             }
             // Execute is asked for the credential the run will use: a Lua script's is not the starter's
             // (root's runs as "nobody").
             if (card->may_exec && !card->may_exec(ctx, s->path, kind))
+                continue;
+            if (kind == BYNAME_NATIVE && shut[1] && card->gate(ctx, kind, s->path))    // closed, but this one may be installed
                 continue;
             fn(name, kind, arg);
             given++;

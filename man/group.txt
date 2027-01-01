@@ -57,7 +57,9 @@ DESCRIPTION
       chmod 0750 /sys/bin/lua
       group join dev alice
 
-    Only 'dev' and root start Lua then; 'man lua' has the rest. A new
+    Only 'dev' and root start Lua then; 'man lua' has the rest. The programs
+    that root installed in /var/bin don't need the gate of native programs,
+    /sys/bin/native: everybody may start them by name ('man native'). A new
     runtime's gate is made 0700, root's alone, until root gives it to a
     group. A change of membership counts at the next start: 'group leave'
     says when a user it takes out has a script running ('alice still has a

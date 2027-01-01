@@ -22,8 +22,11 @@ A program's shared libraries come from <directory>/lib, from LIBS, or without ei
 import fcntl
 import base64
 import ctypes as C
+import glob
+import hashlib
 import os
 import select
+import shutil
 import socket
 import stat
 import struct
@@ -159,13 +162,32 @@ const char *shim(const uint8_t *file, uint32_t len, uint8_t *arena, uint32_t at,
 
 
 def loader(sos):
+    """The firmware's loader, built for the PC. It stays in sdk/out under the state of all it is made from, so that a suite with
+    hundreds of runs builds it once; several at once may each build it, and the last one's stays. The 8 newest are kept."""
     src = [f"{sos}/src/{x}" for x in ("native/load.c", "native/load_elf.c", "native/load_fix.c", "native/link_fix.c", "native/box_check.c", "core/core1_regions.c")]
-    with tempfile.TemporaryDirectory(prefix="sos-run-") as d:       # a library stays loaded without its file
-        with open(f"{d}/shim.c", "w") as f:
-            f.write(SHIM)
-        subprocess.run(["gcc", "-std=gnu11", "-w", "-shared", "-fPIC", f"-DLOAD_APART={APART}u", f"-I{sos}/src", f"{d}/shim.c",
-                        *[s for s in src if os.path.exists(s)], "-o", f"{d}/shim.so"], check=True)
-        lib = C.CDLL(f"{d}/shim.so")
+    src = [s for s in src if os.path.exists(s)]
+    flags = ["-std=gnu11", "-w", "-shared", "-fPIC", f"-DLOAD_APART={APART}u", f"-I{sos}/src"]
+    state = [SHIM, *flags]
+    for f in sorted([os.path.realpath(shutil.which("gcc") or "gcc"), *src, *glob.glob(f"{glob.escape(sos)}/src/**/*.h", recursive=True)]):
+        s = os.stat(f)
+        state.append(f"{f} {s.st_size} {s.st_mtime_ns} {s.st_ino}")
+    kept = f"{sos}/sdk/out/loader/{hashlib.sha256(chr(10).join(state).encode()).hexdigest()[:24]}.so"
+    if not os.path.exists(kept):
+        with tempfile.TemporaryDirectory(prefix="sos-run-") as d:       # a library stays loaded without its file
+            with open(f"{d}/shim.c", "w") as f:
+                f.write(SHIM)
+            subprocess.run(["gcc", *flags, f"{d}/shim.c", *src, "-o", f"{d}/shim.so"], check=True)
+            try:
+                os.makedirs(os.path.dirname(kept), exist_ok=True)
+                shutil.copy(f"{d}/shim.so", f"{kept}.{os.getpid()}")
+                os.replace(f"{kept}.{os.getpid()}", kept)
+                for old in sorted(glob.glob(f"{glob.escape(os.path.dirname(kept))}/*.so"), key=os.path.getmtime)[:-8]:
+                    os.unlink(old)
+            except OSError:                     # nowhere to keep it
+                kept = f"{d}/shim.so"
+            lib = C.CDLL(kept)
+    else:
+        lib = C.CDLL(kept)
     lib.shim.restype = C.c_char_p
     return lib
 
