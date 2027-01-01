@@ -5057,7 +5057,7 @@ unsigned shell_line_unknown_words(const char *line, char *word, size_t size) {
         shell_words_alias(&w);
         for (int i = 0; i < w.n; i++) {
             const char *name = w.v[i];
-            if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) || w.kind[i] & WORD_GLOB ||
+            if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) ||
                 (i && pipe_is_stage(name)) || byname_is_system_path(name))
                 continue;
             if (!n++)
