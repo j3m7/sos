@@ -6,6 +6,7 @@ ui_close 1.0
 ui_ctrl_c_ends 1.0
 ui_ctrl_c_in_turn 1.0
 ui_edit_asking 1.0
+ui_edit_changed 1.2
 ui_edit_crlf 1.0
 ui_edit_free 1.0
 ui_edit_goto 1.0
