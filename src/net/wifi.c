@@ -1275,10 +1275,14 @@ void wifi_names_stop(void) {
 }
 
 const char *wifi_scan_start(void) {
-    if (!board_radio_ok() || !started)  // the chip's driver didn't start (#546), or Wi-Fi is off
-        return "Wi-Fi isn't running";
     if (wifi_ap_alone())
         return "the board runs its own network, and a scan would drop its clients ('wifi ap')";
+    return wifi_scan_start_for_ap();
+}
+
+const char *wifi_scan_start_for_ap(void) {
+    if (!board_radio_ok() || !started)  // the chip's driver didn't start (#546), or Wi-Fi is off
+        return "Wi-Fi isn't running";
     if (stations)
         return "another scan is running";
     stations = heap_zalloc(HEAP_WIFI, WIFI_STATIONS_MAX * sizeof(*stations));

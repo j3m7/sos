@@ -20,7 +20,7 @@ TEST(defaults) {
     CHECK(!strcmp(name, "sos-kitchen"));
     ap_conf_name(&net, "a-hostname-of-more-than-32-characters", name);
     CHECK(!strcmp(name, "sos-a-hostname-of-more-than-32-c") && strlen(name) == AP_NAME_MAX);
-    CHECK_EQ(ap_conf_channel(&net, ""), 6);
+    CHECK_EQ(ap_conf_channel(&net, ""), 0);         // the board chooses
     CHECK_EQ(ap_conf_security(&net), AP_WPA2);
     CHECK(AP_WPA2 == 1 && AP_WPA3 == 2 && AP_WPA3_WPA2 == 3);      // saved: they never change
     ap_conf_address(&net, &address, &prefix);
@@ -67,12 +67,14 @@ TEST(channels) {
     CHECK(!ap_conf_set_channel(&net, "11", "") && ap_conf_channel(&net, "US") == 11);
     CHECK(ap_conf_set_channel(&net, "12", "") && ap_conf_set_channel(&net, "13", "US") && ap_conf_set_channel(&net, "12", "TW"));
     CHECK(!ap_conf_set_channel(&net, "13", "DE") && ap_conf_channel(&net, "DE") == 13);
-    static const char *const bad[] = {"0", "14", "-1", "1 ", "", "01", "six", "1.5"};
+    static const char *const bad[] = {"0", "14", "-1", "1 ", "", "01", "six", "1.5", "Auto", "auto "};
     for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
         CHECK(ap_conf_set_channel(&net, bad[i], "DE"));
     CHECK_EQ(ap_conf_channel(&net, "DE"), 13);
     CHECK(ap_conf_channel(&net, "US") == 6 && ap_conf_channel(&net, "") == 6);     // the country changed
     CHECK(!ap_conf_set_channel(&net, "default", "") && !net.ap_channel);
+    CHECK(!ap_conf_set_channel(&net, "6", "") && net.ap_channel == 6);      // chosen, not the default
+    CHECK(!ap_conf_set_channel(&net, "auto", "") && !net.ap_channel && !ap_conf_channel(&net, "US"));
 }
 
 TEST(addresses) {

@@ -25,6 +25,7 @@ typedef struct {
     const char *name, *domain;
     unsigned channel;
     bool channel_joined;                    // it is the joined network's
+    bool channel_auto;                      // the board chose it
     unsigned security;                      // AP_WPA2 and so on (net/ap_conf.h)
     uint32_t address;
     uint8_t prefix;
