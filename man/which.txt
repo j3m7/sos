@@ -23,6 +23,7 @@ DESCRIPTION
     nox: /home/alice/bin/nox (not marked to run)
     p: /var/bin/p (unknown interpreter '/usr/bin/env lua')
     p: /var/bin/p (can't be read: permission denied)
+    plot: /var/bin/plot (lua, not allowed: this image has no Lua)
     plot: /var/bin/plot (lua, not allowed: ls -l /sys/bin/lua)
     hello: /home/alice/bin/hello (native, not allowed: ls -l
       /sys/bin/native)

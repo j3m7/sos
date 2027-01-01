@@ -19,7 +19,7 @@ into one program.
 The options are TinyCC's: `cc -h` and `cc -hh` list them. `cc -ar rcs libx.a a.o b.o` makes a library, and `cc -ar r libx.a b.o` puts a new
 `b.o` into it.
 
-**Copies of a program share its code** in memory when its file can be changed by nobody but root (`man lslib`). `cc` makes every
+**Copies of a program share its code** in memory when its file can be changed by nobody but root (`man progmem`). `cc` makes every
 program so that this works, with code and data apart; there is no option to give. `-mno-fdpic` makes object files for programs in
 one part, which never share. On a board `cc` can't link such a program, as the C library there is for the other form; on a PC,
 `SOS_CC_FORM=one` with `sdk/tools/build-cc.sh` makes a compiler and a library for them. The two can't be mixed: object files and

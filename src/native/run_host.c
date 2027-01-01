@@ -276,7 +276,7 @@ static void native_row(void *of, core1_row_t *r) {
     r->line = p->job_line;
     if (p->asking && (r->state == CORE1_ROW_RUNS || r->state == CORE1_ROW_WAITS))
         r->state = CORE1_ROW_ASKS;
-    // Code that it shares, or may share, is in `lslib` and nobody's here.
+    // Code that it shares, or may share, is in `progmem` and nobody's here.
     const load_t *l = &p->task->at;
     uint32_t bytes = l->apart ? l->mem.data.end - l->mem.data.start + own_code(p) : l->mem.data.end - l->mem.code.start;
     r->mem_bytes = (bytes + 1023) & ~1023u;     // `ps` says it in KB; what lies beside code is no whole number of them

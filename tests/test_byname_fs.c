@@ -761,6 +761,20 @@ TEST(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing) {
     CHECK_EQ(names(".x"), 0);
 }
 
+#if !SOS_HAVE_LUA
+// A build without Lua: a script is found, and told from others, but nothing offers it.
+TEST(which_says_that_there_is_no_lua) {
+    bins();
+    put("/var/bin/plot", 0755, 0, LUA);
+    which_("plot", NULL);
+    CHECK(!strcmp(said, "plot: /var/bin/plot (lua, not allowed: this image has no Lua)\n"));
+    as(SHELL_UID_ROOT, "root");
+    which_("plot", NULL);
+    CHECK(!strcmp(said, "plot: /var/bin/plot (lua, not allowed: this image has no Lua)\n"));
+}
+
+TEST_MAIN(RUN(which_says_that_there_is_no_lua);)
+#else
 TEST_MAIN(
     RUN(a_file_in_var_bin_is_found_and_read_by_its_first_line);
     RUN(a_users_bin_comes_first_and_a_roots_home_is_never_looked_in);
@@ -790,3 +804,4 @@ TEST_MAIN(
     RUN(help_wraps_its_rows_and_marks_a_cut_list);
     RUN(help_says_nothing_with_no_card_or_no_apps);
 )
+#endif

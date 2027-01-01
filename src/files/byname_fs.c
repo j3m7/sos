@@ -154,6 +154,8 @@ static const char *gate(void *ctx, byname_kind_t kind, const char *path) {
     lookup_t *l = ctx;
     if (kind == BYNAME_NATIVE && !SOS_HAVE_NATIVE)
         return "not in this firmware";
+    if (kind == BYNAME_LUA && !SOS_HAVE_LUA)
+        return NO_LUA;
     const char *name = byname_runner(kind);
     const stage_gate_t *g = stage_gate_find(name);
     fs_err_t err = FS_OK;

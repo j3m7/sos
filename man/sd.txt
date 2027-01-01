@@ -261,7 +261,7 @@ DESCRIPTION
     offline, it is the only way to read the card if the board is lost or its
     configuration erased (see REPAIRS AND RECOVERY). It can't be
     shown again later. Copies of programs' code in the board's flash stay
-    ('man lslib'). Old files on the card aren't erased unless
+    ('man progmem'). Old files on the card aren't erased unless
     'erase' is given (below): what was written unencrypted before stays
     readable until overwritten. The new card gets
     the directories SOS keeps its data in, /home, /sys and /var (/sys/log,

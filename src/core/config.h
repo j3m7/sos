@@ -238,7 +238,7 @@ typedef struct {
     // (`console uart on`): 1 = on.
     uint8_t httpd_on;
     uint8_t console_uart;
-    // 1: no program's code is copied to flash, and none runs from there (`lslib flash off`).
+    // 1: no program's code is copied to flash, and none runs from there (`progmem flash off`).
     uint8_t code_flash_off;
 } sos_config_t;
 

@@ -36,7 +36,7 @@
 #define PARTS_USERS 21u
 #endif
 
-// What only `lslib` needs. It lies with the part, in memory that no program can write.
+// What only `progmem` needs. It lies with the part, in memory that no program can write.
 typedef struct {
     uint32_t ino, gen;                  // the file it was read from, to see whether the path has another one now
     uint64_t size;

@@ -43,6 +43,12 @@ DESCRIPTION
     Everything is checked before anything is installed, and all that speaks
     against it is said at once.
 
+    web, vlm, foil, geom and vpnconf, and airfoils, files and tui that they
+    use, are in Lua. An image without it ('man lua'), as a Pico Plus 2 W has
+    for now, refuses to install them: "in Lua, and this image has no Lua". -f
+    installs one all the same, for an image with Lua. One that is there stays,
+    and can be updated and removed; its programs don't start.
+
 WHERE
     root          /var/apps/<name>, /var/bin, /var/man: for everyone
     other users   ~/apps/<name>, ~/bin: their own; no manual pages

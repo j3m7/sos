@@ -15,6 +15,7 @@ src/script/script_host.c:cred_of | no script has set one: "nobody", never the NU
 src/script/script_held.c:held_who | a handle no script set (the host tests): "nobody"
 src/script/script_host.c:autorun_check | CARD_AUTORUN, the boot script's fixed path: is it there
 src/script/script_host.c:script_host_boot_refused | CARD_AUTORUN, the same: can someone other than root change it (§8.1)
+src/cron/cron_board.c:cron_port_boot_refused | CARD_AUTORUN, in a build without Lua: is it there, so that root hears why it does not start
 
 # The log files: LOGFILE_DIR and its fixed names, written by the firmware.
 src/core/logfile_fat.c:make_dirs | the log's directory, LOGFILE_DIR
@@ -95,4 +96,4 @@ src/pkg/pkgcmd.c:repository | /var/conf/pkg/source, a fixed path only root chang
 # Code that programs share (docs/design/shared-code.md §5): whose a file is, never what is in it.
 src/files/rootalone.c:files_root_alone | owner, mode and identity of a file its starter has opened with their own rights, and of the directories above it: the starter may be unable to look there, and a no would then hide who could change it. The answer is only whether its code is shared, and whether everybody may start it (maystart.h)
 src/native/codecopy.c:is_there | whether a shared part's path still has the file it was loaded from, before its code is copied to flash: a path from SOS's own list, which only root's files get into; nothing is opened or said
-src/shell/lslib_cmd.c:file | whether the path that a shared program was loaded from still has the same file: a path from SOS's own list, which only root's files get into, and `lslib` says no more than "replaced" or "gone"
+src/shell/progmem_cmd.c:file | whether the path that a shared program was loaded from still has the same file: a path from SOS's own list, which only root's files get into, and `progmem` says no more than "replaced" or "gone"
