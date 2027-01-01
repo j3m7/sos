@@ -479,7 +479,7 @@ static int choose_folder(const char *title, const char *at) {
             chosen = LEAVE;
             break;
         }
-        if (a == UI_IDLE && counting) {
+        if (a == UI_IDLE && counting && !ui_screen_busy(ui_list_screen(page))) {     // not between the steps of a search
             counting = folders_count(&folders);
             ui_list_redraw(page);
         } else if (a == UI_OPEN || (a == UI_KEY && ui_list_last_key(page) == UI_KEY_RIGHT)) {
