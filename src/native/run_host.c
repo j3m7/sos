@@ -115,7 +115,7 @@ typedef struct {
     uint32_t noted_path;                // a hash of the protected path that was recorded (notes_change())
     uint8_t noted;                      // lines written of them, 2 at most
     char close_error[64];               // of a file the program left open; "": none
-    const char *left;                   // an unfinished file of its that couldn't be removed, in `aside`; NULL: none
+    uint8_t left;                       // which of aside->marks couldn't be removed, a bit each
     progline_t progress;                // SOS_CALL_PROGRESS
     // Its standard input.
     bool piped;                         // a pipe comes into its line
@@ -635,7 +635,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     if (!why) {
         p->piece = p->piece_done = p->cleared = 0;
         p->load_error[0] = p->cut_why[0] = p->close_error[0] = '\0';
-        p->left = NULL;
+        p->left = 0;
         p->progress = (progline_t){ 0 };
         p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = false;
         p->line_len = p->line_at = p->tail_len = p->last_len = p->stack_seen = 0;
@@ -1040,6 +1040,8 @@ static void serve_now(prog_t *p) {
         serve_screen(p);
         return;
     }
+    if (shows_progress(p))              // job_step()'s, which may not come for a while: the terminal has no room
+        return;
     if (serve_conns(p))
         return;
     openfiles_ans_t ans;
@@ -1074,8 +1076,8 @@ static bool files_closed(prog_t *p) {
     if (!openfiles_close_one(p->calls, &err))
         return true;
     if (p->calls->left) {
-        if (!p->left)
-            p->left = p->calls->left;
+        for (int i = 0; i < OPENFILES_MARKS; i++)
+            p->left |= (uint8_t)((p->calls->left == p->aside->marks[i]) << i);
     } else if (err != FS_OK && !p->close_error[0])
         snprintf(p->close_error, sizeof p->close_error, "a file it left open: %s", fs_strerror(err));
     loop_due_now();
@@ -1086,19 +1088,24 @@ static bool files_closed(prog_t *p) {
 static void say_files(prog_t *p, shell_t *sh) {
     if (p->close_error[0])
         shell_eprintf(sh, "native: %s: %s\n", p->desc, p->close_error);
-    if (p->left) {
+    for (int i = 0; i < OPENFILES_MARKS; i++) {
+        if (!(p->left >> i & 1))
+            continue;
         char *name = (char *)p->aside->data;    // nobody's any more
-        termtext_line(name, OPENFILES_PATH - 1, p->left);
+        termtext_line(name, OPENFILES_PATH - 1, p->aside->marks[i]);
         shell_eprintf(sh, "native: %s: %s is left (remove it)\n", p->desc, name);
     }
 }
+
+#define LEFT_PIECE 100
 
 // The end without the shell's job: what report() would have said of its files goes to the log.
 static void finish_unseen(prog_t *p) {
     if (p->close_error[0])
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %s: %s", p->desc, p->close_error);
-    if (p->left)
-        log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %s: %.160s is left (remove it)", p->desc, p->left);
+    for (int i = 0; i < OPENFILES_MARKS; i++)   // a long path in several lines, as one is cut (LOG_LINE_MAX)
+        for (const char *s = p->aside->marks[i]; (p->left >> i & 1) && *s; s += strnlen(s, LEFT_PIECE))
+            log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "native: %.24s: left, remove it: %s%.*s", p->desc, s == p->aside->marks[i] ? "" : "...", LEFT_PIECE, s);
     if (p->owner)
         progline_clear(&p->progress, p->owner);
     taskscreen_forget(job_of(p));                // its shell closes it when it goes on

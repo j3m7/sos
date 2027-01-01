@@ -51,7 +51,8 @@ enum {
     // A progress line, drawn in place at most twice a second and gone before anything else is shown.
     SOS_CALL_PROGRESS = 47,             // text, its bytes, where its second part begins (that is cut from its start to fit); no
                                         // bytes: the line goes. In how many ms the next would be drawn; -SOS_ENOTTY: nobody
-                                        // watches; -SOS_EBUSY: a full screen is open
+                                        // watches as it begins (who stops watching later may come back: a
+                                        // number, and nothing is drawn); -SOS_EBUSY: a full screen is open
 };
 #define SOS_PROGRESS_MAX 160u
 

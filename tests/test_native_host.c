@@ -1553,7 +1553,7 @@ TEST(unfinished_files) {
                 fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_IO);
             switch (how) {
             case 0: case 5: core1_ends(NATIVE_EXITED, 0); break;
-            case 1: core1_ends(NATIVE_FAULTED, 0); break;
+            case 1: core1_ends(closed ? NATIVE_FAULTED : NATIVE_CUT, 0); break;
             case 2: kill_first(); core1_ends(NATIVE_STOPPED, 0); break;
             case 3: CHECK(!step(true)); core1_ends(NATIVE_STOPPED, 0); break;       // Ctrl-C
             case 4: native_forget(&sh); core1_ends(NATIVE_STOPPED, 0); break;       // the session went
@@ -1575,6 +1575,17 @@ TEST(unfinished_files) {
             job = NULL;
         }
     }
+    // Each that stays is named.
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, FLAGS, 0644, "a.part").value, 3);
+    CHECK_EQ(call(SOS_CALL_OPEN, FLAGS, 0644, "b.part").value, 4);
+    fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_IO);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    CHECK(strstr(said, "/a.part is left") && strstr(said, "/b.part is left"));
     // Nobody there to be told: the log.
     fresh();
     logged[0] = '\0';
@@ -1586,7 +1597,7 @@ TEST(unfinished_files) {
     CHECK(!step(true));
     core1_ends(NATIVE_STOPPED, 0);
     polls(5);
-    CHECK(strstr(logged, "/a.part is left (remove it)"));
+    CHECK(strstr(logged, "left, remove it: /a.part"));
     job = NULL;
 }
 
@@ -1686,6 +1697,32 @@ TEST(a_progress_line) {
     core1_ends(NATIVE_STOPPED, 0);
     polls(5);
     job = NULL;
+    // Its turn to draw doesn't come for a while, or the terminal has no room for what it printed before.
+    fresh();
+    terminal = true;
+    native("native /prog");
+    loaded();
+    t->req = (openfiles_req_t){ .number = SOS_CALL_PROGRESS, .arg = { 1 }, .len = 1 };
+    t->mail = NATIVE_ASKED;
+    polls(5);
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    CHECK(step(false));
+    CHECK_EQ(t->ans.value, 500);
+    t->mail = NATIVE_NO_MAIL;
+    space = 0;
+    core1_prints("a line\n");
+    t->mail = NATIVE_ASKED;
+    for (int i = 0; i < 5; i++) {
+        polls(2);
+        CHECK(step(false));
+    }
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    space = 4096;
+    CHECK(step(false));
+    CHECK(t->mail == NATIVE_ANSWERED && t->ans.value == 500);
+    t->mail = NATIVE_NO_MAIL;
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
     // Nobody watches.
     for (int why = 0; why < 3; why++) {
         fresh();
