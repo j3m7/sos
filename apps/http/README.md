@@ -19,6 +19,8 @@ As long as the firmware has an `http` of its own, that comes first, which `pkg i
   sends them.
 - On a firmware from before it, the handshake's time is 0, the certificate's end is `?`, and of a root that is
   missing nothing more is said than the error.
+- On a firmware without the call `SOS_CALL_OUTPUT_CUT`, a command behind it (`http get ... | <command>`) and a file (`> <file>`) aren't told when
+  the answer broke off. Its exit status is 1 there too.
 
 ## Building it
 

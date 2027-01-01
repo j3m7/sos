@@ -136,6 +136,14 @@ void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until) {
 __attribute__((visibility("default"))) int program_main(int argc, char **argv);
 #define main program_main              // the host tests' (tests/test_http_cmd.c)
 #endif
+// After a failure the output isn't all there should have been: what comes after it on the line is told, as the built-in one's is.
+static int ends(void) {
+    flush();
+    if (shell.job.failed)
+        sos(SOS_CALL_OUTPUT_CUT, 0, 0, 0, 0);       // an older SOS doesn't know it, and nobody is told
+    return shell.job.failed;
+}
+
 int main(int argc, char **argv) {
     tzshow_source(zone);
     // The command takes its line, which the shell makes of the words in the same way.
@@ -145,14 +153,14 @@ int main(int argc, char **argv) {
     char *line = malloc(len), *at = line;
     if (!line) {
         shell_eprintf(&shell, "http: out of memory\n");
-        return 1;
+        shell_job_failed(&shell);
+        return ends();
     }
     *at = '\0';
     for (int i = 1; i < argc; i++)
         at += sprintf(at, "%s%s", i > 1 ? " " : "", argv[i]);
     http_command(&shell, argc > 1 ? line : NULL);
     while (step && step(&shell, job, false)) {}
-    flush();
     free(line);
-    return shell.job.failed;
+    return ends();
 }
