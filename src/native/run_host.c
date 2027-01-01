@@ -90,6 +90,7 @@ typedef struct {
     codeload_t *load;                   // one in two parts, while it is loaded; the three above are for the others
     codeload_has_t has[MODULES];        // ... and its code, until its memory has been given back; behind it its libraries'
     libs_t *libs;                       // while it is loaded; NULL: it has none
+    bool counted;                       // its code's use: codecopy_started()
     char load_error[128];               // why the file couldn't be loaded; "": it could
     char cut_why[160];                  // its fault, or that it was cut off; "": neither
     bool end_noted;                     // note_end() has looked
@@ -171,8 +172,12 @@ static uint32_t out_waiting(const prog_t *p) {
 // Its memory is given back and nothing of it runs any more: whatever code it has, all of it.
 static void give_code(void *of) {
     prog_t *p = of;
-    for (unsigned i = 0; i < MODULES; i++)
+    for (unsigned i = 0; i < MODULES; i++) {
+        if (p->counted && p->has[i].part.part)
+            codecopy_ended(p->has[i].part.part);
         codeload_give(&p->has[i]);
+    }
+    p->counted = false;
 }
 
 static bool has_code(const prog_t *p) {
@@ -588,8 +593,10 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     why = read_heads(&p->file, false, &is);
     uint32_t align, code = why ? 0 : load_code(is.head, is.more, fs_size(&p->file), &align), libs = 0;
     const uint32_t size = why ? 0 : own_size(p, &is, code);
-    if (code)                           // first: what is left is the arena's
+    if (code) {                         // first: what is left is the arena's
+        codecopy_counts();
         why = codeload_begin(&p->load, &p->has[0], &p->file, path, &is, code, align, false, cred);
+    }
 #ifdef SOS_SHARED_LIBS
     if (!why && code)
         why = find_libs(p, cred, &is, &libs);
@@ -709,6 +716,10 @@ static bool load_failed(prog_t *p, const char *why) {
 
 static bool load_done(prog_t *p) {
     file_done(p);
+    p->counted = codecopy_counts();             // now: one that isn't counted doesn't end for another either
+    for (unsigned i = 0; p->counted && i < MODULES; i++)        // code of its own alone is in no list, and isn't counted
+        if (p->has[i].part.part)
+            codecopy_started(p->has[i].part.part);
     memcpy((void *)(uintptr_t)p->task->at.stack_top, p->args, p->args_len);
     heap_release(HEAP_NATIVE, p->args);
     p->args = NULL;
