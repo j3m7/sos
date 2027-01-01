@@ -1,5 +1,4 @@
 -heap-size=786432
-../../src/shell/termtext.o
 mail.o
 conn.o
 account.o
@@ -43,3 +42,4 @@ proto/mime_html.o
 ../../src/time/timeconv.o
 ../../src/time/tzrule.o
 ../../src/files/path.o
+../../src/shell/termtext.o

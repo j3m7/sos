@@ -20,7 +20,7 @@ mkdir "$work/root"
 session() {
     local mem=220 at=$work/$1$2 level=$2 login=$3 keys=$4 status=0 server
     shift 4
-    [ "$level" = -O2 ] || mem=256               # only the other is what a board gets
+    [[ $level == -O2 && ${SOS_SHARED-1} ]] || mem=256       # only the other is what a board gets
     python3 -I "$app/tests/server.py" "$at.port" "$at.log" ${login:+"$login"} & server=$!
     for _ in $(seq 100); do [ -e "$at.port" ] && break; sleep 0.05; done
     MEM=$((mem << 10)) NET=$(cat "$at.port") SECRETS="${secrets-irc=s3cret other=wrong old@7000=x}" KEYS="$keys" "${PYTHON:-python3}" tools/run.py "$sos" "${work_root:-$work/root}" \

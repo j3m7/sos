@@ -9,7 +9,6 @@
 SCREEN = /var/lib/libscreen.so.1
 
 OBJS = \
-  ../../src/shell/termtext.o \
   mail.o \
   conn.o \
   account.o \
@@ -52,7 +51,8 @@ OBJS = \
   proto/mime_html.o \
   ../../src/time/timeconv.o \
   ../../src/time/tzrule.o \
-  ../../src/files/path.o
+  ../../src/files/path.o \
+  ../../src/shell/termtext.o
 
 mail: $(OBJS) link.opts
 	$(CC) @link.opts $(SCREEN) -o $@
