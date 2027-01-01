@@ -696,16 +696,21 @@ static void out_clear(void) {
 static bool stop_first;             // at the first one
 static int at_call;                 // before this one, once:
 static void (*at_call_do)(void);    // NULL: nothing
+static void (*each_call_do)(void);  // before each, NULL: nothing
 
-static int last_read;                // the call that was the last read
+static int writes, last_read;        // how many writes; the call that was the last read
 
 static bool before_call(int number, const char *path) {
     if (number == SOS_CALL_READ)
         last_read = steps;
+    if (number == SOS_CALL_WRITE)
+        writes++;
     (void)path;
     others_first();
     if (stop_here() || stop_first)
         return true;
+    if (each_call_do)
+        each_call_do();
     if (at_call_do && steps == at_call) {
         void (*it)(void) = at_call_do;
         at_call_do = NULL;
@@ -6219,6 +6224,97 @@ TEST(program_stopped_leaves_no_directory_wider_than_its_entry) {
     CHECK(seen > 1);
 }
 
+// The same while it works and waits for nothing: after a quarter of a second.
+TEST(program_says_names_while_it_works) {
+    int pieces[2];
+    for (int slow = 0; slow < 2; slow++) {
+        calls_setup();
+        tick = slow ? 300000 : 0;
+        writes = 0;
+        run("tar tf /a.tar");
+        CHECK_HAS("UTC     d/f\n");
+        pieces[slow] = writes;
+    }
+    CHECK(pieces[1] > pieces[0] + 1);
+}
+
+// Somebody puts a thing back in an entry's way each time: the entry is skipped and the run goes on with the next.
+static const char *put_back;
+static bool put_back_dir;
+static void puts_back(void) {
+    if (!card_has(put_back))
+        CHECK_EQ(put_back_dir ? fs_mkdir(&FS_ROOT, put_back) : fs_mem_put(put_back, "theirs", 6), FS_OK);
+}
+
+TEST(program_does_not_clear_a_way_for_ever) {
+    for (int dir = 0; dir < 2; dir++) {
+        calls_setup();
+        put_back = dir ? "/out/e" : "/out/g";   // a directory in a file's way, a file in a directory's
+        put_back_dir = dir;
+        each_call_do = puts_back;
+        cancel_after = 2000;
+        run("tar xf /a.tar -C /out");
+        each_call_do = NULL;
+        CHECK(steps < 2000);
+        CHECK_HAS(dir ? "tar: e: something is in the way again\n" : "tar: g/: something is in the way again\n");
+        CHECK_HAS(" 1 skipped: ");
+        CHECK(card_text("/out/n/x", "new x\n"));
+        CHECK(!card_has_part());
+        check_released();
+    }
+}
+
+// What somebody puts under a file's name after the look at it stays, where nothing may be replaced.
+static bool did_put;
+static void put_theirs(void) {
+    did_put = !card_has("/out/n/x") && card_dir("/out/n");
+    if (did_put)
+        CHECK_EQ(fs_mem_put("/out/n/x", "theirs", 6), FS_OK);
+}
+
+TEST(program_replaces_nothing_put_there_meanwhile_with_k) {
+    int all = 1, put = 0;
+    for (int k = 0; k < all; k++) {
+        calls_setup();
+        did_put = false;
+        at_call = k;
+        at_call_do = k ? put_theirs : NULL;
+        run("tar xkf /a.tar -C /out");
+        if (!k)
+            all = steps;
+        if (did_put) {
+            put++;
+            CHECK(card_text("/out/n/x", "theirs"));
+            CHECK(!card_has_part());
+        }
+        check_released();
+    }
+    CHECK(put > 3);
+}
+
+// The archive that is replaced gets another name meanwhile: it is known by what it is.
+static void rename_old(void) {
+    CHECK_EQ(fs_rename(&FS_ROOT, "/t/a.tar", "/t/zz.tar", 0), FS_OK);
+}
+
+TEST(program_knows_the_old_archive_by_another_name) {
+    int all = 1, known = 0;
+    for (int k = 0; k < all; k++) {
+        setup();
+        card_mk("/t", true, "", 0);
+        card_mk("/t/one", false, "1", 1);
+        card_mk("/t/a.tar", false, "the old one", 11);
+        at_call = k;
+        at_call_do = k && k < all - 2 ? rename_old : NULL;
+        run("tar cf /t/a.tar -f t");
+        if (!k)
+            all = steps / 2;                // later its name is the new one's
+        known += out && strstr(out, "tar: t/zz.tar: the archive itself, skipped\n") != NULL;
+        check_released();
+    }
+    CHECK(known > 0);
+}
+
 // Somebody takes the file away or writes it anew, and a reader without their rights gives way.
 static bool take_writes;
 static void take(void) {
@@ -6331,9 +6427,11 @@ TEST(program_says_names_before_it_waits) {
     in_pos = 0;
     cancel_after = 100000;
     tar_program_write_fails = true;
+    writes = 0;
     run("tar t");
     tar_program_write_fails = false;
     in_piped = false;
+    CHECK_EQ(writes, 1);                    // it ends there
     CHECK_NOT("d/");
     CHECK(failed_calls > 0);
 }
@@ -6567,6 +6665,10 @@ TEST_MAIN(
     RUN(program_stopped_leaves_no_directory_wider_than_its_entry);
     RUN(program_without_an_archive_or_a_pipe_says_so);
     RUN(program_says_names_before_it_waits);
+    RUN(program_says_names_while_it_works);
+    RUN(program_does_not_clear_a_way_for_ever);
+    RUN(program_replaces_nothing_put_there_meanwhile_with_k);
+    RUN(program_knows_the_old_archive_by_another_name);
     RUN(program_packs_no_file_taken_meanwhile_as_an_empty_one);
     RUN(program_opens_no_directory_that_it_did_not_make);
 #endif
