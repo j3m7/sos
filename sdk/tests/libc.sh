@@ -53,11 +53,11 @@ diff "$work/pc" "$work/sos" && echo "aeabi: $(wc -l < "$work/pc") lines agree" |
 # Atomic operations: in the emulator strex never stores, as in PSRAM. The compiler's own, which use it, are refused in a finished program.
 gcc -w -O1 tests/libc/atomics.c -o "$work/atomics"
 "$work/atomics" > "$work/pc"
-tools/cc.sh "$tcc" --libc -O2 tests/libc/atomics.c -o out/atomics-O2
+tools/cc.sh "$tcc" --libc -w -O2 tests/libc/atomics.c -o out/atomics-O2
 timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/atomics-O2 > "$work/sos" || true
 diff "$work/pc" "$work/sos" && python3 -I tools/apart.py out/atomics-O2 && echo "atomics: $(wc -l < "$work/pc") lines agree" || failed=1
 if [ -n "${SOS_SHARED-1}" ]; then
-    tools/cc.sh "$tcc" --libc -O2 tests/libc/atomics.c "$tcc/thumb-libtcc1.a" -o "$work/strex"      # before the plain ones
+    tools/cc.sh "$tcc" --libc -w -O2 tests/libc/atomics.c "$tcc/thumb-libtcc1.a" -o "$work/strex"      # before the plain ones
     python3 -I tools/apart.py -only-strex "$work/strex" > "$work/said" && { echo "apart.py passes a program with strex"; failed=1; }
     grep -q ': strex at ' "$work/said" || { echo "apart.py doesn't say where strex is"; failed=1; }
 fi
@@ -265,6 +265,26 @@ for level in "${levels[@]}"; do
         else
             cat "$work/used"; failed=1
         fi
+        # -mno-dcp: the same numbers, and the coprocessor isn't touched, by the library either.
+        tools/cc.sh "$tcc" --libc "$level" -mno-dcp "tests/libc/$c.c" -o "out/$c$level-no-dcp"
+        DCP=1 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/$c$level-no-dcp" > "$work/sos$level" 2> "$work/used" || true
+        if diff "$work/pc-$c" "$work/sos$level" && grep -qx '0 instructions for the coprocessor' "$work/used"; then
+            echo "$c, $level, -mno-dcp: the same without the coprocessor"
+        else
+            cat "$work/used"; failed=1
+        fi
     done
+done
+# The last of the two options counts; and a program without the C library has them too.
+tools/cc.sh "$tcc" --libc -O2 -mno-dcp -mdcp tests/libc/sqrt.c -o "$work/last" 2> /dev/null
+cmp "$work/last" out/sqrt-O2 || failed=1
+echo 'int main(int n, char **v) { double d = n + 0.5; return d * d == 2.25 ? 0 : 1; }' > "$work/alone.c"
+for o in -mdcp -mno-dcp; do
+    tools/cc.sh "$tcc" "$o" "$work/alone.c" -o "$work/alone$o"
+    DCP=1 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "$work/alone$o" 2> "$work/used" || failed=1
+    case $o:$(cat "$work/used") in
+        -mdcp:[1-9]*" instructions for the coprocessor" | -mno-dcp:"0 instructions for the coprocessor") echo "without the C library, $o: $(cat "$work/used")" ;;
+        *) cat "$work/used"; failed=1 ;;
+    esac
 done
 [ -z "${failed:-}" ]

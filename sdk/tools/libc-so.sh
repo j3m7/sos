@@ -5,7 +5,7 @@
 # libc-so.sh <our compiler's directory>: the C library as a shared library (docs/design/shared-code.md §11). libc.sh calls it. In out/
 #   libc.so.1       the library, for a board's /var/lib. What it offers is the list libc/offers.txt
 #   libc-local.a    what stays in each program: maths, the screen, setjmp(), and the small functions of string.h that are faster there
-#   start-so.o      the beginning of a program that uses it
+#   start-so.o      the beginning of a program that uses it; start-so-no-dcp.o: with -mno-dcp
 # __SOS_SHARED__ makes the headers say which functions are the library's, so that the compiler loads r9 again behind a call of one. It is
 # for programs: the library itself is compiled without it, and calls its own functions as any program does.
 set -euo pipefail
@@ -39,6 +39,7 @@ alone=(-Dstrchrnul=__strchrnul_here -Dstpcpy=__stpcpy_here)
 { echo "$maths"; grep -E "$small" <<< "$musl"; } | compile out/so/local -D__SOS_SHARED__ -fvisibility=hidden "${alone[@]}" "${inside[@]}"
 printf '%s\n' libc/{math_small,screen}.c libc/{setjmp,sqrt,sqrtf,strcmp,strncmp,memcmp}.S | compile out/so/local -D__SOS_SHARED__ -fvisibility=hidden
 "${cc[@]}" -D__SOS_SHARED__ -fvisibility=hidden -c libc/start.c -o out/start-so.o
+"${cc[@]}" -D__SOS_SHARED__ -DSOS_NO_DCP -fvisibility=hidden -c libc/start.c -o out/start-so-no-dcp.o
 rm -f out/libc-local.a
 "$tcc/thumb-tcc" -ar rcs out/so/library.a out/so/library/*.o
 "$tcc/thumb-tcc" -ar rcs out/libc-local.a out/so/local/*.o

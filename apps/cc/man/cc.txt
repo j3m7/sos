@@ -45,7 +45,26 @@ DESCRIPTION
         -mno-plain-atomics    the processor's own. For variables in the
                               chip's SRAM; in a program of SOS they hang.
 
-    Say this option when linking, not only with -c.
+    Sums, products, quotients and square roots of doubles use the RP2350's
+    coprocessor, which the start of the program turns on. SOS keeps its state
+    when it interrupts a program. Code without SOS has to do that itself.
+        -mno-dcp              by software: slower, the same results. That
+                              goes for the C library in this program too.
+
+    Code and data lie apart, and register r9 leads to the data: so copies of
+    a program share its code, and it can run from flash. SOS sets r9 at the
+    start; nothing else may change it.
+        -mno-fdpic            in one part, without r9. For object files only
+                              (-c): the C library here is for the other form,
+                              so cc refuses to link them.
+        -private-code         this program's code is never copied to flash
+                              ('man progmem').
+
+    The C library is for one thread: its files, heap and locks don't wait for
+    anybody. There is no option for that, as it has no other form: don't call
+    it from two cores at once, or from an interrupt.
+
+    Say these options when linking too, not only with -c.
 
     cc.static is the same compiler with the library in it, and so are all the
     programs it makes. It is there for repairs: it runs whatever happens to
