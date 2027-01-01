@@ -285,14 +285,21 @@ reported failed removes and renames as successes.
   | REMOVE | 3,048 | 4,024 | 3,304 |
   | MKDIR | 2,776 | 3,752 | 3,100 |
 
-  A sum over the call graph is higher than anything measured: every frame from `main()`
-  through lwext4 and the card driver, taking the branch where a card write fails and is logged
-  at the deepest point, gives 5,244 for RENAME, 6,220 with the 976: 76 bytes over the line and
-  1,972 under the stack's 8 KB. The same sum on the tree before this change is 5,780 (its OPEN;
-  its RENAME 5,708). That branch was never run on a board: no stack measurement so far had a
-  failed card write in it. The user accepted the change with that bound on 2026-12-25, for
-  this change only; the line stands for everything else. wolfSSH 1.7.0 adds 40 bytes to RENAME's
-  frame (1,184), and so to that sum; not measured on a board yet.
+  With wolfSSH 1.7.0 RENAME's frame is 1,184 bytes, 40 more. Measured on a Pico 2 W on 2027-01-01
+  with short names (the lowest of five runs): 3,380 with 1.6.0, 3,420 with 1.7.0.
+
+  A sum over the call graph, computed and never reached on a board, is higher: every frame from
+  `main()` through lwext4 and the card driver, taking the branch where a card write fails and is
+  logged at the deepest point. For RENAME, the deepest request, on 2027-01-01 it is 5,156, and 6,132
+  with the 976 (measured on 2026-12-25, not again): 12 bytes under the line. With wolfSSH 1.6.0 on the same
+  tree it is 6,092. `log_flush()` is left out: the main loop prints the log later
+  (`log_set_deferred()`), never inside a request. A few calls through pointers (allocators,
+  the ext4 group's hooks) aren't followed.
+
+  1.7.0 also brings `SFTP_StartPath()`, called while a path is cleaned: 536 bytes of stack for a copy of
+  the start directory (512) that only a server with a confined root needs. SOS sets none, so the copy
+  is never made, but the frame is there. It returns before the file is touched, so it isn't
+  part of the sum.
 - **`sftp_fs.c`** provides the file functions, through the file layer too:
   positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
   Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and
