@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# packages.sh [<key> <directory>]: builds the programs in C (Tetris, mail, irc, cc) and makes every app's package (pack.py), then
+# packages.sh [<key> <directory>]: builds the programs in C (Tetris, mail, irc, cc) and the shared libraries and makes every app's package (pack.py), then
 # says where the new ones are. `just packages`.
 #   without arguments: not signed, in apps/out, in place of the ones there: to try on a board
 #   <key> <directory>: signed, beside the ones there: to publish, a checkout of the branch `packages` (README.md)

@@ -14,6 +14,8 @@ Programs share the C library, `/var/lib/libc.so.1` from the package `libc`, and 
 library in it, as are the programs it makes: for repairs, when that file is missing or damaged (`man cc`). `cc -static` puts the library
 into one program.
 
+`-lz` is zlib, from the package [`libcompress`](../libcompress/README.md), which has to be there to make such a program and to run it. With `-static` it isn't needed.
+
 The options are TinyCC's: `cc -h` and `cc -hh` list them. `cc -ar rcs libx.a a.o b.o` makes a library, and `cc -ar r libx.a b.o` puts a new
 `b.o` into it.
 

@@ -66,8 +66,7 @@ test-sdk cc="build-cc":
     sdk/tests/programs.sh {{ quote(cc) }}
     sdk/tests/libc.sh {{ quote(cc) }}
     SOS_SHARED= sdk/tests/libc.sh {{ quote(cc) }}
-    sdk/tools/screen-so.sh {{ quote(cc) }}
-    sdk/tests/offers.py
+    sdk/tests/offers.py libc
     sdk/tests/bool.sh {{ quote(cc) }}
     sdk/tests/screen.sh {{ quote(cc) }}
     sdk/tests/views.sh {{ quote(cc) }}
@@ -75,6 +74,7 @@ test-sdk cc="build-cc":
     SOS_SHARED= apps/tetris/tests/test.sh {{ quote(cc) }}
     SOS_SHARED= apps/irc/tests/test.sh {{ quote(cc) }}
     sdk/tests/self.sh {{ quote(cc) }}
+    sdk/tests/compress.sh {{ quote(cc) }}
     apps/tetris/tests/test.sh {{ quote(cc) }}
     apps/mail/tests/test.sh {{ quote(cc) }}
     apps/mail/tests/sync.sh {{ quote(cc) }}

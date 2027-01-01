@@ -106,6 +106,19 @@ for option in -h -hh -v -vv --version -print-search-dirs; do
     cc $small $option > said 2>&1 || fail "$option: $(cat said)"
 done
 grep -q /var/cc/include said || fail "-print-search-dirs: $(cat said)"
+printf '#include <stdio.h>\n#include <zlib.h>\nint main(void) { printf("hello %%lx\\n", crc32(0, (const Bytef *)"a", 1)); return 0; }\n' > w/z.c
+cc $small w/z.c -o w/z -lz
+says_hello w/z "-lz"
+grep -q e8b7be43 said || fail "-lz: $(cat said)"
+if [ -e var/lib/libcompress.so.1 ]; then
+    grep -q 'libcompress\.so\.1' w/z || fail "-lz doesn't share the library"
+    mv var/lib/libcompress.so.1 w/away
+    ! cc $small w/z.c -o w/none -lz > said 2>&1 || fail "-lz without the library makes a program"
+    grep -q '/var/lib/libcompress\.so\.1' said || fail "-lz without the library: $(cat said)"
+    cc $small -static w/z.c -o w/z2 -lz
+    says_hello w/z2 "-static -lz, without the library"
+    mv w/away var/lib/libcompress.so.1
+fi
 echo "cc: takes its options as they come"
 
 # Archives: the members that are there stay, and so does the archive when something fails.

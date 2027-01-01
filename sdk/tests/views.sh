@@ -28,6 +28,9 @@ if [[ ! $level ]]; then
         wait "${pids[i]}" || bad=1
         cat "$logs/${forms[i]}"
     done
+    # What the library offers; and the header declares nothing else.
+    tests/offers.py libscreen || bad=1
+    diff <(grep -oE '\bui_[a-z_]+\(' view/libscreen.h | tr -d '(' | sort -u) <(sed 's/#.*//; s/ .*//; /^$/d' view/offers.txt) || bad=1
     exit $bad
 fi
 work=$(mktemp -d)
