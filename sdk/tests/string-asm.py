@@ -5,7 +5,7 @@
 strcmp.S, strncmp.S) in an emulator, each call against a byte at a time in Python: every length from 0 to 130 at every place in a word, then
 random ones. Every load and store is looked at: memcpy() and the like stay inside their blocks, strcmp() and strncmp() read no aligned word
 behind the one with the end. Results, the registers to keep, sp, and what lies beside are checked. Without [<random calls>]: 20000."""
-import os, random, re, subprocess, sys, tempfile
+import os, random, struct, subprocess, sys, tempfile
 from unicorn import Uc, UcError, UC_ARCH_ARM, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE, UC_MODE_MCLASS, UC_MODE_THUMB
 from unicorn import arm_const as A
 
@@ -18,11 +18,25 @@ with tempfile.TemporaryDirectory() as d:
         subprocess.run([tcc + "/thumb-tcc", "-B" + tcc, "-mno-fdpic", "-c", f"{libc}/{n}.S", "-o", f"{d}/{n}.o"], check=True)
     open(d + "/start.c", "w").write("".join(f"void {n}(void);" for n in NAMES) + "void _start(void) {" + "".join(f"{n}();" for n in NAMES) + "}")
     subprocess.run([tcc + "/thumb-tcc", "-B" + tcc, "-mno-fdpic", "-g", "-static", "-nostdlib", "-Wl,-Ttext=0x10000", "-o", d + "/all", d + "/start.c"] + [f"{d}/{n}.o" for n in NAMES], check=True)
-    at = {l.split()[2]: int(l.split()[0], 16) & ~1 for l in subprocess.run(["arm-none-eabi-nm", d + "/all"], capture_output=True, text=True).stdout.splitlines()}
-    listing = subprocess.run(["arm-none-eabi-objdump", "-d", "--no-show-raw-insn", d + "/all"], capture_output=True, text=True).stdout
-    subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", "-j", ".text", d + "/all", d + "/code"], check=True)
-    code = open(d + "/code", "rb").read()
-    base = next(int(l.split()[3], 16) for l in subprocess.run(["arm-none-eabi-objdump", "-h", d + "/all"], capture_output=True, text=True).stdout.splitlines() if l.split()[1:2] == [".text"])
+    elf = open(d + "/all", "rb").read()
+# The program's sections and names, and where each instruction begins: no other tool is needed for these.
+heads, = struct.unpack_from("<I", elf, 32); size, count = struct.unpack_from("<HH", elf, 46)
+sections = [struct.unpack_from("<10I", elf, heads + i * size) for i in range(count)]       # name, kind, flags, address, offset, size, link, ...
+names = lambda link, at_: elf[sections[link][4] + at_:elf.index(b"\0", sections[link][4] + at_)].decode()
+at, long = {}, {}
+for kind, offset, whole, link in ((s[1], s[4], s[5], s[6]) for s in sections):
+    if kind != 2: continue                                      # the table of symbols
+    for o in range(offset, offset + whole, 16):
+        name, value, length = struct.unpack_from("<III", elf, o)
+        at[names(link, name)], long[names(link, name)] = value & ~1, length
+base, code = next((s[3], elf[s[4]:s[4] + s[5]]) for s in sections if s[1] == 1 and s[3] <= at["memcpy"] < s[3] + s[5])
+begins = {}
+for n in NAMES:
+    a = at[n]
+    while a < at[n] + long[n]:
+        half, = struct.unpack_from("<H", code, a - base)
+        if half != 0xbf00: begins[a] = f"{n}+{a - at[n]:#x}"    # a nop only fills up
+        a += 4 if half >= 0xe800 else 2
 uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
 uc.ctl_set_cpu_model(A.UC_CPU_ARM_CORTEX_M33)
 uc.mem_map(0x10000, 0x1000); uc.mem_map(0x20000, 0x2000); uc.mem_map(0x80000, 0x1000); uc.mem_write(base, code)
@@ -117,7 +131,7 @@ for n in range(131):
                 if at_ is None or at_ >= 0:
                     strings(0x100 + d, 0x400 + s, n, at_, None); strings(0x100 + d, 0x400 + s, n, at_, R.choice([0, 1, n, n + 1, max(n - 1, 0), R.randrange(140), 0xffffffff]))
 print(f"every length and place: {done} calls, {wrong} wrong")
-never = [m[0].strip() for m in re.finditer(r"^\s+([0-9a-f]+):\t\S+.*$", listing, re.M) if int(m[1], 16) not in ran and "nop" not in m[0] and int(m[1], 16) >= min(at[n] for n in NAMES)]
+never = [where for a, where in begins.items() if a not in ran]
 if never: print(f"never ran: {never}")
 uc.hook_del(looking)
 for _ in range(calls):
