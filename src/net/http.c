@@ -635,8 +635,11 @@ void http_root_hint(shell_t *sh, const char *command, const http_req_t *r) {
         write_text(sh, ts->untrusted_issuer, strlen(ts->untrusted_issuer), true);
         shell_ewrite(sh, "\n", 1);
     }
-    // The host whose chain failed (the last hop's).
-    shell_eprintf(sh, "%s: to trust its root, run 'tls roots add %s' as root (man tls)\n", command, r->url.host);
+    // The host whose chain failed (the last hop's), and its port: another one may be another server's.
+    char port[8] = "";
+    if (r->url.port != 443)
+        snprintf(port, sizeof(port), ":%u", (unsigned)r->url.port);
+    shell_eprintf(sh, "%s: to trust its root, run 'tls roots add %s%s' as root (man tls)\n", command, r->url.host, port);
 }
 
 static void print_headers(shell_t *sh, const http_resp_t *p) {
