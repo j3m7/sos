@@ -24,6 +24,7 @@ import ctypes as C
 import os
 import select
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -622,7 +623,8 @@ class Program:
         if n in (10, 18):
             flags = a[3] & ~0xffff if n == 18 else 0
             old, new = path(a[0], a[1]), path(a[2], a[3] - flags)
-            if flags & ~0x30000:
+            like = bytes(self.uc.mem_read(a[2] + a[3] - flags, flags >> 24)).decode()
+            if flags & 0xffffff & ~0x30000 or "/" in like or like in (".", ".."):
                 return -22
             ino = os.stat(old).st_ino
             if flags & 0x20000 and ino not in self.marks():
@@ -631,6 +633,11 @@ class Program:
                 return -17
             if any(self.same(fd, new) and not self.same(fd, old) for fd in self.files.values()):
                 return -16              # nor replaces one
+            if like:                    # the mode of a file beside the new name (the owner is the same here)
+                was = os.lstat(os.path.join(os.path.dirname(new), like)).st_mode
+                if not stat.S_ISREG(was) or not stat.S_ISREG(os.lstat(old).st_mode):
+                    return -21 if stat.S_ISDIR(was) or os.path.isdir(old) else -22
+                os.chmod(old, was & 0o777)
             os.rename(old, new)
             self.marked.pop(ino, None)
             return 0

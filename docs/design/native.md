@@ -524,7 +524,7 @@ way to a DMA channel, so what was checked stays as it was.
 |---|---|
 | `open` with `SOS_O_UNFINISHED` | makes a file that SOS removes when the program ends, in any way, unless a rename or `KEEP` came first. SOS keeps its inode, generation and card, and looks at them again in the pass that removes it: another's file under that name stays |
 | `SOS_CALL_KEEP` | this file is done, or goes now |
-| `SOS_CALL_RENAME_AS` | a rename that replaces nothing, or only of an unfinished file of this program's |
+| `SOS_CALL_RENAME_AS` | a rename that replaces nothing, or only of an unfinished file of this program's. With `SOS_RENAME_PERM` the file first takes the mode of one in the directory it goes to, and for root's program its owner and group (`fs_take_mode()`): so a file that root saves stays its owner's |
 | `SOS_CALL_SETATTR_IF` | a date and a mode, if the name still leads to the file that a `stat` gave. `SOS_ATTR_NARROW`: the mode only loses bits |
 | `SOS_CALL_MKDIR_STAT` | makes a directory and says which one |
 

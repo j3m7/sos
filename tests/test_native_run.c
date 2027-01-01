@@ -54,6 +54,7 @@ TEST(asks) {
         { SOS_CALL_MKDIR, { C, 5, 0700 }, { 0700 }, { { C, 5 } }, { 0 } },
         { SOS_CALL_RMDIR, { C, 5 }, { 0 }, { { C, 5 } }, { 0 } },
         { SOS_CALL_KEEP, { C, 5, 1, 9 }, { 1 }, { { C, 5 } }, { 0 } },
+        { SOS_CALL_RENAME_AS, { C, 5, D, 7 | SOS_RENAME_NEW | SOS_RENAME_PERM(3) }, { 5, SOS_RENAME_NEW | SOS_RENAME_PERM(3) }, { { C, 5 }, { D, 10 } }, { 0 } },
         { SOS_CALL_RENAME_AS, { C, 5, D, 511 | SOS_RENAME_NEW }, { 5, SOS_RENAME_NEW }, { { C, 5 }, { D, 511 } }, { 0 } },
         { SOS_CALL_SETATTR_IF, { C, 5, D, 28 }, { 5 }, { { C, 5 }, { D, 28 } }, { 0 } },
         { SOS_CALL_MKDIR_STAT, { C, 5, 0700 | 48u << 16, D }, { 0700, 48 }, { { C, 5 } }, { D, 48 } },

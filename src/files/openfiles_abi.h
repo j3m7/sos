@@ -66,6 +66,11 @@ enum {
 
 #define SOS_RENAME_NEW  0x10000u        // -SOS_EEXIST if the second name is there
 #define SOS_RENAME_MINE 0x20000u        // -SOS_ESTALE unless the first is one of this program's unfinished files
+// The first, a regular file, takes the mode of a third before the rename, and for root's program its owner and group too. The third
+// is given by its name alone, whose bytes (1 to 255) come just behind the second path's: no '/', as it is looked for in the second
+// path's directory. It may be the one that is replaced. Not there, or no regular file: an error, and nothing is changed. When the
+// rename fails after that, the first may have its new mode and owner already.
+#define SOS_RENAME_PERM(bytes) ((uint32_t)(bytes) << 24)
 
 enum { SOS_SEEK_SET, SOS_SEEK_CUR, SOS_SEEK_END };
 
