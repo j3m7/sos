@@ -92,7 +92,7 @@ combos=(
     "plus2w-none-no-lua-psram-test:--features-of plus2w-none -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"
     # `sample` (docs/design/code-placement.md §3, SOS_SAMPLER) is in test builds only, of both boards.
     "release-sampler:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"
-    "plus2w-release-sampler:--preset plus2w-release -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"
+    "plus2w-release-sampler:--preset release --features-of plus2w -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON"
     # The stack peak's call chains (SOS_STACK_TRACE, docs/development.md): every C file built with
     # -finstrument-functions, in the Release image it is used with.
     "release-stack-trace:--preset release -DSOS_TEST_COMMANDS=ON -DSOS_STACK_TRACE=ON"
@@ -284,6 +284,13 @@ for entry in "${combos[@]}"; do
     preset=debug
     if [[ $flags =~ ^--preset[[:space:]]+([A-Za-z0-9_-]+)[[:space:]]*(.*)$ ]]; then
         preset=${BASH_REMATCH[1]} flags=${BASH_REMATCH[2]}
+        # The -U below would take away what the preset sets itself (board, carrier, OTA, features), and build
+        # another image under its name.
+        if [[ -n $(preset_features "$preset") ]]; then
+            printf '%-20s --preset %s sets a board, carrier or features: --preset release --features-of %s\n' "$name" "$preset" "$preset"
+            failed=1
+            continue
+        fi
     fi
     if [[ $flags =~ ^--features-of[[:space:]]+([A-Za-z0-9_-]+)[[:space:]]*(.*)$ ]]; then
         if ! of=$(preset_features "${BASH_REMATCH[1]}"); then
