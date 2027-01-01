@@ -63,6 +63,10 @@ if [ "$(od -An -tu1 -j7 -N1 "$sdk/out/cc" | tr -d ' ')" = 65 ]; then
     cc $small -mno-fdpic -mfdpic w/hello.c -o w/last
     cmp w/hello w/last
 fi
+cc $small -private-code w/hello.c -o w/marked
+[ "$("$sdk/tests/marked.sh" w/hello w/marked | tr '\n' ' ')" = "open private " ] || fail "-private-code: the loader doesn't find the mark"
+"${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . w/marked > said || true
+grep -qi hello said || fail "a program with -private-code: $(cat said)"
 echo "cc: compiles, links and says errors"
 
 # Whether a program is made is for the whole command to say: options in a file, a source from the input, one of another name.
