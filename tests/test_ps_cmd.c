@@ -560,7 +560,7 @@ TEST(what_is_shared) {
     CHECK(!strcmp(out, "nothing is shared\n") && !failed);
     row(104, ALICE, "alice", "/var/bin/mail");
     row(107, BOB, "bob", "/var/bin/mail");
-    CHECK(parts_next(&a, 900) == PARTS_LOAD && parts_new(&a, 104, 900, &mem[0], 2048, &f) && !parts_loaded(&a, hash));
+    CHECK(parts_next(&a, 900) == PARTS_LOAD && parts_new(&a, 104, 900, &mem[0], 2048, 0, 2048, &f) && !parts_loaded(&a, hash));
     CHECK(parts_next(&b, 900) == PARTS_COMPARE && parts_join(&b, 107, 900, 2048, hash));
     stat_says = FS_OK;
     stat_is = (fs_stat_t){.id = {.ino = 5, .gen = 2}, .size = 900, .mtime = {.sec = 77}};
@@ -600,7 +600,7 @@ TEST(what_is_shared) {
     // A path that is no business of others.
     f.path = "/root/x";
     a = (part_ref_t){0};
-    CHECK(parts_next(&a, 900) == PARTS_LOAD && parts_new(&a, 104, 900, &mem[0], 2048, &f) && !parts_loaded(&a, hash));
+    CHECK(parts_next(&a, 900) == PARTS_LOAD && parts_new(&a, 104, 900, &mem[0], 2048, 0, 2048, &f) && !parts_loaded(&a, hash));
     for (uint16_t uid = ALICE; uid <= BOB; uid++) {
         fresh(uid);
         row(104, ALICE, "alice", "/root/x");

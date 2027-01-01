@@ -158,9 +158,9 @@ copy B:       | table, variables | heap ... | stack | arguments |
 **The list of shared parts** (`src/core/parts.c`) has for each part its hash, the length of its file, its place, its users, and "being loaded" or "ready". The rules that matter most:
 - **How many use a part isn't kept as a number.** The part has a list of references, one in each program's record, and "how many" is that list's length. So it can't differ from what `lslib` shows.
 - **The reference is given back together with the program's memory** (`core1_place_give()`), never by a mechanism beside it. A second release does nothing, as that reference is in no list any more.
-- **To join a part takes** the same hash, the same length of the file and the same size in memory. A path or a time is never enough.
+- **To join a part takes** the same hash, the same length of the file and the same size of its code. A path or a time is never enough. A library is never taken for a program, nor the other way round. For libraries there is a second way, without reading the file again (§11).
 - **A reference is checked before it is followed:** it must name the part whose list it is in, and a list can't be longer than there are records. Else SOS stops with a message, as with a damaged heap. A record that was moved or used again would otherwise free code that others run.
-- **It is never full:** it has a line for each record that can hold a reference at once, four with programs alone. Services that bring their own place would add to it. The build checks the number where the records are.
+- **It has eight lines.** A program or library that finds none is loaded all the same, and nobody shares its code. References there can be 20: four programs with four libraries each. The build checks that number where the records are.
 
 **Who may share with whom.** Everybody with everybody, but only files that root alone can write:
 
@@ -183,7 +183,7 @@ The gate `/sys/bin/native` and the `x` bit are asked first, at each start, on a 
 
 **The directories above the file: for a program's code they don't matter, for a library they do.** The check of step 2 asks for both all the same.
 - **A program's own code:** the hash is over the bytes read from the open file, and that file is root's. Who can write a directory above it can only put another of root's files under that name, by a rename or a link. The starter has named the file, runs what it holds, and would do so without sharing too. Nobody else's program is touched.
-- **A library:** here the starter hasn't named the file, the program has. Who can write `/lib` or `/` could put an older library of root's there, one with a mistake that is known, and root's next program would run it. The owner and the hash are right then, and only the directories speak against it.
+- **A library:** here the starter hasn't named the file, the program has. Who can write `/var/lib`, `/var` or `/` could put an older library of root's there, one with a mistake that is known, and root's next program would run it. The owner and the hash are right then, and only the directories speak against it.
 - **Why both all the same:** it is one function, and the stricter answer costs a program only the sharing. It reads a few directories more at each start. If that shows in the 50 ms, the program's half can go without a loss of safety, but not the library's.
 
 **What a user built in their home isn't shared,** not even two copies started by the same user. It would be safe, as the hash decides. But the rule "only what root alone can write" is one sentence, and nobody has to ask what a user might do with a part. The manual of `native` says so, and the way: root installs it for all, `sudo pkg install ./<archive>.tgz` (`--unsigned` if no key signed it), or copies the file to `/var/bin`.
@@ -345,7 +345,7 @@ With the library (sizes *worked out*, hashes and numbers invented). `mail` runs 
 ```
 root# lslib
   SIZE  HASH      USED  FILE
-106 KB  3f9a0c21     4  /lib/libc.so.1
+106 KB  3f9a0c21     4  /var/lib/libc.so.1
                         104 alice /var/bin/mail
                         107 alice /var/bin/irc
                         109 bob   /var/bin/mail
@@ -375,7 +375,7 @@ After an update of `mail` that `alice` still runs from before:
 - **The number is that of `ps`,** so `kill 104` works from here as well.
 - **What isn't shared isn't in the list.** The code of such a program counts in its MEMORY in `ps`. For all others MEMORY is what each has for itself. So `ps` and the last line of `lslib` add up to what programs take.
 - **Nothing there:** "nothing is shared". A test of a board can look for that at its end.
-- **A path is shown as `ps` shows it:** cut to 95 bytes, control characters made harmless. **Everybody sees the whole path under the system's places** (`/var/bin`, `/var/lib`, `/var/apps`, `/lib`). Of a program that lies elsewhere, in a home or in `/root`, others see the name without the directories; who started it, and root, see the path. For the part's own line it is enough to be one of its users. The rule goes by the path alone, so no line needs the card for it.
+- **A path is shown as `ps` shows it:** cut to 95 bytes, control characters made harmless. **Everybody sees the whole path under the system's places** (`/var/bin`, `/var/lib`, `/var/apps`). Of a program that lies elsewhere, in a home or in `/root`, others see the name without the directories; who started it, and root, see the path. For the part's own line it is enough to be one of its users. The rule goes by the path alone, so no line needs the card for it.
 - **A part being loaded** is in the list too, as its memory is taken: "-" for the hash, and "(being loaded)".
 
 **Everybody sees the whole list,** with all programs' and users' names (the user, 2026-12-31). Arguments are never shown.
@@ -385,3 +385,54 @@ After an update of `mail` that `alice` still runs from before:
 - *An option of `ps`:* `ps` has a line for each program. A part has several programs, so it would be another table under the same name, and Linux's `ps -m` and `-L` mean threads.
 
 **When:** the list of parts (step 3) holds what is shown. The path and the file's number, size and time lie with the part, in PSRAM that no program can write, and cost no SRAM. The text (`src/shell/lslib_text.c`) is written and tested with it. The command comes with sharing (step 4) and is used on the board in step 5. It begins with programs' code alone; libraries need nothing new, however many there are. `kill`, `ps`, `native` and `mem` get a word in their manuals.
+
+## 11. Shared libraries
+
+A program can have part of its code in up to four libraries, files of root's in `/var/lib`. Built behind the switch `SOS_SHARED_LIBS`, off: there
+is no library to install yet. What a library is for, and its limits: [shared-library-trial.md](shared-library-trial.md).
+
+**The file** is ELF in two parts, as a program is, with a dynamic symbol table and a name of its own (`DT_SONAME`), which has to be its file's name. Its
+note is a program's (program-file.md §3) and 32 bytes more: the SHA-256 of the whole file, made with zeros in that place (`sdk/tools/lib-hash.py`). It
+is against damage: who can write the file can write the hash too.
+
+**Finding them** (`src/native/run_host.c`). The program's file says `libc.so.1`; a library can need others in the same way. SOS looks in `/var/lib` only: no
+search path, no variable, no name with a `/`. Everything is opened as the user who starts the program.
+
+| | What happens |
+|---|---|
+| it isn't there | `it needs /var/lib/libc.so.1, which isn't there ('pkg install libc')` |
+| others than root can write it, or a directory above it (§5) | not used, for root neither |
+| its hash, or its own name, is another | not used |
+| more than four | not started |
+| a function is missing in it | found in the box: `it needs 'name', which the installed libraries don't have: update them` |
+
+**In memory.** A library's code is a part in the list, as a program's is (§5), and counts for nobody. Its data is the program's own: behind the program's data
+in the arena, one library after the other, then the descriptors of functions, then the heap. So a program still has one region for writing, and one more for
+reading and running for each library: seven of eight at most.
+
+**Names and addresses** are put in by `link_fix()` (`src/native/link_fix.c`), in the box with the program's rights, as `load_fix()` does for programs without
+libraries. A name is looked for in the libraries that the module itself names, in their order. What it reports is the box's word: SOS takes from it the
+program's own r9, where the heap begins (checked to lie in the free memory) and a name for a message (read as the program's memory is, and shown as text).
+
+**Not reading a library again.** A program's file is read and hashed at each start. For a library that would cost every small program the time of 100 KB. So
+SOS keeps the file of each library open while its code is in memory. A later start takes the code without reading the file if that reader says that it is the same
+file and that nobody has changed it since. The library's data as the file has it lies behind the code, for the same reason.
+
+*Why that is enough.* The reader gives way to everybody (`FS_O_YIELD`): who writes to the file, renames another over it or removes it isn't held up, and
+the reader then says "revoked" for good. All changes go through the file layer, so none is missed while the card is in the board. A card that was
+taken out ends the reader too ("the card changed") once SOS has noticed, whatever is on it when it comes back. Until then SOS can't know it for any open
+file; what it goes on using is the code it has checked, never other bytes. That second case is why the reader is asked and not
+numbers that were remembered: a file changed in a PC can have the same number, length and time. In any doubt, also when no reader can be had, the file is
+read and hashed as a program's is, and the code is shared if the hash is the same.
+Programs keep the old rule.
+
+**Where the code lies in the cache:** 1984 bytes into each 8 KB, not at the programs' place, or the beginnings of both would push each other out.
+
+**What another source of code will need** (#2153) is prepared: a part has its code's address as a field of its own, two parts are compared by the size of their
+code, and one function (`next()` in `codeload.c`) decides where code comes from.
+
+**Tested** on the PC: two small libraries of which one needs the other, each of their bytes damaged in turn, kills after each step, every read and look failing in turn, short
+memory, files replaced, written over and removed, a card changed in a PC; a fuzzer for the three files at once (`fuzz_native_lib.c`). On an emulated Cortex-M33
+with its protection: programs that write a library's code or constants, run its data, or have SOS write there.
+
+**Nothing here takes core 1 for granted,** as §5 says for programs.

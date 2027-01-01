@@ -60,6 +60,7 @@
 #define CARD_MAIL_OLD_STATE   CARD_MAIL "/" CARD_MAIL_STATE_NAME
 #define CARD_BIN            CARD_VAR "/bin"         // scripts run by name: root's (docs/design/run-by-name.md)
 #define CARD_APPS           CARD_VAR "/apps"        // apps of several files, one directory each (run-by-name.md §7)
+#define CARD_LIB            CARD_VAR "/lib"         // shared libraries, root's: the only place they are looked for (shared-code.md)
 #define CARD_WWW            CARD_VAR "/www"         // the web server's own pages, root's (docs/design/httpd.md)
 #define CARD_LUA            CARD_VAR "/lua"
 #define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)

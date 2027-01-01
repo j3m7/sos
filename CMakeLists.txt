@@ -694,6 +694,7 @@ set(SOS_SOURCES_NATIVE
     src/native/load.c
     src/native/load_elf.c
     src/native/load_fix.c
+    src/native/link_fix.c
     src/native/run_call.c
     src/native/run_core1.c
     src/native/run_host.c
@@ -1166,6 +1167,13 @@ option(SOS_FORCE_CONSOLE_ONLY "Treat every board as console-only (testing)" OFF)
 if (SOS_FORCE_CONSOLE_ONLY)
     target_compile_definitions(sos PRIVATE SOS_FORCE_CONSOLE_ONLY=1)
     message(STATUS "SOS: this image treats every board as console-only (SOS_FORCE_CONSOLE_ONLY)")
+endif()
+
+# Programs whose code is partly in shared libraries, in /var/lib (docs/design/shared-code.md). Off until a package with the C library
+# exists: without it such a program is refused, as it has always been.
+option(SOS_SHARED_LIBS "Programs can use the shared libraries in /var/lib" OFF)
+if (SOS_SHARED_LIBS)
+    target_compile_definitions(sos PRIVATE SOS_SHARED_LIBS=1)
 endif()
 
 # Test builds on the Plus 2 W only: -DSOS_PSRAM_TEST=ON adds `psram`, the
