@@ -494,7 +494,6 @@ static bool line_fails, line_kills;
 static const char *line_is;             // the program's line as the shell got it: where it lies
 static char line_was[SHELL_LINE_MAX + 1];
 static size_t line_cap;
-static const char *kill_it(uint32_t id);
 static uint32_t kills;
 const char *shell_program_line_start(shell_t *s, char *line, size_t size, size_t cap, char *says, size_t room) {
     CHECK(!line_of && size == SHELL_LINE_MAX + 1);
@@ -5859,6 +5858,25 @@ TEST(a_library_as_large_as_all_memory) {
             }
 }
 
+// The marks of a library: its own code may be private, but running lines is a program's (SOS_NOTE_RUNS_LINES).
+TEST(a_library_with_a_mark) {
+    libs_fresh();
+    const uint8_t *f = of_lib_file[L_ONE];
+    const char *why = NULL;
+    uint32_t at = load_lib_more_at(f, lib_len[L_ONE], &why);
+    CHECK(at);
+    for (int i = 0; i < 4; i++) {
+        const uint32_t finds = (uint32_t[]){ 0, SOS_NOTE_PRIVATE, SOS_NOTE_RUNS_LINES, SOS_NOTE_RUNS_LINES | SOS_NOTE_PRIVATE }[i];
+        uint8_t more[LOAD_LIB_MORE];
+        memcpy(more, f + at, sizeof more);
+        memcpy(more + 24, &finds, 4);
+        load_t l;
+        why = load_lib_layout(&l, f, more, lib_len[L_ONE], 4096, (core1_span_t){ BASE, BASE + 65536 });
+        CHECK(i < 2 ? !why : why && strstr(why, "another version of SOS"));
+    }
+    nothing_held();
+}
+
 // A program and a library of the same hash, length and code size: each has a part of its own, whichever starts first. The library's
 // note lies right before its dynamic section, so its hash is that section's first entries.
 TEST(a_library_and_a_program_of_the_same_bytes) {
@@ -6176,6 +6194,7 @@ static void with_libraries(void) {
     RUN(libraries_that_need_each_other);
     RUN(as_many_libraries_as_there_may_be);
     RUN(a_library_as_large_as_all_memory);
+    RUN(a_library_with_a_mark);
     RUN(a_library_and_a_program_of_the_same_bytes);
     RUN(killed_while_its_libraries_load);
     RUN(a_start_with_libraries_that_fails);
