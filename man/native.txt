@@ -87,7 +87,7 @@ DESCRIPTION
 
     Where a program's code and data can lie apart, as 'cc' makes them
     without an option, and its file is root's alone, all copies that run use
-    the same code, in memory or from a copy in flash ('man lslib'). That code
+    the same code, in memory or from a copy in flash ('man progmem'). That code
     isn't part of what -m sets: it is taken beside it, once. A program that
     doesn't say what it needs then gets 2 MB less its code.
 

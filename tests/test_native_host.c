@@ -5306,7 +5306,7 @@ TEST(off_with_libraries) {
 }
 #endif
 
-// `lslib empty` works while it is off.
+// `progmem empty` works while it is off.
 TEST(emptied_while_off) {
     writer_fresh();
     codecopy_rest(true);
