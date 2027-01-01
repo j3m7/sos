@@ -56,5 +56,5 @@ for how in "" -static-pie; do
         echo "compress: gzopen() $how: $(cat "$work/said")"; failed=1
     fi
 done
-tests/offers.py compress || failed=1
+tests/offers.py libcompress || failed=1
 exit "$failed"

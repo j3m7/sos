@@ -16,7 +16,7 @@
 #include "account.h"
 #include "edit/editor.h"
 #include "edit/list.h"
-#include "libscreen.h"
+#include "page.h"
 #include "store.h"
 #include "view.h"
 
@@ -207,7 +207,7 @@ int compose_choose(const char *home, const char *account, char name[DRAFTS_NAME]
     if (!n_drafts && !list_has_message(&page))
         chosen = 2;
     while (!chosen) {
-        int a = ui_list_next(&page, false);
+        int a = list_next(&page, -1);
         size_t i = list_cursor(&page);
         if (a == VIEW_FAILED) {
             chosen = -1;
