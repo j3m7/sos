@@ -18,4 +18,4 @@ one less "${HEAP:-327680}"
 # The text (128 KB), the clipboard (32 KB), and the same.
 one edit 262144
 # The names of the pages, and the pager.
-one man 131072 "$sos/src/man/man_topic.c" "$sos/src/shell/termtext.c"
+one man 65536 "$sos/src/man/man_topic.c" "$sos/src/shell/termtext.c"

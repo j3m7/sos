@@ -906,16 +906,64 @@ static uint32_t note_at(void) {         // SOS's note in `file`
     abort();
 }
 
+static void more_tables(uint32_t n) {   // variables that are 0 at the start: nothing of them is in the file
+    for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
+        if (file[at] == 1 && (file[at + 24] & 2)) {
+            uint32_t takes;
+            memcpy(&takes, file + at + 20, 4);
+            takes += n;
+            memcpy(file + at + 20, &takes, 4);
+        }
+}
+
 static void wish(uint32_t heap) {       // the note's field: `cc -heap-size=N`
     memcpy(file + note_at() + 20, &heap, 4);
     CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0755), FS_OK);
 }
 
+// The arena of `file` with 1 MB of heap: what it gets if it doesn't say.
+static uint32_t usual(void) { return load_wish(file, file + note_at(), file_len, 1u << 20, NATIVE_ARGS_MAX, 8u << 20); }
+
+static uint32_t heap_room(const native_task_t *of) { return of->at.stack_low - of->at.heap; }
+
+// One that doesn't say gets 1 MB of heap, as if it had said that; what its variables take comes on top.
+TEST(memory_of_one_that_does_not_say) {
+    static const struct { uint32_t heap, tables; } S[] = {
+        { 0, 0 }, { 1u << 20, 0 }, { (1u << 20) - 4096, 0 }, { (1u << 20) + 4096, 0 }, { 0, 2u << 20 },
+    };
+    size_t got[sizeof S / sizeof *S];
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh();
+        more_tables(S[i].tables);
+        wish(S[i].heap);
+        native("native /prog");
+        CHECK(t != NULL);
+        got[i] = asked;
+        uint32_t heap = S[i].heap ? S[i].heap : 1u << 20;
+        CHECK(heap_room(t) >= heap && heap_room(t) < heap + 16384);
+        loaded();
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false) && !failed);
+        nothing_held();
+    }
+    CHECK_EQ(got[1], got[0]);
+    CHECK_EQ(got[2], got[0] - 4096);
+    CHECK_EQ(got[3], got[0] + 4096);
+    CHECK_EQ(got[4], got[0] + (2u << 20));
+    fresh();                            // tables that no board has room for
+    more_tables(9u << 20);
+    wish(0);
+    native("native /prog");
+    CHECK_EQ(asked, 8 * 1024 * 1024);
+    CHECK(failed && strstr(said, "not enough memory"));
+    nothing_held();
+}
+
 TEST(memory_a_program_asks_for) {
     static const struct { uint32_t heap; const char *line; uint32_t from, to; } S[] = {
         { 3u << 20, "native /prog", 3u << 20, (3u << 20) + 100000 }, { 1000, "native /prog", 32 * 1024, 100000 },
-        { 0, "native /prog", 2u << 20, 2u << 20 },             // it doesn't say
+        { 0, "native /prog", 1u << 20, (1u << 20) + 100000 },  // it doesn't say
         { 3u << 20, "native -m 256K /prog", 256 * 1024, 256 * 1024 },   // `-m` has the last word
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
@@ -1121,7 +1169,7 @@ TEST(how_it_ends) {
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
         fresh();
         native("native /prog");
-        CHECK_EQ(asked, 2 * 1024 * 1024);
+        CHECK_EQ(asked, usual());
         loaded();
         core1_ends(S[i].end, S[i].status);
         CHECK(!step(false));
@@ -3971,7 +4019,7 @@ TEST(the_rows_of_two) {
     CHECK(row(0, &r) && row(1, &q) && !row(2, &q) && row(1, &q));
     CHECK(r.id >= 100 && q.id == r.id + 1);
     CHECK(r.uid == sh.login_uid && !strcmp(r.user, "ann") && r.shell == &sh && r.line == &sh.cwd && !r.cron);
-    CHECK(r.age_s == 5 && q.age_s == 6 && r.cpu_us == 7000 && q.cpu_us == 7001 && r.mem_bytes == 2 * 1024 * 1024);
+    CHECK(r.age_s == 5 && q.age_s == 6 && r.cpu_us == 7000 && q.cpu_us == 7001 && r.mem_bytes == usual());
     CHECK(!strcmp(r.what, "/prog") && r.name_at == 1 && r.name_len == 4);
     places[0].waiting = CORE1_WAIT_NONE;
     CHECK(row(0, &r) && r.state == CORE1_ROW_RUNS);
@@ -3999,7 +4047,7 @@ TEST(the_memory_it_uses) {
     n_used = 0;
     native("native /prog");
     kind->look(jobs_of_places[0].of);           // nothing of it runs yet
-    CHECK(row(0, &r) && r.mem_bytes == 2 * 1024 * 1024 && !r.used_bytes);
+    CHECK(row(0, &r) && r.mem_bytes == usual() && !r.used_bytes);
     loaded();
     kind->look(jobs_of_places[0].of);
     CHECK(row(0, &r) && !r.used_bytes);          // it has said nothing
@@ -4015,7 +4063,7 @@ TEST(the_memory_it_uses) {
     memset((void *)(uintptr_t)(l->stack_top - 5000), 1, 4);
     CHECK(row(0, &r) && r.used_bytes == rest + 30000);          // nobody has looked
     kind->look(jobs_of_places[0].of);
-    CHECK(row(0, &r) && r.used_bytes == rest + 35000 && r.mem_bytes == 2 * 1024 * 1024);
+    CHECK(row(0, &r) && r.used_bytes == rest + 35000 && r.mem_bytes == usual());
     t->use.now = t->use.most = t->use.to = 0xffffffff;
     CHECK(row(0, &r) && r.used_bytes <= r.mem_bytes);
     t->use.now = 0;
@@ -4024,7 +4072,7 @@ TEST(the_memory_it_uses) {
     t->stack_used = 7000;
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!n_used && !step(false));
-    CHECK(n_used == 1 && !strcmp(used_most.name, "prog") && used_most.most == rest + 67000 && used_most.given == 2 * 1024 * 1024);
+    CHECK(n_used == 1 && !strcmp(used_most.name, "prog") && used_most.most == rest + 67000 && used_most.given == usual());
     CHECK(used_most.heap == 60000 && used_most.blocks == 50000 && used_most.stack == 7000 && !used_most.at_least);
     native("native /prog");                     // the next one: nothing of the last one's, not even how deep its stack was
     memset((void *)(uintptr_t)t->at.stack_low, 1, 64);          // the loader's
@@ -4387,7 +4435,8 @@ TEST(two_share_their_code) {
         native("native /var/bin/x");
         CHECK(!failed && tasks[0]);
         uint32_t arena_bytes = (uint32_t)asked;
-        CHECK_EQ(arena_bytes + (tasks[0]->at.mem.code.end - tasks[0]->at.mem.code.start), 2 * 1024 * 1024);
+        CHECK_EQ(arena_bytes + (tasks[0]->at.mem.code.end - tasks[0]->at.mem.code.start), usual());
+        CHECK(heap_room(tasks[0]) >= 1u << 20 && heap_room(tasks[0]) < (1u << 20) + 16384);
         CHECK_EQ(parts_users(parts_at(0)), 1);
         CHECK(!parts_at(0)->ready);
         load_all();
@@ -7118,6 +7167,7 @@ TEST_MAIN(
     RUN(ends_of_a_screen_and_a_pipe);
     RUN(keys_and_connections);
     RUN(a_run);
+    RUN(memory_of_one_that_does_not_say);
     RUN(memory_a_program_asks_for);
     RUN(loads_in_shares);
     RUN(loads_block_by_block);

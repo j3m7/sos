@@ -279,9 +279,9 @@ THE FILES
     secret and add it again for the new one.
 
 MEMORY
-    The program takes 1.4 MB. When that isn't enough it says so, and nothing
-    is lost. Of a message with more than about 0.6 MB of text it shows the
-    start. A draft of more than about 190 KB in a script that isn't Latin
+    The program takes 1.3 MB. When that isn't enough it says so, and nothing
+    is lost. Of a message with more than about 0.45 MB of text it shows the
+    start. A draft of more than about 150 KB in a script that isn't Latin
     isn't sent ("not enough memory") and stays; whatever the editor holds
     goes. 'native -m 2M' gives the program more, here as root installed it:
 

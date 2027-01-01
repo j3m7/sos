@@ -266,7 +266,7 @@ order goes by the time each has had (`had`):
 
 **What sets the limit in practice** isn't the number of places:
 
-- **PSRAM:** about 8 MB in one piece. A program whose file doesn't say what heap it needs takes 2 MB, so three of those fit.
+- **PSRAM:** about 8 MB in one piece. A program whose file doesn't say what heap it needs took 2 MB when this was written, so three of those fitted. Since 2027-01-01 it has a heap of 1 MB, and four fit (*board*).
 - **Connections:** two for the whole board, as before.
 - **Files:** 6 for each program and 12 for all ordinary users, as before (§9, 3).
 

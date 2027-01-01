@@ -337,7 +337,7 @@ Nothing here is decided or built. Today it is four (`CORE1_PLACES`), scripts amo
 - **8 KB of each record have left SRAM** (the user, 2026-12-31): the data of a call, the program's output and paths lie in PSRAM (psram.md §3.3). This row and the sums below are from before that. Passwords are no reason against it for today's programs: what one reads or writes is in its own memory in PSRAM anyway.
 - **The services want the same SRAM.** An SSH session as a process takes about 54 KB in place of 30 (*estimated*, services.md). Both plans together have to be added up before either number is promised.
 
-**2. PSRAM is enough if programs say what they need.** 8 MB lie in one piece at the start. A program that says nothing takes 2 MB, and three of those fill it, shared or not. Two of each of today's four need 9.2 MB static and 8.4 shared: neither fits, because of `cc`'s 2 MB of heap.
+**2. PSRAM is enough if programs say what they need.** 8 MB lie in one piece at the start. A program that says nothing takes 2 MB, and three of those fill it, shared or not (since 2027-01-01 a heap of 1 MB: four fit; and `cc`'s heap is 1.5 MB). Two of each of today's four need 9.2 MB static and 8.4 shared: neither fits, because of `cc`'s 2 MB of heap.
 
 **3. Turns need no new rule, but new tests.** The order goes by the time each has had and looks through all places, whatever their number. The step from two to four broke the order that was there, so six and eight get the same mixed tests in the emulator first: computing, naps, bursts, each in every place.
 

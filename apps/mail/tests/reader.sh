@@ -12,7 +12,7 @@ tcc=$(cd "${1:?usage: reader.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 app=$sos/apps/mail
 cd "$sos/sdk"
-mem=$((1376 << 10))            # what a board gives it for the heap it states (build.sh)
+mem=$((1248 << 10))            # what a board gives it for the heap it states (build.sh)
 tools/libc.sh "$tcc" > /dev/null
 tools/screen-so.sh "$tcc"
 work=$(mktemp -d)

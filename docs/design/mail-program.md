@@ -199,7 +199,7 @@ from the same libraries:
   the largest piece of work.
 - **The code moved** from `src/mail` to `apps/mail/proto` when the firmware's mail was gone, and the host's tests
   and fuzzers build it from there.
-- **Memory:** 1.4 MB of PSRAM, which its file asks for (a heap of 768 KB; 2 MB, the default, until 2026-12-29). No heap of core 0's but for the connection.
+- **Memory:** 1.3 MB of PSRAM, which its file asks for (a heap of 640 KB; 768 until 2027-01-01, and before 2026-12-29 the default, then 2 MB in all). No heap of core 0's but for the connection.
 
 **Lua:** `sos.mail` goes with the firmware's mail, and `mailfilter`, its one user, is deprecated (the user,
 2026-12-27). Sorting mail by rules becomes a later feature of the mail program, not part of this work.

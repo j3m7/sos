@@ -36,7 +36,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
     load_t l;
     core1_span_t arena = { BASE, BASE + bytes };
-    uint32_t wish = load_wish(head, more, size, ARGS, 8u << 20);
+    uint32_t wish = load_wish(head, more, size, 0, ARGS, 8u << 20);
     must(wish <= 8u << 20);
     if (wish && wish < 8u << 20)        // what it asks for is enough
         must(!load_layout(&l, head, more, size, (core1_span_t){ BASE, BASE + wish }, ARGS));
