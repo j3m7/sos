@@ -428,7 +428,7 @@ Programs keep the old rule.
 
 **Where the code lies in the cache:** 1984 bytes into each 8 KB, not at the programs' place, or the beginnings of both would push each other out.
 
-**What another source of code will need** (#2153) is prepared: a part has its code's address as a field of its own, two parts are compared by the size of their
+**The other source of code is flash** (program-file.md §8): a part has its code's address as a field of its own, two parts are compared by the size of their
 code, and one function (`next()` in `codeload.c`) decides where code comes from.
 
 **Tested** on the PC: two small libraries of which one needs the other, each of their bytes damaged in turn, kills after each step, every read and look failing in turn, short

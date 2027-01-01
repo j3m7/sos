@@ -54,8 +54,8 @@ COPIES IN FLASH
     'lslib empty' too. There the board copies such code from memory to its
     flash in the background, one second for each 4 KB. The next start runs it
     from there. In memory it then takes a few hundred bytes, and a library also
-    what its data starts with. At each start the copy is compared with the file
-    first.
+    what its data starts with. When a program starts from a copy that no other
+    runs from yet, the copy is compared with the file first.
 
     One program or library is copied at a time, and only that one is kept in
     memory for it. Those that still run then follow. One that has ended
@@ -76,9 +76,11 @@ COPIES IN FLASH
         256 KB  b81e44d7   yes  mail
         1 in flash, 256 KB of 6.0 MB
 
-    When there is no more room, the copies used longest ago make place.
+    When there is no more room, the copies used longest ago make place. Until
+    then a copy stays, also after its file was removed or replaced.
     To spare the flash, no more is erased in a day than the area has, on
-    average: after much copying, the next copy may wait for hours.
+    average, and as much again after a start of the board: after much copying,
+    the next copy may wait for hours.
 
     'lslib empty' erases all copies, in up to 75 seconds, without asking, and
     says how many. Those that programs
