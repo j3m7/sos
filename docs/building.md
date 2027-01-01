@@ -335,7 +335,8 @@ and the others symlinks to `~/.cache/sos-build/<checkout>/<name>` the first time
 `just flash`, `cmake --build build`); only the objects, the dependency files and Ninja's logs
 move. Each worktree gets its own set; `just clean-all` deletes both the symlinks and what they
 point to (a symlink it didn't make, or one whose target is gone, only the link). On another computer that shares the
-folder the symlinks lead nowhere: a build there stops and says which one to remove. `git worktree remove` leaves the worktree's
+folder the symlinks can lead nowhere: `just` then stops and says which one to remove, while `cmake --preset` alone fails with
+an error about `pkgRedirects`. `git worktree remove` leaves the worktree's
 set behind: `just prune-builds` deletes every set whose checkout no longer exists.
 
 `SOS_BUILD_ROOT=<dir>` puts them under `<dir>` instead, on any filesystem; `SOS_BUILD_ROOT=` (set

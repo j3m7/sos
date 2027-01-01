@@ -14,7 +14,7 @@ function(sos_check_pico_sdk_version found tested)
             set(at "<the SDK's directory>")
         endif()
         message(FATAL_ERROR "The Pico SDK in ${at} is ${found}, and SOS needs 2.3.0 or later; it is tested with ${tested}. To get that:\n"
-                            "  git -C ${at} fetch --tags && git -C ${at} checkout ${tested} && git -C ${at} submodule update --init\n"
+                            "  git -C \"${at}\" fetch --tags && git -C \"${at}\" checkout ${tested} && git -C \"${at}\" submodule update --init\n"
                             "or clone it anew, and set PICO_SDK_PATH (docs/building.md, \"Setup\").")
     endif()
     if (NOT found VERSION_EQUAL tested)

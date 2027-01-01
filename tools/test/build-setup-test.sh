@@ -11,7 +11,8 @@
 
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-tmp=$(cd "$(mktemp -d)" && pwd -P)
+tmp=$(mktemp -d) || exit 1
+tmp=$(cd "$tmp" && pwd -P) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 failed=0
 check() {       # check <what> <command...>
@@ -79,7 +80,7 @@ sdk() { run cmake -DFOUND="$1" -DTESTED=2.3.1 -DPICO_SDK_PATH=/opt/sdk -P "$root
 sdk 2.2.0
 check "SDK 2.2.0 is refused" refused
 check "... with its place and version" says "The Pico SDK in /opt/sdk is 2.2.0, and SOS needs 2.3.0 or later"
-check "... and the command" says "git -C /opt/sdk checkout 2.3.1"
+check "... and the command" says "git -C \"/opt/sdk\" checkout 2.3.1"
 sdk 2.3.0
 check "SDK 2.3.0 is taken" passed
 check "... with a warning" says "SOS is built and tested with 2.3.1"
