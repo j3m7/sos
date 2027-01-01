@@ -22,6 +22,7 @@
 #include "edit/fshost.h"
 #include "edit/taskscreen.h"
 #include "cron/cron.h"
+#include "files/rm.h"
 #include "files/files.h"
 #include "files/stage.h"
 #include "fs/fs_mem.h"
@@ -342,6 +343,14 @@ bool shell_session_terminal(shell_t *s) { (void)s; return session_terminal; }
 bool shell_input_piped(const shell_t *s) { (void)s; return in_pipe; }
 bool shell_errors_kept(shell_t *s) { (void)s; return errors_kept; }
 bool shell_output_piped(const shell_t *s) { (void)s; return out_pipe; }
+unsigned shell_width(shell_t *s) { (void)s; return 40; }
+void shell_term_ctl(shell_t *s, const char *seq) { shell_eprintf(s, "%s", seq); shell_ewrite(s, seq, strlen(seq)); }
+static const char *worked_in;           // somebody's working directory
+const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *s, const char *path, const char **who) {
+    CHECK(cred && !s);
+    *who = "ana";
+    return worked_in && !strcmp(worked_in, path) ? "another shell's working directory is in it" : NULL;
+}
 int shell_read_in(shell_t *s, void *buf, size_t len) {
     (void)s;
     size_t n = piped_in ? strlen(piped_in) : 0;
@@ -1523,6 +1532,176 @@ TEST(files_of_a_stopped_one) {
         CHECK(strstr(logged, "/prog: a file it left open: "));
         job = NULL;
     }
+}
+
+// An unfinished file goes however the program ends, and is named if it can't go.
+TEST(unfinished_files) {
+    static const uint32_t FLAGS = SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL | SOS_O_UNFINISHED;
+    fs_stat_t st;
+    for (int how = 0; how < 7; how++) {
+        for (int closed = 0; closed < 2; closed++) {
+            fresh();
+            logged[0] = '\0';
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+            native("native /prog");
+            loaded();
+            CHECK_EQ(call(SOS_CALL_OPEN, FLAGS, 0644, "a.part").value, 3);
+            CHECK_EQ(call(SOS_CALL_WRITE, 3, 0, "text").value, 4);
+            if (closed)
+                CHECK_EQ(call(SOS_CALL_CLOSE, 3, 0, NULL).value, 0);
+            if (how == 5)
+                fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_IO);
+            switch (how) {
+            case 0: case 5: core1_ends(NATIVE_EXITED, 0); break;
+            case 1: core1_ends(NATIVE_FAULTED, 0); break;
+            case 2: kill_first(); core1_ends(NATIVE_STOPPED, 0); break;
+            case 3: CHECK(!step(true)); core1_ends(NATIVE_STOPPED, 0); break;       // Ctrl-C
+            case 4: native_forget(&sh); core1_ends(NATIVE_STOPPED, 0); break;       // the session went
+            case 6:
+                CHECK_EQ(call(SOS_CALL_KEEP, 0, 0, "a.part").value, 0);
+                core1_ends(NATIVE_EXITED, 0);
+                break;
+            }
+            if (how == 3 || how == 4)
+                polls(5);
+            else
+                while (step(false)) {}
+            CHECK_EQ(ends, 1);
+            CHECK_EQ(fs_stat(&FS_ROOT, "/a.part", &st) == FS_OK, how >= 5);
+            if (how == 5)
+                CHECK(failed && strstr(said, "native: /prog: /a.part is left (remove it)\n"));
+            else
+                CHECK(!strstr(said, "is left") && !strstr(logged, "is left"));
+            job = NULL;
+        }
+    }
+    // Nobody there to be told: the log.
+    fresh();
+    logged[0] = '\0';
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_OPEN, FLAGS, 0644, "a.part").value, 3);
+    fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_IO);
+    CHECK(!step(true));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(5);
+    CHECK(strstr(logged, "/a.part is left (remove it)"));
+    job = NULL;
+}
+
+TEST(a_directory_in_use) {
+    fresh();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_MKDIR, 0755, 0, "d").value, 0);
+    worked_in = "/d";
+    CHECK_EQ(call(SOS_CALL_RMDIR, 0, 0, "d").value, -SOS_EBUSY);
+    CHECK_EQ(call(SOS_CALL_RENAME, 1, 0, "de").value, -SOS_EBUSY);
+    worked_in = NULL;
+    CHECK_EQ(call(SOS_CALL_RMDIR, 0, 0, "d").value, 0);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+}
+
+// The line a program draws: when, where it is refused, and that it is gone before anything else.
+static int32_t progress(const char *head, const char *tail) {
+    char text[2 * SOS_PROGRESS_MAX];
+    int n = snprintf(text, sizeof text, "%s%s", head, tail);
+    t->req = (openfiles_req_t){ .number = SOS_CALL_PROGRESS, .arg = { (uint32_t)strlen(head) }, .len = (uint32_t)n };
+    memcpy(t->aside->data, text, (size_t)n);
+    t->mail = NATIVE_ASKED;
+    native_poll();
+    if (t->mail == NATIVE_ASKED)
+        CHECK(step(false));
+    CHECK_EQ(t->mail, NATIVE_ANSWERED);
+    t->mail = NATIVE_NO_MAIL;
+    return t->ans.value;
+}
+#define ERASE "\r\x1b[K"
+TEST(a_progress_line) {
+    fresh();
+    terminal = true;
+    native("native /prog");
+    loaded();
+    err_out[0] = '\0';
+    CHECK_EQ(progress("1 MB: ", "a"), 500);             // a quick one draws nothing
+    CHECK(!err_out[0]);
+    now += 400000;
+    CHECK_EQ(progress("1 MB: ", "a"), 100);
+    CHECK(!err_out[0]);
+    now += 100000;
+    CHECK_EQ(progress("1 MB: ", "a\x1b[2J\nb"), 500);
+    CHECK(!strncmp(err_out, ERASE "1 MB: a", strlen(ERASE "1 MB: a")));
+    CHECK(!strchr(err_out, '\n') && !strstr(err_out, "\x1b[2J"));
+    err_out[0] = '\0';
+    for (int i = 0; i < 1000; i++)
+        CHECK(progress("x", "y") > 0);
+    CHECK(!err_out[0]);
+    now += 500000;
+    CHECK_EQ(progress("2 MB: ", "a/long/path/that/does/not/fit/in/here/end"), 500);
+    CHECK(strstr(err_out, "2 MB: ...") && strstr(err_out, "here/end") && strlen(err_out) == strlen(ERASE) + 39);
+    // What it prints comes after the line has gone, and a line begun isn't drawn over.
+    err_out[0] = '\0';
+    core1_prints("half");
+    CHECK(step(false));
+    CHECK(!strcmp(err_out, ERASE) && strstr(out, "half"));
+    err_out[0] = '\0';
+    now += 600000;
+    CHECK(progress("3 MB", "") > 0);
+    CHECK(!err_out[0]);
+    core1_prints("\n");
+    CHECK(step(false));
+    CHECK(progress("3 MB", "") > 0);
+    CHECK(!strcmp(err_out, ERASE "3 MB"));
+    CHECK_EQ(progress("", ""), 0);
+    CHECK(!strcmp(err_out, ERASE "3 MB" ERASE));
+    CHECK_EQ(progress("", ""), 0);
+    CHECK(!strcmp(err_out, ERASE "3 MB" ERASE));
+    // The second part begins within the text.
+    t->req = (openfiles_req_t){ .number = SOS_CALL_PROGRESS, .arg = { 2 }, .len = 1 };
+    t->mail = NATIVE_ASKED;
+    native_poll();
+    CHECK_EQ(t->ans.value, -SOS_EINVAL);
+    t->mail = NATIVE_NO_MAIL;
+    // Its end takes the line away first.
+    now += 600000;
+    CHECK(progress("4 MB", "") > 0);
+    said[0] = '\0';
+    core1_ends(NATIVE_FAULTED, 0);
+    while (step(false)) {}
+    CHECK(!strncmp(said, ERASE "native: ", strlen(ERASE "native: ")));
+    // Ctrl-C too.
+    fresh();
+    terminal = true;
+    native("native /prog");
+    loaded();
+    CHECK(progress("1", "") > 0);
+    now += 600000;
+    CHECK(progress("1", "") > 0);
+    said[0] = '\0';
+    CHECK(!step(true));
+    CHECK(!strncmp(said, ERASE, strlen(ERASE)));
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(5);
+    job = NULL;
+    // Nobody watches.
+    for (int why = 0; why < 3; why++) {
+        fresh();
+        terminal = why != 0;
+        out_pipe = why == 1;
+        errors_kept = why == 2;
+        native("native /prog");
+        loaded();
+        err_out[0] = '\0';
+        CHECK_EQ(progress("1 MB", ""), -SOS_ENOTTY);
+        CHECK(!err_out[0]);
+        core1_ends(NATIVE_EXITED, 0);
+        while (step(false)) {}
+        out_pipe = errors_kept = false;
+    }
+    terminal = false;
 }
 
 // What a program writes to file 2 is a message, given out by the terminal's room and not the pipe's.
@@ -5574,6 +5753,9 @@ TEST_MAIN(
     RUN(roots_program_has_roots_rights); RUN(a_program_whose_user_is_deleted);
     RUN(roots_changes_to_protected_paths_are_recorded); RUN(files);
     RUN(files_of_a_stopped_one);
+    RUN(unfinished_files);
+    RUN(a_directory_in_use);
+    RUN(a_progress_line);
     RUN(messages);
     RUN(much_output);
     RUN(its_messages_kept_in_a_file_have_no_terminal);

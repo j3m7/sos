@@ -83,6 +83,12 @@ static void start(void) {
     card();
 }
 
+// Somebody works in /pub/c.
+static bool busy(void *of, const char *path) {
+    (void)of;
+    return !strcmp(path, "/pub/c") || !strcmp(path, "/pub");
+}
+
 static uint32_t word(const uint8_t **data, size_t *size) {
     // Mostly small numbers, the ones that mean something; sometimes all 32 bits.
     uint8_t how = fuzz_byte(data, size);
@@ -99,14 +105,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
     static openfiles_paths_t paths;
     static uint8_t room[SOS_IO_MAX + GUARD];
     start();
+    static openfiles_mark_path_t marks[OPENFILES_MARKS];
     if (!openfiles_begin(&c, &paths, &USER, "/pub"))
         abort();
+    c.mark_paths = marks;
+    c.busy = busy;
     while (size) {
         uint8_t op = fuzz_byte(&in, &size);
         if (op == 0xFF) {                       // the card is changed, or the next write fails
             static const fs_mem_op_t FAIL[] = { FS_MEM_WRITE, FS_MEM_SET_MODE, FS_MEM_REMOVE,
                                                 FS_MEM_SEEK, FS_MEM_READDIR, FS_MEM_CLOSE };
             static const char *const TAKEN[] = { "/pub/a", "/pub/b" };
+            static const char THEIRS[] = "theirs";
             uint8_t what = fuzz_byte(&in, &size);
             if (what < 6)
                 fs_mem_fail(FAIL[what], 1, FS_IO);
@@ -114,6 +124,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
                 (void)fs_remove(&FS_ROOT, TAKEN[what - 6]);     // from its reader too
             else if (what == 8)
                 card();
+            else if (what < 11 && fs_mem_put(TAKEN[what - 9], THEIRS, sizeof THEIRS) == FS_OK)
+                (void)fs_set_owner(&FS_SYSTEM, TAKEN[what - 9], 0, 0);      // another's in its place
             continue;
         }
         openfiles_req_t req = { .number = op < 0xF0 ? op % 24 : word(&in, &size) };
@@ -124,8 +136,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
             SOS_O_WRONLY | SOS_O_CREAT, SOS_O_RDWR | SOS_O_CREAT | SOS_O_TRUNC,
             SOS_O_RDWR | SOS_O_APPEND, SOS_O_WRONLY | SOS_O_CREAT | SOS_O_APPEND,
             SOS_O_RDWR | SOS_O_CREAT | SOS_O_EXCL, SOS_O_WRONLY | SOS_O_TRUNC,
+            SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL | SOS_O_UNFINISHED,
         };
-        if (req.number == SOS_CALL_OPEN && req.arg[0] >= 4 && req.arg[0] < 10)
+        if (req.number == SOS_CALL_RENAME_AS && req.arg[1] < 4)
+            req.arg[1] *= SOS_RENAME_NEW;
+        if (req.number == SOS_CALL_OPEN && req.arg[0] >= 4 && req.arg[0] < 11)
             req.arg[0] = FLAGS[req.arg[0] - 4];
         uint8_t n = fuzz_byte(&in, &size);
         req.len = n < 0xF0 ? n : word(&in, &size);
@@ -142,7 +157,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
             if (++passes > OPENFILES_GAP_MAX / SOS_IO_MAX + 1 || req.number != SOS_CALL_WRITE)
                 abort();
         uint32_t asked = req.number == SOS_CALL_READ || req.number == SOS_CALL_READDIR ||
-                         req.number == SOS_CALL_FSTAT ? req.arg[1]
+                         req.number == SOS_CALL_FSTAT || req.number == SOS_CALL_MKDIR_STAT ? req.arg[1]
                        : req.number == SOS_CALL_STAT  ? req.arg[0]
                        : req.number == SOS_CALL_LSEEK ? 8 : 0;
         if (ans.len > asked || ans.len > SOS_IO_MAX || (ans.value < 0 && ans.len))
@@ -151,7 +166,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
         bool own = ans.value >= 0 || ans.value == -SOS_EBADF || ans.value == -SOS_EINVAL ||
                    ans.value == -SOS_EMFILE || ans.value == -SOS_EFBIG || ans.value == -SOS_ENOSYS ||
                    ans.value == -SOS_ENAMETOOLONG || ans.value == -SOS_ENOENT || ans.value == -SOS_EISDIR ||
-                   ans.value == -SOS_EEXIST;
+                   ans.value == -SOS_EEXIST || ans.value == -SOS_ESTALE;
         if (ans.err == FS_OK ? !own : ans.value >= 0 || -openfiles_errno(ans.err) != ans.value)
             abort();
         if (ans.value < -SOS_ESTALE || (ans.value > 0 && req.number == SOS_CALL_WRITE &&
@@ -164,7 +179,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
     fs_err_t err;
     int closes = 0;
     while (openfiles_close_one(&c, &err))
-        if (++closes > OPENFILES_FILES + OPENFILES_DIRS)
+        if (++closes > OPENFILES_FILES + OPENFILES_DIRS + OPENFILES_MARKS)
             abort();
     if (fs_table_in_use() || holds_out)
         abort();

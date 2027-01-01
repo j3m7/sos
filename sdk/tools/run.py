@@ -39,6 +39,7 @@ BASE, SIZE = 0x11000000, int(os.environ.get("MEM", 1 << 20))     # MEM: the aren
 APART = 36864                           # between code and data of a program in two parts; not out of MEM, as a board has no such gap
 REGS = [getattr(A, f"UC_ARM_REG_R{i}") for i in range(13)] + [A.UC_ARM_REG_SP, A.UC_ARM_REG_LR]
 O_KNOWN = 0o3 | 0o100 | 0o200 | 0o1000 | 0o2000
+O_UNFINISHED = 0x10000000
 
 
 class Span(C.Structure):
@@ -170,6 +171,7 @@ def loader(sos):
 class Program:
     def __init__(self, sos, root, argv):
         self.root, self.files, self.dirs, self.status = os.path.realpath(root), {}, {}, None
+        self.marked = {}                # inode: path, of the unfinished files
         self.calls = self.most = self.use = 0
         with open(argv[0], "rb") as f:
             image = f.read()
@@ -528,8 +530,12 @@ class Program:
 
     def stat(self, s, at, room):
         self.put(at, struct.pack("<IIQqIIIIII", min(room, 48), s.st_mode, s.st_size, s.st_mtime_ns // 10**9, s.st_ino & 0xFFFFFFFF, 0,
-                                 int(os.environ.get("OWNER", s.st_uid)), s.st_gid, s.st_mtime_ns % 10**9, 0)[:room])
+                                 int(os.environ.get("OWNER", s.st_uid)), s.st_gid, s.st_mtime_ns % 10**9, 1)[:room])
         return 0
+
+    def marks(self):                    # the unfinished files that are still there
+        self.marked = {i: p for i, p in self.marked.items() if os.path.exists(p) and os.stat(p).st_ino == i}
+        return self.marked
 
     def serve(self, n, a):
         put, path = self.put, self.path
@@ -541,18 +547,23 @@ class Program:
             self.uc.emu_stop()
             return 0
         if n == 1:
-            if a[2] & ~O_KNOWN:
+            if a[2] & ~(O_KNOWN | O_UNFINISHED) or (a[2] & O_UNFINISHED and a[2] & 0o300 != 0o300):
                 return -22
+            unfinished = a[2] & O_UNFINISHED
+            if unfinished and len(self.marks()) == 4:
+                return -24
             # Who writes a file has it alone, as in the firmware (fs/fs_table.c).
             name, writes = path(a[0], a[1]), a[2] & 3 != 0
             if any((writes or fcntl.fcntl(fd, fcntl.F_GETFL) & 3) and self.same(fd, name) for fd in self.files.values()):
                 return -16
-            fd = os.open(name, a[2], a[3])
+            fd = os.open(name, a[2] & O_KNOWN, a[3])
             m = next((i for i in range(3, 9) if i not in self.files), None)      # 6 files, as the firmware
             if m is None:
                 os.close(fd)
                 return -24
             self.files[m] = fd
+            if unfinished:
+                self.marked[os.fstat(fd).st_ino] = name
             self.most = max(self.most, len(self.files))
             return m
         if n == 2:
@@ -608,12 +619,49 @@ class Program:
                 return -16              # SOS removes no file that is open
             {9: os.unlink, 11: lambda p: os.mkdir(p, a[2]), 12: os.rmdir, 13: lambda p: os.chmod(p, a[2])}[n](path(a[0], a[1]))
             return 0
-        if n == 10:
-            old, new = path(a[0], a[1]), path(a[2], a[3])
+        if n in (10, 18):
+            flags = a[3] & ~0xffff if n == 18 else 0
+            old, new = path(a[0], a[1]), path(a[2], a[3] - flags)
+            if flags & ~0x30000:
+                return -22
+            ino = os.stat(old).st_ino
+            if flags & 0x20000 and ino not in self.marks():
+                return -116
+            if flags & 0x10000 and os.path.exists(new):
+                return -17
             if any(self.same(fd, new) and not self.same(fd, old) for fd in self.files.values()):
                 return -16              # nor replaces one
             os.rename(old, new)
+            self.marked.pop(ino, None)
             return 0
+        if n == 17:                     # an unfinished file is done, or goes
+            at = path(a[0], a[1])
+            ino = os.stat(at).st_ino
+            if a[2] > 1 or ino not in self.marks():
+                return -22 if a[2] > 1 else -116
+            if a[2]:
+                os.unlink(at)
+            del self.marked[ino]
+            return 0
+        if n == 19:                     # a date and a mode, if it is still that one
+            ino, gen, card, mode, sec, nsec, flags = struct.unpack("<7I", self.uc.mem_read(a[2], 28)) if a[3] == 28 else (0,) * 7
+            if not card or flags & ~1 or (flags and mode == 0xffffffff):
+                return -22
+            at = path(a[0], a[1])
+            s = os.stat(at)
+            if (ino, gen, card) != (s.st_ino & 0xffffffff, 0, 1):
+                return -116
+            if nsec != 0x3ffffffe:
+                os.utime(at, ns=(time.time_ns() if nsec == 0x3fffffff else sec * 10**9 + nsec,) * 2)
+            if mode != 0xffffffff:
+                os.chmod(at, mode & (s.st_mode if flags else 0o777) & 0o777)
+            return 0
+        if n == 23:
+            os.mkdir(path(a[0], a[1]), a[2] & 0xffff)
+            self.stat(os.stat(path(a[0], a[1])), a[3], a[2] >> 16)
+            return min(a[2] >> 16, 48)
+        if n == 47:                     # nobody watches
+            return -25
         if n == 20:
             m = next(i for i in range(2) if i not in self.dirs)
             self.dirs[m] = sorted(os.scandir(path(a[0], a[1])), key=lambda e: e.name)
@@ -668,6 +716,8 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     program = Program(sys.argv[1], sys.argv[2], sys.argv[3:])
     ended = program.run()
+    for unfinished in program.marks().values():
+        os.unlink(unfinished)
     if program.dcp:
         print(f"{program.dcp.used} instructions for the coprocessor", file=sys.stderr)
     sys.exit(ended)

@@ -102,6 +102,7 @@ typedef struct {
     char line[NATIVE_LINE];             // core 0's alone: what the person typed, until it is read
     char last[NATIVE_LAST];             // ... and the end of what it printed under its screen
     openfiles_paths_t paths;            // core 0's alone
+    openfiles_mark_path_t marks[OPENFILES_MARKS];   // ... and its unfinished files'
     // For link_fix(), which has no more rights than the program: so nothing that SOS goes by is in it. Read before the program runs.
     load_libs_t libs;
 } native_aside_t;

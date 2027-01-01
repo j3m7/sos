@@ -92,8 +92,9 @@ static ending_t ending_of(const char *path, uint32_t len) {
 // where there is no x: ".." is taken off as text, as the shell's paths are.
 static int32_t path_in(const openfiles_t *c, const uint8_t *data, uint32_t len, char *out,
                        ending_t *end) {
-    char path[SOS_PATH_MAX + 1];
-    if (len > SOS_PATH_MAX)
+    char *path = c->paths->asked;
+    _Static_assert(OPENFILES_PATH == SOS_PATH_LONG + 1, "a call's longest path");
+    if (len > SOS_PATH_LONG)
         return SOS_ENAMETOOLONG;
     if (!len)
         return SOS_ENOENT;
@@ -142,10 +143,80 @@ static void tell(const openfiles_t *c, const char *path) {
         c->changes(c->changes_of, path);
 }
 
+// --- unfinished files (openfiles_abi.h, SOS_O_UNFINISHED) ------------------------------------------------
+
+static bool same_file(const fs_id_t *a, const fs_id_t *b) { return a->ino == b->ino && a->gen == b->gen; }
+
+// The mark on the file with this identity, which the layer has just given: NULL, if it has none.
+static openfiles_mark_t *mark_of(openfiles_t *c, const fs_id_t *id) {
+    for (openfiles_mark_t *m = c->marks; m < c->marks + OPENFILES_MARKS; m++)
+        if (m->on && m->card == fs_card_id() && same_file(&m->id, id))
+            return m;
+    return NULL;
+}
+
+// Is the marked file still where it was made? FS_NOENT: no, whatever is there now. Asked in the pass that acts on it.
+static fs_err_t mark_there(const openfiles_t *c, const openfiles_mark_t *m) {
+    fs_stat_t st;
+    if (m->card != fs_card_id())
+        return FS_NOENT;
+    fs_err_t err = fs_stat(c->who, c->mark_paths[m - c->marks], &st);
+    return err == FS_OK && (st.kind != FS_KIND_FILE || !same_file(&st.id, &m->id)) ? FS_NOENT : err;
+}
+
+// A free one, or one whose file has gone by another way (a rename over it, another's rm).
+static openfiles_mark_t *mark_free(openfiles_t *c) {
+    for (openfiles_mark_t *m = c->marks; m < c->marks + OPENFILES_MARKS; m++)
+        if (!m->on)
+            return m;
+    for (openfiles_mark_t *m = c->marks; m < c->marks + OPENFILES_MARKS; m++) {
+        fs_err_t err = mark_there(c, m);
+        if (err == FS_NOENT || err == FS_NOPATH) {
+            m->on = false;
+            return m;
+        }
+    }
+    return NULL;
+}
+
+// The new file at c->paths->path, open in *n, is unfinished. An error leaves none.
+static fs_err_t mark_set(openfiles_t *c, openfiles_mark_t *m, openfile_t *n) {
+    fs_err_t err = fs_file_id(&n->f, &m->id);
+    if (err != FS_OK) {
+        (void)fs_close(&n->f);
+        (void)fs_remove(c->who, c->paths->path);
+        return err;
+    }
+    m->card = fs_card_id();
+    strcpy(c->mark_paths[m - c->marks], c->paths->path);
+    m->on = true;
+    return FS_OK;
+}
+
+static int32_t do_keep(openfiles_t *c, ending_t end, uint32_t how) {
+    fs_stat_t st;
+    if (how > 1)
+        return -SOS_EINVAL;
+    fs_err_t err = stat_as(c, end, &st);
+    if (err != FS_OK)
+        return answer(c, err);
+    openfiles_mark_t *m = mark_of(c, &st.id);
+    if (!m)
+        return -SOS_ESTALE;
+    if (how) {
+        tell(c, c->paths->path);
+        err = fs_remove(c->who, c->paths->path);
+    }
+    if (err == FS_OK)                   // else the end tries again
+        m->on = false;
+    return answer(c, err);
+}
+
 static int32_t do_open(openfiles_t *c, ending_t end, uint32_t flags, uint32_t mode) {
     static const uint8_t access_of[] = { FS_O_READ, FS_O_WRITE, FS_O_READ | FS_O_WRITE };
     uint32_t way = flags & 3;
-    if (flags & ~(3u | SOS_O_CREAT | SOS_O_EXCL | SOS_O_TRUNC | SOS_O_APPEND) || way == 3 ||
+    if (flags & ~(3u | SOS_O_CREAT | SOS_O_EXCL | SOS_O_TRUNC | SOS_O_APPEND | SOS_O_UNFINISHED) || way == 3 ||
+        ((flags & SOS_O_UNFINISHED) && (!(flags & SOS_O_EXCL) || !c->mark_paths)) ||
         ((flags & SOS_O_EXCL) && !(flags & SOS_O_CREAT)) ||
         ((flags & (SOS_O_TRUNC | SOS_O_APPEND)) && way == SOS_O_RDONLY))
         return -SOS_EINVAL;
@@ -160,6 +231,9 @@ static int32_t do_open(openfiles_t *c, ending_t end, uint32_t flags, uint32_t mo
         i++;
     if (i == OPENFILES_FILES)
         return -SOS_EMFILE;
+    openfiles_mark_t *mark = flags & SOS_O_UNFINISHED ? mark_free(c) : NULL;
+    if ((flags & SOS_O_UNFINISHED) && !mark)
+        return -SOS_EMFILE;
     openfile_t *n = &c->files[i];
     memset(n, 0, sizeof *n);
     fs_err_t err = FS_EXIST;
@@ -171,6 +245,8 @@ static int32_t do_open(openfiles_t *c, ending_t end, uint32_t flags, uint32_t mo
         err = FS_EXIST;
     if (err == FS_EXIST && !(flags & SOS_O_EXCL))
         err = file_there(c, n, access_of[way], flags & SOS_O_TRUNC);
+    if (err == FS_OK && mark)
+        err = mark_set(c, mark, n);
     if (err != FS_OK)
         return answer(c, err);
     n->open = true;
@@ -274,6 +350,7 @@ static int32_t give_stat(openfiles_t *c, fs_err_t err, const fs_stat_t *st, uint
     out.gen = st->id.gen;
     out.uid = st->uid;
     out.gid = st->gid;
+    out.card = fs_card_id();
     // A program made for another firmware has room for less than this one knows, or for more.
     if (room < SOS_STAT_V1)
         return -SOS_EINVAL;
@@ -293,6 +370,9 @@ static int32_t do_access(openfiles_t *c, ending_t end, uint32_t want) {
     return answer(c, err);
 }
 
+// A directory that somebody works in doesn't go or move, as for rm and mv (files/rm.h). No check of rights.
+static bool works_in(const openfiles_t *c) { return c->busy && c->busy(c->changes_of, c->paths->path); }
+
 // The layer removes a file or an empty directory; C has a call for each.
 static int32_t do_remove(openfiles_t *c, ending_t end, bool dir) {
     fs_stat_t st;
@@ -301,7 +381,11 @@ static int32_t do_remove(openfiles_t *c, ending_t end, bool dir) {
         err = dir ? FS_NOTDIR : FS_ISDIR;
     if (err == FS_OK && end == END_DOT)     // "d/." isn't a name d could be removed by
         err = FS_INVAL;
-    return answer(c, err == FS_OK ? fs_remove(c->who, c->paths->path) : err);
+    if (err == FS_OK && dir && works_in(c))
+        err = FS_BUSY;
+    if (err == FS_OK)
+        err = fs_remove(c->who, c->paths->path);
+    return answer(c, err);
 }
 
 static int32_t do_chmod(openfiles_t *c, ending_t end, uint32_t mode) {
@@ -316,21 +400,56 @@ static int32_t date_in(uint32_t sec, uint32_t nsec, fs_time_t *t) {
     return t->nsec > 999999999 ? SOS_EINVAL : 0;
 }
 
+static fs_err_t set_date(openfiles_t *c, const fs_stat_t *st, fs_time_t t) {
+    fs_err_t err = fs_set_times(c->who, c->paths->path, t);
+    // One the program has open to write would get the clock's time as it closes.
+    for (int i = 0; i < OPENFILES_FILES && err == FS_OK; i++) {
+        openfile_t *n = &c->files[i];
+        fs_id_t id;
+        if (n->open && (n->f.flags & FS_O_WRITE) && fs_file_id(&n->f, &id) == FS_OK && id.ino == st->id.ino && id.gen == st->id.gen)
+            err = fs_set_open(&n->f, c->who, &t, NULL);
+    }
+    return err;
+}
+
 static int32_t do_utimens(openfiles_t *c, ending_t end, uint32_t sec, uint32_t nsec) {
     fs_time_t t;
     fs_stat_t st;
     if (date_in(sec, nsec, &t))
         return -SOS_EINVAL;
     fs_err_t err = stat_as(c, end, &st);
-    if (err == FS_OK)
-        err = fs_set_times(c->who, c->paths->path, t);
-    // One the program has open to write would get the clock's time as it closes.
-    for (int i = 0; i < OPENFILES_FILES && err == FS_OK; i++) {
-        openfile_t *n = &c->files[i];
-        fs_id_t id;
-        if (n->open && (n->f.flags & FS_O_WRITE) && fs_file_id(&n->f, &id) == FS_OK && id.ino == st.id.ino && id.gen == st.id.gen)
-            err = fs_set_open(&n->f, c->who, &t, NULL);
-    }
+    return answer(c, err == FS_OK ? set_date(c, &st, t) : err);
+}
+
+// SOS_CALL_SETATTR_IF: the look and the changes are one pass.
+static int32_t do_setattr_if(openfiles_t *c, uint32_t first, uint32_t len, const uint8_t *data) {
+    sos_attr_if_t a;
+    ending_t end;
+    fs_time_t t;
+    fs_stat_t st;
+    if (first > len || len - first != sizeof a)
+        return -SOS_EINVAL;
+    memcpy(&a, data + first, sizeof a);
+    bool dated = a.nsec != SOS_UTIME_OMIT, narrow = a.flags & SOS_ATTR_NARROW;
+    if (!a.card || (a.flags & ~SOS_ATTR_NARROW) || (narrow && a.mode == SOS_MODE_KEEP) || (dated && date_in(a.sec, a.nsec, &t)))
+        return -SOS_EINVAL;
+    int32_t e = path_in(c, data, first, c->paths->path, &end);
+    if (e)
+        return -e;
+    fs_err_t err = stat_as(c, end, &st);
+    if (err != FS_OK)
+        return answer(c, err);
+    if (a.card != fs_card_id() || a.ino != st.id.ino || a.gen != st.id.gen)
+        return -SOS_ESTALE;
+    if (narrow && st.uid != (fs_cred_is_root(c->who) ? 0 : c->who->uid))
+        return answer(c, FS_ACCES);
+    if (narrow)
+        a.mode &= st.mode;
+    tell(c, c->paths->path);
+    if (dated)
+        err = set_date(c, &st, t);
+    if (err == FS_OK && a.mode != SOS_MODE_KEEP && !(narrow && a.mode == st.mode))
+        err = fs_set_mode(c->who, c->paths->path, a.mode);
     return answer(c, err);
 }
 
@@ -357,6 +476,20 @@ static int32_t do_mkdir(openfiles_t *c, ending_t end, uint32_t asked) {
             (void)fs_remove(c->who, c->paths->path);
     }
     return answer(c, err);
+}
+
+// SOS_CALL_MKDIR_STAT: which directory it made, asked before anything can come between.
+static int32_t do_mkdir_stat(openfiles_t *c, ending_t end, uint32_t asked, uint32_t room, uint8_t *data, uint32_t *len) {
+    if (room < SOS_STAT_V1)
+        return -SOS_EINVAL;
+    int32_t e = do_mkdir(c, end, asked);
+    if (e)
+        return e;
+    fs_stat_t st;
+    fs_err_t err = fs_stat(c->who, c->paths->path, &st);
+    if (err != FS_OK)
+        (void)fs_remove(c->who, c->paths->path);
+    return give_stat(c, err, &st, room, data, len);
 }
 
 static int32_t do_opendir(openfiles_t *c) {
@@ -404,8 +537,8 @@ static int32_t do_readdir(openfiles_t *c, opendir_t *d, uint32_t room, uint8_t *
     return (int32_t)at;
 }
 
-static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t len, const uint8_t *data) {
-    if (first > len)
+static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t flags, uint32_t len, const uint8_t *data) {
+    if (first > len || (flags & ~(SOS_RENAME_NEW | SOS_RENAME_MINE)))
         return -SOS_EINVAL;
     ending_t from, to;
     int32_t e = path_in(c, data, first, c->paths->path, &from);
@@ -419,8 +552,16 @@ static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t len, const uin
     tell(c, c->paths->path2);
     fs_stat_t st;
     fs_err_t err = stat_as(c, from == END_NAME ? to : from, &st);       // either slash: a directory moves
-    return answer(c, err == FS_OK ? fs_rename(c->who, c->paths->path, c->paths->path2, FS_RENAME_REPLACE)
-                                      : err);
+    openfiles_mark_t *m = err == FS_OK ? mark_of(c, &st.id) : NULL;
+    if (err == FS_OK && (flags & SOS_RENAME_MINE) && !m)
+        return -SOS_ESTALE;
+    if (err == FS_OK && st.kind == FS_KIND_DIR && works_in(c))
+        err = FS_BUSY;
+    if (err == FS_OK)
+        err = fs_rename(c->who, c->paths->path, c->paths->path2, flags & SOS_RENAME_NEW ? 0 : FS_RENAME_REPLACE);
+    if (err == FS_OK && m)
+        m->on = false;                  // done
+    return answer(c, err);
 }
 
 // The calls that name one path.
@@ -431,7 +572,7 @@ static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
     if (e)
         return -e;
     if (req->number == SOS_CALL_UNLINK || req->number == SOS_CALL_RMDIR || req->number == SOS_CALL_MKDIR ||
-        req->number == SOS_CALL_CHMOD || req->number == SOS_CALL_UTIMENS)
+        req->number == SOS_CALL_MKDIR_STAT || req->number == SOS_CALL_CHMOD || req->number == SOS_CALL_UTIMENS)
         tell(c, c->paths->path);
     switch (req->number) {
     case SOS_CALL_OPEN:    return do_open(c, end, arg[0], arg[1]);
@@ -439,6 +580,8 @@ static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
     case SOS_CALL_UNLINK:  return do_remove(c, end, false);
     case SOS_CALL_RMDIR:   return do_remove(c, end, true);
     case SOS_CALL_MKDIR:   return do_mkdir(c, end, arg[0]);
+    case SOS_CALL_MKDIR_STAT: return do_mkdir_stat(c, end, arg[0], arg[1], data, len);
+    case SOS_CALL_KEEP:    return do_keep(c, end, arg[0]);
     case SOS_CALL_CHMOD:   return do_chmod(c, end, arg[0]);
     case SOS_CALL_UTIMENS: return do_utimens(c, end, arg[0], arg[1]);
     case SOS_CALL_OPENDIR: return do_opendir(c);
@@ -497,13 +640,21 @@ static bool serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, ope
     case SOS_CALL_UNLINK:
     case SOS_CALL_RMDIR:
     case SOS_CALL_MKDIR:
+    case SOS_CALL_MKDIR_STAT:
+    case SOS_CALL_KEEP:
     case SOS_CALL_CHMOD:
     case SOS_CALL_UTIMENS:
     case SOS_CALL_OPENDIR:
         ans->value = by_path(c, req, data, &ans->len);
         return true;
     case SOS_CALL_RENAME:
-        ans->value = do_rename(c, req->arg[0], req->len, data);
+        ans->value = do_rename(c, req->arg[0], 0, req->len, data);
+        return true;
+    case SOS_CALL_RENAME_AS:
+        ans->value = do_rename(c, req->arg[0], req->arg[1], req->len, data);
+        return true;
+    case SOS_CALL_SETATTR_IF:
+        ans->value = do_setattr_if(c, req->arg[0], req->len, data);
         return true;
     case SOS_CALL_WRITE: {
         openfile_t *n = file_of(c, req->arg[0]);
@@ -537,6 +688,7 @@ bool openfiles_serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, 
 }
 
 bool openfiles_close_one(openfiles_t *c, fs_err_t *err) {
+    c->left = NULL;
     for (int i = 0; i < OPENFILES_FILES; i++) {
         if (c->files[i].open) {
             *err = file_close(&c->files[i]);
@@ -550,5 +702,21 @@ bool openfiles_close_one(openfiles_t *c, fs_err_t *err) {
         }
     }
     *err = FS_OK;
+    for (openfiles_mark_t *m = c->marks; m < c->marks + OPENFILES_MARKS; m++) {
+        if (!m->on)
+            continue;
+        const char *path = c->mark_paths[m - c->marks];
+        m->on = false;                  // one try
+        fs_err_t there = mark_there(c, m);
+        if (there == FS_NOENT || there == FS_NOPATH)
+            return true;                // moved, replaced or gone, or it was another card's: not ours to remove
+        if (there == FS_OK) {
+            tell(c, path);
+            there = fs_remove(c->who, path);
+        }
+        *err = there;
+        c->left = there == FS_OK ? NULL : path;
+        return true;
+    }
     return false;
 }

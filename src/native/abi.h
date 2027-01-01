@@ -48,7 +48,12 @@ enum {
     // After the last two of a draw the rows before the bad one are in, but not shown.
     // While it is open, what the program prints isn't shown, and a read of file 0 gives -SOS_EBUSY.
     // 41 to 46: connections (net/progconn_abi.h).
+    // A progress line, drawn in place at most twice a second and gone before anything else is shown.
+    SOS_CALL_PROGRESS = 47,             // text, its bytes, where its second part begins (that is cut from its start to fit); no
+                                        // bytes: the line goes. In how many ms the next would be drawn; -SOS_ENOTTY: nobody
+                                        // watches; -SOS_EBUSY: a full screen is open
 };
+#define SOS_PROGRESS_MAX 160u
 
 // What the program uses of that memory, for `ps` and `time` to show. SOS looks at it during a call and at the end, and believes
 // it only so far. Without one, or with one that isn't all in memory the program may write, they show what it was given.
