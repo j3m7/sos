@@ -61,9 +61,11 @@ endif()
 if (SOS_FEATURE_PYTHON AND NOT SOS_FEATURE_LUA)
     message(FATAL_ERROR "SOS_FEATURE_PYTHON=ON needs SOS_FEATURE_LUA=ON (docs/design/micropython.md §4)")
 endif()
-# The board's own Wi-Fi network (docs/design/access-point.md §10): in no preset while it is new.
+# The board's own Wi-Fi network (docs/design/access-point.md §10): on in the release presets (CMakePresets.json).
+# In the image it does nothing until root turns it on.
 sos_feature(AP       "The board's own Wi-Fi network: wifi ap" OFF)
-# Packets passed on between it and the network the board has joined (docs/design/forwarding.md).
+# Packets passed on between it and the network the board has joined (docs/design/forwarding.md):
+# the same.
 sos_feature(FORWARD  "Forwarding between the board's own Wi-Fi network and the joined one" OFF)
 if (SOS_FEATURE_FORWARD AND NOT SOS_FEATURE_AP)
     message(FATAL_ERROR "SOS_FEATURE_FORWARD=ON needs SOS_FEATURE_AP=ON (docs/design/forwarding.md §8)")

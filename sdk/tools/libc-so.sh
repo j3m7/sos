@@ -47,6 +47,6 @@ mapfile -t names < <(sed 's/#.*//; s/ .*//; /^$/d' libc/offers.txt)
 { echo '{ global:'; printf '%s;\n' "${names[@]}"; echo 'local: *; };'; } > out/so/names
 "${cc[@]}" -c start/lib_note.c -o out/so/note.o
 "$tcc/thumb-tcc" "-B$tcc" -nostdlib -shared -Wl,-soname=libc.so.1 -Wl,--version-script=out/so/names "${names[@]/#/-Wl,-u,}" out/so/note.o \
-    out/so/library.a "$tcc/thumb-libtcc1.a" -o out/libc.so.1
+    out/so/library.a "$tcc/thumb-plain-atomics.a" "$tcc/thumb-libtcc1.a" -o out/libc.so.1
 chmod 644 out/libc.so.1
 python3 tools/lib-hash.py out/libc.so.1

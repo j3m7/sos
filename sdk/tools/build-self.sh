@@ -29,7 +29,7 @@ mkdir -p out/card/var/bin out/card/tinycc "$c/lib/include" "$c/include" "$c/exam
 
 cp -R libc/musl/include/* libc/include/*.h "$c/include/"
 cp -R "$tcc"/include/* "$c/lib/include/"
-cp out/libc.a out/libz.a "$tcc/thumb-libtcc1.a" "$c/lib/"
+cp out/libc.a out/libz.a "$tcc/thumb-libtcc1.a" "$tcc/thumb-plain-atomics.a" "$c/lib/"
 cp -R out/compress/include/* "$c/include/"
 start=out/start.o
 if [[ $SOS_SHARED ]]; then

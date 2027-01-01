@@ -345,7 +345,8 @@ def cmd_build(a):
     if not os.path.exists(os.path.join(build, "build.ninja")):
         if os.path.exists(os.path.join(tree, "tools", "build-dir.sh")):
             run(["tools/build-dir.sh", os.path.basename(build)], cwd=tree)
-        run(["cmake", "--preset", a.preset], cwd=tree)
+        # The shared boards take no image with the permanent commands (tools/board/boards.sh).
+        run(["cmake", "--preset", a.preset, "-DSOS_PERMANENT_COMMANDS=OFF"], cwd=tree)
     print(f"building {commit[:12]} ({a.preset})", flush=True)
     jobs = ["-j", str(a.jobs)] if a.jobs else []
     run(["nice", "cmake", "--build", "--preset", a.preset, *jobs], cwd=tree)
