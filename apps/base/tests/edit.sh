@@ -103,7 +103,7 @@ DO="echo theirs > x" keys 0 "N do $S ctrl-q ctrl-q" x
 is x theirs 640; files x
 fresh
 DO="echo theirs > n" keys 0 "N do $S ctrl-q ctrl-q" n
-has "the file changed since it was opened"
+has "there is a file of that name now"
 is n theirs; files n x
 fresh
 DO="rm x" keys 0 "N do $S ctrl-q" x
@@ -127,44 +127,74 @@ has "not saved: the file changed just now"
 is x theirs; files x                        # and nothing that the next start would take for a save
 # ... between the two renames as well.
 fresh
-DO="echo theirs > x" FAIL=7:19:do keys 0 "N $S ctrl-q ctrl-q" x
+DO="echo theirs > x" FAIL=7:18:do keys 0 "N $S ctrl-q ctrl-q" x
 has "not saved: the file changed just now"
 is x theirs; files x
 fresh; put x.~edit whole 600 10             # one that held a recovered text holds one still
-DO="echo theirs > x; touch -d @1700000100 x" FAIL=7:21:do keys 0 "N $S ctrl-q ctrl-q" x
+DO="echo theirs > x; touch -d @1700000100 x" FAIL=7:20:do keys 0 "N $S ctrl-q ctrl-q" x
 has "not saved: the file changed just now"
 is x theirs; files x x.~edit; is x.~edit Nwhole
 fresh; put x.~edit whole 600 10
-DO="echo theirs > x; touch -d @1700000100 x" FAIL=7:20:do keys 0 "N $S ctrl-q ctrl-q" x
+DO="echo theirs > x; touch -d @1700000100 x" FAIL=7:18:do keys 0 "N $S ctrl-q ctrl-q" x
 has "not saved: the file changed just now"
 is x theirs; files x x.~edit; is x.~edit whole 600
 # Another's file of the same size and date at the file's name, at each step of giving the copy its mode: the copy never has that file's.
-for at in 1:2 6:2 25:2 18:1; do         # 25:1 asks whether SOS has the call
+OTHER='mv x mine; echo bad > x; chmod 666 x; touch -r mine x'
+for at in 1:2 6:3 25:2 18:1; do         # 25:1 asks whether SOS has the call
     fresh
-    DO='if [ -e mine ]; then stat -c %a x.~edit > seen; else mv x mine; echo bad > x; chmod 666 x; touch -r mine x; fi' \
-        FAIL="$at:do 7:19:do" keys 0 "N $S ctrl-q ctrl-q" x
-    has "not saved: the file changed just now"
-    is x bad 666; is mine old 640; ! [ -s "$r/seen" ] || is seen 640
+    DO='if [ -e mine ]; then stat -c %a x.~* > seen; else '"$OTHER"'; fi' FAIL="$at:do 7:18:do" keys 0 "N $S ctrl-q ctrl-q" x
+    has "not saved: another file has that name now"
+    is x bad 666; is mine old 640; case $at in 1:2) is seen 600 ;; *) is seen 640 ;; esac
     rm -f "$r/seen"; files mine x
 done
 # The mode as it is, the group's write permission too.
 fresh; chmod 664 "$r/x"
 keys 0 "N $S ctrl-q" x
 is x Nold 664
-# Before the save, or while it is opened: another file is a change, whatever its size and date.
-OTHER='mv x mine; echo bad > x; chmod 666 x; touch -r mine x'
+# Before the save, or while it is opened: another file is one, whatever its size and date. Asked again it is replaced, and never gives its mode.
 fresh
 DO=$OTHER keys 0 "N do $S ctrl-q ctrl-q" x
-has "not saved: the file changed since it was opened"
+has "not saved: another file has that name now"
 is x bad 666; is mine old 640; files mine x
+fresh
+DO=$OTHER keys 0 "N do $S $S ctrl-q" x
+has "saved, 5 bytes"
+is x Nold 640; files mine x
 fresh
 DO=$OTHER FAIL=1:1:do keys 1 "N" x
 has "changed while opening, try again"
 is x bad 666; files mine x
-fresh; put x.~edit whole 600 10             # the recovered text's file, too
-DO='mv x.~edit mine; echo worse > x.~edit; chmod 666 x.~edit; touch -r mine x.~edit' keys 0 "N do $S ctrl-q ctrl-q" x
+# The same just after the save, and then it goes: the next save, which finds none, has the file's mode.
+fresh
+DO='if [ -e mine ]; then rm x; else '"$OTHER"'; fi' FAIL=7:19:do keys 0 "N $S do M $S ctrl-q" x
+has "not saved: another file has that name now"
+is x NMold 640; files mine x
+# The answer is for the file that was asked about, and not for one that comes later.
+fresh
+DO='if [ -e mine ]; then mv x mine2; echo worse > x; else '"$OTHER"'; fi' FAIL=1w:1:28 keys 0 "N do $S $S do $S ctrl-q ctrl-q" x
+is x worse; is mine2 bad; files mine mine2 x
+# The recovered text's file, too.
+EDIT='mv x.~edit mine; echo worse > x.~edit; chmod 666 x.~edit; touch -r mine x.~edit'
+fresh; put x.~edit whole 600 10
+DO=$EDIT keys 0 "N do $S ctrl-q ctrl-q" x
 has "not saved: x.~edit is in the way"
 is x old 640; is x.~edit worse 666; is mine whole 600
+# ... where there is no file beside it: at each step. Nobody's text is replaced.
+for at in 7:17 1:2 6:3 25:2 7:18; do
+    fresh; put x.~edit whole 600 10; rm "$r/x"
+    DO=$EDIT FAIL=$at:do keys 0 "N $S ctrl-q ctrl-q" x
+    has "not saved: x.~edit is in the way"
+    is x.~edit worse 666; is mine whole 600; files mine x.~edit
+done
+# One that somebody put beside the file doesn't give its mode when the file goes.
+fresh; put x.~edit whole 666 10
+DO="rm x" keys 0 "N do $S ctrl-q" x
+is x Nwhole 640; files x
+# Somebody writes the file: the text is beside it, where the next start finds it.
+fresh
+FAIL="1:2:16 18:2:16" keys 0 "N $S ctrl-q ctrl-q" x
+has "only saved as x.~edit"
+is x old 640; is x.~edit Nold 640; files x x.~edit
 # A file that one may not read gives its mode all the same, and one that goes just then the mode that it had.
 fresh
 FAIL=1:2:13 keys 0 "N $S ctrl-q" x
@@ -179,7 +209,7 @@ has "only saved as x.~save: I/O error"
 is x old 640; is x.~save Nold 600; files x x.~save
 # The look itself fails: nothing is replaced, and nothing stays.
 fresh
-FAIL=7:18:5 keys 0 "N $S ctrl-q ctrl-q" x
+FAIL=7:17:5 keys 0 "N $S ctrl-q ctrl-q" x
 has "not saved: I/O error"
 is x old 640; files x
 # Another's file in the copy's place doesn't become the file.
@@ -204,7 +234,7 @@ has "not saved: x.~edit is in the way"
 is x old; is x.~edit mine; files x x.~edit
 # ... and just after its last step: not taken for ours.
 fresh
-DO="echo theirs > x" FAIL=7:20:do keys 0 "N $S M $S ctrl-q ctrl-q" x       # its look at the file after the rename
+DO="echo theirs > x" FAIL=7:19:do keys 0 "N $S M $S ctrl-q ctrl-q" x       # its look at the file after the rename
 has "saved, 5 bytes"; has "the file changed since it was opened"
 is x theirs; files x
 # The copy is its owner's alone until it is whole.
@@ -259,6 +289,15 @@ is x old 640; is x.~edit mine
 fresh
 DO="rm x.~save" FAIL="18:*:5" keys 0 "N $S do M $S ctrl-q ctrl-q" x
 is x.~save NMold; files x x.~save
+# What edit removes is its own, and not what has come to that name just then.
+fresh
+DO="mv x.~edit mine; echo theirs > x.~edit; echo more > x" FAIL="7:18:do" keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: the file changed just now"
+is x more; is x.~edit theirs; files mine x x.~edit
+fresh                                       # a full card, where the file goes first
+DO="mv x mine; echo theirs > x" FAIL="18:2:28 24:1:do" keys 0 "N $S ctrl-q ctrl-q" x
+has "only saved as x.~edit"
+is x theirs; is mine old; is x.~edit Nold
 # Another card: asked once.
 fresh
 keys 0 "N card $S $S ctrl-q" x
@@ -276,7 +315,7 @@ each() { # <what is there before>
     work=$work/$was; r=$work/root; mkdir "$work"
     case $was in gone) want=644 new=N ;; kept) want=600 ;; esac
     if [ "$was" != full ]; then
-        for f in 1w:1:5 4:1:28 14:1:5 18:1:5 18:2:5 $([ "$was" != gone ] || echo 16:1:5); do
+        for f in 1w:1:5 4:1:28 14:1:5 18:1:5 18:2:5 $([ "$was" = gone ] && echo 6:1:5 || echo 6:2:5) $([ "$was" = gone ] && echo 19:1:5 || echo 1:2:5 6:3:5 25:2:5); do
             before "$was"
             FAIL=$f keys 0 "N $S .100 $S ctrl-q" x
             grep -qE "not saved: |only saved as " "$work/out" || fail "nothing said"; has "saved, "

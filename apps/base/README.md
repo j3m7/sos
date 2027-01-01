@@ -35,6 +35,8 @@ and the next start opens it or, if it is in a `.~save`, names it. What differs f
 - **Ctrl-\ ends it at once,** as every program, and so do `kill` and `core1 stop`: what wasn't saved is gone. The built-in ignores that key.
 - **Somebody else's change while a save writes** is asked about as well, up to the last rename: nothing of the refused save stays beside the file. If the power goes
   just between the last two renames, the next start offers a `.~edit` that may be made from the text before such a change.
+- **Another file at the name,** and not the one that was opened with something else in it, is said as such: `another file has that name now`. Ctrl-S again
+  replaces it, and the text has the mode of the file that was opened; root's is then root's own. The answer is for that one file: for a later one `edit` asks again.
 - **If SOS has no memory left for the screen,** `edit` ends, and what wasn't saved is in `<file>.~save`. It says so.
 - **A file that was deleted while root edited it** comes back as root's, with its old mode. `edit` says so when the file's owner has changed.
 
