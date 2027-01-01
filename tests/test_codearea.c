@@ -788,6 +788,43 @@ TEST(emptying) {
     sound();
 }
 
+// A copy goes after the emptying is over, as its program ran until then, and one of its sectors doesn't take.
+TEST(a_late_one_that_stays_in_part) {
+    for (int k = 0; k < 2; k++) {
+        fresh();
+        codearea_copy_t *c = put(1, in_units(3));
+        codearea_use(&a, c);
+        codearea_empty(&a);
+        run(1000000);
+        CHECK(!codearea_emptying(&a) && !codearea_left(&a) && whole(c));
+        stuck = k ? c->unit * 2u + 3u : UINT32_MAX;
+        codearea_unuse(&a, c);
+        run(1000000);
+        CHECK(codearea_left(&a) == (k != 0) && is_blank(0, CODEAREA_BYTES) == (k == 0));
+        stuck = UINT32_MAX;
+        codearea_empty(&a);
+        run(1000000);
+        CHECK(!codearea_left(&a) && is_blank(0, CODEAREA_BYTES));
+    }
+}
+
+// How long a copy waits for the budget: until that covers its sectors, and a header for each unit and one before it.
+TEST(the_wait_for_the_budget) {
+    fresh();
+    const uint64_t each = CODEAREA_DAY_MS / CODEAREA_SECTORS;
+    for (uint32_t units = 1; units < 600; units += units < 5 ? 1 : 37) {
+        codearea_new_t w = prog(1, in_units(units));
+        uint64_t need = (3 * units + 1) * each;
+        need = need < each * CODEAREA_SECTORS ? need : each * CODEAREA_SECTORS;
+        a.credit = 0;
+        CHECK(codearea_wait(&a, now, &w) == need);
+        now += need - 1;
+        CHECK(codearea_wait(&a, now, &w) == 1);
+        now++;
+        CHECK(codearea_wait(&a, now, &w) == 0 && a.credit == need);
+    }
+}
+
 // The program ends at any moment while the area is emptied, and the power goes at any moment after that.
 TEST(it_ends_while_emptying) {
     fresh();
@@ -927,5 +964,6 @@ TEST_MAIN(RUN(one_copy); RUN(sizes_and_places); RUN(names); RUN(power_cut_while_
           RUN(the_least_used_goes); RUN(none_is_taken_that_goes); RUN(wear_is_even); RUN(wear_is_even_when_full);
           RUN(turns_come_first); RUN(goes_on_after_a_boot); RUN(the_budget);
           RUN(sectors_that_do_not_take); RUN(headers_made_by_hand); RUN(more_than_the_list_holds); RUN(emptying);
-          RUN(it_ends_while_emptying); RUN(who_waits);
+          RUN(it_ends_while_emptying); RUN(a_late_one_that_stays_in_part);
+          RUN(the_wait_for_the_budget); RUN(who_waits);
           RUN(it_rests); RUN(anything);)
