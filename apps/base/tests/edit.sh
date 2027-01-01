@@ -122,9 +122,9 @@ is x old 640; is x.~edit mine; files x x.~edit
 fresh
 FAIL=18:2:28 keys 0 "N $S ctrl-q" x
 is x Nold 640; files x
-fresh; rm "$r/x"; put x.~edit old 600 10
+fresh; rm "$r/x"; put x.~edit old 644 10
 FAIL=18:1:28 keys 0 "N $S ctrl-q" x
-is x Nold 600; files x
+is x Nold 644; files x
 fresh
 FAIL="18:*:5" keys 0 "N $S M $S ctrl-q ctrl-q" x
 has "only saved as x.~save: I/O error"; has "only saved as x.~save2"
