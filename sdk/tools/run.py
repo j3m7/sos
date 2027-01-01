@@ -17,6 +17,7 @@ their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the 
 NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words".
+FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
 one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call.
@@ -200,6 +201,7 @@ def loader(sos):
 class Program:
     def __init__(self, sos, root, argv):
         self.root, self.files, self.dirs, self.status = os.path.realpath(root), {}, {}, None
+        self.served = {}                # how many of each, for $FAIL
         self.marked = {}                # inode: path, of the unfinished files
         self.calls = self.most = self.use = 0
         with open(argv[0], "rb") as f:
@@ -608,6 +610,10 @@ class Program:
         return self.marked
 
     def serve(self, n, a):
+        self.served[n] = self.served.get(n, 0) + 1
+        for which, nth, err in (f.split(":") for f in os.environ.get("FAIL", "").split()):
+            if n == int(which) and nth in ("*", str(self.served[n])):
+                return -int(err)
         put, path = self.put, self.path
         signed = lambda v: v - (1 << 32) if v >> 31 else v
         if n == 44 and self.piped or self.net and (41 <= n <= 46 or (2 <= n <= 4 and 64 <= a[0] <= 65)):
@@ -758,9 +764,13 @@ class Program:
             del self.dirs[a[0]]
             return 0
         if n == 31:
+            if a[0] == 0 and self.keys is not None:      # with a screen there is a person, or a pipe
+                return int(not self.piped)
             return int(a[0] < 3 and os.isatty(a[0]))
         if n == 32:
             return put(a[0], b"/\0") if a[1] >= 2 else -34
+        if self.keys is None and n == 37:
+            return -25                          # no terminal to open it on
         if self.keys is not None:
             if 37 <= n <= 40:
                 return self.screen(n, a)
