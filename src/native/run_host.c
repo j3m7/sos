@@ -158,7 +158,8 @@ static void finish(prog_t *p) {
     if (p->asking && p->owner)          // every way here ends the question first: a guard
         shell_question_drop_by(p->owner, input_answer, job_of(p));
     p->asking = false;
-    note_memory(p);
+    if (p->owner)                       // else its line is over, and the number may be another one's: leaves_line()
+        note_memory(p);
     heap_release(HEAP_NATIVE, p->args);
     p->args = NULL;
     heap_release(HEAP_NATIVE, p->calls);   // nothing in it is open: files_closed()

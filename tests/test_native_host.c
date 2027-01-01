@@ -2928,7 +2928,7 @@ TEST(the_memory_it_uses) {
     CHECK(!step(true) && n_used == 2 && used_most.most == rest + 1300 && used_most.stack == 300 && !used_most.blocks && used_most.at_least);
     core1_ends(NATIVE_STOPPED, 0);
     native_poll();
-    CHECK_EQ(n_used, 3);                        // its line's number finds nothing by now (core/meter.h)
+    CHECK_EQ(n_used, 2);                        // not once more: its line's number may be another one's by now
     // A stack too large to search: not sure, unless all of it was used.
     for (int all = 0; all < 2; all++) {
         native("native /prog");
