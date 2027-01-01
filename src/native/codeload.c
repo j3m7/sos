@@ -409,6 +409,8 @@ static uint32_t of_buf(const codeload_t *c, uint32_t n, uint32_t from, uint32_t 
 
 static uint8_t *image(const codeload_t *c) {
     const label_t *m = c->has->part.part ? c->has->part.part->mem : c->has->own;
+    if (!m)
+        parts_broken();                 // never: who loads a library has its memory
     return m->data;
 }
 

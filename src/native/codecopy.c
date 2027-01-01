@@ -186,10 +186,13 @@ bool codecopy_give_way(size_t n) {
 static void retire_leaving(void) {
     const codearea_copy_t *c;
     part_t *p;
-    for (unsigned i = 0; (p = parts_at(i)); i++)
-        for (unsigned k = 0; codecopy_runs(p) && (c = codearea_list(&all->area, k)); k++)
+    for (unsigned i = 0; (p = parts_at(i)); i++) {
+        if (!codecopy_runs(p))
+            continue;
+        for (unsigned k = 0; (c = codearea_list(&all->area, k)); k++)
             if (codecopy_at(c) == p->at && c->state == CODEAREA_LEAVING)
                 parts_retire(p);
+    }
 }
 
 void codecopy_made(void) {

@@ -75,11 +75,24 @@ void codecopy_cmd_list(shell_t *sh) {
         refused(sh, "out of memory");
 }
 
+// How many copies there are, and the flash they take; of them, those that wait for their programs' ends.
+static unsigned count(const codearea_t *a, uint32_t *bytes, unsigned *waiting) {
+    const codearea_copy_t *c;
+    unsigned n = 0;
+    *bytes = *waiting = 0;
+    if (!a)
+        return 0;
+    for (; (c = codearea_list(a, n)); n++) {
+        *bytes += c->units * CODEAREA_UNIT;
+        *waiting += c->state == CODEAREA_LEAVING;
+    }
+    return n;
+}
+
 // It is done by the main loop (codecopy_poll()): this only says so.
 static bool empty_step(shell_t *sh, void *arg, bool cancel) {
     job_t *j = arg;
     const codearea_t *a = codecopy_area();
-    const codearea_copy_t *c;
     if (!cancel && a && codearea_emptying(a)) {
         if (progline_due(&j->progress, sh)) {
             char text[32];
@@ -94,35 +107,26 @@ static bool empty_step(shell_t *sh, void *arg, bool cancel) {
         shell_eprintf(sh, "lslib: the erasing goes on without this command\n");
         return over(j);
     }
-    unsigned stay = 0;
-    uint32_t bytes = 0;
-    for (unsigned i = 0; a && (c = codearea_list(a, i)); i++) {
-        stay++;
-        bytes += c->units * CODEAREA_UNIT;
-    }
+    unsigned waiting;
+    uint32_t bytes;
+    const unsigned stay = count(a, &bytes, &waiting);
     if (a && codearea_left(a))
         refused(sh, "a part of the flash can't be erased: what was there may still be readable");
     else
         shell_printf(sh, "erased %u %s, %lu KB\n", j->n > stay ? j->n - stay : 0, j->n == stay + 1 ? "copy" : "copies",
                      (unsigned long)(j->bytes > bytes ? (j->bytes - bytes) / 1024 : 0));
-    stay = 0;
-    for (unsigned i = 0; a && (c = codearea_list(a, i)); i++)
-        stay += c->state == CODEAREA_LEAVING;
-    if (stay)
+    if (waiting)
         shell_printf(sh, "%u %s in use and will be erased when the programs end ('lslib'). If the board restarts before that, "
-                         "run 'lslib empty' again.\n", stay, stay == 1 ? "copy is" : "copies are");
+                         "run 'lslib empty' again.\n", waiting, waiting == 1 ? "copy is" : "copies are");
     return over(j);
 }
 
 void codecopy_cmd_empty(shell_t *sh) {
     if (!shell_require_root(sh))
         return;
-    const codearea_t *a = codecopy_look();
-    const codearea_copy_t *c;
-    unsigned n = 0;
-    uint32_t bytes = 0;
-    for (; a && (c = codearea_list(a, n)); n++)
-        bytes += c->units * CODEAREA_UNIT;
+    unsigned waiting;
+    uint32_t bytes;
+    const unsigned n = count(codecopy_look(), &bytes, &waiting);
     const char *no = codecopy_empty();
     if (no)
         refused(sh, no);
