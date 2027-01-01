@@ -12,6 +12,9 @@
 #include <string.h>
 
 #include "apps/tar/host.h"
+#ifdef GZIP
+#include "files/asdir.h"
+#endif
 #include "files/extract_card.h"
 #include "files/files.h"
 #include "files/openfiles_abi.h"
@@ -517,19 +520,9 @@ void files_part_exists(shell_t *sh, const char *cmd, const char *part) {
     say_all(sh, cmd, ": ", part, ": exists (move or remove it)", NULL);
 }
 
-// As the firmware's (files.c), whose comment says when `part` stays.
-files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what, const char *part, const fs_id_t *made,
-                                   const char *dest, bool replace, unsigned fresh, const char **why) {
-    (void)made;
-    const char *slash = strrchr(dest, '/');
-    fs_err_t err = replace ? rename_mine(part, dest, 0, slash ? slash + 1 : dest) : FS_NOENT;
-    if (err == FS_NOENT) {              // none there to replace, or to be like
-        sos_attr_if_t a = the_one(&private_one);
-        a.mode = fresh & ~FS_UMASK;
-        err = err_of(set_if(part, &a));
-        if (err == FS_OK)
-            err = rename_mine(part, dest, SOS_RENAME_NEW, NULL);
-    }
+// How it ended. As the firmware's (files.c), whose comment says when `part` stays.
+static files_install_t placed(shell_t *sh, const char *cmd, const char *what, const char *part, const char *dest, bool replace,
+                              fs_err_t err, const char **why) {
     *why = NULL;
     if (err == FS_OK)
         return FILES_INSTALLED;
@@ -544,3 +537,41 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
     *why = "not replaced";
     return FILES_KEPT;
 }
+
+files_install_t files_install_part(shell_t *sh, const char *cmd, const char *what, const char *part, const fs_id_t *made,
+                                   const char *dest, bool replace, unsigned fresh, const char **why) {
+    (void)made;
+    const char *slash = strrchr(dest, '/');
+    fs_err_t err = replace ? rename_mine(part, dest, 0, slash ? slash + 1 : dest) : FS_NOENT;
+    if (err == FS_NOENT) {              // none there to replace, or to be like
+        sos_attr_if_t a = the_one(&private_one);
+        a.mode = fresh & ~FS_UMASK;
+        err = err_of(set_if(part, &a));
+        if (err == FS_OK)
+            err = rename_mine(part, dest, SOS_RENAME_NEW, NULL);
+    }
+    return placed(sh, cmd, what, part, dest, replace, err, why);
+}
+
+#ifdef GZIP
+// The mode and the owner by the open input, not by a name; between the two calls nobody's file takes the place of ours.
+files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *what, const char *part, const fs_id_t *made,
+                                      const char *dest, bool replace, const files_perm_t *from, const char **why) {
+    (void)made;
+    fs_err_t err = err_of(on(SOS_CALL_TAKE_PERM, part, (uintptr_t)number_of(from->of), 0));
+    if (err == FS_OK)
+        err = rename_mine(part, dest, replace ? 0 : SOS_RENAME_NEW, NULL);
+    return placed(sh, cmd, what, part, dest, replace, err, why);
+}
+
+fs_err_t files_remove_same(const fs_cred_t *who, const char *path, const fs_id_t *id) {
+    (void)who;
+    sos_file_is_t is = { id->ino, id->gen, card };
+    return err_of(on(SOS_CALL_UNLINK_IF, path, (uintptr_t)&is, sizeof is));
+}
+
+fs_err_t files_may_pass(const char *dir) { return err_of(on(SOS_CALL_ACCESS, dir, SOS_X_OK, 0)); }
+
+// SOS has what an output is given its mode by: asked before any work is done.
+bool card_serves(void) { return sos(SOS_CALL_TAKE_PERM, (uintptr_t)"/", 1, (uintptr_t)-1, 0) != -SOS_ENOSYS; }
+#endif

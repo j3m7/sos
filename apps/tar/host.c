@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// tar and unzip as programs: what the firmware's sources (src/files/tar.c, unzip.c and those they use) ask of the shell, its jobs,
+// tar, unzip and gzip (apps/gzip) as programs: what the firmware's sources (src/files/tar.c, unzip.c, gzip.c and those they use) ask of the shell, its jobs,
 // its memory and its clock, for a program. card.c is the card. The job's steps run one after another here until it is over; what
 // waits in the firmware (for the pipe, for room in the output) is a call that waits.
 //
@@ -15,6 +15,7 @@
 #include "pico/rand.h"
 
 #include "apps/tar/host.h"
+#include "core/core1_user.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
@@ -31,6 +32,10 @@
 #ifdef UNZIP
 #include "files/unzip.h"
 #define COMMAND unzip_commands
+#elif defined GZIP
+#include "files/gzip.h"
+#include "files/unz.h"
+#define COMMAND gzip_commands
 #else
 #include "files/tar.h"
 #define COMMAND tar_commands
@@ -98,6 +103,9 @@ uint64_t get_rand_64(void) {
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_alloc_in(heap_tag_t tag, heap_class_t where, size_t n) { (void)tag, (void)where; return malloc(n); }
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t where, size_t n) { (void)tag, (void)where; return calloc(1, n); }
+#ifdef GZIP
+void *heap_zalloc(heap_tag_t tag, size_t n) { (void)tag; return calloc(1, n); }
+#endif
 void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
 size_t heap_bulk_sram(size_t n) { return n; }
 size_t heap_reserve(void) { return 0; }
@@ -129,6 +137,10 @@ unz_result_t unz_apart_feed(unz_t *u, const uint8_t **in, size_t *in_len, uint8_
 bool unz_apart_pending(const unz_t *u) { (void)u; return false; }
 bool unz_apart_finish(unz_t *u) { (void)u; return false; }
 void unz_apart_end(unz_t *u) { (void)u; }
+#if defined GZIP && defined CORE1_USER       // else unz.c has them
+bool unz_init_apart(unz_t *u, const struct shell *sh, const char *cmd) { (void)sh, (void)cmd; return unz_init(u); }
+size_t unz_heap_apart(void) { return 0; }
+#endif
 
 // --- input and output ---
 
@@ -266,6 +278,23 @@ void shell_job_failed(shell_t *sh) {
     sh->job.cut |= !sh->job.whole;
 }
 
+#ifdef GZIP
+// gunzip, zcat and gzip are one program: the name that it was started by says which.
+static const shell_cmd_t *command(const char *name) {
+    const char *slash = strrchr(name, '/');
+    const shell_cmd_t *c = COMMAND;
+    while (c->name && strcmp(c->name, slash ? slash + 1 : name))
+        c++;
+    if (!c->name)
+        shell_eprintf(&shell, "usage: this program is gzip, gunzip or zcat by its name, which is %s\n", name);
+    else if (!card_serves())
+        shell_eprintf(&shell, "%s: this SOS is too old for it\n", c->name);
+    else
+        return c;
+    return NULL;
+}
+#endif
+
 #ifndef __arm__
 __attribute__((visibility("default"))) int program_main(int argc, char **argv);
 #define main program_main              // the host tests' (tests/tar_program.c)
@@ -277,7 +306,14 @@ int main(int argc, char **argv) {
     }
     tzshow_source(zone);
     card_begin();
+#ifdef GZIP
+    const shell_cmd_t *c = command(argv[0]);
+    if (!c)
+        return 2;
+    c->runv(&shell, argc, argv);
+#else
     COMMAND[0].runv(&shell, argc, argv);
+#endif
     while (step && step(&shell, job, false)) {}
     if (!shell.job.failed && files_card_changed(0)) {       // seen with the last directory's date, when no step came after
         say_all(&shell, "stopped: ", FILES_CARD_CHANGED, NULL);

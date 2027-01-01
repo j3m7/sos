@@ -163,10 +163,15 @@ files_install_t files_install_part(shell_t *sh, const char *cmd, const char *wha
 // their own; where the input's group isn't their own gid, its group gets no more than others.
 typedef struct {
     uint16_t mode, uid, gid;                // the input's
+    const fs_file_t *of;                    // it, open still: a program names it by that (apps/tar/card.c)
 } files_perm_t;
 files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *what,
                                       const char *part, const fs_id_t *made, const char *dest,
                                       bool replace, const files_perm_t *from, const char **why);
+
+// Delete the file at `path` if it is still the file `id`, in one step: a file may be renamed while it is open, and another put
+// there. FS_REVOKED: it is another one, which stays.
+fs_err_t files_remove_same(const fs_cred_t *who, const char *path, const fs_id_t *id);
 
 // Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
 // with `self` true, `path` itself too, through the file layer as `who`. A directory that exists

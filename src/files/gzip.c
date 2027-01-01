@@ -101,14 +101,12 @@ static __attribute__((noinline)) fs_err_t input_perm(const gzjob_t *j, files_per
     fs_stat_t st;
     fs_err_t err = fs_fstat(&j->in, &st);
     if (err == FS_OK)
-        *perm = (files_perm_t){ st.mode, st.uid, st.gid };
+        *perm = (files_perm_t){ st.mode, st.uid, st.gid, &j->in };
     return err;
 }
 
-// Close the file being decoded. Without `keep_output`, delete the .part (as the shell `sh`).
-static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
-    if (!j->from_pipe)
-        fs_close(&j->in);
+// Close the output, and be done with the coder. Without `keep_output`, delete the .part (as the shell `sh`).
+static fs_err_t close_output(shell_t *sh, gzjob_t *j, bool keep_output) {
     fs_err_t err = FS_OK;
     if (!j->to_out) {
         err = fs_close(&j->out);
@@ -123,6 +121,16 @@ static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
     return err;
 }
 
+static void close_input(gzjob_t *j) {
+    if (!j->from_pipe)
+        fs_close(&j->in);
+}
+
+static fs_err_t close_file(shell_t *sh, gzjob_t *j, bool keep_output) {
+    close_input(j);
+    return close_output(sh, j, keep_output);
+}
+
 static void file_failed(shell_t *sh, gzjob_t *j, const char *why) {
     close_file(sh, j, false);
     // On the terminal, after output that may not end its line.
@@ -131,16 +139,10 @@ static void file_failed(shell_t *sh, gzjob_t *j, const char *why) {
     shell_job_failed(sh);                   // a bad file, in file mode too (#554)
 }
 
-// Delete the input, if its name is still the file that was read: it may be renamed while it is open, and
-// another file put there. A frame of its own for the fs_stat_t (what_at()).
-static __attribute__((noinline)) const char *remove_input(const fs_cred_t *who, const gzjob_t *j) {
-    fs_stat_t st;
-    fs_err_t err = fs_stat(who, j->in_path, &st);
-    if (err == FS_OK && (st.id.ino != j->in_id.ino || st.id.gen != j->in_id.gen))
-        return "it is another file now";
-    if (err == FS_OK)
-        err = fs_remove(who, j->in_path);
-    return err == FS_OK ? NULL : fs_strerror(err);
+// Delete the input, if its name is still the file that was read.
+static const char *remove_input(const fs_cred_t *who, const gzjob_t *j) {
+    fs_err_t err = files_remove_same(who, j->in_path, &j->in_id);
+    return err == FS_OK ? NULL : err == FS_REVOKED ? "it is another file now" : fs_strerror(err);
 }
 
 // The input ended cleanly: gunzip and gzip rename the .part into place and delete the input.
@@ -154,7 +156,9 @@ static void file_done(shell_t *sh, gzjob_t *j) {
         file_failed(sh, j, fs_strerror(err));
         return;
     }
-    err = close_file(sh, j, true);
+    err = close_output(sh, j, true);
+    if (j->to_out || err != FS_OK)
+        close_input(j);
     if (j->to_out)
         return;
     if (err != FS_OK) {
@@ -165,6 +169,7 @@ static void file_done(shell_t *sh, gzjob_t *j) {
     const char *why;
     files_install_t r = files_install_part_as(sh, j->cmd, "output", j->part_path, &j->part_id,
                                               j->out_path, j->force, &perm, &why);
+    close_input(j);                         // open until its mode and owner were given
     if (r != FILES_INSTALLED) {
         if (r == FILES_NOT_INSTALLED)
             files_remove_made(sh, j->cmd, files_cred(sh), j->part_path, &j->part_id);
