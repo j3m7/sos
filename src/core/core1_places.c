@@ -150,11 +150,12 @@ bool core1_place_part(unsigned i, unsigned n, core1_part_t *part) {
     const core1_mem_t *m = &shared[i].mem;
     const bool script = shared[i].job.kind->stays;
     part->id = shared[i].job.id;
-    if (!script && n < 3) {             // a program: its code is at the start of the arena, and its block is the runner's
-        static const char *const names[] = {"code", "data", "private"};
+    if (!script && n < 4) {             // a program: its code is at the start of the arena, and its block and what lies aside are the runner's
+        static const char *const names[] = {"code", "data", "private", "aside"};
         core1_span_t data = core1_place[i].frames;
         part->name = names[n];
-        part->at = n == 0 ? (core1_span_t){(uint32_t)(uintptr_t)m->arena, data.start} : n == 1 ? data : span(m->block, m->block_len);
+        part->at = n == 0 ? (core1_span_t){(uint32_t)(uintptr_t)m->arena, data.start} : n == 1 ? data
+                 : n == 2 ? span(m->block, m->block_len) : span(m->aside, m->aside_len);
     } else if (script) {
         static const char *const names[] = {"stack", "arena", "block", "answers", "private"};
         const core1_span_t at[] = {span(m->stack, m->stack_len), span(m->arena, m->arena_len), span(m->block, m->block_len),
@@ -218,6 +219,8 @@ static bool take_clear(const core1_mem_want_t *want, core1_mem_t *m) {
         memset(m->told, 0, m->told_len);
     if (m->priv)
         memset(m->priv, 0, m->priv_len);
+    if (m->aside)
+        memset(m->aside, 0, m->aside_len);
     return true;
 }
 

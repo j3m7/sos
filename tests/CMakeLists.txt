@@ -2447,7 +2447,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     # The same over an arena of the script's own (the Plus 2 W, docs/design/lua-arena.md), in the
     # PSRAM pool and in SRAM.
     add_executable(test_lua_mem_arena test_lua_mem_arena.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
-        ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
+        ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
     target_include_directories(test_lua_mem_arena PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_lua_mem_arena PRIVATE SOS_PSHEAP_RESET=1 LUA_ARENA=1)

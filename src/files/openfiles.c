@@ -39,10 +39,11 @@ int32_t openfiles_errno(fs_err_t err) {
     return SOS_EIO;
 }
 
-bool openfiles_begin(openfiles_t *c, const fs_cred_t *who, const char *cwd) {
+bool openfiles_begin(openfiles_t *c, openfiles_paths_t *paths, const fs_cred_t *who, const char *cwd) {
     memset(c, 0, sizeof *c);
     c->who = who;
-    return path_resolve("/", cwd, c->cwd, sizeof c->cwd);
+    c->paths = paths;
+    return path_resolve("/", cwd, paths->cwd, sizeof paths->cwd);
 }
 
 // A call's answer from the layer's: 0, or an error's number negated, and the error kept for ans->err.
@@ -101,39 +102,39 @@ static int32_t path_in(const openfiles_t *c, const uint8_t *data, uint32_t len, 
         return SOS_EINVAL;
     path[len] = 0;
     *end = ending_of(path, len);
-    return path_resolve(c->cwd, path, out, OPENFILES_PATH) ? 0 : SOS_ENAMETOOLONG;
+    return path_resolve(c->paths->cwd, path, out, OPENFILES_PATH) ? 0 : SOS_ENAMETOOLONG;
 }
 
-// What is at c->path, for a path that ends as `end`: an error too when it must be a directory and isn't.
+// What is at c->paths->path, for a path that ends as `end`: an error too when it must be a directory and isn't.
 static fs_err_t stat_as(const openfiles_t *c, ending_t end, fs_stat_t *st) {
-    fs_err_t err = fs_stat(c->who, c->path, st);
+    fs_err_t err = fs_stat(c->who, c->paths->path, st);
     return err == FS_OK && end != END_NAME && st->kind != FS_KIND_DIR ? FS_NOTDIR : err;
 }
 
-// A new file at c->path, open in *n, with its mode. FS_EXIST when there is one.
+// A new file at c->paths->path, open in *n, with its mode. FS_EXIST when there is one.
 static fs_err_t file_make(openfiles_t *c, openfile_t *n, unsigned access, uint32_t asked) {
     unsigned mode = asked & 0777 & ~FS_UMASK;
-    fs_err_t err = fs_open(&n->f, c->who, c->path,
+    fs_err_t err = fs_open(&n->f, c->who, c->paths->path,
                            access | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
     if (err != FS_OK || mode == FS_MODE_FILE_PRIVATE)
         return err;
     // Private first, so that a failure or a power cut in between never leaves it open to more.
-    err = fs_set_mode(c->who, c->path, mode);
+    err = fs_set_mode(c->who, c->paths->path, mode);
     if (err != FS_OK) {
         (void)fs_close(&n->f);
-        (void)fs_remove(c->who, c->path);
+        (void)fs_remove(c->who, c->paths->path);
     }
     return err;
 }
 
-// c->path as it is, emptied with `trunc`. The layer empties only where it may create, so a file
+// c->paths->path as it is, emptied with `trunc`. The layer empties only where it may create, so a file
 // that must be there is looked for first; nothing comes between, all of it is one pass.
 static fs_err_t file_there(openfiles_t *c, openfile_t *n, unsigned access, bool trunc) {
     if (!trunc)
-        return fs_open(&n->f, c->who, c->path, access);
+        return fs_open(&n->f, c->who, c->paths->path, access);
     fs_stat_t st;
-    fs_err_t err = fs_stat(c->who, c->path, &st);
-    return err == FS_OK ? fs_open(&n->f, c->who, c->path, access | FS_O_CREATE | FS_O_TRUNC) : err;
+    fs_err_t err = fs_stat(c->who, c->paths->path, &st);
+    return err == FS_OK ? fs_open(&n->f, c->who, c->paths->path, access | FS_O_CREATE | FS_O_TRUNC) : err;
 }
 
 static void tell(const openfiles_t *c, const char *path) {
@@ -163,7 +164,7 @@ static int32_t do_open(openfiles_t *c, ending_t end, uint32_t flags, uint32_t mo
     memset(n, 0, sizeof *n);
     fs_err_t err = FS_EXIST;
     if (way != SOS_O_RDONLY || (flags & SOS_O_CREAT))
-        tell(c, c->path);
+        tell(c, c->paths->path);
     if (flags & SOS_O_CREAT)
         err = file_make(c, n, access_of[way], mode);
     if (err == FS_ISDIR && (flags & SOS_O_EXCL))
@@ -300,13 +301,13 @@ static int32_t do_remove(openfiles_t *c, ending_t end, bool dir) {
         err = dir ? FS_NOTDIR : FS_ISDIR;
     if (err == FS_OK && end == END_DOT)     // "d/." isn't a name d could be removed by
         err = FS_INVAL;
-    return answer(c, err == FS_OK ? fs_remove(c->who, c->path) : err);
+    return answer(c, err == FS_OK ? fs_remove(c->who, c->paths->path) : err);
 }
 
 static int32_t do_chmod(openfiles_t *c, ending_t end, uint32_t mode) {
     fs_stat_t st;
     fs_err_t err = stat_as(c, end, &st);
-    return answer(c, err == FS_OK ? fs_set_mode(c->who, c->path, mode) : err);
+    return answer(c, err == FS_OK ? fs_set_mode(c->who, c->paths->path, mode) : err);
 }
 
 // SOS_EINVAL, or 0 with *t. The layer looks at the rest of it.
@@ -322,7 +323,7 @@ static int32_t do_utimens(openfiles_t *c, ending_t end, uint32_t sec, uint32_t n
         return -SOS_EINVAL;
     fs_err_t err = stat_as(c, end, &st);
     if (err == FS_OK)
-        err = fs_set_times(c->who, c->path, t);
+        err = fs_set_times(c->who, c->paths->path, t);
     // One the program has open to write would get the clock's time as it closes.
     for (int i = 0; i < OPENFILES_FILES && err == FS_OK; i++) {
         openfile_t *n = &c->files[i];
@@ -349,11 +350,11 @@ static int32_t do_mkdir(openfiles_t *c, ending_t end, uint32_t asked) {
         fs_err_t there = stat_as(c, end, &st);
         return there == FS_OK ? -SOS_EEXIST : answer(c, there);
     }
-    fs_err_t err = fs_mkdir_flags(c->who, c->path, FS_O_PRIVATE);      // as file_make()
+    fs_err_t err = fs_mkdir_flags(c->who, c->paths->path, FS_O_PRIVATE);      // as file_make()
     if (err == FS_OK && mode != FS_MODE_DIR_PRIVATE) {
-        err = fs_set_mode(c->who, c->path, mode);
+        err = fs_set_mode(c->who, c->paths->path, mode);
         if (err != FS_OK)
-            (void)fs_remove(c->who, c->path);
+            (void)fs_remove(c->who, c->paths->path);
     }
     return answer(c, err);
 }
@@ -365,7 +366,7 @@ static int32_t do_opendir(openfiles_t *c) {
     if (i == OPENFILES_DIRS)
         return -SOS_EMFILE;
     memset(&c->dirs[i], 0, sizeof c->dirs[i]);
-    fs_err_t err = fs_opendir(&c->dirs[i].d, c->who, c->path);
+    fs_err_t err = fs_opendir(&c->dirs[i].d, c->who, c->paths->path);
     if (err != FS_OK)
         return answer(c, err);
     c->dirs[i].open = true;
@@ -407,18 +408,18 @@ static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t len, const uin
     if (first > len)
         return -SOS_EINVAL;
     ending_t from, to;
-    int32_t e = path_in(c, data, first, c->path, &from);
+    int32_t e = path_in(c, data, first, c->paths->path, &from);
     if (!e)
-        e = path_in(c, data + first, len - first, c->path2, &to);
+        e = path_in(c, data + first, len - first, c->paths->path2, &to);
     if (e)
         return -e;
     if (from == END_DOT || to == END_DOT)
         return -SOS_EINVAL;
-    tell(c, c->path);
-    tell(c, c->path2);
+    tell(c, c->paths->path);
+    tell(c, c->paths->path2);
     fs_stat_t st;
     fs_err_t err = stat_as(c, from == END_NAME ? to : from, &st);       // either slash: a directory moves
-    return answer(c, err == FS_OK ? fs_rename(c->who, c->path, c->path2, FS_RENAME_REPLACE)
+    return answer(c, err == FS_OK ? fs_rename(c->who, c->paths->path, c->paths->path2, FS_RENAME_REPLACE)
                                       : err);
 }
 
@@ -426,12 +427,12 @@ static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t len, const uin
 static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, uint32_t *len) {
     const uint32_t *arg = req->arg;
     ending_t end;
-    int32_t e = path_in(c, data, req->len, c->path, &end);
+    int32_t e = path_in(c, data, req->len, c->paths->path, &end);
     if (e)
         return -e;
     if (req->number == SOS_CALL_UNLINK || req->number == SOS_CALL_RMDIR || req->number == SOS_CALL_MKDIR ||
         req->number == SOS_CALL_CHMOD || req->number == SOS_CALL_UTIMENS)
-        tell(c, c->path);
+        tell(c, c->paths->path);
     switch (req->number) {
     case SOS_CALL_OPEN:    return do_open(c, end, arg[0], arg[1]);
     case SOS_CALL_ACCESS:  return do_access(c, end, arg[0]);

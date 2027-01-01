@@ -101,7 +101,9 @@ core1_place_t *core1_place_take(const core1_mem_want_t *want) {
         return NULL;
     cur = i;
     uint8_t *at = arena + cur * MOST;
-    memory = (core1_mem_t){ .block = malloc(want->block), .block_len = want->block, .arena = at, .arena_len = want->arena };
+    memory = (core1_mem_t){ .block = malloc(want->block), .block_len = want->block, .arena = at, .arena_len = want->arena,
+                             .aside = calloc(1, want->aside), .aside_len = want->aside };     // zeros, as take_clear() leaves it
+    CHECK(want->block < 1024 && want->aside == sizeof(native_aside_t));     // what is large lies in PSRAM
     memset(memory.block, 0xa5, want->block);
     memset(at, 0xa5, want->arena);      // what the last user left
     return &place;
@@ -141,6 +143,7 @@ void core1_place_give(core1_place_t *p) {
     ends += p->state == CORE1_DONE;
     tasks[n] = NULL;
     p->state = CORE1_IDLE;
+    free(memories[n].aside);            // the sanitizer sees who looks at it afterwards
     free(memories[n].block);
     memories[n] = (core1_mem_t){ 0 };
     if (besides[n].give)
@@ -213,7 +216,7 @@ static void core1_ends(native_end_t end, int status) {
 }
 static void core1_prints(const char *s) {
     for (; *s; s++)
-        t->out[t->head++ % NATIVE_OUT] = *s;
+        t->aside->out[t->head++ % NATIVE_OUT] = *s;
 }
 
 void native_entry(core1_place_t *p) { (void)p; }  // never called: the test is core 1
@@ -224,7 +227,7 @@ static openfiles_ans_t call_in(unsigned passes, uint32_t number, uint32_t a0, ui
                             uint32_t len) {
     t->req = (openfiles_req_t){ .number = number, .arg = { a0, a1 }, .len = len };
     if (data)
-        memcpy(t->data, data, len);
+        memcpy(t->aside->data, data, len);
     t->mail = NATIVE_ASKED;
     for (unsigned i = 0; i < passes && t->mail == NATIVE_ASKED; i++)
         native_poll();
@@ -517,7 +520,7 @@ static void reads(uint32_t most) {
 
 static bool got(const char *want) {
     bool same = t->mail == NATIVE_ANSWERED && t->ans.value == (int32_t)strlen(want) &&
-                t->ans.len == strlen(want) && !memcmp(t->data, want, strlen(want));
+                t->ans.len == strlen(want) && !memcmp(t->aside->data, want, strlen(want));
     t->mail = NATIVE_NO_MAIL;
     return same;
 }
@@ -1299,7 +1302,7 @@ TEST(files) {
     CHECK_EQ(call(SOS_CALL_WRITE, 3, 0, "hello").value, 5);
     CHECK_EQ(call(SOS_CALL_LSEEK, 3, SOS_SEEK_SET, NULL).value, 0);
     openfiles_ans_t r = call(SOS_CALL_READ, 3, 100, NULL);
-    CHECK(r.value == 5 && r.len == 5 && !memcmp(t->data, "hello", 5));
+    CHECK(r.value == 5 && r.len == 5 && !memcmp(t->aside->data, "hello", 5));
     CHECK_EQ(call(SOS_CALL_OPEN, 0, 0, "none").value, -SOS_ENOENT);
     CHECK_EQ(call(SOS_CALL_OPENDIR, 0, 0, "/").value, 0);
     CHECK_EQ(call(99, 0, 0, NULL).value, -SOS_ENOSYS);
@@ -1313,7 +1316,7 @@ TEST(files) {
     polls(1);
     CHECK_EQ(t->mail, NATIVE_ANSWERED);
     t->req = (openfiles_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 }, .len = 1 };
-    t->data[0] = 'x';
+    t->aside->data[0] = 'x';
     t->mail = NATIVE_ASKED;
     polls(1);
     CHECK_EQ(t->mail, NATIVE_ASKED);
@@ -1537,7 +1540,7 @@ TEST(lines_from_a_person) {
     step(false);
     person(longest);
     CHECK_EQ(t->ans.value, SHELL_LINE_MAX);
-    CHECK(t->data[SHELL_LINE_MAX - 1] == '\n' && t->data[SHELL_LINE_MAX - 2] == 'x');
+    CHECK(t->aside->data[SHELL_LINE_MAX - 1] == '\n' && t->aside->data[SHELL_LINE_MAX - 2] == 'x');
     t->mail = NATIVE_NO_MAIL;
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!step(false));
@@ -1839,13 +1842,13 @@ TEST(time_and_directory) {
     native("native /prog");
     loaded();
     openfiles_ans_t r = call(SOS_CALL_GETCWD, 100, 0, NULL);
-    CHECK(r.value == 10 && r.len == 10 && !strcmp((char *)t->data, "/home/ann"));
+    CHECK(r.value == 10 && r.len == 10 && !strcmp((char *)t->aside->data, "/home/ann"));
     CHECK_EQ(call(SOS_CALL_GETCWD, 10, 0, NULL).value, 10);
     r = call(SOS_CALL_GETCWD, 9, 0, NULL);
     CHECK(r.value == -SOS_ERANGE && !r.len);
     r = call(SOS_CALL_TIME, 0, 0, NULL);
     int64_t us;
-    memcpy(&us, t->data, sizeof us);
+    memcpy(&us, t->aside->data, sizeof us);
     CHECK(r.value == 0 && r.len == 8 && us > 1700000000ll * 1000000);
     clock_set = false;
     r = call(SOS_CALL_TIME, 0, 0, NULL);
@@ -1861,7 +1864,7 @@ TEST(time_and_directory) {
 static void screen_asks(uint32_t number, uint32_t a0, uint32_t a1, const void *data, uint32_t len) {
     t->req = (openfiles_req_t){ .number = number, .arg = { a0, a1 }, .len = len };
     if (data)
-        memcpy(t->data, data, len);
+        memcpy(t->aside->data, data, len);
     t->mail = NATIVE_ASKED;
     native_poll();
 }
@@ -1881,7 +1884,7 @@ static void screen_open(void) {
     fs.ops->resize(fs.self, 30, 100);
     CHECK(view());
     CHECK_EQ(answer(), 0);
-    CHECK(t->ans.len == 4 && !memcmp(t->data, "\x1e\0\x64\0", 4));
+    CHECK(t->ans.len == 4 && !memcmp(t->aside->data, "\x1e\0\x64\0", 4));
 }
 
 static const uint8_t A_ROW[] = { SOS_SCREEN_DRAW_END, 0, 0, 0, 0, 1, 0, 4, 0, 'a', 27, 'b', 'c' };
@@ -1901,12 +1904,12 @@ TEST(a_screen) {
     CHECK(view());
     CHECK_EQ(answer(), 2);
     uint32_t k[2];
-    memcpy(k, t->data + 4, 8);
+    memcpy(k, t->aside->data + 4, 8);
     CHECK(t->ans.len == 12 && k[0] == SOS_KEY_UP && k[1] == 'x');
     screen_asks(SOS_CALL_SCREEN_KEY, 4096, 0, NULL, 0);
     CHECK(view());
     CHECK_EQ(answer(), 1);
-    memcpy(k, t->data + 4, 4);
+    memcpy(k, t->aside->data + 4, 4);
     CHECK_EQ(k[0], SOS_KEY_SHIFT_CTRL_LEFT);
     // The time is over; no limit; a new size.
     screen_asks(SOS_CALL_SCREEN_KEY, 8, 500, NULL, 0);
@@ -1922,8 +1925,8 @@ TEST(a_screen) {
     fs.ops->resize(fs.self, 24, 80);
     CHECK(view());
     CHECK_EQ(answer(), 1);
-    memcpy(k, t->data + 4, 4);
-    CHECK(k[0] == SOS_KEY_RESIZE && !memcmp(t->data, "\x18\0\x50\0", 4));
+    memcpy(k, t->aside->data + 4, 4);
+    CHECK(k[0] == SOS_KEY_RESIZE && !memcmp(t->aside->data, "\x18\0\x50\0", 4));
     // Its other calls go on; what it prints is counted.
     CHECK_EQ(call(SOS_CALL_GETCWD, 100, 0, NULL).value, 2);
     core1_prints("under it");
@@ -1938,7 +1941,7 @@ TEST(a_screen) {
     now += 600000;                      // the terminal never says its size
     CHECK(view());
     CHECK_EQ(answer(), 0);
-    CHECK(!memcmp(t->data, "\x18\0\x50\0", 4));
+    CHECK(!memcmp(t->aside->data, "\x18\0\x50\0", 4));
     core1_prints("fine\n");
     core1_ends(NATIVE_EXITED, 0);
     said[0] = '\0';
@@ -2239,7 +2242,7 @@ static void connects(void) {
 static void waits_for(uint32_t ms) {
     sos_poll_t l = { .handle = SOS_CONN_FIRST, .want = SOS_POLL_READ };
     t->req = (openfiles_req_t){ .number = SOS_CALL_POLL, .arg = { ms }, .len = sizeof l };
-    memcpy(t->data, &l, sizeof l);
+    memcpy(t->aside->data, &l, sizeof l);
     t->mail = NATIVE_ASKED;
     polls(5);
     CHECK_EQ(t->mail, NATIVE_ASKED);
@@ -2282,7 +2285,7 @@ TEST(connections) {
     CHECK_EQ(t->ans.value, 1);
     t->mail = NATIVE_NO_MAIL;
     openfiles_ans_t r = call(SOS_CALL_READ, SOS_CONN_FIRST, 10, NULL);
-    CHECK(r.value == 3 && r.len == 3 && !memcmp(t->data, "200", 3));
+    CHECK(r.value == 3 && r.len == 3 && !memcmp(t->aside->data, "200", 3));
     waits_for(50);
     now += 50000;
     polls(1);
@@ -2294,7 +2297,7 @@ TEST(connections) {
     polls(1);
     CHECK_EQ(fake_tls[0].sent_len, 8);
     r = call(SOS_CALL_RANDOM, 1000, 0, NULL);
-    CHECK(r.value == 256 && r.len == 256 && t->data[255] == 0x5a);
+    CHECK(r.value == 256 && r.len == 256 && t->aside->data[255] == 0x5a);
     no_random = true;
     r = call(SOS_CALL_RANDOM, 10, 0, NULL);
     CHECK(r.value == -SOS_EIO && !r.len);
@@ -2325,7 +2328,7 @@ TEST(a_secret) {
         CHECK_EQ(call_in(1, SOS_CALL_SECRET_SEND, 0, 0, (const char *)&a, sizeof a).value, S[i].want);
     }
     CHECK(fake_tls[0].sent_len == 2 && !memcmp(fake_tls[0].sent, "pw", 2));
-    CHECK_EQ(memmem(t->data, SOS_IO_MAX, "pw", 2), NULL);
+    CHECK_EQ(memmem(t->aside->data, SOS_IO_MAX, "pw", 2), NULL);
     CHECK_EQ(secret_uid, 1000);
     core1_ends(NATIVE_EXITED, 0);
     while (step(false)) {}
@@ -2402,7 +2405,7 @@ static int both_got(void) {
     sos_poll_t l[2];
     CHECK_EQ(t->mail, NATIVE_ANSWERED);
     t->mail = NATIVE_NO_MAIL;
-    memcpy(l, t->data, sizeof l);
+    memcpy(l, t->aside->data, sizeof l);
     CHECK_EQ(t->ans.value, (l[0].got != 0) + (l[1].got != 0));
     return l[0].got | l[1].got << 4;
 }
@@ -2427,7 +2430,7 @@ TEST(ctrl_c_is_a_key) {
     key('a'), key(0x03), key('b');
     CHECK(view());
     CHECK_EQ(answer(), 3);
-    memcpy(k, t->data + 4, 12);
+    memcpy(k, t->aside->data + 4, 12);
     CHECK(k[0] == 'a' && k[1] == 0x03 && k[2] == 'b');
     now += 60000000;
     CHECK(view());
@@ -2449,7 +2452,7 @@ TEST(ctrl_c_is_a_key) {
         screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * SOS_SCREEN_KEYS_MAX, 0, NULL, 0);
         CHECK(view());
         n = answer();
-        memcpy(k, t->data + 4, 4 * (size_t)n);
+        memcpy(k, t->aside->data + 4, 4 * (size_t)n);
         for (int i = 0; i < n; i++)
             got_c += k[i] == 0x03;
     }
@@ -2719,7 +2722,7 @@ TEST(two_at_once) {
     for (unsigned i = 0; i < 2; i++) {
         look_at(i);
         t->req = (openfiles_req_t){ .number = SOS_CALL_OPEN, .arg = { SOS_O_RDWR | SOS_O_CREAT, 0644 }, .len = 1 };
-        memcpy(t->data, names[i], 1);
+        memcpy(t->aside->data, names[i], 1);
         t->mail = NATIVE_ASKED;
     }
     memset(news, 0, sizeof news);
@@ -2769,7 +2772,7 @@ TEST(all_places_taken) {
         CHECK(t && row(i, &r) && r.id > last.id);
         last = r;
         t->req = (openfiles_req_t){ .number = SOS_CALL_OPEN, .arg = { SOS_O_RDWR | SOS_O_CREAT, 0644 }, .len = 1 };
-        t->data[0] = (uint8_t)names[i];
+        t->aside->data[0] = (uint8_t)names[i];
         t->mail = NATIVE_ASKED;
     }
     CHECK(!row(CORE1_PLACES, &r));
@@ -2954,7 +2957,7 @@ TEST(two_screens) {
     fs.ops->resize(fs.self, 50, 80);
     CHECK(view());
     CHECK_EQ(answer(), 0);
-    CHECK(!memcmp(t->data, "\x32\0\x50\0", 4));
+    CHECK(!memcmp(t->aside->data, "\x32\0\x50\0", 4));
     CHECK(screen_of(0) && screen_of(1));
     // A row and a key.
     screen_asks(SOS_CALL_SCREEN_DRAW, 0, 0, A_ROW, sizeof A_ROW);

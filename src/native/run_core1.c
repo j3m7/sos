@@ -64,7 +64,7 @@ static bool print(core1_place_t *p, native_task_t *t, const char *s, uint32_t n,
         t->err = err;
         __dmb();                        // core 0's reads of what was there ended before its `tail`
         for (uint32_t i = 0; i < room; i++)
-            t->out[(t->head + i) % NATIVE_OUT] = s[i];
+            t->aside->out[(t->head + i) % NATIVE_OUT] = s[i];
         __dmb();
         t->head += room;
         core1_wake();
@@ -76,7 +76,7 @@ static bool print(core1_place_t *p, native_task_t *t, const char *s, uint32_t n,
 
 // Core 0's answer to a call, its data where the program wants it; false when a stop came.
 static bool ask(core1_place_t *p, native_task_t *t, native_look_t *w) {
-    uint8_t *to = t->data;
+    uint8_t *to = t->aside->data;
     for (int i = 0; i < 2; i++) {       // their sum is at most SOS_IO_MAX (native_look())
         if (w->in[i].len)
             memcpy(to, (const void *)(uintptr_t)w->in[i].at, w->in[i].len);
@@ -99,7 +99,7 @@ static bool ask(core1_place_t *p, native_task_t *t, native_look_t *w) {
     if (t->ans.len > w->out.len)
         w->value = -SOS_EIO;            // never: core 0 was told how much
     else if (t->ans.len)
-        memcpy((void *)(uintptr_t)w->out.at, t->data, t->ans.len);
+        memcpy((void *)(uintptr_t)w->out.at, t->aside->data, t->ans.len);
     t->mail = NATIVE_NO_MAIL;
     return true;
 }

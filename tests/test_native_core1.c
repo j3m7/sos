@@ -40,6 +40,7 @@ extern const uint8_t native_fix_back[];
 
 static uint8_t *const arena = (uint8_t *)(uintptr_t)BASE;
 static native_task_t t;
+static native_aside_t aside;
 static uint8_t file[16384];
 static size_t file_len;
 
@@ -76,7 +77,7 @@ static void drain(void) {
         was = t.err;
     }
     while (t.tail != t.head && n_printed < sizeof printed)
-        printed[n_printed++] = t.out[t.tail++ % NATIVE_OUT];
+        printed[n_printed++] = aside.out[t.tail++ % NATIVE_OUT];
 }
 
 // Core 0's file calls: what was asked, and answers that say how much of `data` they fill.
@@ -91,8 +92,8 @@ static void answer_mail(void) {
         return;
     CHECK_EQ(place.waiting, CORE1_WAIT_CORE0);
     mails[n_mails++ % 16] = t.req;
-    memcpy(mail_data, t.data, sizeof mail_data);
-    memset(t.data, 0x3c, sizeof t.data);
+    memcpy(mail_data, aside.data, sizeof mail_data);
+    memset(aside.data, 0x3c, sizeof aside.data);
     t.ans = mail_answer;
     t.mail = NATIVE_ANSWERED;
 }
@@ -263,6 +264,8 @@ static native_end_t go(const char *name, const call_t *c, unsigned n) {
     entries = 0;
     n_printed = 0;
     memset(&t, 0, sizeof t);
+    memset(&aside, 0, sizeof aside);
+    t.aside = &aside;
     const char *why;
     uint32_t len, arch = load_more_at(file, file_len, &len, &why);
     // The arena starts where the code's region ends with a page: all of it can be protected.
