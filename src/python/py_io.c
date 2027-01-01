@@ -194,12 +194,9 @@ static int64_t now(void) {
 }
 
 static int64_t seconds(mp_obj_t o) {
-    mp_float_t f = mp_obj_get_float(o);     // an int of any length has one, too
+    mp_float_t f = mp_obj_get_float(o);     // an int of any length has one, too, and exactly in the range below
     if (!(f > -1e13 && f < 1e13)) {
         mp_raise_msg(&mp_type_OverflowError, MP_ERROR_TEXT("time out of range"));
-    }
-    if (!mp_obj_is_float(o)) {
-        return mp_obj_get_ll(o);
     }
     int64_t t = (int64_t)f;             // rounded down, without a function of the maths library
     return f < (mp_float_t)t ? t - 1 : t;

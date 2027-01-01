@@ -362,6 +362,8 @@ the last row it is SOS's code to write, over the shared services:
     script itself can't open it a second time (`OSError` 16).
   - Each file has a buffer of 1 KB, so many small writes are few requests. What is in it reaches the card with
     `flush()`, `close()`, a `seek()`, or the script's end, even one that fails or is stopped.
+  - `seek()` and `tell()` go up to 4 GiB; past that they are an `OverflowError`, and a `seek()` from where the file
+    is leaves it there. Reading and writing on have no such limit.
   - A file the script never closed: `open(p, "w").write(s)` works as in Python. The file is closed when
     another one can't be opened for its sake, and at the end at the latest.
   - A `close` that fails at the script's end, after the interpreter's, makes the script fail and is said.

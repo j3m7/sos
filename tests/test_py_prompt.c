@@ -359,6 +359,36 @@ TEST(tab_has_room) {
     names_room = sizeof(names);
 }
 
+// What ended the line is looked at too, which for a class with several bases takes a while.
+TEST(a_stop_while_an_error_is_looked_at) {
+    static const char *const bases[] = {"Exception", "A, Exception", "A, B, SystemExit"};
+    unsigned stops = 0;
+    for (int kind = 0; kind < 2; kind++) {
+        stop_is = kind ? PY_ABORT : PY_INTERRUPT;
+        for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); i++) {
+            char class[80];
+            snprintf(class, sizeof(class), "class E(%s): pass", bases[i]);
+            for (stop_at = 1; stop_at < 100; stop_at++) {
+                CHECK_EQ(type_in(LINES("class A: pass", "", "class B(A): pass", "", class, "", "e = E()", STOP "raise e",
+                                       CTRL_C "'after'"), HEAP), PY_DONE);
+                if (!stopped) {
+                    break;
+                }
+                CHECK(strstr(out, "'after'\n>") != NULL);      // it didn't leave, E a SystemExit or not
+                stops++;
+            }
+            CHECK(stop_at > 1 && stop_at < 100);
+            CHECK_EQ(strstr(out, "'after'\n>") != NULL, i < 2);
+        }
+    }
+    CHECK(stops > 60);
+    // So deep that the look itself is an error: the prompt goes on.
+    stop_at = 0;
+    CHECK_EQ(type_in(LINES("class A: pass", "", "class E(Exception): pass", "",
+                           "for i in range(3000): E = type('E', (E, A), {})", "", "e = E()", "raise e", "'after'"), HEAP), PY_DONE);
+    CHECK(strstr(out, "'after'\n>") != NULL);
+}
+
 TEST_MAIN(RUN(values_and_variables); RUN(statements_over_lines); RUN(a_long_statement_is_dropped); RUN(errors_go_on);
-          RUN(leaving); RUN(memory_runs_out); RUN(an_unfinished_statement_is_kept); RUN(a_stop_anywhere_in_a_line);
+          RUN(leaving); RUN(memory_runs_out); RUN(an_unfinished_statement_is_kept); RUN(a_stop_anywhere_in_a_line); RUN(a_stop_while_an_error_is_looked_at);
           RUN(tab_finds_names); RUN(tab_compares_no_keys); RUN(tab_has_room);)
