@@ -36,7 +36,8 @@
  *
  * With the chip's table for 1/sqrt(X), for all numbers: 1/sqrt(X) is less than 2^-28.4 off after the two steps, what the root's upper half
  * leaves fits into its word, and the root is off by less than a third of half a unit before the last step, which then rounds it right
- * (tests/sqrt-proof.c). On a chip newer than the RP2350 A2 run tests/dcp-tables.c first: does it have the same table? */
+ * (tests/sqrt-proof.c). The table is an RP2350 A2's, and an A4 has the same. On a newer chip
+ * run tests/dcp-tables.c first. */
     .syntax unified
     .arch armv8-m.main
     .text

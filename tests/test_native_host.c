@@ -3519,6 +3519,34 @@ TEST(no_place_for_it) {
     CHECK(strstr(codeload_begin(&c, &has, &f, "/x", file, file, 32, 32), "isn't free") && !c && has.own == &has);
 }
 
+// The code's size has an upper limit, 16 MB: in root's own file, also beside one of the same length, and in one that others can change.
+// A size up to it is only a matter of free memory.
+TEST(how_large_a_code_can_be) {
+    enum { MOST_CODE = 16 * 1024 * 1024 };
+    for (int way = 0; way < 3; way++)
+        for (unsigned i = 0; i < 512; i++) {
+            uint32_t far = i < 2 ? MOST_CODE - 0x20 + 0x20 * i : 0xffffc000 + 0x20 * (i - 2);
+            if (way == 1 && !i)
+                continue;               // (it is compared first, and then there is no memory: no_memory_for_the_code)
+            shared_fresh();
+            if (way == 1) {
+                native("native /var/bin/x");
+                load_all();
+            }
+            uint8_t f[sizeof file];
+            memcpy(f, file, file_len);
+            const uint32_t constants[8] = { 1, 0x7c0, far, far, 0x20, 0x20, 4, 4 };
+            memcpy(f + 52 + 32, constants, sizeof constants);       // in place of its data
+            CHECK_EQ(fs_mem_put("/var/bin/y", f, file_len), FS_OK);
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/y", way == 2 ? 0777 : 0755), FS_OK);
+            native("native /var/bin/y");
+            CHECK(failed && strstr(said, i ? "its code is too large" : "not enough memory for its code: "));
+            if (way == 1)
+                CHECK_EQ(version_of(0), 0);
+            all_over();
+        }
+}
+
 TEST(no_memory_for_the_code) {
     for (int later = 0; later < 2; later++) {
         shared_fresh();
@@ -3707,6 +3735,7 @@ TEST_MAIN(
     RUN(before_its_memory_is_clear);
     RUN(without_a_hash);
     RUN(no_place_for_it);
+    RUN(how_large_a_code_can_be);
     RUN(no_memory_for_the_code);
     RUN(a_shared_start_that_fails);
     RUN(in_any_order);
