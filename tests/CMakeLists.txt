@@ -512,6 +512,11 @@ add_executable(test_wifi_sec test_wifi_sec.c ${SOS_ROOT}/src/net/wifi_sec.c)
 target_include_directories(test_wifi_sec PRIVATE ${SOS_ROOT}/src)
 add_test(NAME wifi_sec COMMAND test_wifi_sec)
 
+# src/net/ap_channel.c: the channel for the board's own network, from what a scan heard.
+add_executable(test_ap_channel test_ap_channel.c ${SOS_ROOT}/src/net/ap_channel.c)
+target_include_directories(test_ap_channel PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ap_channel COMMAND test_ap_channel)
+
 # src/net/wifi_names.c: the network names a scan saw, for Tab at an SSID question.
 add_executable(test_wifi_names test_wifi_names.c ${SOS_ROOT}/src/net/wifi_names.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_wifi_names PRIVATE ${SOS_ROOT}/src)

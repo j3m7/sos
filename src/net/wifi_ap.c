@@ -15,6 +15,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
+#include "net/ap_channel.h"
 #include "net/ap_conf.h"
 #include "net/ap_dhcp.h"
 #include "net/ap_dns.h"
@@ -32,6 +33,9 @@
 #define LIST_MS         30000u              // between two looks at who is there
 #define LIST_SOON_MS    1000u               // when a message waits for it
 #define LOOK_US         1000000u            // while up: is it still?
+#define SCAN_MS         8000u               // for the scan that chooses the channel, which takes 0.7 s, after 5 s
+                                            // at most for another one to end (net/wifi.c)
+#define SCAN_STEP_US    50000u
 #define SET_KEY         (268u << 1 | 1u)    // WLC_SET_WSEC_PMK
 // WLC_SCB_DEAUTHENTICATE_FOR_REASON (201), as cyw43_ioctl() takes a number to set. The reasons are the
 // standard's (IEEE 802.11, table 9-49).
@@ -39,8 +43,9 @@
 #define GET_CLIENTS     (159u << 1)         // WLC_GET_ASSOCLIST, a number to get
 #define REASON_INVALID  2u                  // the authentication from before holds no longer
 
-// A_READY: it has its key, and waits for its turn (net/ap_order.h).
-typedef enum { A_OFF, A_KEY, A_READY, A_UP, A_WAIT } ap_st_t;
+// A_READY: it has its key, and waits for its turn (net/ap_order.h). A_SCAN: it looks for a channel, and then
+// waits for its turn again.
+typedef enum { A_OFF, A_KEY, A_READY, A_SCAN, A_UP, A_WAIT } ap_st_t;
 
 static ap_st_t state;
 static absolute_time_t next;                // A_OFF, A_WAIT, A_READY: not before
@@ -51,6 +56,12 @@ static wifi_psk_job_t *job;                 // A_KEY: heap, it holds secrets
 static char name[AP_NAME_MAX + 1];          // of the network that is starting or up
 static int max_clients;
 static unsigned on_channel, security;
+static unsigned picked;                     // the channel a scan led to, until it is off; 0: none yet
+static unsigned kept;                       // starting again by itself: the channel it was on; else 0
+static bool own_pick;                       // up, and started on it
+static absolute_time_t scan_until;          // A_SCAN
+static bool scans;                          // A_SCAN: the list of wifi_scan_start_for_ap() is ours
+static bool scan_lost;                      // ours didn't end in time: the driver takes it for running still
 // Secrets, kept while it is up, as its name and security are: when it has to start again by itself it is the
 // same network, and what root has set since waits for a start that root asks for (ap-and-station.md §4).
 static char passphrase[sizeof(((settings_network_t *)0)->ap_password)];     // for WPA3
@@ -125,8 +136,15 @@ static void drop_job(void) {
     }
 }
 
+static void scan_stop(void) {
+    if (scans)
+        wifi_scan_stop();
+    scans = false;
+}
+
 static void forget(void) {
     drop_job();
+    scan_stop();
     wifi_psk_wipe(passphrase, sizeof(passphrase));
     wifi_psk_wipe(wpa2_key, sizeof(wpa2_key));
 }
@@ -136,6 +154,7 @@ static void later(const char *reason) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: not started: %s", reason);
     why = logged = reason;
     forget();                               // the next try is with what is saved then
+    kept = 0;
     state = A_WAIT;
     next = make_timeout_time_ms(RETRY_MS);
 }
@@ -299,6 +318,7 @@ static void start_again(void) {
     again_n = 0;
     cyw43_arch_lwip_end();
     state = A_READY;
+    kept = allowed_here(on_channel) ? on_channel : 0;
     why = "starting again";
     since = get_absolute_time();
     next = make_timeout_time_ms(SETTLE_MS);
@@ -320,6 +340,8 @@ bool wifi_ap_stop(void) {
         cyw43_arch_lwip_end();
     }
     state = A_OFF;
+    picked = kept = 0;
+    scan_lost = false;
     why = "off";
     logged = NULL;
     next = make_timeout_time_ms(was ? SETTLE_MS : 0);
@@ -411,7 +433,42 @@ static void key_done(void) {
     loop_due_now();
 }
 
-// joined: on the channel of the network the station is on, which the chip keeps to.
+static void scan_begin(void) {
+    state = A_SCAN;
+    why = "looking for a channel";
+    scan_until = make_timeout_time_ms(SCAN_MS);
+}
+
+// Nothing is on the air yet, so no client loses anything by it. Whatever goes wrong, the network starts.
+static void scan_step(void) {
+    if (!scans)
+        scans = !wifi_scan_start_for_ap();  // not while somebody's `wifi scan` has the list: the next pass
+    wifi_scan_t s = scans ? wifi_scan_step() : WIFI_SCAN_RUNNING;
+    if (s == WIFI_SCAN_RUNNING && !time_reached(scan_until))
+        return;
+    if (s == WIFI_SCAN_DONE) {
+        unsigned n;
+        bool full;
+        const wifi_station_t *heard = wifi_scan_results(&n, &full);
+        picked = ap_channel_pick(heard, n);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi ap: channel %u chosen, %u access points heard", picked, n);
+    } else {
+        picked = AP_CHANNEL_DEFAULT;
+        scan_lost = scans;
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: no scan to choose a channel by: %u", picked);
+    }
+    scan_stop();
+    state = A_READY;
+    loop_due_now();
+}
+
+// Is the channel the board's to choose?
+static bool chooses(void) {
+    return !ap_conf_channel(settings_network(), settings()->wifi_country);
+}
+
+// joined: on the channel of the network the station is on, which the chip keeps to. Else `kept` or, if the
+// board chooses, `picked` is set.
 static void start(bool joined) {
     char hex[WIFI_PSK_HEX_LEN + 1];
     uint32_t a;
@@ -428,7 +485,9 @@ static void start(bool joined) {
     snprintf(hostname, sizeof(hostname), "%s", settings()->hostname);
     snprintf(domain, sizeof(domain), "%s", ap_conf_domain(settings_network()));
     forwards = SOS_HAVE_FORWARD && ap_conf_forward(settings_network()) && !wifi_ap_alone();
-    unsigned channel = joined ? read_channel() : ap_conf_channel(settings_network(), settings()->wifi_country);
+    bool automatic = !joined && (kept ? own_pick : chooses());
+    unsigned channel = joined ? read_channel() : kept ? kept : automatic ? picked
+                     : ap_conf_channel(settings_network(), settings()->wifi_country);
     if (!channel) {
         later("the Wi-Fi chip didn't tell the joined network's channel");
         return;
@@ -442,7 +501,7 @@ static void start(bool joined) {
         return;
     }
     memcpy(hex, wpa2_key, sizeof(hex));
-    if (!joined && settings_network()->ap_channel && settings_network()->ap_channel != channel)
+    if (!joined && !kept && settings_network()->ap_channel && settings_network()->ap_channel != channel)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi ap: channel %u isn't for this country ('wifi "
                 "country'): %u in its place", settings_network()->ap_channel, channel);
     cyw43_wifi_ap_set_ssid(&cyw43_state, strlen(name), (const uint8_t *)name);
@@ -475,6 +534,9 @@ static void start(bool joined) {
     use_dns(!wifi_joined());
     was_joined = joined;
     on_channel = channel;
+    own_pick = automatic;
+    kept = 0;
+    scan_lost = false;
     max_clients = 0;
     cyw43_wifi_ap_get_max_stas(&cyw43_state, &max_clients);
     unsigned is = read_channel();
@@ -548,13 +610,20 @@ void wifi_ap_poll(void) {
     case A_READY:
         if (time_reached(next)) {
             ap_station_t s = wifi_station();
+            scan_lost = scan_lost && s.scanning;
+            s.scanning = s.scanning && !scan_lost;
             int64_t waited = absolute_time_diff_us(since, get_absolute_time()) / 1000;
             ap_order_t order = ap_order(&s, wifi_ap_alone(), waited < UINT32_MAX ? (uint32_t)waited : UINT32_MAX);
-            if (order != AP_ORDER_WAIT)
+            if (order == AP_ORDER_OWN_CHANNEL && !kept && !picked && chooses())
+                scan_begin();
+            else if (order != AP_ORDER_WAIT)
                 start(order == AP_ORDER_JOINED_CHANNEL);
             else if (!s.joined)
                 why = "waiting until the board has joined a network, or looked for one";
         }
+        break;
+    case A_SCAN:
+        scan_step();
         break;
     case A_UP:
         // The driver takes its interfaces away by itself when it starts the chip again.
@@ -569,6 +638,8 @@ void wifi_ap_poll(void) {
     }
     if (state == A_KEY)
         loop_due_now();
+    else if (state == A_SCAN)
+        loop_due(time_us_64() + SCAN_STEP_US);
     else if (state == A_UP || (state == A_READY && time_reached(next)))     // the station's own times are sooner
         loop_due(time_us_64() + LOOK_US);
     else
@@ -580,7 +651,9 @@ void wifi_ap_status(wifi_ap_status_t *out) {
                               .dhcp = serving, .dns = naming,
                               .max_clients = max_clients > 0 ? (unsigned)max_clients : 0,
                               .name = name, .domain = domain, .channel = on_channel,
-                              .channel_joined = state == A_UP && wifi_up(), .security = security,
+                              .channel_joined = state == A_UP && wifi_up(),
+                              .channel_auto = state == A_UP && own_pick && on_channel == picked,
+                              .security = security,
                               .address = lwip_ntohl(address.addr), .prefix = on_prefix,
                               .forwards = state == A_UP && forwards, .old_key = old_key};
 }

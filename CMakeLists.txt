@@ -289,7 +289,7 @@ endforeach()
 # one, with no $<...>: the flags below are set by file name.
 set(SOS_SOURCES_AP)
 if (SOS_FEATURE_AP)
-    list(APPEND SOS_SOURCES_AP src/net/ap_conf.c src/net/ap_dhcp.c src/net/ap_dns.c src/net/dhcpd.c
+    list(APPEND SOS_SOURCES_AP src/net/ap_channel.c src/net/ap_conf.c src/net/ap_dhcp.c src/net/ap_dns.c src/net/dhcpd.c
         src/net/dns_local.c src/net/dnsd.c src/net/wifi_ap.c src/net/wifi_ap_cmd.c)
 endif()
 if (SOS_FEATURE_FORWARD)

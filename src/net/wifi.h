@@ -143,6 +143,9 @@ bool wifi_names_active(void);
 // traffic waits: src/net/README.md, "A scan", has the figures.
 typedef enum { WIFI_SCAN_RUNNING, WIFI_SCAN_DONE, WIFI_SCAN_FAILED } wifi_scan_t;
 const char *wifi_scan_start(void);
+// The same for the board's own network, right before it starts: wifi_scan_start() refuses while the board
+// runs only that.
+const char *wifi_scan_start_for_ap(void);
 wifi_scan_t wifi_scan_step(void);
 const wifi_station_t *wifi_scan_results(unsigned *count, bool *full);
 void wifi_scan_stop(void);

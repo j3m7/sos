@@ -47,7 +47,9 @@ bool ap_conf_allowed(unsigned channel, const char *country) {
 }
 
 unsigned ap_conf_channel(const settings_network_t *net, const char *country) {
-    return net->ap_channel && ap_conf_allowed(net->ap_channel, country) ? net->ap_channel : AP_CHANNEL_DEFAULT;
+    if (!net->ap_channel)
+        return 0;
+    return ap_conf_allowed(net->ap_channel, country) ? net->ap_channel : AP_CHANNEL_DEFAULT;
 }
 
 unsigned ap_conf_security(const settings_network_t *net) {
@@ -85,9 +87,10 @@ const char *ap_conf_set_name(settings_network_t *net, const char *text) {
 }
 
 const char *ap_conf_set_channel(settings_network_t *net, const char *text, const char *country) {
-    long n = is_default(text) ? 0 : prefix_number(text, '\0', 13, NULL);
-    if (n < 0 || (!n && !is_default(text)))
-        return "a channel from 1 to 13";
+    bool automatic = is_default(text) || !strcmp(text, "auto");
+    long n = automatic ? 0 : prefix_number(text, '\0', 13, NULL);
+    if (n < 0 || (!n && !automatic))
+        return "a channel from 1 to 13, or 'auto'";
     if (!ap_conf_allowed((unsigned)n, country))
         return "channels 12 and 13 need a country that allows them ('wifi country')";
     net->ap_channel = (uint8_t)n;
