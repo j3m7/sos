@@ -138,8 +138,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
             SOS_O_RDWR | SOS_O_CREAT | SOS_O_EXCL, SOS_O_WRONLY | SOS_O_TRUNC,
             SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL | SOS_O_UNFINISHED,
         };
-        if (req.number == SOS_CALL_RENAME_AS && req.arg[1] < 4)
-            req.arg[1] *= SOS_RENAME_NEW;
+        if (req.number == SOS_CALL_RENAME_AS && req.arg[1] < 8)
+            req.arg[1] = (req.arg[1] & 3) * SOS_RENAME_NEW | SOS_RENAME_PERM(req.arg[1] >> 2);
         if (req.number == SOS_CALL_OPEN && req.arg[0] >= 4 && req.arg[0] < 11)
             req.arg[0] = FLAGS[req.arg[0] - 4];
         uint8_t n = fuzz_byte(&in, &size);

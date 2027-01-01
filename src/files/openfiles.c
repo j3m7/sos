@@ -537,13 +537,40 @@ static int32_t do_readdir(openfiles_t *c, opendir_t *d, uint32_t room, uint8_t *
     return (int32_t)at;
 }
 
+// The path of SOS_RENAME_PERM's file in c->paths->asked, which is free once both paths are resolved: 0, or an error's number.
+static int32_t beside(const openfiles_t *c, const uint8_t *name, uint32_t n) {
+    char *out = c->paths->asked;
+    const char *slash = strrchr(c->paths->path2, '/');
+    size_t dir = slash ? (size_t)(slash - c->paths->path2) + 1 : 0;
+    if (dir + n >= OPENFILES_PATH)
+        return SOS_ENAMETOOLONG;
+    memcpy(out, c->paths->path2, dir);
+    memcpy(out + dir, name, n);                 // first, as in path_in()
+    out[dir + n] = 0;
+    return !dir || memchr(out + dir, 0, n) || memchr(out + dir, '/', n) || ending_of(out + dir, n) != END_NAME ? SOS_EINVAL : 0;
+}
+
+// c->paths->path takes the mode, and for root the owner and group, of the file at c->paths->asked.
+static fs_err_t take_perm(const openfiles_t *c) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(c->who, c->paths->asked, &st);
+    if (err == FS_OK && st.kind != FS_KIND_FILE)
+        err = st.kind == FS_KIND_DIR ? FS_ISDIR : FS_INVAL;
+    // It is there: the mode for a file that replaces none isn't used, and is the narrowest in any case.
+    return err == FS_OK ? fs_take_mode(c->who, c->paths->path, c->paths->asked, FS_MODE_FILE_PRIVATE) : err;
+}
+
 static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t flags, uint32_t len, const uint8_t *data) {
-    if (first > len || (flags & ~(SOS_RENAME_NEW | SOS_RENAME_MINE)))
+    const uint32_t perm = flags >> 24;          // SOS_RENAME_PERM()
+    if (first > len || perm > len - first || (flags & 0xffffffu & ~(SOS_RENAME_NEW | SOS_RENAME_MINE)))
         return -SOS_EINVAL;
+    len -= perm;
     ending_t from, to;
     int32_t e = path_in(c, data, first, c->paths->path, &from);
     if (!e)
         e = path_in(c, data + first, len - first, c->paths->path2, &to);
+    if (!e && perm)
+        e = beside(c, data + len, perm);
     if (e)
         return -e;
     if (from == END_DOT || to == END_DOT)
@@ -557,6 +584,8 @@ static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t flags, uint32_
         return -SOS_ESTALE;
     if (err == FS_OK && st.kind == FS_KIND_DIR && works_in(c))
         err = FS_BUSY;
+    if (err == FS_OK && perm)
+        err = take_perm(c);
     if (err == FS_OK)
         err = fs_rename(c->who, c->paths->path, c->paths->path2, flags & SOS_RENAME_NEW ? 0 : FS_RENAME_REPLACE);
     if (err == FS_OK && m)

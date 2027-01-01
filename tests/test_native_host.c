@@ -366,6 +366,29 @@ int shell_read_in(shell_t *s, void *buf, size_t len) {
     piped_in += n;
     return (int)n;
 }
+bool shell_input_ready(const shell_t *s) { (void)s; return (piped_in && *piped_in) || pipe_over; }
+
+// The line that the program is the last command of: what the shell does with the others is tests/test_shell_line.c's.
+static bool line_screen;                // the others are stepped by the screen
+static unsigned line_fed, line_on, line_ended;
+static uint64_t line_due = UINT64_MAX;
+void shell_line_screen(shell_t *s, bool on) { (void)s; line_screen = on; }
+bool shell_line_has_screen(const shell_t *s) { (void)s; return line_screen; }
+uint64_t shell_line_feed(shell_t *s, uint32_t *wake_on) { (void)s; CHECK(line_screen); line_fed++; *wake_on |= 2; return line_due; }
+static shell_job_fn line_job;           // the program's own, which the line steps again
+static void *line_arg;
+bool shell_line_goes_on(shell_t *s, bool cancel) {
+    line_screen = false;
+    if (cancel) {
+        line_ended++;
+        line_job(s, line_arg, true);
+        return false;
+    }
+    line_on++;
+    job = line_job;
+    job_arg = line_arg;
+    return true;
+}
 bool timesync_clock_set(void) { return clock_set; }
 
 // The full screen: a host with one view, as edit/fshost.c steps it.
@@ -405,7 +428,7 @@ static uint32_t input_lost;
 void fshost_pass_full(fshost_t *h) { (void)h; pass_full = true; }
 void fshost_drop_input(fshost_t *h, uint32_t n, bool rest) { (void)h; input_drops += rest; input_lost = n; }
 static uint32_t wake_on;
-void fshost_wake_on(fshost_t *h, uint32_t classes) { (void)h; wake_on = classes; }
+void fshost_wake_on(fshost_t *h, uint32_t classes) { (void)h; wake_on |= classes; }
 void fshost_say(fshost_t *h, bool bad, const char *fmt, ...) {
     (void)h, (void)bad;
     size_t n = strlen(said);
@@ -731,6 +754,8 @@ static void nothing_held(void) {
 
 static sos_config_t conf;
 const sos_config_t *settings(void) { return &conf; }
+static const char *unread;             // why the settings can't be read
+const char *settings_unread(unsigned id) { CHECK_EQ(id, SETREC_SYSTEM); return unread; }
 
 static void native(const char *line) {
     static char words[8192];
@@ -2436,22 +2461,20 @@ TEST(screen_refusals) {
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
-    // Its input or output is a pipe.
-    for (int i = 0; i < 2; i++) {
-        fresh();
-        *(i ? &in_pipe : &out_pipe) = true;
-        native("native /prog");
-        loaded();
-        *(i ? &in_pipe : &out_pipe) = i;        // outside its step the shell speaks of another job's output
-        screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
-        CHECK(waits());
-        *(i ? &in_pipe : &out_pipe) = true;
-        CHECK(step(false) && !fs.ops);
-        CHECK_EQ(answer(), -SOS_ENOTTY);
-        core1_ends(NATIVE_EXITED, 0);
-        step(false);
-        nothing_held();
-    }
+    // Its output is a pipe.
+    fresh();
+    out_pipe = true;
+    native("native /prog");
+    loaded();
+    out_pipe = false;                           // outside its step the shell speaks of another job's output
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(waits());
+    out_pipe = true;
+    CHECK(step(false) && !fs.ops);
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
 }
 
 // What it printed last is shown if it failed with the screen open.
@@ -3107,6 +3130,169 @@ TEST(ctrl_c_and_a_slow_call) {
     nothing_held();
 }
 
+// A pipe into a program that has a screen: it reads while that is open, and waits for both.
+static void waits_for_pipe(uint32_t ms, bool keys) {
+    sos_poll_t l[2] = { { .handle = SOS_POLL_INPUT, .want = SOS_POLL_READ }, { .handle = SOS_POLL_KEYS, .want = SOS_POLL_READ } };
+    screen_asks(SOS_CALL_POLL, ms, 0, l, (uint32_t)((1u + keys) * sizeof *l));
+}
+static int pipe_got(void) {             // bit 0: the pipe, bit 1: a key; -1: it waits
+    if (t->mail == NATIVE_ASKED)
+        return -1;
+    sos_poll_t l[2];
+    memcpy(l, t->aside->data, sizeof l);
+    return answer() < 0 ? t->ans.value : l[0].got | (t->ans.len > sizeof *l ? l[1].got << 1 : 0);
+}
+static void piped_screen(void) {
+    fresh();
+    in_pipe = terminal = true;
+    line_fed = line_on = line_ended = 0;
+    native("native /prog");
+    loaded();
+    waits_for_pipe(SOS_POLL_FOREVER, true);
+    CHECK_EQ(pipe_got(), -SOS_EBADF);           // no screen yet, so no keys
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    line_job = job;
+    line_arg = job_arg;
+    CHECK(step(false) && fs.ops && line_screen);
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+}
+
+TEST(a_screen_and_a_pipe) {
+    piped_screen();
+    reads(4);
+    unsigned fed = line_fed;
+    CHECK(view() && waits() && line_fed > fed);
+    line_due = now + 700;                       // no faster than the others want it
+    wake_on = 0;
+    CHECK_EQ(fs.ops->step(fs.h, fs.self), line_due);
+    CHECK(wake_on & WAKE_CORE1 && wake_on & 2);
+    line_due = UINT64_MAX;
+    piped_in = "one two";
+    CHECK(view());
+    CHECK(got("one "));
+    // It leaves the pipe full and waits for a key alone.
+    sos_poll_t k = { .handle = SOS_POLL_KEYS, .want = SOS_POLL_READ };
+    screen_asks(SOS_CALL_POLL, SOS_POLL_FOREVER, 0, &k, sizeof k);
+    CHECK(view() && waits());
+    key('j');
+    native_poll();
+    CHECK_EQ(answer(), 1);
+    waits_for_pipe(SOS_POLL_FOREVER, true);
+    CHECK_EQ(pipe_got(), 3);
+    reads(9);
+    CHECK(view());
+    CHECK(got("two"));
+    screen_asks(SOS_CALL_SCREEN_KEY, 20, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    // Both are empty: it waits for the first of them.
+    waits_for_pipe(SOS_POLL_FOREVER, true);
+    CHECK(view() && view());
+    CHECK_EQ(pipe_got(), -1);
+    piped_in = "x";
+    in_loop = true;                             // what comes wakes it at once, not when something else does
+    due_at = UINT64_MAX;
+    CHECK(view());
+    CHECK_EQ(due_at, 0);
+    in_loop = false;
+    native_poll();
+    CHECK_EQ(pipe_got(), 1);
+    reads(9);
+    CHECK(view());
+    CHECK(got("x"));
+    waits_for_pipe(SOS_POLL_FOREVER, true);
+    CHECK(view());
+    key(0x03);                                  // a key like the others
+    native_poll();
+    CHECK_EQ(pipe_got(), 2);
+    screen_asks(SOS_CALL_SCREEN_KEY, 20, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    now += 6000000;
+    CHECK(view() && !places[0].stop);           // taken: it isn't ended by it
+    // The end, and it stays there. A cut input is an error.
+    pipe_over = SHELL_IN_END;
+    for (int i = 0; i < 2; i++) {
+        waits_for_pipe(SOS_POLL_FOREVER, true);
+        view();
+        native_poll();
+        CHECK_EQ(pipe_got(), 1);
+        reads(9);
+        CHECK(view());
+        CHECK(got(""));
+    }
+    pipe_over = SHELL_IN_FAILED;
+    reads(9);
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_EIO);
+    sos_poll_t l = { .handle = SOS_POLL_INPUT, .want = SOS_POLL_WRITE };
+    screen_asks(SOS_CALL_POLL, 0, 0, &l, sizeof l);
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    // It closes the screen: the line is the shell's job again, and it may open another.
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    CHECK(!view() && job && line_on == 1 && !line_screen);
+    CHECK_EQ(answer(), 0);
+    waits_for_pipe(0, false);
+    CHECK_EQ(pipe_got(), 1);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops && line_screen);
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!view() && line_on == 2);
+    step(false);
+    CHECK(!line_ended);
+    nothing_held();
+}
+
+TEST(ends_of_a_screen_and_a_pipe) {
+    // Ctrl-\, and the session's end: the whole line.
+    for (int session = 0; session < 2; session++) {
+        piped_screen();
+        waits_for_pipe(SOS_POLL_FOREVER, true);
+        CHECK(view());
+        if (session) {
+            screen_ends(true);
+        } else {
+            key(0x1c);
+            CHECK(!view());
+        }
+        CHECK(line_ended == 1 && !line_on && place.stop);
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(3);
+        nothing_held();
+    }
+    // `kill`: that one alone, as the line sees it.
+    piped_screen();
+    place.stop = true;
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(!view());
+    CHECK(line_on == 1 && !line_ended);
+    step(false);
+    nothing_held();
+    // No memory for the screen: the line stays the shell's.
+    fresh();
+    in_pipe = terminal = no_host = true;
+    native("native /prog");
+    loaded();
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && !fs.ops && !line_screen);
+    CHECK_EQ(answer(), -SOS_ENOMEM);
+    no_host = false;
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+    // Without a pipe there is nothing to wait for.
+    fresh();
+    screen_open();
+    waits_for_pipe(0, false);
+    CHECK_EQ(answer(), -SOS_EBADF);
+    core1_ends(NATIVE_EXITED, 0);
+    while (fs.ops && view()) {}
+    while (step(false)) {}
+    nothing_held();
+}
+
 TEST(keys_and_connections) {
     connects();
     waits_for_both(SOS_CONN_FIRST, 0);
@@ -3689,8 +3875,8 @@ TEST(room_for_another) {
     all_over();
 }
 
-// One pipeline can't have two; another line of the same shell can.
-TEST(no_pipe_between_two) {
+// One line may have two, with the end of each its own.
+TEST(two_in_a_line) {
     static char line[2][8];
     fresh();
     in_pipeline(line[0]);
@@ -3701,11 +3887,36 @@ TEST(no_pipe_between_two) {
     in_pipe = false;
     out_pipe = true;
     native("native /prog");
-    CHECK(failed && strstr(said, "can't be piped into another") && !tasks[1]);
-    in_pipeline(line[1]);
+    CHECK(!failed && tasks[1]);
+    loaded();
+    CHECK(!t->tty[0] && !t->tty[1]);
+    reads(9);                           // the first has nobody to ask, and no screen
+    CHECK(step(false));
+    CHECK(got("") && !question);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && !fs.ops);
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    look_at(0);
+    in_pipe = true;
+    out_pipe = false;
+    reads(9);                           // the second reads what the first writes
+    CHECK(step(false));
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    piped_in = "from it";
+    CHECK(step(false));
+    CHECK(got("from it") && !question);
+    look_at(1);                         // the first ends; the second goes on
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false) && !tasks[1] && tasks[0]);
+    look_at(0);
+    CHECK(!places[0].stop);
+    in_pipeline(line[1]);               // and another line beside it
+    look_at(1);
+    in_pipe = false;
     native("native /prog");
     CHECK(!failed && tasks[1]);
     loaded();
+    CHECK(native_stop_user(sh.login_uid) && places[0].stop && places[1].stop);
     in_pipeline(NULL);
     all_over();
 }
@@ -5335,6 +5546,7 @@ static void main_loop(unsigned seconds) {
 }
 static void writer_fresh(void) {
     shared_fresh();
+    conf.code_flash_off = 0;
     now = 5000000000;
     tick = 0;                           // it goes on in main_loop() only
     codecopy_rest(false);
@@ -5434,6 +5646,192 @@ TEST(the_writer_rests) {
             CHECK_EQ(copies_in(CODEAREA_GOOD), 1);
             all_over();
         }
+}
+
+// --- the switch ---
+static void turn(bool on) {
+    conf.code_flash_off = !on;
+    codecopy_switched();
+}
+
+// Off while a copy is written: it is given up at once, and its memory given back. Nothing is written any more, for no start. On again:
+// what still runs is copied without another start.
+TEST(off_during_a_copy) {
+    for (int stays = 0; stays < 2; stays++) {
+        writer_fresh();
+        native("native /var/bin/x");
+        load_all();
+        main_loop(1);
+        CHECK(codearea_writing(codecopy_area()));
+        if (!stays)
+            ends_at(0);
+        turn(false);
+        CHECK(!codearea_writing(codecopy_area()) && (stays ? parts_users(parts_at(0)) == 1 : !parts_at(0)));
+        unsigned was = erases;
+        main_loop(3600);
+        native("native /var/bin/x");
+        load_all();
+        main_loop(3600);
+        CHECK(erases == was && !copies_in(CODEAREA_GOOD) && !from_flash(0) && parts_users(parts_at(0)) == 1u + (unsigned)stays);
+        turn(true);
+        main_loop(3600);
+        CHECK(erases > was && copies_in(CODEAREA_GOOD) == 1);
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(1 + (unsigned)stays) && version_of(1 + (unsigned)stays) == 0);
+        all_over();
+    }
+}
+
+// Off with a copy there: it stays as it is, and no start gets it, also none beside a program that runs from it. That one runs on. On
+// again: the copy is compared and used, also while the first still runs, whichever of the two ends first.
+TEST(off_with_a_copy) {
+    static uint8_t was[CODEAREA_BYTES];
+    for (int first = 0; first < 2; first++) {
+        writer_fresh();
+        codecopy_rest(true);
+        codearea_copy_t *c = copied();
+        codecopy_rest(false);
+        memcpy(was, flash, sizeof was);
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(0));
+        turn(false);
+        main_loop(100);
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(0) && version_of(0) == 0 && !from_flash(1) && version_of(1) == 0 && c->users == 1);
+        ends_at(1);
+        main_loop(100);
+        CHECK(!memcmp(was, flash, sizeof was) && copies_in(CODEAREA_GOOD) == 1);
+        turn(true);
+        readings();
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(1) && version_of(1) == 0 && readings() == 1 && c->users == 2);
+        ends_at((unsigned)first);
+        CHECK(c->users == 1 && from_flash(!first) && version_of(!first) == 0);
+        ends_at(!first);
+        main_loop(100);
+        CHECK(!c->users && !parts_at(0) && !memcmp(was, flash, sizeof was));
+        all_over();
+    }
+}
+
+// Off in the middle of a start, at each step of it, alone or beside one that runs from the copy: it has its code in memory unless it was
+// loaded by then, and the next start doesn't get the copy, by whatever way. The copy is as good as before.
+TEST(off_during_a_start) {
+    unsigned before = 0, after = 0;
+    for (unsigned k = 0; k < 28; k++) {
+        const unsigned beside = k & 1, i = beside;
+        writer_fresh();
+        codecopy_rest(true);
+        codearea_copy_t *c = copied();
+        codecopy_rest(false);
+        if (beside) {
+            native("native /var/bin/x");
+            load_all();
+            CHECK(from_flash(0));
+        }
+        native("native /var/bin/x");
+        clears(i);
+        tick = 20000;
+        polls(k / 2);
+        const bool was = is_loaded(i);
+        before += !was;
+        after += was;
+        turn(false);
+        native("native /var/bin/x");
+        tick = 0;
+        load_all();
+        CHECK(!beside || (from_flash(0) && version_of(0) == 0));
+        CHECK(is_loaded(i) && version_of(i) == 0 && from_flash(i) == was && is_loaded(i + 1) && version_of(i + 1) == 0 && !from_flash(i + 1));
+        CHECK(c->state == CODEAREA_GOOD && c->users == (beside || was));
+        all_over();
+        CHECK(!c->users);
+    }
+    printf("off during a start: %u before it was loaded, %u after\n", before, after);
+    CHECK(before > 2 && after > 4);
+}
+
+#ifdef SOS_SHARED_LIBS
+// Libraries' copies with the switch off at each step of a start: the next start has none of them from flash, and all runs right.
+TEST(off_with_libraries) {
+    unsigned some = 0;
+    for (unsigned k = 0; k < 40; k++) {
+        libs_fresh();
+        conf.code_flash_off = 0;
+        native("native /var/bin/use");
+        load_all();
+        CHECK(libs_right(0, of_lib_file) && copy_all() == 3);
+        ends_at(0);
+        native("native /var/bin/use");
+        clears(0);
+        tick = 20000;
+        polls(k);
+        some += !is_loaded(0);
+        turn(false);
+        native("native /var/bin/use");
+        tick = 0;
+        load_all();
+        CHECK(libs_right(0, of_lib_file) && libs_right(1, of_lib_file) && copies_in(CODEAREA_GOOD) == 3);
+        const box_mem_t *m = &tasks[1]->at.mem;
+        CHECK(!from_flash(1) && m->lib[0].start >= BASE && m->lib[1].start >= BASE);
+        ends_at(0);
+        CHECK(libs_right(1, of_lib_file));
+        all_over();
+        conf.code_flash_off = 0;
+    }
+    printf("off during a start with libraries: %u of 40 before it was loaded\n", some);
+    CHECK(some > 4 && some < 40);
+}
+#endif
+
+// `lslib empty` works while it is off.
+TEST(emptied_while_off) {
+    writer_fresh();
+    codecopy_rest(true);
+    copied();
+    codecopy_rest(false);
+    turn(false);
+    now += 1000000;
+    CHECK(!codecopy_empty());
+    main_loop(3600);
+    CHECK(!codearea_emptying(codecopy_area()) && !copies_in(CODEAREA_GOOD));
+    for (unsigned i = 0; i < CODEAREA_BYTES; i++)
+        if (flash[i] != 0xff) {
+            CHECK(!"blank");
+            break;
+        }
+    all_over();
+}
+
+// Off since the board started, or its settings can't be read: no start looks for anything in flash or takes memory for it, nothing is written.
+TEST(off_from_the_start) {
+    for (int how = 0; how < 2; how++) {
+        writer_fresh();
+        codecopy_forget();
+        conf.code_flash_off = !how;
+        unread = how ? "damaged" : NULL;
+        CHECK(codecopy_off());
+        codecopy_switched();
+        unsigned was = erases;
+        for (unsigned i = 0; i < 2; i++) {
+            native("native /var/bin/x");
+            load_all();
+            main_loop(100);
+            CHECK(!from_flash(0) && version_of(0) == 0 && !codecopy_area() && erases == was);
+            ends_at(0);
+        }
+        CHECK(!parts_at(0));
+        native("native /var/bin/x");
+        load_all();
+        unread = NULL;
+        turn(true);                     // what runs is copied, without another start
+        main_loop(3600);
+        CHECK(copies_in(CODEAREA_GOOD) == 1);
+        all_over();
+    }
 }
 
 // The budget doesn't cover the copy: nothing is erased for it, nothing held, and it is written once the budget does.
@@ -5723,6 +6121,14 @@ static void with_copies(void) {
     RUN(it_writes_a_copy);
     RUN(the_writer_gives_way);
     RUN(the_writer_rests);
+    RUN(off_during_a_copy);
+    RUN(off_with_a_copy);
+    RUN(off_during_a_start);
+    RUN(emptied_while_off);
+#ifdef SOS_SHARED_LIBS
+    RUN(off_with_libraries);
+#endif
+    RUN(off_from_the_start);
     RUN(it_waits_for_the_budget);
     RUN(what_is_not_copied);
     RUN(it_rested_at_the_start);
@@ -5831,6 +6237,8 @@ TEST_MAIN(
     RUN(a_secret);
     RUN(connections_of_a_stopped_one);
     RUN(connections_go_on);
+    RUN(a_screen_and_a_pipe);
+    RUN(ends_of_a_screen_and_a_pipe);
     RUN(keys_and_connections);
     RUN(a_run);
     RUN(memory_a_program_asks_for);
@@ -5884,7 +6292,7 @@ TEST_MAIN(
     RUN(two_screens);
     RUN(one_screen_ends);
     RUN(room_for_another);
-    RUN(no_pipe_between_two);
+    RUN(two_in_a_line);
     RUN(one_is_still_ending);
     RUN(two_share_their_code);
     RUN(two_names_of_one_file);

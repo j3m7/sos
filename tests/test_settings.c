@@ -164,6 +164,21 @@ TEST(a_refused_change_leaves_nothing) {
 
 static const char *open_wg(settings_network_t *net, void *arg);
 
+// Programs' code in flash: on when never set, and after `config reset`; off is there after a restart. During a trial neither is saved.
+TEST(code_in_flash) {
+    setup();
+    CHECK(!settings()->code_flash_off);
+    on_trial = true;
+    CHECK(settings_set(code_flash_off, 1) != NULL && !settings()->code_flash_off);
+    on_trial = false;
+    CHECK(!settings_set(code_flash_off, 1));
+    restart();
+    CHECK(settings()->code_flash_off == 1 && !settings_unread(SETREC_SYSTEM));
+    CHECK(settings_reset() && !settings()->code_flash_off);
+    restart();
+    CHECK(!settings()->code_flash_off && !settings_unread(SETREC_SYSTEM));
+}
+
 // One field needs no memory: with none left, a clock's trial must still be recorded (clocks_board.c).
 static bool no_memory;
 void *__real_malloc(size_t n);
@@ -944,7 +959,7 @@ TEST(unread) {
 
 TEST_MAIN(RUN(the_same_value_again); RUN(a_worn_sector_and_a_new_owner); RUN(sealing_fails_then_works); RUN(sealing_keeps_failing); RUN(unread); RUN(out_of_bounds_makes_no_owner);
           RUN(a_first_save_that_cannot_be_written);
-          RUN(a_change_is_kept); RUN(a_refused_change_leaves_nothing); RUN(without_memory);
+          RUN(a_change_is_kept); RUN(code_in_flash); RUN(a_refused_change_leaves_nothing); RUN(without_memory);
           RUN(no_owner_secret_that_is_not_stored); RUN(taking_away_holds_until_the_restart);
           RUN(a_password_that_is_not_saved_is_not_asked_for); RUN(a_provisioned_board);
           RUN(provisioning_is_cut); RUN(an_unsealed_record_beside_an_identity);

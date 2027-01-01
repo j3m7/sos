@@ -19,6 +19,8 @@ Follow-ups, all done:
   `lua -b`, `ps`, `stop` and the prompt refuse a pipe.
 - #385 (#390): `sha*sum -c` reads its list from a pipe.
 - #388: the two board checks passed on dev-1.
+- Two programs in a line, and a program with a full screen at its end: [native.md](native.md) §13.2.
+
 Parked: #387 (readers decoding straight from the ring), under the `memory-saving` label.
 Nothing else is open (checked 2026-12-16).
 

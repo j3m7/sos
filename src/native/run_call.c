@@ -127,7 +127,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         l.in[1] = (native_part_t){ a[2], a[3] };
         l.req.len += a[3];
         return l;
-    case SOS_CALL_RENAME_AS:            // the second path's bytes, with the flags over them
+    case SOS_CALL_RENAME_AS:            // the second path's bytes, with the flags over them, and a name behind it (SOS_RENAME_PERM)
     case SOS_CALL_RENAME: {
         uint32_t flags = number == SOS_CALL_RENAME ? 0 : a[3] & ~0xffffu, bytes = a[3] - flags;
         l = with_path(mem, number, a, a[1], flags);
@@ -135,6 +135,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
             return l;
         if (bytes > SOS_PATH_LONG)
             return answer(-SOS_ENAMETOOLONG);
+        bytes += flags >> 24;
         if (!box_may(mem, a[2], bytes, false))
             return answer(-SOS_EFAULT);
         l.in[1] = (native_part_t){ a[2], bytes };

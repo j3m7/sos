@@ -1012,6 +1012,94 @@ TEST(a_rename_that_takes_care) {
     CHECK_EQ(two(SOS_CALL_RENAME_AS, "c", "b", 0), 0);
 }
 
+static int32_t perm_of(const char *from, const char *to, const char *name, uint32_t flags) {
+    char both[300];
+    snprintf(both, sizeof both, "%s%s", to, name);
+    return two(SOS_CALL_RENAME_AS, from, both, flags | SOS_RENAME_PERM(strlen(name)));
+}
+static void who_has(const char *path, unsigned uid, unsigned gid, unsigned mode) {
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, path, &st), FS_OK);
+    CHECK_EQ(st.uid, uid);
+    CHECK_EQ(st.gid, gid);
+    CHECK_EQ(st.mode & 07777u, mode);
+}
+// A new file and the one it is to be like: somebody's, of this mode.
+static void pair(const fs_cred_t *who, const fs_cred_t *whose, unsigned mode) {
+    setup_pub(who);
+    CHECK_EQ(fs_mem_put("/pub/old", "old", 3), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/old", whose->uid, whose->gid), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/old", mode), FS_OK);
+    CHECK_EQ(c_open("new", UNFINISHED, 0600), 3);
+    CHECK_EQ(c_close(3), 0);
+}
+
+TEST(a_rename_that_takes_the_permissions_of_a_file) {
+    // Root's file becomes its owner's, with no more bits than 0777.
+    pair(&FS_ROOT, &BOB, 04640);
+    CHECK_EQ(perm_of("new", "old", "old", SOS_RENAME_MINE), 0);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0640);
+    CHECK(!is_there("/pub/new"));
+    // By way of a second name that is new (an editor's save).
+    pair(&FS_ROOT, &BOB, 0600);
+    CHECK_EQ(perm_of("new", "old.edit", "old", SOS_RENAME_NEW), 0);
+    who_has("/pub/old.edit", BOB.uid, BOB.gid, 0600);
+    CHECK_EQ(two(SOS_CALL_RENAME, "old.edit", "old", 0), 0);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0600);
+    // A user's stays the user's.
+    pair(&ALICE, &ALICE, 0600);
+    CHECK_EQ(perm_of("new", "old", "old", 0), 0);
+    who_has("/pub/old", ALICE.uid, ALICE.gid, 0600);
+    pair(&ALICE, &BOB, 0777);
+    CHECK_EQ(perm_of("new", "mine", "old", 0), 0);
+    who_has("/pub/mine", ALICE.uid, ALICE.gid, 0777);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0777);
+    // Somebody else's file takes nothing from a user.
+    pair(&ALICE, &BOB, 0666);
+    CHECK_EQ(fs_mem_put("/pub/mine", "m", 1), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/mine", ALICE.uid, ALICE.gid), FS_OK);
+    CHECK(perm_of("old", "x", "mine", 0) < 0);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0666);
+    // Nothing to take from, or nothing that has it: nothing changes.
+    static const struct { const char *name; int32_t want; } BAD[] = {
+        { "none", -SOS_ENOENT }, { "dir", -SOS_EISDIR }, { ".", -SOS_EINVAL }, { "..", -SOS_EINVAL }, { "/old", -SOS_EINVAL },
+        { "../pub/old", -SOS_EINVAL }, { "old/", -SOS_EINVAL }, { "dir/x", -SOS_EINVAL },
+    };
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        pair(&FS_ROOT, &BOB, 0644);
+        CHECK_EQ(fs_mkdir(&FS_ROOT, "/pub/dir"), FS_OK);
+        CHECK_EQ(perm_of("new", "old", BAD[i].name, SOS_RENAME_MINE), BAD[i].want);
+        who_has("/pub/new", 0, 0, 0600);
+        who_has("/pub/old", BOB.uid, BOB.gid, 0644);
+        ends();
+        CHECK(!is_there("/pub/new"));           // the mark is still on
+    }
+    pair(&FS_ROOT, &BOB, 0644);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "new", "old\0x", SOS_RENAME_PERM(255)), -SOS_EINVAL);   // more than there is
+    memcpy(data, "newolda\0b", 9);
+    CHECK_EQ(serve(SOS_CALL_RENAME_AS, 3, SOS_RENAME_PERM(3), 0, 0, 9), -SOS_EINVAL);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/pub/dir"), FS_OK);
+    CHECK_EQ(perm_of("dir", "dir2", "old", 0), -SOS_EISDIR);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0644);
+    // A failure on the way leaves the old one.
+    static const struct { fs_mem_op_t op; unsigned times; } AT[] = {
+        { FS_MEM_STAT, 4 }, { FS_MEM_SET_OWNER, 1 }, { FS_MEM_SET_MODE, 1 }, { FS_MEM_RENAME, 1 },
+    };
+    for (size_t i = 0; i < sizeof AT / sizeof *AT; i++)
+        for (unsigned k = 1; k <= AT[i].times; k++) {
+            pair(&FS_ROOT, &BOB, 0644);
+            fs_mem_fail(AT[i].op, k, FS_IO);
+            CHECK_EQ(perm_of("new", "old", "old", SOS_RENAME_MINE), -SOS_EIO);
+            fs_mem_fail(AT[i].op, 0, FS_OK);
+            CHECK(is_there("/pub/new"));
+            CHECK_EQ(c_open("old", SOS_O_RDONLY, 0), 3);
+            CHECK_EQ(c_read(3, 10), 3);
+            CHECK_EQ(c_close(3), 0);
+            ends();
+            CHECK(!is_there("/pub/new"));
+        }
+}
+
 // The stat of what MKDIR_STAT made, and SETATTR_IF by it.
 static sos_stat_t made(const char *path, uint32_t mode) {
     sos_stat_t st = { 0 };
@@ -1195,6 +1283,7 @@ TEST_MAIN(
     RUN(marks_and_their_number);
     RUN(two_programs_mark_one_name);
     RUN(a_rename_that_takes_care);
+    RUN(a_rename_that_takes_the_permissions_of_a_file);
     RUN(a_directory_is_finished_only_if_it_is_still_that_one);
     RUN(a_mode_that_only_loses_bits);
     RUN(hostile_looks_and_changes);

@@ -462,14 +462,15 @@ static codeload_step_t ends(codeload_t *c, const char **why) {
         return CODELOAD_FAILED;
     }
     const bool its = checks(c) && codecopy_lost() == c->lost && !memcmp(hash, c->copy->hash, PARTS_HASH);
-    if (c->what == LOADS || (its && !c->differs)) {
+    const bool off = codecopy_off();    // turned off since this start took a copy: it reads the file again, for memory
+    if (c->what == LOADS || (its && !c->differs && !off)) {
         give_memory(parts_loaded(&has->part, hash));
         keep_with_part(c);
         codecopy_made();
         return CODELOAD_DONE;
     }
     if (checks(c)) {                    // another file's of the same length, which stays; or damaged
-        if (its)
+        if (its && c->differs)
             codecopy_damaged(c->copy);
         *why = to_memory(c);
         c->again = true;
@@ -477,8 +478,11 @@ static codeload_step_t ends(codeload_t *c, const char **why) {
         return *why ? CODELOAD_FAILED : CODELOAD_MORE;
     }
     if (parts_join(&has->part, c->id, c->st.size, c->code, hash)) {
-        keep_with_part(c);
-        return CODELOAD_DONE;
+        if (!off || !codecopy_runs(has->part.part)) {
+            keep_with_part(c);
+            return CODELOAD_DONE;
+        }
+        parts_drop(&has->part);         // its other users go on
     }
     c->what = LOADS;
     *why = take(c);

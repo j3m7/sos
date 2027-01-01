@@ -47,6 +47,15 @@ int main(int argc, char **argv) {
     close(f);
     bad |= rename(mine, theirs) >= 0;
     bad |= rename(theirs, mine) >= 0;
+    // Theirs takes no mode of its own file, and a third file is never looked for outside the new name's directory.
+    static char two[264];
+    for (int i = 0; i < m + 8; i++)
+        two[i] = again[i];
+    for (int i = 0; i < 7; i++)
+        two[m + 8 + i] = "marks.a"[i];
+    bad |= sos_call(SOS_CALL_RENAME_AS, (int)theirs, n, (int)two, (m + 8) | SOS_RENAME_PERM(7)) >= 0;
+    two[m + 8] = '/';
+    bad |= sos_call(SOS_CALL_RENAME_AS, (int)mine, m + 8, (int)two, (m + 8) | SOS_RENAME_PERM(7)) >= 0;
     // It stays unfinished, and this one too: both must be gone afterwards.
     f = open(again, marked | SOS_O_CREAT | SOS_O_EXCL, 0600);
     bad |= f < 0;
