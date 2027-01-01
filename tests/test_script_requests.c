@@ -607,7 +607,7 @@ static void boot(int how) {
     if (how != 1) {
         CHECK_EQ(fs_mem_put(AUTORUN, "x", 1), FS_OK);
         CHECK_EQ(fs_set_owner(&FS_SYSTEM, AUTORUN, how == 2 ? 1000 : 0, 0), FS_OK);
-        CHECK_EQ(fs_set_mode(&FS_SYSTEM, AUTORUN, 0755), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, AUTORUN, how == 4 ? 0644 : 0755), FS_OK);
     }
     if (how == 3)
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/lua", 0775), FS_OK);
@@ -621,6 +621,7 @@ static void boot(int how) {
                                            "lua: first 'chown root' and 'chmod go-w' " AUTORUN "\n"));
     CHECK(how != 3 || strstr(stub_log_end, "not started: it is in a directory that isn't root's alone\n"
                                            "lua: first 'chown root' and 'chmod go-w' /var/lua\n"));
+    CHECK(how != 4 || strstr(stub_log_end, "not started: it isn't marked to run\nlua: first look at it and at what it loads, then 'chmod +x' "));
     if (!how) {
         fake_core1_ask(LR_READ, AUTORUN, 0, 0, NULL, 0);
         script_req.what_for = SCRIPT_READ_TO_RUN;
@@ -631,7 +632,8 @@ static void boot(int how) {
 }
 
 TEST(the_boot_script_is_roots_alone) {
-    for (int how = 0; how < 4; how++) {             // as it should be, none there, somebody's, in a directory of a group's
+    // As it should be, none there, somebody's, in a directory of a group's, switched off (`sd adopt`, owners.c).
+    for (int how = 0; how < 5; how++) {
         fflush(NULL);
         pid_t child = fork();
         if (!child) {

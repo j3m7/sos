@@ -404,6 +404,8 @@ recovery key.
     passwords' seals don't open under another configuration in any case, §9);
   - every scheduled entry is switched off, root's too, and those that aren't root's are
     removed (§8.1): root's now run as root, so root looks before it switches them on;
+  - the boot script, `/var/lua/autorun.lua`, loses its execute flag for the same reason (since 2026-12-31, when it got root's
+    rights): a card written elsewhere can have it as root's, and the next boot would run it unseen;
   - every staging directory is emptied;
   - every runtime's gate (`/sys/bin/lua`, groups.md §5.2) is put back to root's owner and group
     and its default mode, since a gate names its group by gid and a new group may have that

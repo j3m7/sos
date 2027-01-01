@@ -528,6 +528,39 @@ TEST(adopt_switches_off_the_schedule_and_empties_the_staging_directories) {
                        "3 scheduled entries off") != NULL);
 }
 
+// The boot would run the card's boot script as root, and a card written elsewhere can have it as root's: switched off. The
+// boot of an unmarked one is in test_script_requests.c.
+TEST(adopt_switches_off_the_boot_script) {
+    static const struct { const uint16_t mode, then; } t[] = {{0755, 0644}, {0700, 0600}, {0010, 0}, {0644, 0644}};
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        const bool was_on = t[i].mode != t[i].then;
+        former_card();
+        old_file("/var/lua/autorun.lua", 0);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/lua/autorun.lua", t[i].mode), FS_OK);
+        CHECK_EQ(mount(), FS_OWNERS_OTHER);
+        owners_adopt_report_t rep;
+        said[0] = '\0';
+        CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
+        CHECK_EQ(at("/var/lua/autorun.lua").mode & 07777, t[i].then);
+        CHECK_EQ(rep.boot_off, was_on);
+        CHECK(!!strstr(said, "adopt: /var/lua/autorun.lua switched off") == was_on);
+    }
+    // It can't be: then the card isn't adopted. No homes here: this is the first mode set.
+    formatted(THEIRS);
+    old_file("/var/lua/autorun.lua", 0);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/lua/autorun.lua", 0755), FS_OK);
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL), OWNERS_ADOPT_FAILED);
+    fs_mem_fail(FS_MEM_SET_MODE, 0, FS_OK);
+    CHECK(fs_card_not_adopted() && strstr(said, "autorun.lua can't be switched off: "));
+    former_card();                                  // none there
+    CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    owners_adopt_report_t rep;
+    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
+    CHECK(!rep.boot_off && !there("/var/lua/autorun.lua"));
+}
+
 // The id is written last: a step that fails leaves the card not adopted, and a second run works.
 static bool is_empty(const char *dir) {
     fs_dir_t d;
@@ -1179,6 +1212,7 @@ TEST_MAIN(
     RUN(adopt_gives_the_other_homes_to_root_and_keeps_the_matching_one);
     RUN(adopt_goes_the_way_of_the_homes_for_the_mail_directories);
     RUN(adopt_switches_off_the_schedule_and_empties_the_staging_directories);
+    RUN(adopt_switches_off_the_boot_script);
     RUN(adopt_empties_a_staging_directory_whole);
     RUN(adopt_gives_the_files_in_home_to_root);
     RUN(adopt_writes_the_id_last);

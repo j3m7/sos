@@ -2990,6 +2990,10 @@ TEST(the_list_says_that_the_boot_script_is_refused) {
     CHECK(as_says(0, "cron", "no entries"));
     as_user(1000);
     CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));
+    boot_why = "isn't marked to run";
+    boot_at = "";
+    CHECK(as_says(0, "cron", "the boot script is off: /var/lua/autorun.lua isn't marked to run. "
+                             "First look at it and at what it loads, then 'chmod +x' /var/lua/autorun.lua\n"));
     boot_why = NULL;
     as_user(0);
     CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));

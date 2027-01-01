@@ -3318,7 +3318,14 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         target_compile_definitions(test_script_requests_statics PRIVATE SCRIPT_IN_PIECE=0)
         target_link_libraries(test_script_requests_statics PRIVATE lua_host wolfcrypt_host)
         add_test(NAME script_requests_statics COMMAND test_script_requests_statics)
-        foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests test_script_requests_statics)
+        # The boot after `sd adopt`, with the real adopt (owners.c) and gates (stage.c).
+        add_executable(test_boot_adopted test_boot_adopted.c ${LUA_SERVICE_SRC} ${SOS_ROOT}/src/core/psheap.c
+            ${SOS_ROOT}/src/files/owners.c ${SOS_ROOT}/src/files/stage.c)
+        target_include_directories(test_boot_adopted PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
+            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf ${SOS_ROOT}/src)
+        target_link_libraries(test_boot_adopted PRIVATE lua_host wolfcrypt_host)
+        add_test(NAME boot_adopted COMMAND test_boot_adopted)
+        foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests test_script_requests_statics test_boot_adopted)
             if (TARGET ${t})
                 target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1 SOS_UPDATE_INSTALL=1 SOS_PSHEAP_RESET=1)
             endif()

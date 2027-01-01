@@ -461,11 +461,12 @@ const char *config_user_name(const sos_config_t *cfg, uint16_t uid) {
     (void)cfg;
     return uid == SHELL_UID_ROOT ? "root" : uid == 1000 ? "ann" : uid == 1001 ? "bob" : NULL;
 }
-const stage_gate_t *stage_gate_find(const char *name) {
+// (Weak: test_boot_adopted.c has the real ones.)
+__attribute__((weak)) const stage_gate_t *stage_gate_find(const char *name) {
     static const stage_gate_t lua = {"lua", "/sys/bin/lua", 0755};
     return strcmp(name, lua.name) ? NULL : &lua;
 }
-bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *why) {
+__attribute__((weak)) bool stage_gate_allows(const fs_cred_t *who, const stage_gate_t *g, fs_err_t *why) {
     (void)who, (void)g, (void)why;
     return true;
 }
