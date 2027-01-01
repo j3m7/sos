@@ -1994,11 +1994,12 @@ static void ssh_session_sftp(ssh_session_t *ss)
 	   arrived, and come back when there's more. */
 	if (!wolfSSH_SFTP_PendingSend(ss->ssh) && wolfSSH_ChannelIdPeek(ss->ssh, 0, NULL, 1) <= 0) {
 		res = SSH_TIMED(st, wolfSSH_worker(ss->ssh, NULL));
-		err = wolfSSH_get_error(ss->ssh);
+		/* A close or an EOF is in the result, once. The error may be that of a send after
+		   it, WS_WANT_WRITE while TCP is full, which is no reason to go on. */
+		err = (res == WS_CHANNEL_CLOSED || res == WS_EOF) ? res : wolfSSH_get_error(ss->ssh);
 		if (res < 0 && res != WS_CHAN_RXD && err != WS_WANT_READ && err != WS_WANT_WRITE &&
 		    err != WS_CHAN_RXD && err != WS_REKEYING && err != WS_WINDOW_FULL) {
-			if (err == WS_EOF || err == WS_CHANNEL_CLOSED || res == WS_EOF ||
-			    res == WS_CHANNEL_CLOSED) {
+			if (err == WS_EOF || err == WS_CHANNEL_CLOSED) {
 				ssh_session_disconnect(ss);	/* client done */
 			} else {
 				LOG_MSG(LOG_INFO, "SSH session %u: sftp: worker %d (error %d)",
