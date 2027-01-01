@@ -477,7 +477,18 @@ static unsigned n_used;
 void meter_memory(meter_id_t id, const meter_memory_t *m) { CHECK(id == metered || id == 0 || id == 7); used_most = *m; n_used++; }
 static bool gate_shut, chip_open, no_cred;
 static uint32_t tick;                   // what each look at the clock takes
-uint64_t time_us_64(void) { return now += tick; }
+uint64_t time_us_64(void) {
+    static uint64_t last;               // a pass that waits for a clock that stands would never end: it fails instead
+    static unsigned stands;
+    now += tick;
+    stands = now == last ? stands + 1 : 0;
+    last = now;
+    if (stands > 20000000) {
+        fprintf(stderr, "test_native_host: a pass of core 0 doesn't end\n");
+        abort();
+    }
+    return now;
+}
 void core0_turn(void) {}
 static uint32_t woken;
 void loop_wake(uint32_t classes) { woken |= classes; }
