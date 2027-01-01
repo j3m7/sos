@@ -1290,11 +1290,10 @@ const char *shell_sub_check(shell_t *sh, const char *line, bool cwd_unsure, char
 // will run on cron's runner, which has no rights (docs/design/cron.md §3.2), without touching its
 // own shell. `granted` is the SHELL_ROOT and SHELL_CONSOLE bits the line may use (0: neither).
 const char *shell_sub_check_as(unsigned granted, const char *line, char *why, size_t size);
-// The first word of `line` that no command table and no pipe filter knows, taken from its first word
-// or from the word after a `|` (run-by-name.md §5), copied into `word` (`size` bytes): false when
-// every command is known, or the line doesn't split. Only the words are read, never the card.
-// `cron add` asks it, to refuse a line that would run a script by its name.
-bool shell_line_unknown_word(const char *line, char *word, size_t size);
+// How many words of `line`, each a part's first or after a `|` (run-by-name.md §5), no command table and no pipe filter knows, a
+// path /var/bin/<name> aside; the first of them is copied into `word` (`size` bytes). 0 also for a line that doesn't split.
+// Only the words are read, never the card. `cron add` asks it, to refuse a line that would run a script by its name.
+unsigned shell_line_unknown_words(const char *line, char *word, size_t size);
 
 // Does a part of the line change the directory (`cd`)? Then a path in a later one can't be looked at yet.
 bool shell_line_cd(const char *line);

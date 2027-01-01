@@ -44,6 +44,9 @@ bool cron_port_card_adopted(void);
 // §3 for whoever the entry runs as.
 const char *cron_port_may_run(const fs_cred_t *who, const char *path);
 
+// Does `name` mean a program in /var/bin for this user, at the prompt too (files_byname_installed())?
+bool cron_port_installed(const fs_cred_t *who, uint16_t uid, const char *name);
+
 // Who an entry may belong to (docs/design/permissions.md §8.1). uid 0 is root, always a user.
 // The name of uid into name (size SHELL_USER_MAX + 1) and true when that uid is a user now; false
 // for a uid nobody has (removed, or from another configuration's card).
