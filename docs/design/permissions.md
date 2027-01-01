@@ -216,7 +216,7 @@ Unix's, cut down to what the board has.
 | `fs_remove()` | write and execute on the directory; in a sticky directory, the rule of §3 |
 | `fs_rename()` | the same on both directories; in a sticky one the rule of §3, for the entry moved and for one it replaces; write on a directory that moves to another parent |
 | `fs_set_mode()`, `fs_set_times()` | the owner, or root |
-| `fs_close_as()` (a mode as an open file closes) | a handle opened to write, and the owner, or root; on a card that isn't adopted (§6), root |
+| `fs_close_as()` (a mode as an open file closes), `fs_set_open()` (a mode, a date or both while it is open: a program's `fchmod()`, `futimens()`) | a handle opened to write, and the owner, or root; on a card that isn't adopted (§6), root |
 | `fs_set_owner()` | root |
 
 - **Where the test runs.** The ext4 backend has its own path walk (`walk()`,

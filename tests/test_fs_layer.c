@@ -1064,6 +1064,52 @@ static fs_err_t open_to_write(fs_file_t *f, const fs_cred_t *who, const char *pa
     return err;
 }
 
+// fs_set_open(): the same at once, with the file still open. What is written after it dates the file anew.
+TEST(an_open_files_date_and_mode) {
+    setup();
+    hook_set_time(1700000000);
+    fs_file_t f;
+    size_t n;
+    fs_time_t t = fs_time_s(1500000000);
+    unsigned mode = 0644;
+    CHECK_EQ(fs_open(&f, &ALICE, "/a", FS_O_WRITE | FS_O_CREATE | FS_O_PRIVATE), FS_OK);
+    CHECK_EQ(fs_write(&f, "abc", 3, &n), FS_OK);
+    CHECK_EQ(fs_set_open(&f, &ALICE, &t, &mode), FS_OK);
+    CHECK_EQ(stat_of("/a").mode, 0644);
+    CHECK_EQ(stat_of("/a").mtime.sec, 1500000000);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(stat_of("/a").mtime.sec, 1500000000);              // the close leaves it
+    CHECK_EQ(stat_of("/a").size, 3);
+    // Written after it; and one of the two alone, which leaves the other.
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", true), FS_OK);
+    CHECK_EQ(fs_set_open(&f, &ALICE, &t, NULL), FS_OK);
+    CHECK_EQ(fs_write(&f, "z", 1, &n), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(stat_of("/a").mtime.sec == 1700000000 && stat_of("/a").mode == 0644);
+    CHECK_EQ(open_to_write(&f, &ALICE, "/a", false), FS_OK);
+    CHECK_EQ(fs_set_open(&f, &ALICE, &t, NULL), FS_OK);
+    mode = 07750;                                               // set-uid, set-gid and sticky never stay
+    CHECK_EQ(fs_set_open(&f, &ALICE, NULL, &mode), FS_OK);
+    CHECK(stat_of("/a").mtime.sec == 1500000000 && stat_of("/a").mode == 0750);
+    CHECK_EQ(fs_set_open(&f, &ALICE, NULL, NULL), FS_OK);
+    // Refused, and nothing changed: another's file, a mode or a time that is none, a card that fails.
+    fs_time_t bad = fs_time_s(-1);
+    unsigned none = 010000, other = 0600;
+    CHECK_EQ(fs_set_open(&f, &BOB, &t, NULL), FS_ACCES);
+    CHECK_EQ(fs_set_open(&f, &BOB, NULL, &other), FS_ACCES);
+    CHECK_EQ(fs_set_open(&f, &ALICE, NULL, &none), FS_INVAL);
+    CHECK_EQ(fs_set_open(&f, &ALICE, &bad, &other), FS_INVAL);
+    CHECK(stat_of("/a").mtime.sec == 1500000000 && stat_of("/a").mode == 0750);
+    CHECK_EQ(fs_set_open(&f, &FS_ROOT, NULL, &other), FS_OK);
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK_EQ(fs_set_open(&f, &ALICE, &t, NULL), FS_STALE);
+    CHECK_EQ(fs_open(&f, &ALICE, "/a", FS_O_READ), FS_OK);
+    CHECK_EQ(fs_set_open(&f, &ALICE, &t, &mode), FS_ACCES);     // open to write only
+    CHECK_EQ(fs_close(&f), FS_OK);
+    CHECK(stat_of("/a").mtime.sec == 1500000000 && stat_of("/a").mode == 0600);
+    CHECK_EQ(fs_table_in_use(), 0);
+}
+
 TEST(close_as_sets_a_files_date_and_mode_as_it_closes_it) {
     setup();
     hook_set_time(1700000000);
@@ -3258,6 +3304,7 @@ TEST_MAIN(
     RUN(create_private);
     RUN(create_mask);
     RUN(set_mode_rights);
+    RUN(an_open_files_date_and_mode);
     RUN(close_as_sets_a_files_date_and_mode_as_it_closes_it);
     RUN(close_as_refuses_a_mode_and_closes_the_file_as_it_was);
     RUN(set_owner_rights);

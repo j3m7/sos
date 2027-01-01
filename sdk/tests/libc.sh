@@ -153,7 +153,7 @@ ends() {    # <part> <command...>: what it prints, its status, and the files it 
 seq -f %02g 0 99 > "$work/all"
 for level in $(tools/levels.sh "$tcc"); do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/ends.c -o "out/ends$level"
-    for part in return exit reopen closed rest grow0 grow16 grow100000 grow240000 grow300000; do
+    for part in return exit reopen closed rest attributes grow0 grow16 grow100000 grow240000 grow300000; do
         ends "$part" "$work/ends" > "$work/pc"
         ends "$part" "${PYTHON:-python3}" "$PWD/tools/run.py" "$sos" "$work/root" "$PWD/out/ends$level" > "$work/sos$level"
         diff "$work/pc" "$work/sos$level" && echo "ends, $level, $part: $(wc -l < "$work/pc") lines agree" || failed=1
