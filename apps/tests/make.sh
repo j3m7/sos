@@ -42,7 +42,7 @@ t=$tcc s=$sos/sdk
 first=($mark -B\$t -nostdlib -nostdinc -I\$s/libc/include -I\$s/libc/musl/include -I\$t/include)
 case " \$* " in
 *' -c '*) exec \$t/thumb-tcc "\${first[@]}" "\$@" ;;
-*) exec \$t/thumb-tcc "\${first[@]}" $start \$s/out/note.o "\$@" $library \$t/thumb-libtcc1.a ;;
+*) exec \$t/thumb-tcc "\${first[@]}" $start \$s/out/note.o "\$@" $library \$t/thumb-plain-atomics.a \$t/thumb-libtcc1.a ;;
 esac
 END
 chmod +x "$work/cc"

@@ -26,6 +26,6 @@ mapfile -t names < <(sed 's/#.*//; s/ .*//; /^$/d' view/offers.txt)
 { echo '{ global:'; printf '%s;\n' "${names[@]}"; echo 'local: *; };'; } > $to/names
 "${cc[@]}" -Istart -I../src -c start/lib_note.c -o $to/note.so.o
 "$tcc/thumb-tcc" "-B$tcc" -nostdlib -shared -Wl,-soname=libscreen.so.1 -Wl,--version-script=$to/names "${names[@]/#/-Wl,-u,}" $to/note.so.o \
-    out/libscreen.a out/libc.so.1 out/libc-local.a "$tcc/thumb-libtcc1.a" -o out/libscreen.so.1
+    out/libscreen.a out/libc.so.1 out/libc-local.a "$tcc/thumb-plain-atomics.a" "$tcc/thumb-libtcc1.a" -o out/libscreen.so.1
 chmod 644 out/libscreen.so.1
 python3 tools/lib-hash.py out/libscreen.so.1

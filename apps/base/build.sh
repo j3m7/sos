@@ -13,7 +13,7 @@ one() {
     python3 -I "$sos/sdk/tools/apart.py" "$to/$1" > /dev/null
 }
 level=$2 to=$3
-# What a pipe brings (KEEP in less.c), the pager's window of 16 KB, and what the library and the screen take.
-one less 327680
+# What a pipe brings (KEEP in less.c), the pager's window of 16 KB, and what the library and the screen take. $HEAP: a smaller one, for a test.
+one less "${HEAP:-327680}"
 # The text (128 KB), the clipboard (32 KB), and the same.
 one edit 262144

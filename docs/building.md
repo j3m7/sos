@@ -49,7 +49,7 @@ is described in [`src/README.md`](../src/README.md); datasheets and SDK manuals 
 3. **Pico SDK:** point `PICO_SDK_PATH` at a Pico SDK 2.3.1 checkout (with its submodules), or
    let the build download it by configuring with `-DPICO_SDK_FETCH_FROM_GIT=ON` (2.3.1 unless
    `PICO_SDK_FETCH_FROM_GIT_TAG` names another). Another version builds with a warning; older
-   than 2.1.0 doesn't build. CI checks out the SDK and picotool 2.3.1 by tag and checks the
+   than 2.3.0 is refused, with the commands to update it. CI checks out the SDK and picotool 2.3.1 by tag and checks the
    commit each gives against the pins in
    [`.github/actions/setup/action.yml`](../.github/actions/setup/action.yml) (SDK `079c6f39`,
    picotool `20419364`): the source of truth for the exact versions.
@@ -216,9 +216,18 @@ A build directory from before 2027-01-01 keeps Lua on, until it is configured wi
 
 One more is off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_PYTHON`, Python scripts,
 `python` ([design/micropython.md](design/micropython.md) §7), which also needs `SOS_FEATURE_LUA`.
-`SOS_FEATURE_AP`, the board's own Wi-Fi network ([design/access-point.md](design/access-point.md)), is
-off by default on both boards while it is being built. So is `SOS_FEATURE_FORWARD`, which passes packets
-between that network and the joined one ([design/forwarding.md](design/forwarding.md)) and needs it.
+
+Three parts are on in the release presets (`release`, `plus2w-release`, `pico2w-none-release`, `plus2w-none-release`) and
+off elsewhere. `-D<option>=OFF` after the preset leaves one out:
+
+| Option | What it is |
+|---|---|
+| `SOS_FEATURE_AP` | the board's own Wi-Fi network, `wifi ap` ([design/access-point.md](design/access-point.md)). It is off on a board until root turns it on |
+| `SOS_FEATURE_FORWARD` | packets passed on between that network and the joined one ([design/forwarding.md](design/forwarding.md)); needs `SOS_FEATURE_AP`. Off until root turns it on |
+| `SOS_PERMANENT_COMMANDS` | `secure`, `bootkey add` and `revoke`, and `shred` ([security/keys-on-the-board.md](security/keys-on-the-board.md), [security/shred.md](security/shred.md)). What they write is for good, and no board has run them yet |
+
+A build directory from before 2027-01-01 keeps all three off, and `just build` doesn't change that: run
+`cmake --preset <preset>` once more, or with `--fresh`, then build.
 
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
@@ -270,13 +279,13 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD (off: NATIVE PYTHON AP)` on a Pico 2 W), and
+On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD AP FORWARD (off: NATIVE PYTHON)` on a Pico 2 W, release preset), and
 Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
 the sizes; any warning fails it. Besides each option off on the debug preset, it builds `release` and
-`minsize` (those presets, everything on; `minsize` with the test commands too), the Plus 2 W's two presets, the burn image and the images with the
+`minsize` (those presets; `minsize` with the test commands too), the Plus 2 W's two presets, the burn image and Debug images with the
 permanent commands (built only). `just features-fast` builds eight of them (`full`, `no-lua`,
 `plus2w`, `full-test` for the code only the test commands compile, the optimised
 `release`, `minsize` and `plus2w-release`, and `pico2w-none`: without a card most of `src/files/` isn't in
@@ -334,7 +343,9 @@ and the others symlinks to `~/.cache/sos-build/<checkout>/<name>` the first time
 `tools/features.sh` or `tools/tidy.sh` needs them. Every path stays the same (`build/sos.bin`,
 `just flash`, `cmake --build build`); only the objects, the dependency files and Ninja's logs
 move. Each worktree gets its own set; `just clean-all` deletes both the symlinks and what they
-point to (a symlink it didn't make, only the link). `git worktree remove` leaves the worktree's
+point to (a symlink it didn't make, or one whose target is gone, only the link). On another computer that shares the
+folder the symlinks can lead nowhere: `just` then stops and says which one to remove, while `cmake --preset` alone fails with
+an error about `pkgRedirects`. `git worktree remove` leaves the worktree's
 set behind: `just prune-builds` deletes every set whose checkout no longer exists.
 
 `SOS_BUILD_ROOT=<dir>` puts them under `<dir>` instead, on any filesystem; `SOS_BUILD_ROOT=` (set

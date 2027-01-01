@@ -1,0 +1,2632 @@
+{
+"00_assignment": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "42\n64\n12, 34"
+},
+"01_comment": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "Hello\nHello\nHello\nHello\nHello"
+},
+"02_printf": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "Hello world\nCount = -5\nCount = -4\nCount = -3\nCount = -2\nCount = -1\nCount = 0\nCount = 1\nCount = 2\nCount = 3\nCount = 4\nCount = 5\nString 'hello', 'there' is 'hello', 'there'\nCharacter 'A' is 'A'\nCharacter 'a' is 'a'"
+},
+"03_struct": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "12\n34\n12\n34\n56\n78\n~fred()"
+},
+"04_for": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10"
+},
+"05_array": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n4\n9\n16\n25\n36\n49\n64\n81\n100"
+},
+"06_case": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0\n0\n1\n1\n2\n2\n3\n0"
+},
+"07_function": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "9\n16\na=1234\nqfunc()"
+},
+"08_while": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n1\n2\n3\n5\n8\n13\n21\n34\n55\n89"
+},
+"09_do_while": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n1\n2\n3\n5\n8\n13\n21\n34\n55\n89"
+},
+"100_c99array-decls": {
+"by": "its file, gcc",
+"rc": 0,
+"text": ""
+},
+"102_alignas": {
+"by": "its file",
+"rc": 0,
+"text": "1 1 1 1"
+},
+"103_implicit_memmove": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": ""
+},
+"105_local_extern": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "f\nf"
+},
+"107_stack_safe": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1 2 3 4"
+},
+"109_float_struct_calling": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "5.000000"
+},
+"10_pointer": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "a = 42\nbolshevic.a = 12\nbolshevic.b = 34\nbolshevic.c = 56\ntsar->a = 12\ntsar->b = 34\ntsar->c = 56\nbolshevic.b = 34"
+},
+"110_average": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "15 2"
+},
+"111_conversion": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "42\n1234567890"
+},
+"117_builtins": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "BOUNDS OFF:\n 1:1 2:1 3:1 4:1 5:1 6:1 7:1 8:1 9:1 10:1 11:1 12:1 13:1 14:1 15:1"
+},
+"118_switch": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1 : 1\n10 : 2\n100 : 3\n1000 : 4\n10000 : 5\n100000 : 6\n1000000 : 7\n10000000 : 8\n100000000 : 9\n1000000000 : 10\n10000000000 : 11\n100000000000 : 12\n1000000000000 : 13\n10000000000000 : 14\n100000000000000 : 15\n1000000000000000 : 16\n10000000000000000 : 17\n100000000000000000 : 18\n1000000000000000000 : 19\n-8446744073709551616 : 20\n1 : 1\n10 : 2\n100 : 3\n1000 : 4\n10000 : 5\n100000 : 6\n1000000 : 7\n10000000 : 8\n100000000 : 9\n1000000000 : 10\n10000000000 : 11\n100000000000 : 12\n1000000000000 : 13\n10000000000000 : 14\n100000000000000 : 15\n1000000000000000 : 16\n10000000000000000 : 17\n100000000000000000 : 18\n1000000000000000000 : 19\n10000000000000000000 : 20"
+},
+"11_precedence": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "134\n134\n0\n1\n1\n1\n1\n46\n1, 0\n0, 1\n1\n1916\n1916\n64\n4"
+},
+"121_struct_return": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0 1 2 3 1234 2345\n29"
+},
+"122_vla_reuse": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "OK"
+},
+"123_vla_bug": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "default: i = 0\nreached 3\nafter do_cmddefault: i = 2\ndefault: i = 3\ndefault: i = 4"
+},
+"129_scopes": {
+"by": "its file, clang",
+"rc": 0,
+"text": "129_scopes.c:10: ok : \"!in\"\n129_scopes.c:11: ok : \"in\"\n129_scopes.c:12: ok : \"!in\"\n129_scopes.c:15: ok : \"!in\"\n129_scopes.c:16: ok : \"in\"\n129_scopes.c:17: ok : \"!in\"\n129_scopes.c:20: ok : \"!in\"\n129_scopes.c:21: ok : \"in\"\n129_scopes.c:22: ok : \"!in\"\n129_scopes.c:25: ok : \"!in\"\n129_scopes.c:26: ok : \"!in\"\n129_scopes.c:27: ok : \"!in\"\n129_scopes.c:31: ok : \"!in\"\n129_scopes.c:32: ok : \"in\"\n129_scopes.c:33: ok : \"!in\"\n129_scopes.c:36: ok : \"!in\"\n129_scopes.c:37: ok : \"in\"\n129_scopes.c:38: ok : \"!in\"\n129_scopes.c:41: ok : \"!in\"\n129_scopes.c:42: ok : \"in\"\n129_scopes.c:43: ok : \"!in\"\n129_scopes.c:59: ok : \"c == 'a'\"\n129_scopes.c:69: ok : \"st.a == 10\"\n129_scopes.c:88: ok : \"!strcmp(a, \"test\")\"\n129_scopes.c:105: ok : \"f5() == 10 + 4\"\n129_scopes.c:122: ok : \"i6 == 33 && f6 == 44\"\n129_scopes.c:126: ok : \"i6 == 11 && f6(22) == 22\"\n129_scopes.c:128: ok : \"i6 == 33 && f6 == 44\"\n129_scopes.c:130: ok : \"i6 == 11 && f6(22) == 22\"\nxx7 (1) : 78 90\nxx7 (2) : 12 34"
+},
+"12_hashdefine": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "12\n12, 24, 36"
+},
+"130_large_argument": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1 2\n3 4 5\n13 12 11 10 9 8 7 6 5 4 3 2 1"
+},
+"131_return_struct_in_reg": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "05 0a\n12 34\n1245 5678\n12345678 9abcdef0\n123456789abcdef0 fedcba9876543210\n1.0 2.0 3.0 4.0\n\n05 0a\n12 34\n1245 5678\n12345678 9abcdef0\n123456789abcdef0 fedcba9876543210\n1.0 2.0 3.0 4.0\n\n05 0a\n12 34\n1245 5678\n12345678 9abcdef0\n123456789abcdef0 fedcba9876543210\n1.0 2.0 3.0 4.0"
+},
+"133_old_func": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "4 30\n4 30\n1"
+},
+"134_double_to_signed": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "-1\n-1\n-2147483648\n-2147483648\n10000000000000000000"
+},
+"135_func_arg_struct_compare": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "done"
+},
+"136_atomic_gcc_style": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "assert \"loaded == 42\" : yes\nassert \"success\" : yes\nassert \"atomic_var == 200\" : yes\nassert \"expected == 100\" : yes\nassert \"!success\" : yes\nassert \"atomic_var == 100\" : yes\nassert \"expected == 100\" : yes\nassert \"atomic_var == 60\" : yes\nassert \"loaded_ptr == NULL\" : yes\nassert \"__atomic_load_n(&atomic_var, __ATOMIC_RELAXED) == 10\" : yes\nAll atomic tests passed!"
+},
+"137_funcall_struct_args": {
+"by": "its file, gcc, clang",
+"rc": 26,
+"text": "x=999.500000\ny=999.500000"
+},
+"13_integer_literals": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "24680\n342391\n2386092\n2386092\n1365"
+},
+"142_int_conversion": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "uc=80 sc=ffffffffffffff80 us=8000 ss=ffffffffffff8000\nPASS\nc=79 uc=79 s=5679 us=5679\nPASS\ny=ffffffff80000000\ny=40000000\nuy=ffffffff80000000\nPASS"
+},
+"143_void_expr": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0\nf(0)\n1\n2\ncount 1"
+},
+"14_if": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "a is true\nb is false"
+},
+"150_return_qualifiers": {
+"by": "its file, gcc",
+"rc": 0,
+"text": ""
+},
+"151_atomic_header": {
+"by": "its file, gcc",
+"rc": 0,
+"text": "1 1 1 42 8\n2\n13\n42\nok"
+},
+"152_designator_chain": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "g 2: 0,0 0,0 0,0 0,5 6,7 0,0\nh 2: 0,0 0,0 0,10 11,0 0,0 0,0\nk 2: 0,0 1,2 3,0 0,5 6,0 0,0\ny 2: 0,0 0,0 0,0 0,5 6,7 0,0\nz 2: 0,0 0,0 0,10 11,0 0,0 0,0\nw 2: 0,0 1,2 3,0 0,5 6,0 0,0\nv 1: 0,0 0,2 0,0\nm: 0 0 0 0 0 1 2 3\nt: 0 0 4 5"
+},
+"153_large_struct_args": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "142\n100"
+},
+"156_typeof_unqual": {
+"by": "its file",
+"rc": 0,
+"text": "3"
+},
+"15_recursion": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n2\n6\n24\n120\n720\n5040\n40320\n362880\n3628800"
+},
+"161_vla": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "row[0] = 42\nrow_size(7, &row) == sizeof row: 1\nindirect_row_size(7, &p) == sizeof row: 1\nplane_size(3, 5, &plane) == sizeof plane: 1"
+},
+"163_const_struct_member": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "3 4 5"
+},
+"164_builtin_inf": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1 1 1 1 1 1\n4 8 1"
+},
+"165_volatile_unused": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "31"
+},
+"166_typedef_align": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "a: 1\nb: 1\nc: 1\nd: 1\n1\n8 16"
+},
+"167_waiting_comparison": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "13 2004  14 3020  26 3044  10 3068\n4 3110  2 3110  10 3111  14 3117\n0 3119  6 3119  6 3119  10 2119\n28 2004  9 3020  9 3044  9 3068\n16 40  0 40  9 3044  9 3068\n2 76  2 76  2 76  30 2076"
+},
+"168_leaving_scopes": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1077 2078 2078 9 4000 3000 3000 5079 5079 5079 | 8100782 | 1 0 1"
+},
+"169_gotos_and_values": {
+"by": "its file, gcc",
+"rc": 0,
+"text": "100 100 116\n0 1 1\n0 0 1\n103 103 11\n104 104 11\n80\n117 -1\n5 6 -2\n3 -3 6.75 -4.00\n99\n1 1 | 0 0 0 0 | 0 0\n49679 -18 6"
+},
+"16_nesting": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0 0 0\n0 0 1\n0 0 2\n0 1 0\n0 1 1\n0 1 2\n0 2 0\n0 2 1\n0 2 2\n1 0 0\n1 0 1\n1 0 2\n1 1 0\n1 1 1\n1 1 2\n1 2 0\n1 2 1\n1 2 2"
+},
+"170_atomic_names": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "7\n751\n1519\n3\n13\n813"
+},
+"171_promoted_values": {
+"by": "its file, gcc",
+"rc": 0,
+"text": "unsigned char:3 -1\n   2 -3 -1 -2 -3 7 2 -3 -1 -2 -3 7 2 -3 -1 -2 -3 7\n   2 -10 -3 -5 -10 0 2 -4 -1 -2 -4 6 2 -5 -1 -3 -5 5\n   2 -8 -2 -4 -8 2 2 -6 -2 -3 -6 4 2 -4 -1 -2 -4 6\n   2 -3 -1 -2 -3 7 2 -3 -1 -2 -3 7 2 -3 -1 -2 -3 7\n  1 -7\nsigned char:3 -1\n   2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1\n   2 -10 -3 -5 -10 0 2 -12 -4 -6 -12 -2 2 -13 -4 -7 -13 -3\n   2 -8 -2 -4 -8 2 2 -14 -4 -7 -14 -4 2 -12 -4 -6 -12 -2\n   2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1\n  1 -7\nunsigned short:9 -1\n   0 501 167 250 501 511 2 501 167 250 501 511 0 501 167 250 501 511\n   2 -10 -3 -5 -10 0 0 500 166 250 500 510 2 -5 -1 -3 -5 5\n   2 -8 -2 -4 -8 2 0 498 166 249 498 508 0 500 166 250 500 510\n   2 501 167 250 501 511 0 501 167 250 501 511 0 501 167 250 501 511\n  1 -7\nshort:9 -1\n   2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1\n   2 -10 -3 -5 -10 0 2 -12 -4 -6 -12 -2 2 -5 -1 -3 -5 5\n   2 -8 -2 -4 -8 2 2 -14 -4 -7 -14 -4 2 -12 -4 -6 -12 -2\n   2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1\n  1 -7\n_Bool:1 -1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -9 -3 -5 -9 1 2 -10 -3 -5 -10 0 2 -9 -3 -5 -9 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\nunsigned:5 -1\n   2 21 7 10 21 31 2 21 7 10 21 31 2 21 7 10 21 31\n   2 -10 -3 -5 -10 0 2 20 6 10 20 30 2 -5 -1 -3 -5 5\n   2 -8 -2 -4 -8 2 2 18 6 9 18 28 2 20 6 10 20 30\n   2 21 7 10 21 31 2 21 7 10 21 31 2 21 7 10 21 31\n  1 -7\nint:5 -1\n   2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1\n   2 -10 -3 -5 -10 0 2 -12 -4 -6 -12 -2 2 -5 -1 -3 -5 5\n   2 -8 -2 -4 -8 2 2 -14 -4 -7 -14 -4 2 -12 -4 -6 -12 -2\n   2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1 2 -11 -3 -6 -11 -1\n  1 -7\nunsigned long:5 -1\n   2 21 7 10 21 31 2 21 7 10 21 31 2 21 7 10 21 31\n   2 -10 -3 -5 -10 0 2 20 6 10 20 30 2 -5 -1 -3 -5 5\n   2 -8 -2 -4 -8 2 2 18 6 9 18 28 2 20 6 10 20 30\n   2 21 7 10 21 31 2 21 7 10 21 31 2 21 7 10 21 31\n  1 -7\nunsigned char:3 0\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -3 -1 -2 -3 7 2 -5 -1 -3 -5 5\n   2 -7 -2 -4 -7 3 2 -5 -1 -3 -5 5 2 -9 -3 -5 -9 1\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n  1 -7\nsigned char:3 0\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -11 -3 -6 -11 -1 2 -13 -4 -7 -13 -3\n   2 -7 -2 -4 -7 3 2 -13 -4 -7 -13 -3 2 -9 -3 -5 -9 1\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n  1 -7\nunsigned short:9 0\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 0 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 0 501 167 250 501 511 2 -5 -1 -3 -5 5\n   2 -7 -2 -4 -7 3 0 499 166 249 499 509 2 -9 -3 -5 -9 1\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 0 -10 -3 -5 -10 0\n  1 -7\nshort:9 0\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -11 -3 -6 -11 -1 2 -5 -1 -3 -5 5\n   2 -7 -2 -4 -7 3 2 -13 -4 -7 -13 -3 2 -9 -3 -5 -9 1\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n  1 -7\n_Bool:1 0\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n  1 -7\nunsigned:5 0\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 21 7 10 21 31 2 -5 -1 -3 -5 5\n   2 -7 -2 -4 -7 3 2 19 6 9 19 29 2 -9 -3 -5 -9 1\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n  1 -7\nint:5 0\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -11 -3 -6 -11 -1 2 -5 -1 -3 -5 5\n   2 -7 -2 -4 -7 3 2 -13 -4 -7 -13 -3 2 -9 -3 -5 -9 1\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n  1 -7\nunsigned long:5 0\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 21 7 10 21 31 2 -5 -1 -3 -5 5\n   2 -7 -2 -4 -7 3 2 19 6 9 19 29 2 -9 -3 -5 -9 1\n   2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0 2 -10 -3 -5 -10 0\n  1 -7\nunsigned char:3 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -8 -2 -4 -8 2 2 -10 -3 -5 -10 0 2 -5 -1 -3 -5 5\n   2 -6 -2 -3 -6 4 2 -4 -1 -2 -4 6 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\nsigned char:3 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -8 -2 -4 -8 2 2 -10 -3 -5 -10 0 2 -13 -4 -7 -13 -3\n   2 -14 -4 -7 -14 -4 2 -12 -4 -6 -12 -2 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\nunsigned short:9 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -8 -2 -4 -8 2 0 -10 -3 -5 -10 0 2 -5 -1 -3 -5 5\n   2 -6 -2 -3 -6 4 0 500 166 250 500 510 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\nshort:9 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -8 -2 -4 -8 2 2 -10 -3 -5 -10 0 2 -5 -1 -3 -5 5\n   2 -6 -2 -3 -6 4 2 -12 -4 -6 -12 -2 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\n_Bool:1 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -9 -3 -5 -9 1 2 -10 -3 -5 -10 0 2 -9 -3 -5 -9 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\nunsigned:5 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -8 -2 -4 -8 2 2 -10 -3 -5 -10 0 2 -5 -1 -3 -5 5\n   2 -6 -2 -3 -6 4 2 20 6 10 20 30 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\nint:5 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -8 -2 -4 -8 2 2 -10 -3 -5 -10 0 2 -5 -1 -3 -5 5\n   2 -6 -2 -3 -6 4 2 -12 -4 -6 -12 -2 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\nunsigned long:5 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -8 -2 -4 -8 2 2 -10 -3 -5 -10 0 2 -5 -1 -3 -5 5\n   2 -6 -2 -3 -6 4 2 20 6 10 20 30 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\nunsigned char:3 2\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n   2 -7 -2 -4 -7 3 2 -9 -3 -5 -9 1 2 -5 -1 -3 -5 5\n   2 -5 -1 -3 -5 5 2 -3 -1 -2 -3 7 2 -7 -2 -4 -7 3\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n  1 -7\nsigned char:3 2\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n   2 -7 -2 -4 -7 3 2 -9 -3 -5 -9 1 2 -13 -4 -7 -13 -3\n   2 -13 -4 -7 -13 -3 2 -11 -3 -6 -11 -1 2 -7 -2 -4 -7 3\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n  1 -7\nunsigned short:9 2\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n   2 -7 -2 -4 -7 3 2 -9 -3 -5 -9 1 2 -5 -1 -3 -5 5\n   2 -5 -1 -3 -5 5 0 501 167 250 501 511 2 -7 -2 -4 -7 3\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n  1 -7\nshort:9 2\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n   2 -7 -2 -4 -7 3 2 -9 -3 -5 -9 1 2 -5 -1 -3 -5 5\n   2 -5 -1 -3 -5 5 2 -11 -3 -6 -11 -1 2 -7 -2 -4 -7 3\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n  1 -7\n_Bool:1 2\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n   2 -9 -3 -5 -9 1 2 -10 -3 -5 -10 0 2 -9 -3 -5 -9 1\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -10 -3 -5 -10 0\n   2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1 2 -9 -3 -5 -9 1\n  1 -7\nunsigned:5 2\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n   2 -7 -2 -4 -7 3 2 -9 -3 -5 -9 1 2 -5 -1 -3 -5 5\n   2 -5 -1 -3 -5 5 2 21 7 10 21 31 2 -7 -2 -4 -7 3\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n  1 -7\nint:5 2\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n   2 -7 -2 -4 -7 3 2 -9 -3 -5 -9 1 2 -5 -1 -3 -5 5\n   2 -5 -1 -3 -5 5 2 -11 -3 -6 -11 -1 2 -7 -2 -4 -7 3\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n  1 -7\nunsigned long:5 2\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n   2 -7 -2 -4 -7 3 2 -9 -3 -5 -9 1 2 -5 -1 -3 -5 5\n   2 -5 -1 -3 -5 5 2 21 7 10 21 31 2 -7 -2 -4 -7 3\n   2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2 2 -8 -2 -4 -8 2\n  1 -7\n5 0 7 7 0 10 1 3 7 9 1.5 6\n4331 2687.5\nstill here, inner, loop\nstill here, inner, loop"
+},
+"172_cast_conditions": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "!(unsigned)(a > b): int 4 1 1 1 -9 -2\n!!(unsigned)(a > b): int 4 0 1 1 -10 -1\n!(unsigned)(a && b): int 4 0 1 1 -10 -1\n!(unsigned)(a || z): int 4 0 1 1 -10 -1\n!(unsigned)!a: int 4 1 1 1 -9 -2\na && (unsigned)(a > b): int 4 0 1 1 -10 -1\nz || (unsigned)(a < b): int 4 1 1 1 -9 -2\n1 && (unsigned)(a > b): int 4 0 1 1 -10 -1\n0 || (unsigned)(a && b): int 4 1 1 1 -9 -2\na && b && (unsigned)(l > 3): int 4 1 1 1 -9 -2\n!(a && (unsigned)(a > b)): int 4 1 1 1 -9 -2\n(unsigned)(a > b) && a: int 4 0 1 1 -10 -1\n(z ? 1 : !(unsigned)(a > b)): int 4 1 1 1 -9 -2\n(a, !(unsigned)(a > b)): int 4 1 1 1 -9 -2\n!(z ? (unsigned)(a > b) : (unsigned)(a < b)): int 4 0 1 1 -10 -1\n({ !(unsigned)(a > b); }): int 4 1 1 1 -9 -2\n!(unsigned)(p == q): int 4 1 1 1 -9 -2\n!(unsigned)(f > 1.5f): int 4 0 1 1 -10 -1\n!(_Bool)(a > b): int 4 1 1 1 -9 -2\n!!(_Bool)(a > b): int 4 0 1 1 -10 -1\n!(_Bool)(a && b): int 4 0 1 1 -10 -1\n!(_Bool)(a || z): int 4 0 1 1 -10 -1\n!(_Bool)!a: int 4 1 1 1 -9 -2\na && (_Bool)(a > b): int 4 0 1 1 -10 -1\nz || (_Bool)(a < b): int 4 1 1 1 -9 -2\n1 && (_Bool)(a > b): int 4 0 1 1 -10 -1\n0 || (_Bool)(a && b): int 4 1 1 1 -9 -2\na && b && (_Bool)(l > 3): int 4 1 1 1 -9 -2\n!(a && (_Bool)(a > b)): int 4 1 1 1 -9 -2\n(_Bool)(a > b) && a: int 4 0 1 1 -10 -1\n(z ? 1 : !(_Bool)(a > b)): int 4 1 1 1 -9 -2\n(a, !(_Bool)(a > b)): int 4 1 1 1 -9 -2\n!(z ? (_Bool)(a > b) : (_Bool)(a < b)): int 4 0 1 1 -10 -1\n({ !(_Bool)(a > b); }): int 4 1 1 1 -9 -2\n!(_Bool)(p == q): int 4 1 1 1 -9 -2\n!(_Bool)(f > 1.5f): int 4 0 1 1 -10 -1\n!(enum e)(a > b): int 4 1 1 1 -9 -2\n!!(enum e)(a > b): int 4 0 1 1 -10 -1\n!(enum e)(a && b): int 4 0 1 1 -10 -1\n!(enum e)(a || z): int 4 0 1 1 -10 -1\n!(enum e)!a: int 4 1 1 1 -9 -2\na && (enum e)(a > b): int 4 0 1 1 -10 -1\nz || (enum e)(a < b): int 4 1 1 1 -9 -2\n1 && (enum e)(a > b): int 4 0 1 1 -10 -1\n0 || (enum e)(a && b): int 4 1 1 1 -9 -2\na && b && (enum e)(l > 3): int 4 1 1 1 -9 -2\n!(a && (enum e)(a > b)): int 4 1 1 1 -9 -2\n(enum e)(a > b) && a: int 4 0 1 1 -10 -1\n(z ? 1 : !(enum e)(a > b)): int 4 1 1 1 -9 -2\n(a, !(enum e)(a > b)): int 4 1 1 1 -9 -2\n!(z ? (enum e)(a > b) : (enum e)(a < b)): int 4 0 1 1 -10 -1\n({ !(enum e)(a > b); }): int 4 1 1 1 -9 -2\n!(enum e)(p == q): int 4 1 1 1 -9 -2\n!(enum e)(f > 1.5f): int 4 0 1 1 -10 -1\n!(unsigned char)(a > b): int 4 1 1 1 -9 -2\n!!(unsigned char)(a > b): int 4 0 1 1 -10 -1\n!(unsigned char)(a && b): int 4 0 1 1 -10 -1\n!(unsigned char)(a || z): int 4 0 1 1 -10 -1\n!(unsigned char)!a: int 4 1 1 1 -9 -2\na && (unsigned char)(a > b): int 4 0 1 1 -10 -1\nz || (unsigned char)(a < b): int 4 1 1 1 -9 -2\n1 && (unsigned char)(a > b): int 4 0 1 1 -10 -1\n0 || (unsigned char)(a && b): int 4 1 1 1 -9 -2\na && b && (unsigned char)(l > 3): int 4 1 1 1 -9 -2\n!(a && (unsigned char)(a > b)): int 4 1 1 1 -9 -2\n(unsigned char)(a > b) && a: int 4 0 1 1 -10 -1\n(z ? 1 : !(unsigned char)(a > b)): int 4 1 1 1 -9 -2\n(a, !(unsigned char)(a > b)): int 4 1 1 1 -9 -2\n!(z ? (unsigned char)(a > b) : (unsigned char)(a < b)): int 4 0 1 1 -10 -1\n({ !(unsigned char)(a > b); }): int 4 1 1 1 -9 -2\n!(unsigned char)(p == q): int 4 1 1 1 -9 -2\n!(unsigned char)(f > 1.5f): int 4 0 1 1 -10 -1\n!(unsigned short)(a > b): int 4 1 1 1 -9 -2\n!!(unsigned short)(a > b): int 4 0 1 1 -10 -1\n!(unsigned short)(a && b): int 4 0 1 1 -10 -1\n!(unsigned short)(a || z): int 4 0 1 1 -10 -1\n!(unsigned short)!a: int 4 1 1 1 -9 -2\na && (unsigned short)(a > b): int 4 0 1 1 -10 -1\nz || (unsigned short)(a < b): int 4 1 1 1 -9 -2\n1 && (unsigned short)(a > b): int 4 0 1 1 -10 -1\n0 || (unsigned short)(a && b): int 4 1 1 1 -9 -2\na && b && (unsigned short)(l > 3): int 4 1 1 1 -9 -2\n!(a && (unsigned short)(a > b)): int 4 1 1 1 -9 -2\n(unsigned short)(a > b) && a: int 4 0 1 1 -10 -1\n(z ? 1 : !(unsigned short)(a > b)): int 4 1 1 1 -9 -2\n(a, !(unsigned short)(a > b)): int 4 1 1 1 -9 -2\n!(z ? (unsigned short)(a > b) : (unsigned short)(a < b)): int 4 0 1 1 -10 -1\n({ !(unsigned short)(a > b); }): int 4 1 1 1 -9 -2\n!(unsigned short)(p == q): int 4 1 1 1 -9 -2\n!(unsigned short)(f > 1.5f): int 4 0 1 1 -10 -1\n!(unsigned long long)(a > b): int 4 1 1 1 -9 -2\n!!(unsigned long long)(a > b): int 4 0 1 1 -10 -1\n!(unsigned long long)(a && b): int 4 0 1 1 -10 -1\n!(unsigned long long)(a || z): int 4 0 1 1 -10 -1\n!(unsigned long long)!a: int 4 1 1 1 -9 -2\na && (unsigned long long)(a > b): int 4 0 1 1 -10 -1\nz || (unsigned long long)(a < b): int 4 1 1 1 -9 -2\n1 && (unsigned long long)(a > b): int 4 0 1 1 -10 -1\n0 || (unsigned long long)(a && b): int 4 1 1 1 -9 -2\na && b && (unsigned long long)(l > 3): int 4 1 1 1 -9 -2\n!(a && (unsigned long long)(a > b)): int 4 1 1 1 -9 -2\n(unsigned long long)(a > b) && a: int 4 0 1 1 -10 -1\n(z ? 1 : !(unsigned long long)(a > b)): int 4 1 1 1 -9 -2\n(a, !(unsigned long long)(a > b)): int 4 1 1 1 -9 -2\n!(z ? (unsigned long long)(a > b) : (unsigned long long)(a < b)): int 4 0 1 1 -10 -1\n({ !(unsigned long long)(a > b); }): int 4 1 1 1 -9 -2\n!(unsigned long long)(p == q): int 4 1 1 1 -9 -2\n!(unsigned long long)(f > 1.5f): int 4 0 1 1 -10 -1\n!(unsigned)(_Bool)(a > b): int 4 1 1 1 -9 -2\n!!(unsigned)(_Bool)(a > b): int 4 0 1 1 -10 -1\n!(unsigned)(_Bool)(a && b): int 4 0 1 1 -10 -1\n!(unsigned)(_Bool)(a || z): int 4 0 1 1 -10 -1\n!(unsigned)(_Bool)!a: int 4 1 1 1 -9 -2\na && (unsigned)(_Bool)(a > b): int 4 0 1 1 -10 -1\nz || (unsigned)(_Bool)(a < b): int 4 1 1 1 -9 -2\n1 && (unsigned)(_Bool)(a > b): int 4 0 1 1 -10 -1\n0 || (unsigned)(_Bool)(a && b): int 4 1 1 1 -9 -2\na && b && (unsigned)(_Bool)(l > 3): int 4 1 1 1 -9 -2\n!(a && (unsigned)(_Bool)(a > b)): int 4 1 1 1 -9 -2\n(unsigned)(_Bool)(a > b) && a: int 4 0 1 1 -10 -1\n(z ? 1 : !(unsigned)(_Bool)(a > b)): int 4 1 1 1 -9 -2\n(a, !(unsigned)(_Bool)(a > b)): int 4 1 1 1 -9 -2\n!(z ? (unsigned)(_Bool)(a > b) : (unsigned)(_Bool)(a < b)): int 4 0 1 1 -10 -1\n({ !(unsigned)(_Bool)(a > b); }): int 4 1 1 1 -9 -2\n!(unsigned)(_Bool)(p == q): int 4 1 1 1 -9 -2\n!(unsigned)(_Bool)(f > 1.5f): int 4 0 1 1 -10 -1\n!(char *)(word)(a > b): int 4 1 1 1 -9 -2\n!!(char *)(word)(a > b): int 4 0 1 1 -10 -1\n!(char *)(word)(a && b): int 4 0 1 1 -10 -1\n!(char *)(word)(a || z): int 4 0 1 1 -10 -1\n!(char *)(word)!a: int 4 1 1 1 -9 -2\na && (char *)(word)(a > b): int 4 0 1 1 -10 -1\nz || (char *)(word)(a < b): int 4 1 1 1 -9 -2\n1 && (char *)(word)(a > b): int 4 0 1 1 -10 -1\n0 || (char *)(word)(a && b): int 4 1 1 1 -9 -2\na && b && (char *)(word)(l > 3): int 4 1 1 1 -9 -2\n!(a && (char *)(word)(a > b)): int 4 1 1 1 -9 -2\n(char *)(word)(a > b) && a: int 4 0 1 1 -10 -1\n(z ? 1 : !(char *)(word)(a > b)): int 4 1 1 1 -9 -2\n(a, !(char *)(word)(a > b)): int 4 1 1 1 -9 -2\n!(z ? (char *)(word)(a > b) : (char *)(word)(a < b)): int 4 0 1 1 -10 -1\n({ !(char *)(word)(a > b); }): int 4 1 1 1 -9 -2\n!(char *)(word)(p == q): int 4 1 1 1 -9 -2\n!(char *)(word)(f > 1.5f): int 4 0 1 1 -10 -1\n(unsigned)(a > b): unsigned 4 0 0 0 4294967286 4294967295\n(unsigned)(a && b): unsigned 4 1 0 0 4294967287 4294967294\n(_Bool)(a && b): _Bool 1 1 1 1 -9 -2\n((unsigned)(a > b) ?: z): unsigned 4 0 0 0 4294967286 4294967295\n-1 fffffffffffffffe -1\n4 5\n!(unsigned)(a > b): int 4 0 1 1 7 -1\n!!(unsigned)(a > b): int 4 1 1 1 8 -2\n!(unsigned)(a && b): int 4 0 1 1 7 -1\n!(unsigned)(a || z): int 4 0 1 1 7 -1\n!(unsigned)!a: int 4 1 1 1 8 -2\na && (unsigned)(a > b): int 4 1 1 1 8 -2\nz || (unsigned)(a < b): int 4 1 1 1 8 -2\n1 && (unsigned)(a > b): int 4 1 1 1 8 -2\n0 || (unsigned)(a && b): int 4 1 1 1 8 -2\na && b && (unsigned)(l > 3): int 4 0 1 1 7 -1\n!(a && (unsigned)(a > b)): int 4 0 1 1 7 -1\n(unsigned)(a > b) && a: int 4 1 1 1 8 -2\n(z ? 1 : !(unsigned)(a > b)): int 4 1 1 1 8 -2\n(a, !(unsigned)(a > b)): int 4 0 1 1 7 -1\n!(z ? (unsigned)(a > b) : (unsigned)(a < b)): int 4 0 1 1 7 -1\n({ !(unsigned)(a > b); }): int 4 0 1 1 7 -1\n!(unsigned)(p == q): int 4 0 1 1 7 -1\n!(unsigned)(f > 1.5f): int 4 1 1 1 8 -2\n!(_Bool)(a > b): int 4 0 1 1 7 -1\n!!(_Bool)(a > b): int 4 1 1 1 8 -2\n!(_Bool)(a && b): int 4 0 1 1 7 -1\n!(_Bool)(a || z): int 4 0 1 1 7 -1\n!(_Bool)!a: int 4 1 1 1 8 -2\na && (_Bool)(a > b): int 4 1 1 1 8 -2\nz || (_Bool)(a < b): int 4 1 1 1 8 -2\n1 && (_Bool)(a > b): int 4 1 1 1 8 -2\n0 || (_Bool)(a && b): int 4 1 1 1 8 -2\na && b && (_Bool)(l > 3): int 4 0 1 1 7 -1\n!(a && (_Bool)(a > b)): int 4 0 1 1 7 -1\n(_Bool)(a > b) && a: int 4 1 1 1 8 -2\n(z ? 1 : !(_Bool)(a > b)): int 4 1 1 1 8 -2\n(a, !(_Bool)(a > b)): int 4 0 1 1 7 -1\n!(z ? (_Bool)(a > b) : (_Bool)(a < b)): int 4 0 1 1 7 -1\n({ !(_Bool)(a > b); }): int 4 0 1 1 7 -1\n!(_Bool)(p == q): int 4 0 1 1 7 -1\n!(_Bool)(f > 1.5f): int 4 1 1 1 8 -2\n!(enum e)(a > b): int 4 0 1 1 7 -1\n!!(enum e)(a > b): int 4 1 1 1 8 -2\n!(enum e)(a && b): int 4 0 1 1 7 -1\n!(enum e)(a || z): int 4 0 1 1 7 -1\n!(enum e)!a: int 4 1 1 1 8 -2\na && (enum e)(a > b): int 4 1 1 1 8 -2\nz || (enum e)(a < b): int 4 1 1 1 8 -2\n1 && (enum e)(a > b): int 4 1 1 1 8 -2\n0 || (enum e)(a && b): int 4 1 1 1 8 -2\na && b && (enum e)(l > 3): int 4 0 1 1 7 -1\n!(a && (enum e)(a > b)): int 4 0 1 1 7 -1\n(enum e)(a > b) && a: int 4 1 1 1 8 -2\n(z ? 1 : !(enum e)(a > b)): int 4 1 1 1 8 -2\n(a, !(enum e)(a > b)): int 4 0 1 1 7 -1\n!(z ? (enum e)(a > b) : (enum e)(a < b)): int 4 0 1 1 7 -1\n({ !(enum e)(a > b); }): int 4 0 1 1 7 -1\n!(enum e)(p == q): int 4 0 1 1 7 -1\n!(enum e)(f > 1.5f): int 4 1 1 1 8 -2\n!(unsigned char)(a > b): int 4 0 1 1 7 -1\n!!(unsigned char)(a > b): int 4 1 1 1 8 -2\n!(unsigned char)(a && b): int 4 0 1 1 7 -1\n!(unsigned char)(a || z): int 4 0 1 1 7 -1\n!(unsigned char)!a: int 4 1 1 1 8 -2\na && (unsigned char)(a > b): int 4 1 1 1 8 -2\nz || (unsigned char)(a < b): int 4 1 1 1 8 -2\n1 && (unsigned char)(a > b): int 4 1 1 1 8 -2\n0 || (unsigned char)(a && b): int 4 1 1 1 8 -2\na && b && (unsigned char)(l > 3): int 4 0 1 1 7 -1\n!(a && (unsigned char)(a > b)): int 4 0 1 1 7 -1\n(unsigned char)(a > b) && a: int 4 1 1 1 8 -2\n(z ? 1 : !(unsigned char)(a > b)): int 4 1 1 1 8 -2\n(a, !(unsigned char)(a > b)): int 4 0 1 1 7 -1\n!(z ? (unsigned char)(a > b) : (unsigned char)(a < b)): int 4 0 1 1 7 -1\n({ !(unsigned char)(a > b); }): int 4 0 1 1 7 -1\n!(unsigned char)(p == q): int 4 0 1 1 7 -1\n!(unsigned char)(f > 1.5f): int 4 1 1 1 8 -2\n!(unsigned short)(a > b): int 4 0 1 1 7 -1\n!!(unsigned short)(a > b): int 4 1 1 1 8 -2\n!(unsigned short)(a && b): int 4 0 1 1 7 -1\n!(unsigned short)(a || z): int 4 0 1 1 7 -1\n!(unsigned short)!a: int 4 1 1 1 8 -2\na && (unsigned short)(a > b): int 4 1 1 1 8 -2\nz || (unsigned short)(a < b): int 4 1 1 1 8 -2\n1 && (unsigned short)(a > b): int 4 1 1 1 8 -2\n0 || (unsigned short)(a && b): int 4 1 1 1 8 -2\na && b && (unsigned short)(l > 3): int 4 0 1 1 7 -1\n!(a && (unsigned short)(a > b)): int 4 0 1 1 7 -1\n(unsigned short)(a > b) && a: int 4 1 1 1 8 -2\n(z ? 1 : !(unsigned short)(a > b)): int 4 1 1 1 8 -2\n(a, !(unsigned short)(a > b)): int 4 0 1 1 7 -1\n!(z ? (unsigned short)(a > b) : (unsigned short)(a < b)): int 4 0 1 1 7 -1\n({ !(unsigned short)(a > b); }): int 4 0 1 1 7 -1\n!(unsigned short)(p == q): int 4 0 1 1 7 -1\n!(unsigned short)(f > 1.5f): int 4 1 1 1 8 -2\n!(unsigned long long)(a > b): int 4 0 1 1 7 -1\n!!(unsigned long long)(a > b): int 4 1 1 1 8 -2\n!(unsigned long long)(a && b): int 4 0 1 1 7 -1\n!(unsigned long long)(a || z): int 4 0 1 1 7 -1\n!(unsigned long long)!a: int 4 1 1 1 8 -2\na && (unsigned long long)(a > b): int 4 1 1 1 8 -2\nz || (unsigned long long)(a < b): int 4 1 1 1 8 -2\n1 && (unsigned long long)(a > b): int 4 1 1 1 8 -2\n0 || (unsigned long long)(a && b): int 4 1 1 1 8 -2\na && b && (unsigned long long)(l > 3): int 4 0 1 1 7 -1\n!(a && (unsigned long long)(a > b)): int 4 0 1 1 7 -1\n(unsigned long long)(a > b) && a: int 4 1 1 1 8 -2\n(z ? 1 : !(unsigned long long)(a > b)): int 4 1 1 1 8 -2\n(a, !(unsigned long long)(a > b)): int 4 0 1 1 7 -1\n!(z ? (unsigned long long)(a > b) : (unsigned long long)(a < b)): int 4 0 1 1 7 -1\n({ !(unsigned long long)(a > b); }): int 4 0 1 1 7 -1\n!(unsigned long long)(p == q): int 4 0 1 1 7 -1\n!(unsigned long long)(f > 1.5f): int 4 1 1 1 8 -2\n!(unsigned)(_Bool)(a > b): int 4 0 1 1 7 -1\n!!(unsigned)(_Bool)(a > b): int 4 1 1 1 8 -2\n!(unsigned)(_Bool)(a && b): int 4 0 1 1 7 -1\n!(unsigned)(_Bool)(a || z): int 4 0 1 1 7 -1\n!(unsigned)(_Bool)!a: int 4 1 1 1 8 -2\na && (unsigned)(_Bool)(a > b): int 4 1 1 1 8 -2\nz || (unsigned)(_Bool)(a < b): int 4 1 1 1 8 -2\n1 && (unsigned)(_Bool)(a > b): int 4 1 1 1 8 -2\n0 || (unsigned)(_Bool)(a && b): int 4 1 1 1 8 -2\na && b && (unsigned)(_Bool)(l > 3): int 4 0 1 1 7 -1\n!(a && (unsigned)(_Bool)(a > b)): int 4 0 1 1 7 -1\n(unsigned)(_Bool)(a > b) && a: int 4 1 1 1 8 -2\n(z ? 1 : !(unsigned)(_Bool)(a > b)): int 4 1 1 1 8 -2\n(a, !(unsigned)(_Bool)(a > b)): int 4 0 1 1 7 -1\n!(z ? (unsigned)(_Bool)(a > b) : (unsigned)(_Bool)(a < b)): int 4 0 1 1 7 -1\n({ !(unsigned)(_Bool)(a > b); }): int 4 0 1 1 7 -1\n!(unsigned)(_Bool)(p == q): int 4 0 1 1 7 -1\n!(unsigned)(_Bool)(f > 1.5f): int 4 1 1 1 8 -2\n!(char *)(word)(a > b): int 4 0 1 1 7 -1\n!!(char *)(word)(a > b): int 4 1 1 1 8 -2\n!(char *)(word)(a && b): int 4 0 1 1 7 -1\n!(char *)(word)(a || z): int 4 0 1 1 7 -1\n!(char *)(word)!a: int 4 1 1 1 8 -2\na && (char *)(word)(a > b): int 4 1 1 1 8 -2\nz || (char *)(word)(a < b): int 4 1 1 1 8 -2\n1 && (char *)(word)(a > b): int 4 1 1 1 8 -2\n0 || (char *)(word)(a && b): int 4 1 1 1 8 -2\na && b && (char *)(word)(l > 3): int 4 0 1 1 7 -1\n!(a && (char *)(word)(a > b)): int 4 0 1 1 7 -1\n(char *)(word)(a > b) && a: int 4 1 1 1 8 -2\n(z ? 1 : !(char *)(word)(a > b)): int 4 1 1 1 8 -2\n(a, !(char *)(word)(a > b)): int 4 0 1 1 7 -1\n!(z ? (char *)(word)(a > b) : (char *)(word)(a < b)): int 4 0 1 1 7 -1\n({ !(char *)(word)(a > b); }): int 4 0 1 1 7 -1\n!(char *)(word)(p == q): int 4 0 1 1 7 -1\n!(char *)(word)(f > 1.5f): int 4 1 1 1 8 -2\n(unsigned)(a > b): unsigned 4 1 0 0 8 4294967294\n(unsigned)(a && b): unsigned 4 1 0 0 8 4294967294\n(_Bool)(a && b): _Bool 1 1 1 1 8 -2\n((unsigned)(a > b) ?: z): unsigned 4 1 0 0 8 4294967294\n-2 ffffffffffffffff 0\n5 5"
+},
+"173_bitfield_types": {
+"by": "its file, gcc",
+"rc": 0,
+"text": "(0, g.us): 2 bytes, (0, g.us): 1 0 -10 -5\n(0, v.us): 2 bytes, (0, v.us): 1 0 -10 -5\n(z, p->us): 2 bytes, (z, p->us): 1 0 -10 -5\ng.us++: 2 bytes, g.us++: 1 -1 -8 -3\np->us--: 2 bytes, p->us--: 1 -3 -8 -4\n(z, g.us--): 2 bytes, (z, g.us--): 1 -511 500 250\n(z, ++g.us): 2 bytes, (z, ++g.us): 0 -510 501 -5\n(z, (g.us = 1)): 2 bytes, (z, (g.us = 1)): 1 -1 -9 -4\n({ v.us; }): 2 bytes, ({ v.us; }): 1 0 -10 -5\nv.us++: 2 bytes, v.us++: 1 -1 -8 -3\n1 ? one : (0, g.us): 1 -1 -9 -4\n1 ? 1 : (0, g.us): 1 -1 -9 -4\n0 ? (0, g.us) : one: 1 -1 -9 -4\nz ? one : (0, g.us): 1 -1 -9 -4\n1 ? one : (0, v.us): 1 -1 -9 -4\n1 ? one : g.us--: 1 -1 -9 -4\ng.us ?: -1: 1 -1 -9 -4\nv.us ?: -1: 1 -4 -6 -3\ng.us-- ?: m: 1 10 501 250\np->us ? v.us : -1: 1 -4 -6 -3\n+(0, g.us): 0 -509 499 250\n~(0, v.us): 1 5 -15 -7\n(0, g.uc): 1 bytes, (0, g.uc): 1 0 -10 -5\n(0, v.uc): 1 bytes, (0, v.uc): 1 0 -10 -5\n(z, p->uc): 1 bytes, (z, p->uc): 1 0 -10 -5\ng.uc++: 1 bytes, g.uc++: 1 -1 -8 -3\np->uc--: 1 bytes, p->uc--: 1 -3 -8 -4\n(z, g.uc--): 1 bytes, (z, g.uc--): 1 -7 -4 -2\n(z, ++g.uc): 1 bytes, (z, ++g.uc): 1 -6 -3 -5\n(z, (g.uc = 1)): 1 bytes, (z, (g.uc = 1)): 1 -1 -9 -4\n({ v.uc; }): 1 bytes, ({ v.uc; }): 1 0 -10 -5\nv.uc++: 1 bytes, v.uc++: 1 -1 -8 -3\n1 ? one : (0, g.uc): 1 -1 -9 -4\n1 ? 1 : (0, g.uc): 1 -1 -9 -4\n0 ? (0, g.uc) : one: 1 -1 -9 -4\nz ? one : (0, g.uc): 1 -1 -9 -4\n1 ? one : (0, v.uc): 1 -1 -9 -4\n1 ? one : g.uc--: 1 -1 -9 -4\ng.uc ?: -1: 1 -1 -9 -4\nv.uc ?: -1: 1 -4 -6 -3\ng.uc-- ?: m: 1 10 -3 -2\np->uc ? v.uc : -1: 1 -4 -6 -3\n+(0, g.uc): 1 -5 -5 -2\n~(0, v.uc): 1 5 -15 -7\n(0, g.sc): 1 bytes, (0, g.sc): 1 0 -10 -5\n(0, v.sc): 1 bytes, (0, v.sc): 1 0 -10 -5\n(z, p->sc): 1 bytes, (z, p->sc): 1 0 -10 -5\ng.sc++: 1 bytes, g.sc++: 1 -1 -8 -3\np->sc--: 1 bytes, p->sc--: 1 -3 -8 -4\n(z, g.sc--): 1 bytes, (z, g.sc--): 1 1 -12 -6\n(z, ++g.sc): 1 bytes, (z, ++g.sc): 1 2 -11 -5\n(z, (g.sc = 1)): 1 bytes, (z, (g.sc = 1)): 1 -1 -9 -4\n({ v.sc; }): 1 bytes, ({ v.sc; }): 1 0 -10 -5\nv.sc++: 1 bytes, v.sc++: 1 -1 -8 -3\n1 ? one : (0, g.sc): 1 -1 -9 -4\n1 ? 1 : (0, g.sc): 1 -1 -9 -4\n0 ? (0, g.sc) : one: 1 -1 -9 -4\nz ? one : (0, g.sc): 1 -1 -9 -4\n1 ? one : (0, v.sc): 1 -1 -9 -4\n1 ? one : g.sc--: 1 -1 -9 -4\ng.sc ?: -1: 1 -1 -9 -4\nv.sc ?: -1: 1 -4 -6 -3\ng.sc-- ?: m: 1 10 -11 -6\np->sc ? v.sc : -1: 1 -4 -6 -3\n+(0, g.sc): 1 3 -13 -6\n~(0, v.sc): 1 5 -15 -7\n(0, g.ss): 2 bytes, (0, g.ss): 1 0 -10 -5\n(0, v.ss): 2 bytes, (0, v.ss): 1 0 -10 -5\n(z, p->ss): 2 bytes, (z, p->ss): 1 0 -10 -5\ng.ss++: 2 bytes, g.ss++: 1 -1 -8 -3\np->ss--: 2 bytes, p->ss--: 1 -3 -8 -4\n(z, g.ss--): 2 bytes, (z, g.ss--): 1 1 -12 -6\n(z, ++g.ss): 2 bytes, (z, ++g.ss): 1 2 -11 -5\n(z, (g.ss = 1)): 2 bytes, (z, (g.ss = 1)): 1 -1 -9 -4\n({ v.ss; }): 2 bytes, ({ v.ss; }): 1 0 -10 -5\nv.ss++: 2 bytes, v.ss++: 1 -1 -8 -3\n1 ? one : (0, g.ss): 1 -1 -9 -4\n1 ? 1 : (0, g.ss): 1 -1 -9 -4\n0 ? (0, g.ss) : one: 1 -1 -9 -4\nz ? one : (0, g.ss): 1 -1 -9 -4\n1 ? one : (0, v.ss): 1 -1 -9 -4\n1 ? one : g.ss--: 1 -1 -9 -4\ng.ss ?: -1: 1 -1 -9 -4\nv.ss ?: -1: 1 -4 -6 -3\ng.ss-- ?: m: 1 10 -11 -6\np->ss ? v.ss : -1: 1 -4 -6 -3\n+(0, g.ss): 1 3 -13 -6\n~(0, v.ss): 1 5 -15 -7\n(0, g.b): 1 bytes, (0, g.b): 1 0 -10 -5\n(0, v.b): 1 bytes, (0, v.b): 1 0 -10 -5\n(z, p->b): 1 bytes, (z, p->b): 1 0 -10 -5\ng.b++: 1 bytes, g.b++: 1 -1 -9 -4\np->b--: 1 bytes, p->b--: 1 0 -9 -5\n(z, g.b--): 1 bytes, (z, g.b--): 1 0 -9 -5\n(z, ++g.b): 1 bytes, (z, ++g.b): 1 -1 -9 -4\n(z, (g.b = 1)): 1 bytes, (z, (g.b = 1)): 1 -1 -9 -4\n({ v.b; }): 1 bytes, ({ v.b; }): 1 0 -10 -5\nv.b++: 1 bytes, v.b++: 1 -1 -9 -4\n1 ? one : (0, g.b): 1 -1 -9 -4\n1 ? 1 : (0, g.b): 1 -1 -9 -4\n0 ? (0, g.b) : one: 1 -1 -9 -4\nz ? one : (0, g.b): 1 -1 -9 -4\n1 ? one : (0, v.b): 1 -1 -9 -4\n1 ? one : g.b--: 1 -1 -9 -4\ng.b ?: -1: 1 -1 -9 -4\nv.b ?: -1: 1 -1 -9 -4\ng.b-- ?: m: 1 10 -9 -10\np->b ? v.b : -1: 1 -1 -9 -4\n+(0, g.b): 1 -1 -9 -4\n~(0, v.b): 1 2 -12 -6\n(0, g.u): 1 0 -10 -5\n(0, v.u): 1 0 -10 -5\ng.u--: 1 -31 20 10\ng.u ?: -1: 0 -28 18 9\nv.u ?: -1: 1 1 -11 -5\n1 ? one : (0, g.u): 1 -1 -9 -4\n1 ? one : (0, v.u): 1 -1 -9 -4\n({ v.u; }): 1 0 -10 -5\n(0, g.i): 1 0 -10 -5\n(0, v.i): 1 0 -10 -5\ng.i++: 1 -1 -8 -3\ng.i ?: -1: 1 -4 -6 -3\n(0, g.us): 2 bytes, (0, g.us): 1 -1 -9 -4\n(0, v.us): 2 bytes, (0, v.us): 1 -1 -9 -4\n(z, p->us): 2 bytes, (z, p->us): 1 -1 -9 -4\ng.us++: 2 bytes, g.us++: 1 -2 -7 -3\np->us--: 2 bytes, p->us--: 1 -4 -7 -4\n(z, g.us--): 2 bytes, (z, g.us--): 1 0 501 250\n(z, ++g.us): 2 bytes, (z, ++g.us): 0 -511 -10 -4\n(z, (g.us = 1)): 2 bytes, (z, (g.us = 1)): 1 -1 -9 -4\n({ v.us; }): 2 bytes, ({ v.us; }): 1 -1 -9 -4\nv.us++: 2 bytes, v.us++: 1 -2 -7 -3\n1 ? one : (0, g.us): 1 -1 -9 -4\n1 ? 1 : (0, g.us): 1 -1 -9 -4\n0 ? (0, g.us) : one: 1 -1 -9 -4\nz ? one : (0, g.us): 1 -1 -9 -4\n1 ? one : (0, v.us): 1 -1 -9 -4\n1 ? one : g.us--: 1 -1 -9 -4\ng.us ?: -1: 1 -1 -9 -4\nv.us ?: -1: 1 -5 -5 -2\ng.us-- ?: m: 1 10 501 250\np->us ? v.us : -1: 1 -5 -5 -2\n+(0, g.us): 0 -509 499 250\n~(0, v.us): 1 6 -16 -8\n(0, g.uc): 1 bytes, (0, g.uc): 1 -1 -9 -4\n(0, v.uc): 1 bytes, (0, v.uc): 1 -1 -9 -4\n(z, p->uc): 1 bytes, (z, p->uc): 1 -1 -9 -4\ng.uc++: 1 bytes, g.uc++: 1 -2 -7 -3\np->uc--: 1 bytes, p->uc--: 1 -4 -7 -4\n(z, g.uc--): 1 bytes, (z, g.uc--): 1 0 -3 -2\n(z, ++g.uc): 1 bytes, (z, ++g.uc): 1 -7 -10 -4\n(z, (g.uc = 1)): 1 bytes, (z, (g.uc = 1)): 1 -1 -9 -4\n({ v.uc; }): 1 bytes, ({ v.uc; }): 1 -1 -9 -4\nv.uc++: 1 bytes, v.uc++: 1 -2 -7 -3\n1 ? one : (0, g.uc): 1 -1 -9 -4\n1 ? 1 : (0, g.uc): 1 -1 -9 -4\n0 ? (0, g.uc) : one: 1 -1 -9 -4\nz ? one : (0, g.uc): 1 -1 -9 -4\n1 ? one : (0, v.uc): 1 -1 -9 -4\n1 ? one : g.uc--: 1 -1 -9 -4\ng.uc ?: -1: 1 -1 -9 -4\nv.uc ?: -1: 1 -5 -5 -2\ng.uc-- ?: m: 1 10 -3 -2\np->uc ? v.uc : -1: 1 -5 -5 -2\n+(0, g.uc): 1 -5 -5 -2\n~(0, v.uc): 1 6 -16 -8\n(0, g.sc): 1 bytes, (0, g.sc): 1 1 -11 -5\n(0, v.sc): 1 bytes, (0, v.sc): 1 1 -11 -5\n(z, p->sc): 1 bytes, (z, p->sc): 1 1 -11 -5\ng.sc++: 1 bytes, g.sc++: 1 0 -9 -4\np->sc--: 1 bytes, p->sc--: 1 -2 -9 -5\n(z, g.sc--): 1 bytes, (z, g.sc--): 1 2 -13 -7\n(z, ++g.sc): 1 bytes, (z, ++g.sc): 1 3 -12 -5\n(z, (g.sc = 1)): 1 bytes, (z, (g.sc = 1)): 1 -1 -9 -4\n({ v.sc; }): 1 bytes, ({ v.sc; }): 1 1 -11 -5\nv.sc++: 1 bytes, v.sc++: 1 0 -9 -4\n1 ? one : (0, g.sc): 1 -1 -9 -4\n1 ? 1 : (0, g.sc): 1 -1 -9 -4\n0 ? (0, g.sc) : one: 1 -1 -9 -4\nz ? one : (0, g.sc): 1 -1 -9 -4\n1 ? one : (0, v.sc): 1 -1 -9 -4\n1 ? one : g.sc--: 1 -1 -9 -4\ng.sc ?: -1: 1 -1 -9 -4\nv.sc ?: -1: 1 -3 -7 -3\ng.sc-- ?: m: 1 10 -11 -6\np->sc ? v.sc : -1: 1 -3 -7 -3\n+(0, g.sc): 1 3 -13 -6\n~(0, v.sc): 1 4 -14 -7\n(0, g.ss): 2 bytes, (0, g.ss): 1 1 -11 -5\n(0, v.ss): 2 bytes, (0, v.ss): 1 1 -11 -5\n(z, p->ss): 2 bytes, (z, p->ss): 1 1 -11 -5\ng.ss++: 2 bytes, g.ss++: 1 0 -9 -4\np->ss--: 2 bytes, p->ss--: 1 -2 -9 -5\n(z, g.ss--): 2 bytes, (z, g.ss--): 1 2 -13 -7\n(z, ++g.ss): 2 bytes, (z, ++g.ss): 1 3 -12 -5\n(z, (g.ss = 1)): 2 bytes, (z, (g.ss = 1)): 1 -1 -9 -4\n({ v.ss; }): 2 bytes, ({ v.ss; }): 1 1 -11 -5\nv.ss++: 2 bytes, v.ss++: 1 0 -9 -4\n1 ? one : (0, g.ss): 1 -1 -9 -4\n1 ? 1 : (0, g.ss): 1 -1 -9 -4\n0 ? (0, g.ss) : one: 1 -1 -9 -4\nz ? one : (0, g.ss): 1 -1 -9 -4\n1 ? one : (0, v.ss): 1 -1 -9 -4\n1 ? one : g.ss--: 1 -1 -9 -4\ng.ss ?: -1: 1 -1 -9 -4\nv.ss ?: -1: 1 -3 -7 -3\ng.ss-- ?: m: 1 10 -11 -6\np->ss ? v.ss : -1: 1 -3 -7 -3\n+(0, g.ss): 1 3 -13 -6\n~(0, v.ss): 1 4 -14 -7\n(0, g.b): 1 bytes, (0, g.b): 1 -1 -9 -4\n(0, v.b): 1 bytes, (0, v.b): 1 -1 -9 -4\n(z, p->b): 1 bytes, (z, p->b): 1 -1 -9 -4\ng.b++: 1 bytes, g.b++: 1 -1 -9 -4\np->b--: 1 bytes, p->b--: 1 0 -9 -5\n(z, g.b--): 1 bytes, (z, g.b--): 1 0 -9 -5\n(z, ++g.b): 1 bytes, (z, ++g.b): 1 -1 -9 -4\n(z, (g.b = 1)): 1 bytes, (z, (g.b = 1)): 1 -1 -9 -4\n({ v.b; }): 1 bytes, ({ v.b; }): 1 -1 -9 -4\nv.b++: 1 bytes, v.b++: 1 -1 -9 -4\n1 ? one : (0, g.b): 1 -1 -9 -4\n1 ? 1 : (0, g.b): 1 -1 -9 -4\n0 ? (0, g.b) : one: 1 -1 -9 -4\nz ? one : (0, g.b): 1 -1 -9 -4\n1 ? one : (0, v.b): 1 -1 -9 -4\n1 ? one : g.b--: 1 -1 -9 -4\ng.b ?: -1: 1 -1 -9 -4\nv.b ?: -1: 1 -1 -9 -4\ng.b-- ?: m: 1 10 -9 -10\np->b ? v.b : -1: 1 -1 -9 -4\n+(0, g.b): 1 -1 -9 -4\n~(0, v.b): 1 2 -12 -6\n(0, g.u): 1 -1 -9 -4\n(0, v.u): 1 -1 -9 -4\ng.u--: 1 0 21 10\ng.u ?: -1: 0 -29 19 10\nv.u ?: -1: 1 -1 -9 -4\n1 ? one : (0, g.u): 1 -1 -9 -4\n1 ? one : (0, v.u): 1 -1 -9 -4\n({ v.u; }): 1 -1 -9 -4\n(0, g.i): 1 1 -11 -5\n(0, v.i): 1 1 -11 -5\ng.i++: 1 0 -9 -4\ng.i ?: -1: 1 -3 -7 -3\n(0, g.us): 2 bytes, (0, g.us): 1 -2 -8 -4\n(0, v.us): 2 bytes, (0, v.us): 1 -2 -8 -4\n(z, p->us): 2 bytes, (z, p->us): 1 -2 -8 -4\ng.us++: 2 bytes, g.us++: 1 -3 -6 -2\np->us--: 2 bytes, p->us--: 1 -5 -6 -3\n(z, g.us--): 2 bytes, (z, g.us--): 1 -1 -10 251\n(z, ++g.us): 2 bytes, (z, ++g.us): 0 0 -9 -4\n(z, (g.us = 1)): 2 bytes, (z, (g.us = 1)): 1 -1 -9 -4\n({ v.us; }): 2 bytes, ({ v.us; }): 1 -2 -8 -4\nv.us++: 2 bytes, v.us++: 1 -3 -6 -2\n1 ? one : (0, g.us): 1 -1 -9 -4\n1 ? 1 : (0, g.us): 1 -1 -9 -4\n0 ? (0, g.us) : one: 1 -1 -9 -4\nz ? one : (0, g.us): 1 -1 -9 -4\n1 ? one : (0, v.us): 1 -1 -9 -4\n1 ? one : g.us--: 1 -1 -9 -4\ng.us ?: -1: 1 -1 -9 -4\nv.us ?: -1: 1 -6 -4 -2\ng.us-- ?: m: 1 10 501 250\np->us ? v.us : -1: 1 -6 -4 -2\n+(0, g.us): 0 -509 499 250\n~(0, v.us): 1 7 -17 -8\n(0, g.uc): 1 bytes, (0, g.uc): 1 -2 -8 -4\n(0, v.uc): 1 bytes, (0, v.uc): 1 -2 -8 -4\n(z, p->uc): 1 bytes, (z, p->uc): 1 -2 -8 -4\ng.uc++: 1 bytes, g.uc++: 1 -3 -6 -2\np->uc--: 1 bytes, p->uc--: 1 -5 -6 -3\n(z, g.uc--): 1 bytes, (z, g.uc--): 1 -1 -10 -1\n(z, ++g.uc): 1 bytes, (z, ++g.uc): 1 0 -9 -4\n(z, (g.uc = 1)): 1 bytes, (z, (g.uc = 1)): 1 -1 -9 -4\n({ v.uc; }): 1 bytes, ({ v.uc; }): 1 -2 -8 -4\nv.uc++: 1 bytes, v.uc++: 1 -3 -6 -2\n1 ? one : (0, g.uc): 1 -1 -9 -4\n1 ? 1 : (0, g.uc): 1 -1 -9 -4\n0 ? (0, g.uc) : one: 1 -1 -9 -4\nz ? one : (0, g.uc): 1 -1 -9 -4\n1 ? one : (0, v.uc): 1 -1 -9 -4\n1 ? one : g.uc--: 1 -1 -9 -4\ng.uc ?: -1: 1 -1 -9 -4\nv.uc ?: -1: 1 -6 -4 -2\ng.uc-- ?: m: 1 10 -3 -2\np->uc ? v.uc : -1: 1 -6 -4 -2\n+(0, g.uc): 1 -5 -5 -2\n~(0, v.uc): 1 7 -17 -8\n(0, g.sc): 1 bytes, (0, g.sc): 1 2 -12 -6\n(0, v.sc): 1 bytes, (0, v.sc): 1 2 -12 -6\n(z, p->sc): 1 bytes, (z, p->sc): 1 2 -12 -6\ng.sc++: 1 bytes, g.sc++: 1 1 -10 -4\np->sc--: 1 bytes, p->sc--: 1 -1 -10 -5\n(z, g.sc--): 1 bytes, (z, g.sc--): 1 3 -14 -7\n(z, ++g.sc): 1 bytes, (z, ++g.sc): 1 4 -13 -6\n(z, (g.sc = 1)): 1 bytes, (z, (g.sc = 1)): 1 -1 -9 -4\n({ v.sc; }): 1 bytes, ({ v.sc; }): 1 2 -12 -6\nv.sc++: 1 bytes, v.sc++: 1 1 -10 -4\n1 ? one : (0, g.sc): 1 -1 -9 -4\n1 ? 1 : (0, g.sc): 1 -1 -9 -4\n0 ? (0, g.sc) : one: 1 -1 -9 -4\nz ? one : (0, g.sc): 1 -1 -9 -4\n1 ? one : (0, v.sc): 1 -1 -9 -4\n1 ? one : g.sc--: 1 -1 -9 -4\ng.sc ?: -1: 1 -1 -9 -4\nv.sc ?: -1: 1 -2 -8 -4\ng.sc-- ?: m: 1 10 -11 -6\np->sc ? v.sc : -1: 1 -2 -8 -4\n+(0, g.sc): 1 3 -13 -6\n~(0, v.sc): 1 3 -13 -6\n(0, g.ss): 2 bytes, (0, g.ss): 1 2 -12 -6\n(0, v.ss): 2 bytes, (0, v.ss): 1 2 -12 -6\n(z, p->ss): 2 bytes, (z, p->ss): 1 2 -12 -6\ng.ss++: 2 bytes, g.ss++: 1 1 -10 -4\np->ss--: 2 bytes, p->ss--: 1 -1 -10 -5\n(z, g.ss--): 2 bytes, (z, g.ss--): 1 3 -14 -7\n(z, ++g.ss): 2 bytes, (z, ++g.ss): 1 4 -13 -6\n(z, (g.ss = 1)): 2 bytes, (z, (g.ss = 1)): 1 -1 -9 -4\n({ v.ss; }): 2 bytes, ({ v.ss; }): 1 2 -12 -6\nv.ss++: 2 bytes, v.ss++: 1 1 -10 -4\n1 ? one : (0, g.ss): 1 -1 -9 -4\n1 ? 1 : (0, g.ss): 1 -1 -9 -4\n0 ? (0, g.ss) : one: 1 -1 -9 -4\nz ? one : (0, g.ss): 1 -1 -9 -4\n1 ? one : (0, v.ss): 1 -1 -9 -4\n1 ? one : g.ss--: 1 -1 -9 -4\ng.ss ?: -1: 1 -1 -9 -4\nv.ss ?: -1: 1 -2 -8 -4\ng.ss-- ?: m: 1 10 -11 -6\np->ss ? v.ss : -1: 1 -2 -8 -4\n+(0, g.ss): 1 3 -13 -6\n~(0, v.ss): 1 3 -13 -6\n(0, g.b): 1 bytes, (0, g.b): 1 -1 -9 -4\n(0, v.b): 1 bytes, (0, v.b): 1 -1 -9 -4\n(z, p->b): 1 bytes, (z, p->b): 1 -1 -9 -4\ng.b++: 1 bytes, g.b++: 1 -1 -9 -4\np->b--: 1 bytes, p->b--: 1 0 -9 -5\n(z, g.b--): 1 bytes, (z, g.b--): 1 0 -9 -5\n(z, ++g.b): 1 bytes, (z, ++g.b): 1 -1 -9 -4\n(z, (g.b = 1)): 1 bytes, (z, (g.b = 1)): 1 -1 -9 -4\n({ v.b; }): 1 bytes, ({ v.b; }): 1 -1 -9 -4\nv.b++: 1 bytes, v.b++: 1 -1 -9 -4\n1 ? one : (0, g.b): 1 -1 -9 -4\n1 ? 1 : (0, g.b): 1 -1 -9 -4\n0 ? (0, g.b) : one: 1 -1 -9 -4\nz ? one : (0, g.b): 1 -1 -9 -4\n1 ? one : (0, v.b): 1 -1 -9 -4\n1 ? one : g.b--: 1 -1 -9 -4\ng.b ?: -1: 1 -1 -9 -4\nv.b ?: -1: 1 -1 -9 -4\ng.b-- ?: m: 1 10 -9 -10\np->b ? v.b : -1: 1 -1 -9 -4\n+(0, g.b): 1 -1 -9 -4\n~(0, v.b): 1 2 -12 -6\n(0, g.u): 1 -2 -8 -4\n(0, v.u): 1 -2 -8 -4\ng.u--: 1 -1 -10 11\ng.u ?: -1: 0 -30 20 10\nv.u ?: -1: 1 -2 -8 -4\n1 ? one : (0, g.u): 1 -1 -9 -4\n1 ? one : (0, v.u): 1 -1 -9 -4\n({ v.u; }): 1 -2 -8 -4\n(0, g.i): 1 2 -12 -6\n(0, v.i): 1 2 -12 -6\ng.i++: 1 1 -10 -4\ng.i ?: -1: 1 -2 -8 -4"
+},
+"174_struct_copy": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "2373122797, 0 wrong"
+},
+"175_for_third": {
+"by": "its file",
+"rc": 0,
+"text": "1 2 3 0 1 3 4 5\n12 8\n6 54 568 6\n5 1234\n41\n4 8\n41 3 2\n1591\nmoved"
+},
+"176_pack_in_functions": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "858 8 5 1012"
+},
+"177_variables_in_registers": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "10 5 20 14 25\n213 240 456\n31017 -9925420 92\n16 116 126\n10\n33358 30328 204 504 2341"
+},
+"178_calls_through_stored_pointers": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "6 743 75 7541\n-1 6 5123 70987"
+},
+"179_addresses_in_loads": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "4019\n-79669246\n5251\n-627704942\n7125\n-1175740642\n5951\n5951\n33686\n7149\n219 1073741388\n92209956\n52\n7910\n27547\n192053283 8"
+},
+"17_enum": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0 1 2 3 54 73 74 75\n12\n54\nenum to int: 1"
+},
+"180_functions_without_calls": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "7 1 300\n-2 4 4 62\n2 26 8 2147483646\n16 9 7\n-1 1 0\n48 26 2.5 447\n15 10 2\n233\n1 2 3 4 5 6\n7 2 301\n-2 4 4 64\n2 26 8 2147483646\n16 9 7\n-1 1 0\n48 26 2.5 447\n15 10 2\n233\n1 2 3 4 5 6"
+},
+"181_results_in_registers": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "3792 398\n427 -73\n9 34 68\n-4 54 122\n-17 37 139\n166818\n362862\n730165486 -652057136"
+},
+"182_comparison_before_statement_expression": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "8 8 8 -7 8 8 -61\n8 9 12 -8 8 8 -61\n9 9 12 -8 9 9 -62\n9 9 9 9 9 9 1\n112"
+},
+"183_wide_characters_in_if": {
+"by": "its file",
+"rc": 0,
+"text": "1 1 1\n1 1 1\nunsigned short unsigned int int\n2 4 1 1\n122 20ac 1f600 fffffffe\n3 4 5 6 u'a' U'\\n' u 'b' U\n1\n1 7 103\ncase"
+},
+"18_include": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "including\nincluded\ndone\nhas_include\nhas_include\nhas_include_next\nhas_include_next\ncounter 0"
+},
+"19_pointer_arithmetic": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "42\nb is not NULL\nc is NULL"
+},
+"20_pointer_comparison": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "12\n34\n0\n1\n1\n0"
+},
+"21_char_array": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "hello\nh: 104\ne: 101\nl: 108\nl: 108\no: 111\ncopied string is hello"
+},
+"22_floating_point": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "69.119995 -631.327881\n69.12 -631.328\n69.120000 -631.327870\n69.119995 -44.439999 700.665222 0.217330\n69.12 -44.44 700.665 0.21733\n69.120000 -44.440000 700.665200 0.217330\n69.119995 -44.439999 700.665222 0.217330\n69.12 -44.44 700.665 0.21733\n69.120000 -44.440000 700.665200 0.217330\n1 1 0 0 0 1\n0 1 1 1 0 0\n0 0 0 1 1 1\n1 1 0 0 0 1\n0 1 1 1 0 0\n0 0 0 1 1 1\n1 1 0 0 0 1\n0 1 1 1 0 0\n0 0 0 1 1 1\n1 1 0 0 0 1\n0 1 1 1 0 0\n0 0 0 1 1 1\n1 1 0 0 0 1\n0 1 1 1 0 0\n0 0 0 1 1 1\n1 1 0 0 0 1\n0 1 1 1 0 0\n0 0 0 1 1 1\n0 1 1 0 1 0\n69.119995 69.12 69.120000\n69.119995 69.12 69.120000\n-44.439999 -44.44 -44.440000\n-44.439999 -44.44 -44.440000\n700.665222 700.665 700.665200\n700.665222 700.665 700.665200\n0.217330 0.21733 0.217330\n0.217330 0.21733 0.217330\n12.340000 12.34 12.340000\n-12.340000 -12.34 -12.340000\n2.000000\n0.909297"
+},
+"23_type_coercion": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "char: a\nchar: b\nchar: c\nint: 97\nint: 98\nint: 99\nfloat: 97.000000\nfloat: 98.000000\nfloat: 99.000000\n97 97\n97 97\n97.000000 97.000000"
+},
+"24_math_library": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0.119712\n0.992809\n0.120579\n0.120290\n1.450506\n0.119429\n0.120288\n1.007209\n0.119427\n1.127497\n0.120000\n-2.120264\n-0.920819\n0.775357\n0.346410\n12.000000\n13.000000\n12.000000"
+},
+"25_quicksort": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "62 83 4 89 36 21 74 37 65 33 96 38 53 16 74 55\n4 16 21 33 36 37 38 53 55 62 65 74 74 83 89 96"
+},
+"26_character_constants": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n8\n64\n1\n14\n16\n64\ntest @"
+},
+"27_sizeof": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n4\n8\n4"
+},
+"28_strings": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "hello\ngollo\n1\n1\n1\n5\ngollo!\n1\n1\n1\n1\nollo!\nlo!\n1\ngrrrr!\ngrgrr!\n1\n1\n1"
+},
+"29_array_address": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "bcdef"
+},
+"30_hanoi": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "Solution of Tower of Hanoi Problem with 4 Disks\n\nStarting state:\nA:  1  2  3  4\nB:  0  0  0  0\nC:  0  0  0  0\n------------------------------------------\n\n\nSubsequent states:\n\nA:  0  2  3  4\nB:  0  0  0  0\nC:  0  0  0  1\n------------------------------------------\nA:  0  0  3  4\nB:  0  0  0  2\nC:  0  0  0  1\n------------------------------------------\nA:  0  0  3  4\nB:  0  0  1  2\nC:  0  0  0  0\n------------------------------------------\nA:  0  0  0  4\nB:  0  0  1  2\nC:  0  0  0  3\n------------------------------------------\nA:  0  0  1  4\nB:  0  0  0  2\nC:  0  0  0  3\n------------------------------------------\nA:  0  0  1  4\nB:  0  0  0  0\nC:  0  0  2  3\n------------------------------------------\nA:  0  0  0  4\nB:  0  0  0  0\nC:  0  1  2  3\n------------------------------------------\nA:  0  0  0  0\nB:  0  0  0  4\nC:  0  1  2  3\n------------------------------------------\nA:  0  0  0  0\nB:  0  0  1  4\nC:  0  0  2  3\n------------------------------------------\nA:  0  0  0  2\nB:  0  0  1  4\nC:  0  0  0  3\n------------------------------------------\nA:  0  0  1  2\nB:  0  0  0  4\nC:  0  0  0  3\n------------------------------------------\nA:  0  0  1  2\nB:  0  0  3  4\nC:  0  0  0  0\n------------------------------------------\nA:  0  0  0  2\nB:  0  0  3  4\nC:  0  0  0  1\n------------------------------------------\nA:  0  0  0  0\nB:  0  2  3  4\nC:  0  0  0  1\n------------------------------------------\nA:  0  0  0  0\nB:  1  2  3  4\nC:  0  0  0  0\n------------------------------------------"
+},
+"32_led": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "     _   _       _       _\n  |  _|  _| |_| |_  |_    |\n  | |_   _|   |  _| |_|   |"
+},
+"33_ternary_op": {
+"by": "its file, clang",
+"rc": 0,
+"text": "0\n1\n4\n9\n16\n15\n18\n21\n24\n27\n152\nokay\n1"
+},
+"35_sizeof": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "sizeof a : 1 1\nsizeof b : 2 2\nsizeof ii : 0\nsizeof kk : 4\nsizeof cc : 3\nlen-of ll : 6\nsizeof ss : 12"
+},
+"36_array_initialisers": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0: 12\n1: 34\n2: 56\n3: 78\n4: 90\n5: 123\n6: 456\n7: 789\n8: 8642\n9: 9753\n0: 12\n1: 34\n2: 56\n3: 78\n4: 90\n5: 123\n6: 456\n7: 789\n8: 8642\n9: 9753\n0: 12\n1: 34\n2: 0\n3: 0\n4: 0\n5: 0\n6: 0\n7: 0\n8: 0\n9: 0"
+},
+"37_sprintf": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "->01<-\n->02<-\n->03<-\n->04<-\n->05<-\n->06<-\n->07<-\n->08<-\n->09<-\n->10<-\n->11<-\n->12<-\n->13<-\n->14<-\n->15<-\n->16<-\n->17<-\n->18<-\n->19<-\n->20<-"
+},
+"38_multiple_array_index": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "x=0: 1 2 3 4\nx=1: 5 6 7 8\nx=2: 9 10 11 12\nx=3: 13 14 15 16"
+},
+"39_typedef": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n12,34\n12,34\n1 2 3\n1 2 3 4\n12\n16\n1 2 3 4 5 6 7\n1 2 3 4 5 6 7"
+},
+"41_hashif": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "#include test\nb\ng\ni\np\nr"
+},
+"42_function_pointer": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "yo 24\n42"
+},
+"43_void_param": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "yo"
+},
+"44_scoped_declarations": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "it's all good"
+},
+"45_empty_for": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n2\n3\n4\n5\n6\n7\n8\n9\n10"
+},
+"47_switch_return": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1\n2\nout\n3"
+},
+"48_nested_break": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0"
+},
+"49_bracket_evaluation": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "12.340000, 56.780000"
+},
+"50_logical_second_arg": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "fred\n0\nfred\njoe\n1\njoe\nfred\n0\njoe\n1\nfred\n0\nfred\njoe\n1\njoe\nfred\n0\njoe\n1"
+},
+"51_static": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "1234\n4567\n4568\n4569\n4570\n1234\n8901\n2345"
+},
+"52_unnamed_enum": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "a=0\nb=1\nc=2\ne=0\nf=1\ng=2\ni=0\nj=1\nk=2"
+},
+"54_goto": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "In fred()\nAt end\nIn joe()\nc = 1234\ndone\nIn henry()\nb = 1234\ndone"
+},
+"55_lshift_type": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0 test(s) failed"
+},
+"61_integers": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "18/21=0\n18%21=18\n41/21=1\n41%21=20\n42/21=2\n42%21=0\n43/21=2\n43%21=1\n126/21=6\n126%21=0\n131/21=6\n131%21=5\n(UINT_MAX/2+3)/2=1073741825\n(UINT_MAX/2+3)%2=0\n18/-21=0\n18%-21=18\n41/-21=4294967295\n41%-21=20\n42/-21=4294967294\n42%-21=0\n43/-21=4294967294\n43%-21=1\n126/-21=4294967290\n126%-21=0\n131/-21=4294967290\n131%-21=5\n(UINT_MAX/2+3)/-2=0\n(UINT_MAX/2+3)%-2=2147483650\n-18/21=0\n-18%21=4294967278\n-41/21=4294967295\n-41%21=4294967276\n-42/21=4294967294\n-42%21=0\n-43/21=4294967294\n-43%21=4294967295\n-126/21=4294967290\n-126%21=0\n-131/21=4294967290\n-131%21=4294967291\n-(UINT_MAX/2+3)/2=1073741823\n-(UINT_MAX/2+3)%2=0\n-18/-21=0\n-18%-21=4294967278\n-41/-21=1\n-41%-21=4294967276\n-42/-21=2\n-42%-21=0\n-43/-21=2\n-43%-21=4294967295\n-126/-21=6\n-126%-21=0\n-131/-21=6\n-131%-21=4294967291\n-(UINT_MAX/2+3)/-2=0\n-(UINT_MAX/2+3)%-2=2147483646"
+},
+"64_macro_nesting": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "42"
+},
+"67_macro_concat": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "jim: 21, bob: 42\njim: 63"
+},
+"70_floating_point_literals": {
+"by": "its file",
+"rc": 0,
+"text": "0.123000\n122999996416.000000\n0.000000\n122999996416.000000\n\n123.123001\n123122997002240.000000\n0.000000\n123122997002240.000000\n\n123.000000\n123000003231744.000000\n0.000000\n123000003231744.000000\n\n123000003231744.000000\n0.000000\n123000003231744.000000\n\n\n428.000000\n0.000026\n428.000000\n4096.000000\n1099511627776.000000\n\n1756112.000000\n0.104672\n1756592.000000\n\n1753088.000000\n0.104492\n1753088.000000\n\n1753088.000000\n0.104492\n1753088.000000\n\n\n3424.000000\n0.000204\n3424.000000\n\n1756112.000000\n0.104672\n1756112.000000\n\n1753088.000000\n0.104492\n1753088.000000\n\n1753088.000000\n0.104492\n1753088.000000"
+},
+"71_macro_empty_arg": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "17"
+},
+"72_long_long_constant": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "long long constant test ok."
+},
+"75_array_in_struct_init": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "cases[0].c[0]=73400320\ncases[0].c[1]=262144\ncases[0].c[2]=805567999\ncases[0].c[3]=-1\ncases[0].b=1\ncases[0].e=2\ncases[0].k=1\n\ncases[1].c[0]=879754751\ncases[1].c[1]=262144\ncases[1].c[2]=262144\ncases[1].c[3]=805567999\ncases[1].b=2\ncases[1].e=3\ncases[1].k=2\n\ncases[2].c[0]=879754751\ncases[2].c[1]=805567999\ncases[2].c[2]=262144\ncases[2].c[3]=805567999\ncases[2].b=1\ncases[2].e=3\ncases[2].k=2\n\ncases[3].c[0]=879754751\ncases[3].c[1]=805830143\ncases[3].c[2]=524288\ncases[3].c[3]=-1\ncases[3].b=1\ncases[3].e=2\ncases[3].k=1\n\ncases[4].c[0]=879754751\ncases[4].c[1]=805830143\ncases[4].c[2]=1048576\ncases[4].c[3]=805830143\ncases[4].b=1\ncases[4].e=3\ncases[4].k=1\n\ncases[5].c[0]=879754751\ncases[5].c[1]=805830143\ncases[5].c[2]=262144\ncases[5].c[3]=262144\ncases[5].b=1\ncases[5].e=3\ncases[5].k=1\n\ncases[6].c[0]=73400320\ncases[6].c[1]=807403007\ncases[6].c[2]=807403007\ncases[6].c[3]=-1\ncases[6].b=1\ncases[6].e=2\ncases[6].k=1\n\ncases[7].c[0]=839122431\ncases[7].c[1]=2097152\ncases[7].c[2]=807403007\ncases[7].c[3]=-1\ncases[7].b=0\ncases[7].e=2\ncases[7].k=1\n\ncases[8].c[0]=67108864\ncases[8].c[1]=807403007\ncases[8].c[2]=134217728\ncases[8].c[3]=-1\ncases[8].b=0\ncases[8].e=2\ncases[8].k=0"
+},
+"76_dollars_in_identifiers": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "fred=10\njoe=20\nhenry=30\nfred2=10\njoe2=20\nhenry2=30\nfred10=100\njoe_10=2\nlocal=10\na100$=100\na$$=1000\na$c$b=2121\n$100=10000\n$$$=money"
+},
+"77_push_pop_macro": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "abort = 111\nabort = 222\nabort = 333\nabort = 222\nabort = 111"
+},
+"78_vla_label": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "boom!\nboom!\n11\n12\n0\n1"
+},
+"79_vla_continue": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "OK\nOK\nOK\nOK\nOK"
+},
+"80_flexarray": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": ""
+},
+"81_types": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": ""
+},
+"82_attribs_position": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "42\n42"
+},
+"83_utf8_in_identifiers": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "\u043f\u0440\u0438\u0432\u0435\u0442=0.1\nLef\u00e8vre=2"
+},
+"84_hex-float": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "n+1 = 15"
+},
+"86_memory-model": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "Ok"
+},
+"87_dead_code": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "timeout=2\ntimeout=1\nboo\nyeah\ntwice\nonce\ntwice\nSEtwice\nSEonce\nSEtwice\ntwice2\nonce2\ntwice2\ntwice3\nonce3\ntwice3\ncaseok\ncaseok2\ng=1\ncheck 1\ng=2\ncheck 2\ng=3\nnondead works"
+},
+"88_codeopt": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "okay\nokay\nokay: 42 1"
+},
+"89_nocode_wanted": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "begin\ntimeout=2\ntimeout=1\ntimeout=2\ntimeout=1\ntimeout=2\ntimeout=1\ntimeout=2\ntimeout=1\ntimeout=2\ntimeout=1\ntimeout=2\ntimeout=1\nend"
+},
+"90_struct-init": {
+"by": "its file, gcc",
+"rc": 0,
+"text": "ce: 1 12\ngs: 1 2 3 4\ngs2: 1 2 3 4\ngt: 68 65 6c 6c 6f 0 0 0 0 0 0 0 0 0 0 0 2a\ngu: 3 5 6 7 8 4 68 75 68 75 0 0 0 0 0 0 0 0 0 0 0 0 2b\ngu2: 3 5 6 7 8 4 68 75 68 75 0 0 0 0 0 0 0 0 0 0 0 0 2b\ngu3: 3 5 6 7 8 4 68 75 68 75 0 0 0 0 0 0 0 0 0 0 0 0 2b\ngu4: 3 5 6 7 0 5 62 6c 61 0 0 0 0 0 0 0 0 0 0 0 0 0 2c\ngs3: 1 2 3 4\ngv: 3 4 5 6 68 61 68 61 0 0 0 0 0 0 0 0 0 0 0 0 2d 2e\ngv2: 7 8 9 a 68 69 68 69 0 0 0 0 0 0 0 0 0 0 0 0 2f 30\ngv3: 7 8 9 a 68 6f 68 6f 0 0 0 0 0 0 0 0 0 0 0 0 31 32\nsinit16: 1 0 0 0 2 0 0 0\ngw: 1 2 3 4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\ngsu: 5 6\nguv: 6 5 0 0\nguv.b: 5\nguv2: 8 7 0 0\nguv3: 7 8 0 0\ngssu1: 5 0 0 0 3 0 0 0\ngssu2: 5 0 0 0 3 0 0 0\nphdr: 6 5 4 3 0 0 0 0 0 0 0 0 0 0 0 0 9 8 7 6 0 0 0 0 0 0 0 0 0 0 0 0\nls: 1 2 3 4\nls2: 1 2 3 4\nlt: 68 65 6c 6c 6f 0 0 0 0 0 0 0 0 0 0 0 2a\nlu: 3 5 6 7 8 4 68 75 68 75 0 0 0 0 0 0 0 0 0 0 0 0 2b\nlu1: 3 1 2 3 4 4 68 75 68 75 0 0 0 0 0 0 0 0 0 0 0 0 2b\nlu2: 3 1 2 3 4 4 68 75 68 75 0 0 0 0 0 0 0 0 0 0 0 0 2b\nls21: 1 2 3 4\nlu21: 3 1 2 3 4 4 68 75 68 75 0 0 0 0 0 0 0 0 0 0 0 0 2b\nlu22: 3 1 2 3 4 4 68 75 68 75 0 0 0 0 0 0 0 0 0 0 0 0 2b\nlu3: 3 5 6 7 8 4 68 75 68 75 0 0 0 0 0 0 0 0 0 0 0 0 2b\nlu4: 3 5 6 7 0 5 62 6c 61 0 0 0 0 0 0 0 0 0 0 0 0 0 2c\nls3: 1 2 3 4\nlv: 3 4 5 6 68 61 68 61 0 0 0 0 0 0 0 0 0 0 0 0 2d 2e\nlv2: 1 2 3 4 68 69 68 69 0 0 0 0 0 0 0 0 0 0 0 0 2f 30\nlv3: 7 8 9 a 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 32\nlt2: 0 9 9 9 43 43 43 43 42 42 42 0 0 0 0 0 1\nlssu1: 5 0 0 0 3 0 0 0\nlssu2: 5 0 0 0 3 0 0 0\nflow: 9 8 7 6 0 0 0 0 0 0 0 0 0 0 0 0 6 5 4 3 0 0 0 0 0 0 0 0 0 0 0 0\nls4: 1 2 3 4\none\n(0)\nni\nfour\none\n(0)\nni\nfour\n 1 1 2 2\nmdfa glob: 30 - 3 4 5 6 7 8 3 4 5 6 7 8 3 4 5 6 7 8 9 0 0 10 0 0 97 98 99 0 0 0\nmdfa locl: 30 - 3 4 5 6 7 8 3 4 5 6 7 8 3 4 5 6 7 8 9 0 0 10 0 0 97 98 99 0 0 0\nsea_fill0: okay\nsea_fill1: okay\nsea_fill2: okay\n1438\ntest_init_struct_from_struct: 1 2 3 4 - 1 2 3 4 - 3 4 5 6\ntest_init_bf: 1 2 3"
+},
+"91_ptr_longlong_arith32": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "data = \"0123-5678\""
+},
+"92_enum_bitfield": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": ""
+},
+"93_integer_promotion": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "   signed : s.u3\n   signed : s.u31\n unsigned : s.u32\n   signed : s.ul31\n unsigned : s.ul32\n   signed : s.ull31\n unsigned : s.ull32\n unsigned : s.ull33\n unsigned : s.ull64\n   signed : s.c\n\n   signed : (1 ? s.u3 : 1)\n   signed : (1 ? s.u31 : 1)\n unsigned : (1 ? s.u32 : 1)\n   signed : (1 ? s.ul31 : 1)\n unsigned : (1 ? s.ul32 : 1)\n   signed : (1 ? s.ull31 : 1)\n unsigned : (1 ? s.ull32 : 1)\n unsigned : (1 ? s.ull33 : 1)\n unsigned : (1 ? s.ull64 : 1)\n   signed : (1 ? s.c : 1)\n\n   signed : s.u3 << 1\n   signed : s.u31 << 1\n unsigned : s.u32 << 1\n   signed : s.ul31 << 1\n unsigned : s.ul32 << 1\n   signed : s.ull31 << 1\n unsigned : s.ull32 << 1\n unsigned : s.ull33 << 1\n unsigned : s.ull64 << 1\n   signed : s.c << 1\n\n   signed : +s.u3\n   signed : +s.u31\n unsigned : +s.u32\n   signed : +s.ul31\n unsigned : +s.ul32\n   signed : +s.ull31\n unsigned : +s.ull32\n unsigned : +s.ull33\n unsigned : +s.ull64\n   signed : +s.c\n\n   signed : -s.u3\n   signed : -s.u31\n unsigned : -s.u32\n   signed : -s.ul31\n unsigned : -s.ul32\n   signed : -s.ull31\n unsigned : -s.ull32\n unsigned : -s.ull33\n unsigned : -s.ull64\n   signed : -s.c\n\n   signed : ~s.u3\n   signed : ~s.u31\n unsigned : ~s.u32\n   signed : ~s.ul31\n unsigned : ~s.ul32\n   signed : ~s.ull31\n unsigned : ~s.ull32\n unsigned : ~s.ull33\n unsigned : ~s.ull64\n   signed : ~s.c\n\n   signed : !s.u3\n   signed : !s.u31\n   signed : !s.u32\n   signed : !s.ul31\n   signed : !s.ul32\n   signed : !s.ull31\n   signed : !s.ull32\n   signed : !s.ull33\n   signed : !s.ull64\n   signed : !s.c\n\n unsigned : +(unsigned)s.u3\n unsigned : -(unsigned)s.u3\n unsigned : ~(unsigned)s.u3\n   signed : !(unsigned)s.u3"
+},
+"94_generic": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "20\n10\n20\n123\n2\n0\n5\n1\n2\n3\n4\nlong\n1\n3\n5\n1"
+},
+"97_utf8_string_literal": {
+"by": "its file, gcc, clang",
+"rc": 0,
+"text": "0068 0065 006C 006C 006F 0024 0024 4F60 597D 00A2 00A2 4E16 754C 20AC 20AC 0077 006F 0072 006C 0064"
+},
+"alloca_no_frame": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "122\n302"
+},
+"bitfields": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "fields 1322044684\npacked 2355523732"
+},
+"calls-13000011": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3889554291"
+},
+"calls-13000073": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3929351979"
+},
+"calls-13000087": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1280991906"
+},
+"calls-13000105": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1919191106"
+},
+"calls-13000240": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2740892030"
+},
+"calls-13000336": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "418256972"
+},
+"calls-13000339": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2122877267"
+},
+"calls-13000390": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1577285147"
+},
+"calls-13000430": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "472223204"
+},
+"calls-13000449": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "814485639"
+},
+"calls-13000473": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "181691770"
+},
+"calls-13000502": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2905578253"
+},
+"calls-13000542": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1036040685"
+},
+"calls-13000596": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3817261927"
+},
+"calls-13000614": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1155016013"
+},
+"calls-13000702": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4285537166"
+},
+"calls-13000767": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "329940434"
+},
+"calls-13000820": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3401180091"
+},
+"calls-13000821": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1224295127"
+},
+"calls-13000855": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3040220826"
+},
+"calls-13000861": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "437797667"
+},
+"calls-13000902": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2776768478"
+},
+"calls-13000994": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3388447092"
+},
+"calls-13001012": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2863397618"
+},
+"calls-13001089": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3192636218"
+},
+"calls-13001098": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "146927495"
+},
+"calls-13001114": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1233853921"
+},
+"calls-13001184": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3567881697"
+},
+"calls-13001193": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4065102462"
+},
+"calls-13001207": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3606585135"
+},
+"calls-13001237": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2159763351"
+},
+"calls-13001242": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3130597371"
+},
+"calls-13001245": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1766773491"
+},
+"calls-13001267": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2052471679"
+},
+"calls-13001320": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2405584192"
+},
+"calls-13001344": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "473050347"
+},
+"calls-13001405": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "707039531"
+},
+"calls-13001456": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "149290092"
+},
+"calls-13001472": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1987441505"
+},
+"calls-13001604": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2122393704"
+},
+"calls-13001607": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1113141289"
+},
+"calls-13001625": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3524817275"
+},
+"calls-13001673": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1940811642"
+},
+"calls-13001691": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2262963410"
+},
+"calls-13001732": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3321531378"
+},
+"calls-13001747": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2109907361"
+},
+"calls-13001752": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "361498504"
+},
+"calls-13001760": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2814957613"
+},
+"calls-13001782": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4247012813"
+},
+"calls-13001821": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3426357243"
+},
+"calls-13001832": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2194308137"
+},
+"calls-13001834": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3408474311"
+},
+"calls-13001850": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2421537797"
+},
+"calls-13001868": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "820596385"
+},
+"calls-13001939": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1997061577"
+},
+"calls-13001941": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "507647681"
+},
+"calls-13001981": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "361952881"
+},
+"calls_by_stored_pointer": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "8054941\n14660180286\n213"
+},
+"dbl_edges": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "add 4137815629\nsub 235245133\nmul 1078014785\ndiv 802177021\ncompare 3125517337\nconvert, sqrt 41481166\nrandom 2791992474"
+},
+"div-13000009": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "352760113"
+},
+"div-13000054": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3640549743"
+},
+"div-13000062": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3697911414"
+},
+"div-13000078": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4197286552"
+},
+"div-13000101": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3941011792"
+},
+"div-13000114": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3176444547"
+},
+"div-13000120": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "271520123"
+},
+"div-13000127": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "454353547"
+},
+"div-13000129": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1227391052"
+},
+"div-13000135": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3743485449"
+},
+"div-13000149": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3677096984"
+},
+"div-13000166": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "369420564"
+},
+"div-13000180": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "13052742"
+},
+"div-13000202": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2353877605"
+},
+"div-13000216": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "353018560"
+},
+"div-13000239": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2558721061"
+},
+"div-13000288": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "12113902"
+},
+"div-13000296": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "909318566"
+},
+"div-13000300": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "429994740"
+},
+"div-13000314": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3431655621"
+},
+"div-13000357": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3990582089"
+},
+"div-13000413": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1474717631"
+},
+"div-13000432": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4157552096"
+},
+"div-13000470": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3471877570"
+},
+"div-13000475": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "674030019"
+},
+"div-13000518": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "682607888"
+},
+"div-13000611": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3340060503"
+},
+"div-13000632": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3619285078"
+},
+"div-13000739": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "889730512"
+},
+"div-13000798": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "24071719"
+},
+"div-13000951": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2250111675"
+},
+"div-13001005": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4250368573"
+},
+"div-13001082": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2664469192"
+},
+"div-13001093": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3001050413"
+},
+"div-13001147": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2708538909"
+},
+"div-13001158": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1029182540"
+},
+"div-13001163": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "960315770"
+},
+"div-13001176": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2281879608"
+},
+"div-13001306": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3261289412"
+},
+"div-13001415": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3600992781"
+},
+"div-13001502": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3794694825"
+},
+"div-13001511": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "212807752"
+},
+"div-13001523": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1066356200"
+},
+"div-13001538": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2323731364"
+},
+"div-13001593": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2708641086"
+},
+"div-13001601": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3011436101"
+},
+"div-13001640": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2718723342"
+},
+"div-13001781": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3590965654"
+},
+"div-13001831": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1221009901"
+},
+"div-13001865": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3770068933"
+},
+"div-13001890": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "920422193"
+},
+"div-13001894": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "30031530"
+},
+"div-13001908": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2498185033"
+},
+"div-13001909": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1410637533"
+},
+"div-13001945": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "518935456"
+},
+"div-13001964": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1753979433"
+},
+"div-13001985": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2494453648"
+},
+"div64": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "unsigned 225497491\nsigned 293896979\nconstants 1514920937\npowers 1183433637\nrandom 630586250"
+},
+"flt_edges": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "0 op 4262832865\n1 op 2917765473\n2 op 49003265\n3 op 2709083585\ncompare 2478830652\nconvert 1715742867"
+},
+"for_third_part": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "13 6\n72 664295\n14 11 5\n0 0 0 0 3030 5050 4040\n18\n43444 43434 43334 0\n234 3 3 3\n105 21\n75\n12\n4 48\n16 48\n12\n1010 5\n7\n10 8\n69 10\n16 9\n4\n321\n303 3 9\n20 62"
+},
+"heap": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "heap 3475729966"
+},
+"index-13000014": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "579441584"
+},
+"index-13000026": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3125489727"
+},
+"index-13000076": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1238634443"
+},
+"index-13000100": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "30045956"
+},
+"index-13000120": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1973255542"
+},
+"index-13000126": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2965111465"
+},
+"index-13000385": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2881036839"
+},
+"index-13000421": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3939423709"
+},
+"index-13000537": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1001283447"
+},
+"index-13000540": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3614030504"
+},
+"index-13000546": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3270380228"
+},
+"index-13000581": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "817620525"
+},
+"index-13000585": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1428993273"
+},
+"index-13000595": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3290184485"
+},
+"index-13000601": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2342848284"
+},
+"index-13000605": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3710533026"
+},
+"index-13000606": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3385837869"
+},
+"index-13000650": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "483007737"
+},
+"index-13000652": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "476459963"
+},
+"index-13000659": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2143236017"
+},
+"index-13000665": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3037065463"
+},
+"index-13000699": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1045537013"
+},
+"index-13000764": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3967920768"
+},
+"index-13000773": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "291854300"
+},
+"index-13000786": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3622294744"
+},
+"index-13000802": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "699029090"
+},
+"index-13000812": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3307368907"
+},
+"index-13000823": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3521345838"
+},
+"index-13000831": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2274296475"
+},
+"index-13000861": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1264276367"
+},
+"index-13000862": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1478087906"
+},
+"index-13000893": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3200544943"
+},
+"index-13000997": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "499164386"
+},
+"index-13001164": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2639874994"
+},
+"index-13001238": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1780420800"
+},
+"index-13001260": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "460494638"
+},
+"index-13001389": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1989025368"
+},
+"index-13001394": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1775667955"
+},
+"index-13001399": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1756292205"
+},
+"index-13001416": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3327262294"
+},
+"index-13001440": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2184339403"
+},
+"index-13001455": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3631771417"
+},
+"index-13001464": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3019677606"
+},
+"index-13001482": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1198499501"
+},
+"index-13001518": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4283347414"
+},
+"index-13001534": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1374350698"
+},
+"index-13001540": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "886233207"
+},
+"index-13001560": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3051753680"
+},
+"index-13001606": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3568500577"
+},
+"index-13001617": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4035079593"
+},
+"index-13001673": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1776798761"
+},
+"index-13001732": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3261552820"
+},
+"index-13001763": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2103105991"
+},
+"index-13001779": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "63480199"
+},
+"index-13001838": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "722697071"
+},
+"index-13001841": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "707701469"
+},
+"index-13001862": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1857285882"
+},
+"index_loads_loops": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "S 3525 -2147481686 6770\nS5 -332\nmem -1541863015"
+},
+"index_loads_many_locals": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "F 1031209778\nmem 752914817"
+},
+"index_loads_nested": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "F 1031201393\nmem 752914817"
+},
+"index_loads_structs": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "F 1401424 7508 11424613010254 13596 65679 11047520\nmem 933156097"
+},
+"index_loads_types": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "A 1731 -43274 -137438953313 5341\nA -508540128 1969\nB 4939 -2198872 2652\nC 83957059 282562274\nD 567157248 10778\nE 168063092"
+},
+"initialisers": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "static 1471443607\nlocal 128317871\ntables 1178029116"
+},
+"inline": {
+"by": "the test itself",
+"rc": 0,
+"text": "right"
+},
+"jump": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "0 wrong"
+},
+"jumps": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "pointers 3987841595\nrecursion 30773\nlabels 7037308\nconditions 1918285128"
+},
+"label_after_increment": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "420 525"
+},
+"label_after_increment_more": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "534 429 7032 972\n972 972 956 952\n1418 1318 1470 1365"
+},
+"leaf-13000060": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3776462036"
+},
+"leaf-13000076": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3907159832"
+},
+"leaf-13000099": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "321279596"
+},
+"leaf-13000202": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1461089186"
+},
+"leaf-13000223": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "106386079"
+},
+"leaf-13000241": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3009952570"
+},
+"leaf-13000251": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "548508473"
+},
+"leaf-13000307": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1140998698"
+},
+"leaf-13000331": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2477431087"
+},
+"leaf-13000333": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "222290040"
+},
+"leaf-13000400": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "220703086"
+},
+"leaf-13000457": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2045551029"
+},
+"leaf-13000632": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1054096364"
+},
+"leaf-13000648": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1839766141"
+},
+"leaf-13000657": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2212732199"
+},
+"leaf-13000728": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1998899389"
+},
+"leaf-13000750": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2545526156"
+},
+"leaf-13000767": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2722793411"
+},
+"leaf-13000797": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4091755937"
+},
+"leaf-13000826": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1197699097"
+},
+"leaf-13000828": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3763768128"
+},
+"leaf-13000838": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3606764822"
+},
+"leaf-13000845": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3191295447"
+},
+"leaf-13000863": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1488388839"
+},
+"leaf-13000878": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1099098706"
+},
+"leaf-13000886": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1207607913"
+},
+"leaf-13001033": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3069075209"
+},
+"leaf-13001054": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3101177877"
+},
+"leaf-13001060": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2539443782"
+},
+"leaf-13001075": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1271273382"
+},
+"leaf-13001096": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "103881557"
+},
+"leaf-13001116": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "218995963"
+},
+"leaf-13001125": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "167263300"
+},
+"leaf-13001196": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1943669977"
+},
+"leaf-13001199": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1573788959"
+},
+"leaf-13001208": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "980332178"
+},
+"leaf-13001214": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3048704749"
+},
+"leaf-13001227": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1319943603"
+},
+"leaf-13001362": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4203541989"
+},
+"leaf-13001398": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3699000099"
+},
+"leaf-13001406": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3762808064"
+},
+"leaf-13001441": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2549069100"
+},
+"leaf-13001455": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2545839976"
+},
+"leaf-13001470": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4153664707"
+},
+"leaf-13001500": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2518309096"
+},
+"leaf-13001574": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3715403976"
+},
+"leaf-13001578": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3589702559"
+},
+"leaf-13001610": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2291548649"
+},
+"leaf-13001673": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2051454536"
+},
+"leaf-13001776": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2073414731"
+},
+"leaf-13001818": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "419799224"
+},
+"leaf-13001836": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1954896861"
+},
+"leaf-13001842": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1010593616"
+},
+"leaf-13001844": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3139622581"
+},
+"leaf-13001890": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1211368038"
+},
+"leaf-13001891": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1293420"
+},
+"leaf-13001945": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "112652552"
+},
+"leaf-9200012": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "519734397"
+},
+"leaf-9200046": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2719399227"
+},
+"leaf-9200050": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3475041055"
+},
+"leaf-9200055": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2534529752"
+},
+"leaf-9200151": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1618387812"
+},
+"many_args": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "20 2064980002\nmixed 9124611\nnested 3477582673"
+},
+"minus_zero_bits": {
+"by": "clang",
+"rc": 0,
+"text": "00000000 00000000 00000000"
+},
+"neg": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "80000000 ffc00001 80000000 8000000000000000 bff0000000000000 80000000 00000000 4000000000000000"
+},
+"numbers_text": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "0.10000000000000001 0.1 0.10 0 1.000000e-01\n0.33333333333333331 0.333333 0.33 0 3.333333e-01\n2.5 2.5 2.50 2 2.500000e+00\n3.5 3.5 3.50 4 3.500000e+00\n0.5 0.5 0.50 0 5.000000e-01\n1e+21 1e+21 1000000000000000000000.00 1000000000000000000000 1.000000e+21\n1e+22 1e+22 10000000000000000000000.00 10000000000000000000000 1.000000e+22\n9.9999999999999992e+22 1e+23 99999999999999991611392.00 99999999999999991611392 1.000000e+23\n1.2345678901234568e+17 1.23457e+17 123456789012345680.00 123456789012345680 1.234568e+17\n4.9406564584124654e-324 4.94066e-324 0.00 0 4.940656e-324\n2.2250738585072014e-308 2.22507e-308 0.00 0 2.225074e-308\n1.7976931348623157e+308 1.79769e+308 1.00 1 1.797693e+308\n9.9949999999999992 9.995 9.99 10 9.995000e+00\n0.044999999999999998 0.045 0.04 0 4.500000e-02\n9.9999999999999995e-08 1e-07 0.00 0 1.000000e-07\n999999.5 1e+06 999999.50 1000000 9.999995e+05\n9.9994999999999994e-05 9.9995e-05 0.00 0 9.999500e-05\n7ff0000000000000 5\n8000000000000000 7\n4028000000000000 7\n4340000000000000 16\n4340000000000000 21\n000fffffffffffff 23\n0000000000000001 8\n3ff0000000000000 34\n3ff0000000000001 34\nc05f400000000000 9\nrounding 3449218649\nsorted 2712138857\n-9223372036854775808 18446744073709551615 -42 ffff"
+},
+"offsets": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "char 3371888973\nsigned char 4111768449\nunsigned char 3371888973\nshort 4111768449\nunsigned short 3675733325\nint 4111768449\nu 1130577229\nll 4111768449\nfloat 4111768449\ndouble 4111768449\n_Bool 1011093689\nthree dimensions 3885905957"
+},
+"pack_in_inline": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1: 6 8 85658 5 5 8\n2: 685\n3: 5 3 6 3\n4: 813\n5: 5558\n6: 65 5\n8: 10 8\n9: 3450 8\n10: 858 8\n11: 855 8"
+},
+"pitfalls": {
+"by": "the test itself",
+"rc": 0,
+"text": "a9ce37928279a0ad\n512 77\nright"
+},
+"registers": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "values 202540260\npointers 38\nloop 4182772497"
+},
+"registers_designators": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1023 1064 1189 156 76"
+},
+"registers_frames_narrow": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "G 297 272 44\nH 5 4 21 33 131 185 259 324\nH 252 12 144 10913562 4358480491 170 36 44 1301\nJ -887885648 586116 -1247087640 1218316496\nN 113 21\nO 35809 77 25 233"
+},
+"registers_increments": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "420 525 945 529\n420 525 525 420\n425 529 636 633\n4062 1478\n4007 901 900 2498\n2389 846 1053 1269 1366\n558"
+},
+"registers_narrow_values": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "K -87184 -92215 601436 2032 5527\nK 2604 6 0 54922686576 2168 7"
+},
+"registers_one_way": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "-1 -1 -1 6 6 6 1 1 1 r1 920033728\n-2 12 -2 0 12 0 2 12 2 r2 4244488504\n909 -1 909 909 100 909 909 201 909 r3 1916369820\n-10 -22 -10 1 -11 1 12 0 12 r5 4258259232\n0 2 0 1 3 1 2 4 2 r6 429004944\n44 44 44 44 44 44 44 44 44 r7 1022593470\n-901 -901 -901 1100 100 100 2101 2101 1101 r8 1382544764\n7 8107 8107 0 5100 5100 1 3101 3101 r9 1917826532\n-1111 769 909 8088 8088 8088 -909 771 1111 r10 2322621528\n306 311 310 306 311 310 306 208 311 r11 2939376677"
+},
+"registers_scopes_calls": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "B 994\nB 10 registers 80109 451 4\nB 444\nC 75 182 302 63 70\nD 63 9406 40 80\nD 5 27 301 726 3071 76\nD 353 70018901659\nE 1089 68268 2889691 10761672 1968"
+},
+"results_in_registers": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "M -13904 -1086304584\nM 16167 1535032199\nM 18158 1421786113\nM 27120 1308540907\nO -10 3278\nO 4122 44843\nO 16066 -161530\nO 35822 -615841\nT 1091 1106 1102\nT 77 1134 93\nT 1152 1157 1152\nT 1170 1136 143\nT 95 1203 1180\nT 1214 1226 193\nL 125129607\nL -1859859186\nW 1196241592 38177499\nW 1189891568 -2109303224\nW 1552680874 -2108962091\nW 1527489322 -2021225516\nA -737282970 263985\nA -550441664 79272\nA 445 8009\nA 9199 5960\nA 5687 2613\nA 15771 1684\nF 5277 7843\nF 7394 6691\nF 889 4694\nF 3268 4019\nP 3771 -454355817\nP 31875 1786904739\nP 27717845 926521539\nP -2077029267 6419\nP 2135040391 834659"
+},
+"rt": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "0 wrong"
+},
+"setjmps": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "once 1929281473\ntwo 4999\n16.250\nend 43"
+},
+"shifts64": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "variable 3302274773\nconstant 3482669531\narithmetic 3903890188\n32 bits 1682293807"
+},
+"small_globals": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "globals 3339535920\naddresses 3741675429"
+},
+"stacks": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "small 2690180321\nmiddle 2748972893\nlarge 1364896857\ndeep 2829628972\ntwo arrays 969334165"
+},
+"stmt-13000026": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2950750593 21 9"
+},
+"stmt-13000079": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1327879421 28 19"
+},
+"stmt-13000137": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2091346076 24 40"
+},
+"stmt-13000180": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1981099556 17 7"
+},
+"stmt-13000310": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "723539306 33 23"
+},
+"stmt-13000315": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2811141981 22 28"
+},
+"stmt-13000326": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3331299383 42 6"
+},
+"stmt-13000390": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3410043532 35 55"
+},
+"stmt-13000395": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1628879262 30 15"
+},
+"stmt-13000448": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1366333278 41 42"
+},
+"stmt-13000503": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "185710564 41 76"
+},
+"stmt-13000530": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2253379491 25 0"
+},
+"stmt-13000545": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4092008098 41 34"
+},
+"stmt-13000548": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2432433741 10 6"
+},
+"stmt-13000562": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1880233477 34 3"
+},
+"stmt-13000579": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1376791482 9 2"
+},
+"stmt-13000615": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3972659550 42 51"
+},
+"stmt-13000683": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1591063741 26 1"
+},
+"stmt-13000741": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2433393267 6 6"
+},
+"stmt-13000773": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3856918881 32 12"
+},
+"stmt-13000787": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2286898131 25 12"
+},
+"stmt-13000796": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1285492694 14 66"
+},
+"stmt-13000949": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "869088590 11 6"
+},
+"stmt-13000978": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3591315616 12 3"
+},
+"stmt-13001040": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "990322006 18 6"
+},
+"stmt-13001059": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "893790452 10 0"
+},
+"stmt-13001101": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3979271256 18 6"
+},
+"stmt-13001109": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2128331649 30 12"
+},
+"stmt-13001123": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3887103321 32 151"
+},
+"stmt-13001136": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2918216121 42 8"
+},
+"stmt-13001137": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "117354890 27 54"
+},
+"stmt-13001203": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2668680274 12 0"
+},
+"stmt-13001212": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3038423923 27 3"
+},
+"stmt-13001278": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1508262930 30 9"
+},
+"stmt-13001294": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2950003732 25 27"
+},
+"stmt-13001302": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3945630493 34 27"
+},
+"stmt-13001305": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1030037048 9 6"
+},
+"stmt-13001349": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1837603611 21 10"
+},
+"stmt-13001355": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3482630801 23 19"
+},
+"stmt-13001420": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2332976150 50 54"
+},
+"stmt-13001438": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3947275130 28 0"
+},
+"stmt-13001482": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "960172656 18 63"
+},
+"stmt-13001511": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2551050063 17 36"
+},
+"stmt-13001524": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4230692907 18 15"
+},
+"stmt-13001548": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2930312554 20 9"
+},
+"stmt-13001560": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2814308917 34 51"
+},
+"stmt-13001578": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "130838958 17 0"
+},
+"stmt-13001613": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3410235118 36 33"
+},
+"stmt-13001727": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3094432451 15 57"
+},
+"stmt-13001745": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1858962894 7 3"
+},
+"stmt-13001782": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "170655570 37 27"
+},
+"stmt-13001790": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3742263006 30 1"
+},
+"stmt-13001791": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1879526396 50 63"
+},
+"stmt-13001910": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4268688551 18 3"
+},
+"stmt-13001955": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "9984113 27 12"
+},
+"stmt-13001979": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "320479947 25 3"
+},
+"strings": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "memcpy 1\nmemmove 1\nmemset 1\ncompare 2106571265\nothers 1886874231\nlarge 108735"
+},
+"structs_by_value": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "to 9 1227962553\nto 40 3396334646\nlarge 2467967288\n17179869188.000 51539607560.750 85899345936.000 120259084304.250 154618822684.000 188978561047.750 223338299432.000 mixed 1"
+},
+"switches": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "dense 2727289230\nsparse 3966746160\nwide 3924739462\nchar 4077260264\nduff 2429884801\nnested 1895511053"
+},
+"types-20": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "0 size 4\n0 kind int\n0 neg 1\n0 neg2 1\n0 wide -20\n0 minus 20\n0 not 19\n0 shr -10\n0 dbl -20\n0 cond 11\n0 lnot 0\n1 size 4\n1 kind ulong\n1 neg 0\n1 neg2 0\n1 wide 255\n1 minus 4294967041\n1 not 4294967040\n1 shr 127\n1 dbl 255\n1 cond 11\n1 lnot 0\n2 size 8\n2 kind double\n2 neg 1\n2 dbl -20\n2 third -6.66667\n2 cond 11\n2 lnot 0\n3 size 4\n3 kind unsigned\n3 neg 0\n3 neg2 0\n3 wide 0\n3 minus 0\n3 not 4294967295\n3 shr 0\n3 dbl 0\n3 cond 22\n3 lnot 1\n4 size 2\n4 kind short\n4 neg 1\n4 neg2 1\n4 wide -1\n4 minus 1\n4 not 0\n4 shr -1\n4 dbl -1\n4 cond 11\n4 lnot 0\n5 size 4\n5 kind int\n5 neg 0\n5 neg2 1\n5 wide 1\n5 minus -1\n5 not -2\n5 shr 0\n5 dbl 1\n5 cond 11\n5 lnot 0\n6 size 1\n6 kind char\n6 neg 0\n6 neg2 1\n6 wide 1\n6 minus -1\n6 not -2\n6 shr 0\n6 dbl 1\n6 cond 11\n6 lnot 0\n7 size 1\n7 kind schar\n7 neg 1\n7 neg2 1\n7 wide -128\n7 minus 128\n7 not 127\n7 shr -64\n7 dbl -128\n7 cond 11\n7 lnot 0\n8 size 1\n8 kind schar\n8 neg 1\n8 neg2 1\n8 wide -4\n8 minus 4\n8 not 3\n8 shr -2\n8 dbl -4\n8 cond 11\n8 lnot 0\n9 size 1\n9 kind uchar\n9 neg 0\n9 neg2 0\n9 wide 21\n9 minus -21\n9 not -22\n9 shr 10\n9 dbl 21\n9 cond 11\n9 lnot 0\n10 size 4\n10 kind ulong\n10 neg 0\n10 neg2 0\n10 wide 4294967294\n10 minus 2\n10 not 1\n10 shr 2147483647\n10 dbl 4294967294\n10 cond 11\n10 lnot 0\n11 size 4\n11 kind int\n11 neg 1\n11 neg2 1\n11 wide -3\n11 minus 3\n11 not 2\n11 shr -2\n11 dbl -3\n11 cond 11\n11 lnot 0\n12 size 4\n12 kind ulong\n12 neg 0\n12 neg2 0\n12 wide 2\n12 minus 4294967294\n12 not 4294967293\n12 shr 1\n12 dbl 2\n12 cond 11\n12 lnot 0\n13 size 4\n13 kind ulong\n13 neg 0\n13 neg2 0\n13 wide 0\n13 minus 0\n13 not 4294967295\n13 shr 0\n13 dbl 0\n13 cond 22\n13 lnot 1\n14 size 8\n14 kind ullong\n14 neg 0\n14 neg2 0\n14 wide 0\n14 minus 0\n14 not -1\n14 shr 0\n14 dbl 0\n14 cond 22\n14 lnot 1\n15 size 4\n15 kind unsigned\n15 neg 0\n15 neg2 0\n15 wide 4000000001\n15 minus 294967295\n15 not 294967294\n15 shr 2000000000\n15 dbl 4000000001\n15 cond 11\n15 lnot 0\n16 size 4\n16 kind int\n16 neg 0\n16 neg2 1\n16 wide 0\n16 minus 0\n16 not -1\n16 shr 0\n16 dbl 0\n16 cond 22\n16 lnot 1\n17 size 4\n17 kind unsigned\n17 neg 0\n17 neg2 0\n17 wide 0\n17 minus 0\n17 not 4294967295\n17 shr 0\n17 dbl 0\n17 cond 22\n17 lnot 1\n18 size 4\n18 kind unsigned\n18 neg 0\n18 neg2 0\n18 wide 3\n18 minus 4294967293\n18 not 4294967292\n18 shr 1\n18 dbl 3\n18 cond 11\n18 lnot 0\n(open)\n19 neg 0\n19 neg2 0\n19 wide 21\n19 minus -21\n19 not -22\n19 shr 10\n19 dbl 21\n19 cond 11\n19 lnot 0\n20 size 4\n20 kind ulong\n20 neg 0\n20 neg2 0\n20 wide 4294967295\n20 minus 1\n20 not 0\n20 shr 2147483647\n20 dbl 4294967295\n20 cond 11\n20 lnot 0\n21 size 4\n21 kind int\n21 neg 0\n21 neg2 1\n21 wide 0\n21 minus 0\n21 not -1\n21 shr 0\n21 dbl 0\n21 cond 22\n21 lnot 1\n22 size 4\n22 kind int\n22 neg 0\n22 neg2 1\n22 wide 0\n22 minus 0\n22 not -1\n22 shr 0\n22 dbl 0\n22 cond 22\n22 lnot 1\n23 size 4\n23 kind int\n23 neg 0\n23 neg2 1\n23 wide 1\n23 minus -1\n23 not -2\n23 shr 0\n23 dbl 1\n23 cond 11\n23 lnot 0\n24 size 4\n24 kind int\n24 neg 0\n24 neg2 1\n24 wide 0\n24 minus 0\n24 not -1\n24 shr 0\n24 dbl 0\n24 cond 22\n24 lnot 1\n25 size 4\n25 kind int\n25 neg 0\n25 neg2 1\n25 wide 0\n25 minus 0\n25 not -1\n25 shr 0\n25 dbl 0\n25 cond 22\n25 lnot 1\n26 size 4\n26 kind int\n26 neg 0\n26 neg2 1\n26 wide 1\n26 minus -1\n26 not -2\n26 shr 0\n26 dbl 1\n26 cond 11\n26 lnot 0\n27 size 1\n27 kind schar\n27 neg 1\n27 neg2 1\n27 wide -3\n27 minus 3\n27 not 2\n27 shr -2\n27 dbl -3\n27 cond 11\n27 lnot 0\n28 size 4\n28 kind int\n28 neg 1\n28 neg2 1\n28 wide -7\n28 minus 7\n28 not 6\n28 shr -4\n28 dbl -7\n28 cond 11\n28 lnot 0\n29 size 4\n29 kind int\n29 neg 0\n29 neg2 1\n29 wide 0\n29 minus 0\n29 not -1\n29 shr 0\n29 dbl 0\n29 cond 22\n29 lnot 1\n30 size 4\n30 kind int\n30 neg 0\n30 neg2 1\n30 wide 0\n30 minus 0\n30 not -1\n30 shr 0\n30 dbl 0\n30 cond 22\n30 lnot 1\n31 size 8\n31 kind double\n31 neg 0\n31 dbl 2.14748e+09\n31 third 7.15828e+08\n31 cond 11\n31 lnot 0\n32 size 4\n32 kind int\n32 neg 0\n32 neg2 1\n32 wide 1\n32 minus -1\n32 not -2\n32 shr 0\n32 dbl 1\n32 cond 11\n32 lnot 0\n33 size 4\n33 kind int\n33 neg 0\n33 neg2 1\n33 wide 1\n33 minus -1\n33 not -2\n33 shr 0\n33 dbl 1\n33 cond 11\n33 lnot 0\n34 size 4\n34 kind llp\n34 wide 3\n34 null 0\n34 cond 11\n34 lnot 0\n(open)\n35 neg 0\n35 neg2 0\n35 wide 5\n35 minus -5\n35 not -6\n35 shr 2\n35 dbl 5\n35 cond 11\n35 lnot 0\n36 size 4\n36 kind int\n36 neg 0\n36 neg2 1\n36 wide 1\n36 minus -1\n36 not -2\n36 shr 0\n36 dbl 1\n36 cond 11\n36 lnot 0\n37 size 4\n37 kind int\n37 neg 0\n37 neg2 1\n37 wide 1\n37 minus -1\n37 not -2\n37 shr 0\n37 dbl 1\n37 cond 11\n37 lnot 0\n(open)\n38 neg 1\n38 neg2 1\n38 wide -100\n38 minus 100\n38 not 99\n38 shr -50\n38 dbl -100\n38 cond 11\n38 lnot 0\n39 size 8\n39 kind llong\n39 neg 0\n39 neg2 0\n39 wide 9223372036854775807\n39 minus -9223372036854775807\n39 not -9223372036854775808\n39 shr 4611686018427387903\n39 dbl 9223372036854775808\n39 cond 11\n39 lnot 0\n40 size 1\n40 kind schar\n40 neg 0\n40 neg2 1\n40 wide 1\n40 minus -1\n40 not -2\n40 shr 0\n40 dbl 1\n40 cond 11\n40 lnot 0\n41 size 2\n41 kind ushort\n41 neg 0\n41 neg2 1\n41 wide 1\n41 minus -1\n41 not -2\n41 shr 0\n41 dbl 1\n41 cond 11\n41 lnot 0\n42 size 8\n42 kind double\n42 neg 1\n42 dbl -2\n42 third -0.666667\n42 cond 11\n42 lnot 0\n43 size 4\n43 kind int\n43 neg 0\n43 neg2 1\n43 wide 0\n43 minus 0\n43 not -1\n43 shr 0\n43 dbl 0\n43 cond 22\n43 lnot 1\n44 size 1\n44 kind bool\n44 neg 0\n44 neg2 1\n44 wide 0\n44 minus 0\n44 not -1\n44 shr 0\n44 dbl 0\n44 cond 22\n44 lnot 1\n45 size 4\n45 kind unsigned\n45 neg 0\n45 neg2 0\n45 wide 0\n45 minus 0\n45 not 4294967295\n45 shr 0\n45 dbl 0\n45 cond 22\n45 lnot 1\n46 size 8\n46 kind llong\n46 neg 1\n46 neg2 1\n46 wide -201\n46 minus 201\n46 not 200\n46 shr -101\n46 dbl -201\n46 cond 11\n46 lnot 0\n47 size 8\n47 kind llong\n47 neg 0\n47 neg2 0\n47 wide 19\n47 minus -19\n47 not -20\n47 shr 9\n47 dbl 19\n47 cond 11\n47 lnot 0\n48 size 4\n48 kind unsigned\n48 neg 0\n48 neg2 0\n48 wide 4294967295\n48 minus 1\n48 not 0\n48 shr 2147483647\n48 dbl 4294967295\n48 cond 11\n48 lnot 0\n(open)\n(open)\n49 neg 1\n49 neg2 1\n49 wide -9\n49 minus 9\n49 not 8\n49 shr -5\n49 dbl -9\n49 cond 11\n49 lnot 0\n50 size 4\n50 kind int\n50 neg 0\n50 neg2 1\n50 wide 0\n50 minus 0\n50 not -1\n50 shr 0\n50 dbl 0\n50 cond 22\n50 lnot 1\n51 size 1\n51 kind uchar\n51 neg 0\n51 neg2 1\n51 wide 0\n51 minus 0\n51 not -1\n51 shr 0\n51 dbl 0\n51 cond 22\n51 lnot 1\n52 size 4\n52 kind long\n52 neg 0\n52 neg2 0\n52 wide 300\n52 minus -300\n52 not -301\n52 shr 150\n52 dbl 300\n52 cond 11\n52 lnot 0\n53 size 8\n53 kind double\n53 neg 1\n53 dbl -1\n53 third -0.333333\n53 cond 11\n53 lnot 0\n54 size 4\n54 kind int\n54 neg 0\n54 neg2 1\n54 wide 1\n54 minus -1\n54 not -2\n54 shr 0\n54 dbl 1\n54 cond 11\n54 lnot 0\n55 size 4\n55 kind ulong\n55 neg 0\n55 neg2 0\n55 wide 1\n55 minus 4294967295\n55 not 4294967294\n55 shr 0\n55 dbl 1\n55 cond 11\n55 lnot 0\n56 size 4\n56 kind int\n56 neg 0\n56 neg2 1\n56 wide 1\n56 minus -1\n56 not -2\n56 shr 0\n56 dbl 1\n56 cond 11\n56 lnot 0\n57 size 8\n57 kind llong\n57 neg 0\n57 neg2 0\n57 wide 18\n57 minus -18\n57 not -19\n57 shr 9\n57 dbl 18\n57 cond 11\n57 lnot 0\n58 size 4\n58 kind long\n58 neg 1\n58 neg2 1\n58 wide -1\n58 minus 1\n58 not 0\n58 shr -1\n58 dbl -1\n58 cond 11\n58 lnot 0\n59 size 4\n59 kind int\n59 neg 0\n59 neg2 1\n59 wide 0\n59 minus 0\n59 not -1\n59 shr 0\n59 dbl 0\n59 cond 22\n59 lnot 1\n(open)\n(open)\n60 neg 1\n60 neg2 1\n60 wide -19\n60 minus 19\n60 not 18\n60 shr -10\n60 dbl -19\n60 cond 11\n60 lnot 0\n61 size 1\n(open)\n61 neg 1\n61 neg2 1\n61 wide -2\n61 minus 2\n61 not 1\n61 shr -1\n61 dbl -2\n61 cond 11\n61 lnot 0\n62 size 4\n62 kind int\n62 neg 0\n62 neg2 1\n62 wide 1\n62 minus -1\n62 not -2\n62 shr 0\n62 dbl 1\n62 cond 11\n62 lnot 0\n63 size 4\n63 kind int\n63 neg 0\n63 neg2 1\n63 wide 0\n63 minus 0\n63 not -1\n63 shr 0\n63 dbl 0\n63 cond 22\n63 lnot 1\n64 size 4\n64 kind float\n64 neg 0\n64 dbl 2.5\n64 third 0.833333\n64 cond 11\n64 lnot 0\n65 size 4\n65 kind int\n65 neg 1\n65 neg2 1\n65 wide -2\n65 minus 2\n65 not 1\n65 shr -1\n65 dbl -2\n65 cond 11\n65 lnot 0\n66 size 4\n66 kind int\n66 neg 0\n66 neg2 1\n66 wide 1\n66 minus -1\n66 not -2\n66 shr 0\n66 dbl 1\n66 cond 11\n66 lnot 0\n67 size 4\n67 kind charp\n67 wide 2147483649\n67 null 0\n67 cond 11\n67 lnot 0\n68 size 4\n68 kind int\n68 neg 0\n68 neg2 1\n68 wide 0\n68 minus 0\n68 not -1\n68 shr 0\n68 dbl 0\n68 cond 22\n68 lnot 1\n69 size 4\n69 kind int\n69 neg 0\n69 neg2 1\n69 wide 0\n69 minus 0\n69 not -1\n69 shr 0\n69 dbl 0\n69 cond 22\n69 lnot 1\n70 size 4\n70 kind charp\n70 wide 65537\n70 null 0\n70 cond 11\n70 lnot 0\n71 size 1\n71 kind char\n71 neg 0\n71 neg2 1\n71 wide 1\n71 minus -1\n71 not -2\n71 shr 0\n71 dbl 1\n71 cond 11\n71 lnot 0\n72 size 4\n72 kind int\n72 neg 0\n72 neg2 0\n72 wide 4\n72 minus -4\n72 not -5\n72 shr 2\n72 dbl 4\n72 cond 11\n72 lnot 0\n73 size 8\n73 kind llong\n73 neg 0\n73 neg2 0\n73 wide 2147483647\n73 minus -2147483647\n73 not -2147483648\n73 shr 1073741823\n73 dbl 2147483647\n73 cond 11\n73 lnot 0\n74 size 8\n74 kind double\n74 neg 0\n74 dbl 65535\n74 third 21845\n74 cond 11\n74 lnot 0\n75 size 8\n75 kind ullong\n75 neg 0\n75 neg2 0\n75 wide 1\n75 minus -1\n75 not -2\n75 shr 0\n75 dbl 1\n75 cond 11\n75 lnot 0\n76 size 4\n76 kind int\n76 neg 0\n76 neg2 1\n76 wide 1\n76 minus -1\n76 not -2\n76 shr 0\n76 dbl 1\n76 cond 11\n76 lnot 0\n77 size 1\n77 kind schar\n77 neg 1\n77 neg2 1\n77 wide -8\n77 minus 8\n77 not 7\n77 shr -4\n77 dbl -8\n77 cond 11\n77 lnot 0\n78 size 4\n78 kind unsigned\n78 neg 0\n78 neg2 0\n78 wide 294967295\n78 minus 4000000001\n78 not 4000000000\n78 shr 147483647\n78 dbl 294967295\n78 cond 11\n78 lnot 0\n79 size 4\n79 kind int\n79 neg 1\n79 neg2 1\n79 wide -2\n79 minus 2\n79 not 1\n79 shr -1\n79 dbl -2\n79 cond 11\n79 lnot 0\n80 size 4\n80 kind float\n80 neg 0\n80 dbl 2.5\n80 third 0.833333\n80 cond 11\n80 lnot 0\n81 size 4\n81 kind int\n81 neg 0\n81 neg2 1\n81 wide 0\n81 minus 0\n81 not -1\n81 shr 0\n81 dbl 0\n81 cond 22\n81 lnot 1\n82 size 4\n82 kind ulong\n82 neg 0\n82 neg2 0\n82 wide 0\n82 minus 0\n82 not 4294967295\n82 shr 0\n82 dbl 0\n82 cond 22\n82 lnot 1\n83 size 4\n83 kind int\n83 neg 0\n83 neg2 1\n83 wide 1\n83 minus -1\n83 not -2\n83 shr 0\n83 dbl 1\n83 cond 11\n83 lnot 0\n84 size 4\n84 kind int\n84 neg 0\n84 neg2 1\n84 wide 0\n84 minus 0\n84 not -1\n84 shr 0\n84 dbl 0\n84 cond 22\n84 lnot 1\n85 size 8\n85 kind ullong\n85 neg 0\n85 neg2 0\n85 wide 0\n85 minus 0\n85 not -1\n85 shr 0\n85 dbl 0\n85 cond 22\n85 lnot 1\n86 size 4\n86 kind int\n86 neg 0\n86 neg2 1\n86 wide 1\n86 minus -1\n86 not -2\n86 shr 0\n86 dbl 1\n86 cond 11\n86 lnot 0\n87 size 8\n87 kind ullong\n87 neg 0\n87 neg2 0\n87 wide 1\n87 minus -1\n87 not -2\n87 shr 0\n87 dbl 1\n87 cond 11\n87 lnot 0\n88 size 4\n88 kind int\n88 neg 1\n88 neg2 1\n88 wide -1\n88 minus 1\n88 not 0\n88 shr -1\n88 dbl -1\n88 cond 11\n88 lnot 0\n89 size 4\n89 kind int\n89 neg 0\n89 neg2 0\n89 wide 2147483647\n89 minus -2147483647\n89 not -2147483648\n89 shr 1073741823\n89 dbl 2147483647\n89 cond 11\n89 lnot 0\n90 size 4\n90 kind int\n90 neg 0\n90 neg2 1\n90 wide 1\n90 minus -1\n90 not -2\n90 shr 0\n90 dbl 1\n90 cond 11\n90 lnot 0\n91 size 1\n91 kind bool\n91 neg 0\n91 neg2 1\n91 wide 1\n91 minus -1\n91 not -2\n91 shr 0\n91 dbl 1\n91 cond 11\n91 lnot 0\n92 size 1\n92 kind uchar\n92 neg 0\n92 neg2 0\n92 wide 255\n92 minus -255\n92 not -256\n92 shr 127\n92 dbl 255\n92 cond 11\n92 lnot 0\n93 size 4\n93 kind int\n93 neg 0\n93 neg2 1\n93 wide 0\n93 minus 0\n93 not -1\n93 shr 0\n93 dbl 0\n93 cond 22\n93 lnot 1\n94 size 4\n94 kind int\n94 neg 0\n94 neg2 1\n94 wide 0\n94 minus 0\n94 not -1\n94 shr 0\n94 dbl 0\n94 cond 22\n94 lnot 1\n95 size 4\n95 kind llp\n95 wide 16\n95 null 0\n95 cond 11\n95 lnot 0\n96 size 1\n96 kind bool\n96 neg 0\n96 neg2 1\n96 wide 1\n96 minus -1\n96 not -2\n96 shr 0\n96 dbl 1\n96 cond 11\n96 lnot 0\n97 size 4\n97 kind int\n97 neg 0\n97 neg2 1\n97 wide 0\n97 minus 0\n97 not -1\n97 shr 0\n97 dbl 0\n97 cond 22\n97 lnot 1\n98 size 8\n98 kind ullong\n98 neg 0\n98 neg2 0\n98 wide 2\n98 minus -2\n98 not -3\n98 shr 1\n98 dbl 2\n98 cond 11\n98 lnot 0\n99 size 8\n99 kind llong\n99 neg 0\n99 neg2 1\n99 wide 1\n99 minus -1\n99 not -2\n99 shr 0\n99 dbl 1\n99 cond 11\n99 lnot 0\n100 size 4\n100 kind ulong\n100 neg 0\n100 neg2 0\n100 wide 0\n100 minus 0\n100 not 4294967295\n100 shr 0\n100 dbl 0\n100 cond 22\n100 lnot 1\n101 size 4\n101 kind int\n101 neg 0\n101 neg2 1\n101 wide 0\n101 minus 0\n101 not -1\n101 shr 0\n101 dbl 0\n101 cond 22\n101 lnot 1\n102 size 4\n102 kind int\n102 neg 0\n102 neg2 1\n102 wide 1\n102 minus -1\n102 not -2\n102 shr 0\n102 dbl 1\n102 cond 11\n102 lnot 0\n(open)\n(open)\n103 neg 1\n103 neg2 1\n103 wide -100\n103 minus 100\n103 not 99\n103 shr -50\n103 dbl -100\n103 cond 11\n103 lnot 0\n104 size 4\n104 kind int\n104 neg 0\n104 neg2 1\n104 wide 1\n104 minus -1\n104 not -2\n104 shr 0\n104 dbl 1\n104 cond 11\n104 lnot 0\n105 size 4\n105 kind unsigned\n105 neg 0\n105 neg2 0\n105 wide 4294967289\n105 minus 7\n105 not 6\n105 shr 2147483644\n105 dbl 4294967289\n105 cond 11\n105 lnot 0\n106 size 4\n(open)\n106 neg 0\n106 neg2 0\n106 wide 872\n106 minus -872\n106 not -873\n106 shr 436\n106 dbl 872\n106 cond 11\n106 lnot 0\n107 size 2\n107 kind short\n107 neg 0\n107 neg2 1\n107 wide 0\n107 minus 0\n107 not -1\n107 shr 0\n107 dbl 0\n107 cond 22\n107 lnot 1\n108 size 4\n108 kind int\n108 neg 0\n108 neg2 1\n108 wide 0\n108 minus 0\n108 not -1\n108 shr 0\n108 dbl 0\n108 cond 22\n108 lnot 1\n109 size 4\n109 kind unsigned\n109 neg 0\n109 neg2 0\n109 wide 4000000000\n109 minus 294967296\n109 not 294967295\n109 shr 2000000000\n109 dbl 4000000000\n109 cond 11\n109 lnot 0\n110 size 4\n110 kind int\n110 neg 0\n110 neg2 1\n110 wide 1\n110 minus -1\n110 not -2\n110 shr 0\n110 dbl 1\n110 cond 11\n110 lnot 0\n111 size 8\n111 kind double\n111 neg 0\n111 dbl 0\n111 third 0\n111 cond 22\n111 lnot 1\n112 size 4\n112 kind int\n112 neg 0\n112 neg2 1\n112 wide 1\n112 minus -1\n112 not -2\n112 shr 0\n112 dbl 1\n112 cond 11\n112 lnot 0\n113 size 4\n113 kind int\n113 neg 0\n113 neg2 1\n113 wide 1\n113 minus -1\n113 not -2\n113 shr 0\n113 dbl 1\n113 cond 11\n113 lnot 0\n114 size 4\n114 kind unsigned\n114 neg 0\n114 neg2 0\n114 wide 4294967294\n114 minus 2\n114 not 1\n114 shr 2147483647\n114 dbl 4294967294\n114 cond 11\n114 lnot 0\n115 size 4\n115 kind int\n115 neg 1\n115 neg2 1\n115 wide -1\n115 minus 1\n115 not 0\n115 shr -1\n115 dbl -1\n115 cond 11\n115 lnot 0\n116 size 2\n116 kind short\n116 neg 0\n116 neg2 0\n116 wide 2\n116 minus -2\n116 not -3\n116 shr 1\n116 dbl 2\n116 cond 11\n116 lnot 0\n117 size 4\n117 kind long\n117 neg 0\n117 neg2 1\n117 wide 0\n117 minus 0\n117 not -1\n117 shr 0\n117 dbl 0\n117 cond 22\n117 lnot 1\n118 size 1\n118 kind uchar\n118 neg 0\n118 neg2 0\n118 wide 253\n118 minus -253\n118 not -254\n118 shr 126\n118 dbl 253\n118 cond 11\n118 lnot 0\n119 size 4\n119 kind voidp\n119 wide 0\n119 null 1\n119 cond 22\n119 lnot 1"
+},
+"types-23": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "0 size 4\n0 kind int\n0 neg 1\n0 neg2 1\n0 wide -7\n0 minus 7\n0 not 6\n0 shr -4\n0 dbl -7\n0 cond 11\n0 lnot 0\n1 size 4\n1 kind intp\n1 wide 13\n1 null 0\n1 cond 11\n1 lnot 0\n2 size 4\n2 kind int\n2 neg 0\n2 neg2 1\n2 wide 0\n2 minus 0\n2 not -1\n2 shr 0\n2 dbl 0\n2 cond 22\n2 lnot 1\n3 size 8\n3 kind llong\n3 neg 1\n3 neg2 1\n3 wide -16\n3 minus 16\n3 not 15\n3 shr -8\n3 dbl -16\n3 cond 11\n3 lnot 0\n4 size 4\n4 kind ulong\n4 neg 0\n4 neg2 0\n4 wide 4294967294\n4 minus 2\n4 not 1\n4 shr 2147483647\n4 dbl 4294967294\n4 cond 11\n4 lnot 0\n5 size 4\n5 kind unsigned\n5 neg 0\n5 neg2 0\n5 wide 0\n5 minus 0\n5 not 4294967295\n5 shr 0\n5 dbl 0\n5 cond 22\n5 lnot 1\n6 size 8\n6 kind double\n6 neg 1\n6 dbl -3.25\n6 third -1.08333\n6 cond 11\n6 lnot 0\n7 size 4\n7 kind int\n7 neg 0\n7 neg2 1\n7 wide 0\n7 minus 0\n7 not -1\n7 shr 0\n7 dbl 0\n7 cond 22\n7 lnot 1\n8 size 4\n8 kind ulong\n8 neg 0\n8 neg2 0\n8 wide 1\n8 minus 4294967295\n8 not 4294967294\n8 shr 0\n8 dbl 1\n8 cond 11\n8 lnot 0\n9 size 1\n9 kind char\n9 neg 0\n9 neg2 1\n9 wide 1\n9 minus -1\n9 not -2\n9 shr 0\n9 dbl 1\n9 cond 11\n9 lnot 0\n10 size 4\n10 kind int\n10 neg 0\n10 neg2 1\n10 wide 1\n10 minus -1\n10 not -2\n10 shr 0\n10 dbl 1\n10 cond 11\n10 lnot 0\n11 size 8\n11 kind double\n11 neg 0\n11 dbl 0\n11 third 0\n11 cond 22\n11 lnot 1\n12 size 4\n12 kind ulong\n12 neg 0\n12 neg2 0\n12 wide 2\n12 minus 4294967294\n12 not 4294967293\n12 shr 1\n12 dbl 2\n12 cond 11\n12 lnot 0\n13 size 4\n13 kind float\n13 neg 0\n13 dbl 2.5\n13 third 0.833333\n13 cond 11\n13 lnot 0\n14 size 1\n14 kind bool\n14 neg 0\n14 neg2 1\n14 wide 0\n14 minus 0\n14 not -1\n14 shr 0\n14 dbl 0\n14 cond 22\n14 lnot 1\n15 size 4\n15 kind int\n15 neg 0\n15 neg2 1\n15 wide 0\n15 minus 0\n15 not -1\n15 shr 0\n15 dbl 0\n15 cond 22\n15 lnot 1\n16 size 1\n16 kind bool\n16 neg 0\n16 neg2 1\n16 wide 0\n16 minus 0\n16 not -1\n16 shr 0\n16 dbl 0\n16 cond 22\n16 lnot 1\n17 size 4\n17 kind float\n17 neg 1\n17 dbl -1\n17 third -0.333333\n17 cond 11\n17 lnot 0\n18 size 8\n18 kind ullong\n18 neg 0\n18 neg2 0\n18 wide 1\n18 minus -1\n18 not -2\n18 shr 0\n18 dbl 1\n18 cond 11\n18 lnot 0\n19 size 1\n19 kind char\n19 neg 0\n19 neg2 0\n19 wide 44\n19 minus -44\n19 not -45\n19 shr 22\n19 dbl 44\n19 cond 11\n19 lnot 0\n20 size 4\n20 kind int\n20 neg 0\n20 neg2 0\n20 wide 97\n20 minus -97\n20 not -98\n20 shr 48\n20 dbl 97\n20 cond 11\n20 lnot 0\n21 size 4\n21 kind int\n21 neg 0\n21 neg2 1\n21 wide 0\n21 minus 0\n21 not -1\n21 shr 0\n21 dbl 0\n21 cond 22\n21 lnot 1\n22 size 4\n22 kind int\n22 neg 0\n22 neg2 0\n22 wide 3\n22 minus -3\n22 not -4\n22 shr 1\n22 dbl 3\n22 cond 11\n22 lnot 0\n23 size 1\n23 kind bool\n23 neg 0\n23 neg2 1\n23 wide 1\n23 minus -1\n23 not -2\n23 shr 0\n23 dbl 1\n23 cond 11\n23 lnot 0\n24 size 4\n24 kind int\n24 neg 0\n24 neg2 0\n24 wide 97\n24 minus -97\n24 not -98\n24 shr 48\n24 dbl 97\n24 cond 11\n24 lnot 0\n25 size 8\n25 kind double\n25 neg 1\n25 dbl -3.25\n25 third -1.08333\n25 cond 11\n25 lnot 0\n26 size 4\n26 kind int\n26 neg 1\n26 neg2 1\n26 wide -32768\n26 minus 32768\n26 not 32767\n26 shr -16384\n26 dbl -32768\n26 cond 11\n26 lnot 0\n27 size 4\n27 kind int\n27 neg 0\n27 neg2 1\n27 wide 0\n27 minus 0\n27 not -1\n27 shr 0\n27 dbl 0\n27 cond 22\n27 lnot 1\n28 size 4\n28 kind int\n28 neg 0\n28 neg2 0\n28 wide 2147483644\n28 minus -2147483644\n28 not -2147483645\n28 shr 1073741822\n28 dbl 2147483644\n28 cond 11\n28 lnot 0\n29 size 4\n29 kind int\n29 neg 0\n29 neg2 1\n29 wide 0\n29 minus 0\n29 not -1\n29 shr 0\n29 dbl 0\n29 cond 22\n29 lnot 1\n30 size 4\n30 kind int\n30 neg 0\n30 neg2 1\n30 wide 1\n30 minus -1\n30 not -2\n30 shr 0\n30 dbl 1\n30 cond 11\n30 lnot 0\n31 size 1\n31 kind char\n31 neg 0\n31 neg2 1\n31 wide 1\n31 minus -1\n31 not -2\n31 shr 0\n31 dbl 1\n31 cond 11\n31 lnot 0\n32 size 1\n32 kind uchar\n32 neg 0\n32 neg2 0\n32 wide 2\n32 minus -2\n32 not -3\n32 shr 1\n32 dbl 2\n32 cond 11\n32 lnot 0\n33 size 4\n33 kind unsigned\n33 neg 0\n33 neg2 0\n33 wide 5\n33 minus 4294967291\n33 not 4294967290\n33 shr 2\n33 dbl 5\n33 cond 11\n33 lnot 0\n34 size 4\n34 kind int\n34 neg 0\n34 neg2 1\n34 wide 1\n34 minus -1\n34 not -2\n34 shr 0\n34 dbl 1\n34 cond 11\n34 lnot 0\n35 size 4\n35 kind int\n35 neg 0\n35 neg2 1\n35 wide 1\n35 minus -1\n35 not -2\n35 shr 0\n35 dbl 1\n35 cond 11\n35 lnot 0\n36 size 8\n36 kind double\n36 neg 0\n36 dbl 3e+09\n36 third 1e+09\n36 cond 11\n36 lnot 0\n37 size 4\n37 kind int\n37 neg 0\n37 neg2 1\n37 wide 1\n37 minus -1\n37 not -2\n37 shr 0\n37 dbl 1\n37 cond 11\n37 lnot 0\n38 size 2\n38 kind ushort\n38 neg 0\n38 neg2 1\n38 wide 0\n38 minus 0\n38 not -1\n38 shr 0\n38 dbl 0\n38 cond 22\n38 lnot 1\n(open)\n(open)\n39 neg 0\n39 neg2 0\n39 wide 21\n39 minus -21\n39 not -22\n39 shr 10\n39 dbl 21\n39 cond 11\n39 lnot 0\n40 size 8\n40 kind ullong\n40 neg 0\n40 neg2 0\n40 wide 5\n40 minus -5\n40 not -6\n40 shr 2\n40 dbl 5\n40 cond 11\n40 lnot 0\n41 size 4\n41 kind int\n41 neg 0\n41 neg2 1\n41 wide 0\n41 minus 0\n41 not -1\n41 shr 0\n41 dbl 0\n41 cond 22\n41 lnot 1\n42 size 4\n42 kind int\n42 neg 0\n42 neg2 1\n42 wide 1\n42 minus -1\n42 not -2\n42 shr 0\n42 dbl 1\n42 cond 11\n42 lnot 0\n43 size 1\n43 kind uchar\n43 neg 0\n43 neg2 0\n43 wide 5\n43 minus -5\n43 not -6\n43 shr 2\n43 dbl 5\n43 cond 11\n43 lnot 0\n44 size 4\n44 kind int\n44 neg 0\n44 neg2 1\n44 wide 1\n44 minus -1\n44 not -2\n44 shr 0\n44 dbl 1\n44 cond 11\n44 lnot 0\n45 size 4\n45 kind charp\n45 wide 3\n45 null 0\n45 cond 11\n45 lnot 0\n46 size 8\n(open)\n46 neg 0\n46 neg2 0\n46 wide 0\n46 minus 0\n(open)\n46 shr 0\n46 dbl 0\n46 cond 22\n46 lnot 1\n47 size 4\n47 kind ulong\n47 neg 0\n47 neg2 0\n47 wide 4294967295\n47 minus 1\n47 not 0\n47 shr 2147483647\n47 dbl 4294967295\n47 cond 11\n47 lnot 0\n48 size 2\n48 kind short\n48 neg 0\n48 neg2 1\n48 wide 1\n48 minus -1\n48 not -2\n48 shr 0\n48 dbl 1\n48 cond 11\n48 lnot 0\n49 size 4\n49 kind int\n49 neg 0\n49 neg2 1\n49 wide 0\n49 minus 0\n49 not -1\n49 shr 0\n49 dbl 0\n49 cond 22\n49 lnot 1\n50 size 1\n50 kind uchar\n50 neg 0\n50 neg2 0\n50 wide 7\n50 minus -7\n50 not -8\n50 shr 3\n50 dbl 7\n50 cond 11\n50 lnot 0\n51 size 4\n51 kind int\n51 neg 0\n51 neg2 1\n51 wide 1\n51 minus -1\n51 not -2\n51 shr 0\n51 dbl 1\n51 cond 11\n51 lnot 0\n52 size 1\n(open)\n52 neg 0\n52 neg2 0\n52 wide 5\n52 minus -5\n52 not -6\n52 shr 2\n52 dbl 5\n52 cond 11\n52 lnot 0\n53 size 4\n53 kind int\n53 neg 0\n53 neg2 0\n53 wide 2147483647\n53 minus -2147483647\n53 not -2147483648\n53 shr 1073741823\n53 dbl 2147483647\n53 cond 11\n53 lnot 0\n54 size 4\n54 kind int\n54 neg 0\n54 neg2 1\n54 wide 0\n54 minus 0\n54 not -1\n54 shr 0\n54 dbl 0\n54 cond 22\n54 lnot 1\n55 size 4\n55 kind unsigned\n55 neg 0\n55 neg2 0\n55 wide 2147483648\n55 minus 2147483648\n55 not 2147483647\n55 shr 1073741824\n55 dbl 2147483648\n55 cond 11\n55 lnot 0\n56 size 4\n56 kind int\n56 neg 0\n56 neg2 0\n56 wide 255\n56 minus -255\n56 not -256\n56 shr 127\n56 dbl 255\n56 cond 11\n56 lnot 0\n57 size 4\n57 kind int\n57 neg 0\n57 neg2 1\n57 wide 1\n57 minus -1\n57 not -2\n57 shr 0\n57 dbl 1\n57 cond 11\n57 lnot 0\n58 size 4\n58 kind intp\n58 wide 2147483647\n58 null 0\n58 cond 11\n58 lnot 0\n59 size 4\n59 kind int\n59 neg 0\n59 neg2 1\n59 wide 1\n59 minus -1\n59 not -2\n59 shr 0\n59 dbl 1\n59 cond 11\n59 lnot 0\n(open)\n60 neg 0\n60 neg2 0\n60 wide 274877906944\n(open)\n(open)\n60 shr 137438953472\n60 dbl 274877906944\n60 cond 11\n60 lnot 0\n61 size 4\n(open)\n61 neg 0\n61 neg2 1\n61 wide 0\n61 minus 0\n61 not -1\n61 shr 0\n61 dbl 0\n61 cond 22\n61 lnot 1\n62 size 8\n(open)\n62 neg 1\n62 neg2 1\n62 wide -2147483652\n62 minus 2147483652\n62 not 2147483651\n62 shr -1073741826\n62 dbl -2147483652\n62 cond 11\n62 lnot 0\n63 size 1\n63 kind uchar\n63 neg 0\n63 neg2 0\n63 wide 255\n63 minus -255\n63 not -256\n63 shr 127\n63 dbl 255\n63 cond 11\n63 lnot 0\n64 size 4\n64 kind unsigned\n64 neg 0\n64 neg2 0\n64 wide 10\n64 minus 4294967286\n64 not 4294967285\n64 shr 5\n64 dbl 10\n64 cond 11\n64 lnot 0\n65 size 4\n65 kind ulong\n65 neg 0\n65 neg2 0\n65 wide 1\n65 minus 4294967295\n65 not 4294967294\n65 shr 0\n65 dbl 1\n65 cond 11\n65 lnot 0\n66 size 4\n66 kind int\n66 neg 0\n66 neg2 0\n66 wide 2\n66 minus -2\n66 not -3\n66 shr 1\n66 dbl 2\n66 cond 11\n66 lnot 0\n67 size 4\n67 kind charp\n67 wide 4294967277\n67 null 0\n67 cond 11\n67 lnot 0\n68 size 4\n68 kind unsigned\n68 neg 0\n68 neg2 0\n68 wide 0\n68 minus 0\n68 not 4294967295\n68 shr 0\n68 dbl 0\n68 cond 22\n68 lnot 1\n69 size 1\n69 kind uchar\n69 neg 0\n69 neg2 1\n69 wide 1\n69 minus -1\n69 not -2\n69 shr 0\n69 dbl 1\n69 cond 11\n69 lnot 0\n70 size 8\n70 kind ullong\n70 neg 0\n70 neg2 0\n70 wide 1\n70 minus -1\n70 not -2\n70 shr 0\n70 dbl 1\n70 cond 11\n70 lnot 0\n71 size 4\n71 kind int\n71 neg 0\n71 neg2 1\n71 wide 1\n71 minus -1\n71 not -2\n71 shr 0\n71 dbl 1\n71 cond 11\n71 lnot 0\n72 size 4\n72 kind int\n72 neg 0\n72 neg2 0\n72 wide 300\n72 minus -300\n72 not -301\n72 shr 150\n72 dbl 300\n72 cond 11\n72 lnot 0\n73 size 8\n73 kind llong\n73 neg 0\n73 neg2 0\n73 wide 524280\n73 minus -524280\n73 not -524281\n73 shr 262140\n73 dbl 524280\n73 cond 11\n73 lnot 0\n74 size 4\n74 kind gp\n74 wide 65535\n74 null 0\n74 cond 11\n74 lnot 0\n75 size 8\n75 kind ullong\n75 neg 0\n75 neg2 0\n75 wide 1\n75 minus -1\n75 not -2\n75 shr 0\n75 dbl 1\n75 cond 11\n75 lnot 0\n76 size 4\n76 kind int\n76 neg 0\n76 neg2 1\n76 wide 0\n76 minus 0\n76 not -1\n76 shr 0\n76 dbl 0\n76 cond 22\n76 lnot 1\n77 size 1\n77 kind char\n77 neg 0\n77 neg2 0\n77 wide 255\n77 minus -255\n77 not -256\n77 shr 127\n77 dbl 255\n77 cond 11\n77 lnot 0\n78 size 4\n78 kind int\n78 neg 1\n78 neg2 1\n78 wide -1\n78 minus 1\n78 not 0\n78 shr -1\n78 dbl -1\n78 cond 11\n78 lnot 0\n79 size 4\n79 kind gp\n79 wide 1\n79 null 0\n79 cond 11\n79 lnot 0\n80 size 4\n80 kind long\n80 neg 1\n80 neg2 0\n80 wide -2147483647\n80 minus 2147483647\n80 not 2147483646\n80 shr -1073741824\n80 dbl -2147483647\n80 cond 11\n80 lnot 0\n81 size 4\n81 kind int\n81 neg 0\n81 neg2 1\n81 wide 1\n81 minus -1\n81 not -2\n81 shr 0\n81 dbl 1\n81 cond 11\n81 lnot 0\n82 size 8\n82 kind double\n82 neg 0\n82 dbl 4e+09\n82 third 1.33333e+09\n82 cond 11\n82 lnot 0\n83 size 8\n83 kind llong\n83 neg 0\n83 neg2 0\n83 wide 97\n83 minus -97\n83 not -98\n83 shr 48\n83 dbl 97\n83 cond 11\n83 lnot 0\n84 size 4\n84 kind int\n84 neg 0\n84 neg2 1\n84 wide 1\n84 minus -1\n84 not -2\n84 shr 0\n84 dbl 1\n84 cond 11\n84 lnot 0\n(open)\n85 neg 0\n85 neg2 0\n85 wide 21\n85 minus -21\n85 not -22\n85 shr 10\n85 dbl 21\n85 cond 11\n85 lnot 0\n86 size 2\n(open)\n86 neg 0\n86 neg2 0\n86 wide 300\n86 minus -300\n86 not -301\n86 shr 150\n86 dbl 300\n86 cond 11\n86 lnot 0\n87 size 1\n87 kind schar\n87 neg 1\n87 neg2 1\n87 wide -128\n87 minus 128\n87 not 127\n87 shr -64\n87 dbl -128\n87 cond 11\n87 lnot 0\n88 size 4\n88 kind int\n88 neg 0\n88 neg2 1\n88 wide 1\n88 minus -1\n88 not -2\n88 shr 0\n88 dbl 1\n88 cond 11\n88 lnot 0\n89 size 4\n89 kind ulong\n89 neg 0\n89 neg2 0\n89 wide 1\n89 minus 4294967295\n89 not 4294967294\n89 shr 0\n89 dbl 1\n89 cond 11\n89 lnot 0\n90 size 4\n90 kind int\n90 neg 0\n90 neg2 1\n90 wide 1\n90 minus -1\n90 not -2\n90 shr 0\n90 dbl 1\n90 cond 11\n90 lnot 0\n91 size 8\n91 kind double\n91 neg 0\n91 dbl 0\n91 third 0\n91 cond 22\n91 lnot 1\n92 size 4\n92 kind int\n92 neg 0\n92 neg2 1\n92 wide 0\n92 minus 0\n92 not -1\n92 shr 0\n92 dbl 0\n92 cond 22\n92 lnot 1\n93 size 4\n93 kind ulong\n93 neg 0\n93 neg2 0\n93 wide 12\n93 minus 4294967284\n93 not 4294967283\n93 shr 6\n93 dbl 12\n93 cond 11\n93 lnot 0\n94 size 4\n94 kind int\n94 neg 0\n94 neg2 1\n94 wide 0\n94 minus 0\n94 not -1\n94 shr 0\n94 dbl 0\n94 cond 22\n94 lnot 1\n95 size 4\n95 kind ulong\n95 neg 0\n95 neg2 0\n95 wide 294967290\n95 minus 4000000006\n95 not 4000000005\n95 shr 147483645\n95 dbl 294967290\n95 cond 11\n95 lnot 0\n96 size 4\n96 kind float\n96 neg 0\n96 dbl 2.94967e+08\n96 third 9.83224e+07\n96 cond 11\n96 lnot 0\n97 size 4\n97 kind int\n97 neg 1\n97 neg2 1\n97 wide -1\n97 minus 1\n97 not 0\n97 shr -1\n97 dbl -1\n97 cond 11\n97 lnot 0\n98 size 4\n98 kind unsigned\n98 neg 0\n98 neg2 0\n98 wide 0\n98 minus 0\n98 not 4294967295\n98 shr 0\n98 dbl 0\n98 cond 22\n98 lnot 1\n99 size 4\n99 kind int\n99 neg 0\n99 neg2 1\n99 wide 1\n99 minus -1\n99 not -2\n99 shr 0\n99 dbl 1\n99 cond 11\n99 lnot 0\n100 size 4\n100 kind gp\n100 wide 1\n100 null 0\n100 cond 11\n100 lnot 0\n101 size 1\n101 kind schar\n101 neg 1\n101 neg2 1\n101 wide -4\n101 minus 4\n101 not 3\n101 shr -2\n101 dbl -4\n101 cond 11\n101 lnot 0\n102 size 4\n102 kind unsigned\n102 neg 0\n102 neg2 0\n102 wide 294967296\n102 minus 4000000000\n102 not 3999999999\n102 shr 147483648\n102 dbl 294967296\n102 cond 11\n102 lnot 0\n103 size 8\n103 kind double\n103 neg 0\n103 dbl 1\n103 third 0.333333\n103 cond 11\n103 lnot 0\n104 size 4\n(open)\n104 neg 1\n104 neg2 1\n104 wide -252\n104 minus 252\n104 not 251\n104 shr -126\n104 dbl -252\n104 cond 11\n104 lnot 0\n105 size 4\n105 kind int\n105 neg 0\n105 neg2 1\n105 wide 1\n105 minus -1\n105 not -2\n105 shr 0\n105 dbl 1\n105 cond 11\n105 lnot 0\n106 size 4\n106 kind int\n106 neg 0\n106 neg2 0\n106 wide 97\n106 minus -97\n106 not -98\n106 shr 48\n106 dbl 97\n106 cond 11\n106 lnot 0\n(open)\n107 neg 0\n107 neg2 0\n107 wide 21\n107 minus -21\n107 not -22\n107 shr 10\n107 dbl 21\n107 cond 11\n107 lnot 0\n108 size 4\n108 kind unsigned\n108 neg 0\n108 neg2 0\n108 wide 201\n108 minus 4294967095\n108 not 4294967094\n108 shr 100\n108 dbl 201\n108 cond 11\n108 lnot 0\n109 size 1\n109 kind schar\n109 neg 1\n109 neg2 1\n109 wide -1\n109 minus 1\n109 not 0\n109 shr -1\n109 dbl -1\n109 cond 11\n109 lnot 0\n110 size 8\n110 kind double\n110 neg 1\n110 dbl -3.25\n110 third -1.08333\n110 cond 11\n110 lnot 0\n111 size 8\n111 kind llong\n111 neg 0\n111 neg2 0\n111 wide 17\n111 minus -17\n111 not -18\n111 shr 8\n111 dbl 17\n111 cond 11\n111 lnot 0\n112 size 4\n112 kind long\n112 neg 0\n112 neg2 0\n112 wide 10\n112 minus -10\n112 not -11\n112 shr 5\n112 dbl 10\n112 cond 11\n112 lnot 0\n113 size 4\n113 kind int\n113 neg 0\n113 neg2 1\n113 wide 1\n113 minus -1\n113 not -2\n113 shr 0\n113 dbl 1\n113 cond 11\n113 lnot 0\n114 size 4\n114 kind int\n114 neg 0\n114 neg2 1\n114 wide 0\n114 minus 0\n114 not -1\n114 shr 0\n114 dbl 0\n114 cond 22\n114 lnot 1\n115 size 1\n115 kind bool\n115 neg 0\n115 neg2 1\n115 wide 0\n115 minus 0\n115 not -1\n115 shr 0\n115 dbl 0\n115 cond 22\n115 lnot 1\n116 size 4\n116 kind float\n116 neg 0\n116 dbl 1\n116 third 0.333333\n116 cond 11\n116 lnot 0\n117 size 8\n(open)\n117 neg 0\n117 neg2 0\n117 wide 274877906944\n(open)\n(open)\n117 shr 137438953472\n117 dbl 274877906944\n117 cond 11\n117 lnot 0\n118 size 4\n118 kind int\n118 neg 0\n118 neg2 1\n118 wide 1\n118 minus -1\n118 not -2\n118 shr 0\n118 dbl 1\n118 cond 11\n118 lnot 0\n119 size 1\n119 kind uchar\n119 neg 0\n119 neg2 0\n119 wide 254\n119 minus -254\n119 not -255\n119 shr 127\n119 dbl 254\n119 cond 11\n119 lnot 0"
+},
+"types-35": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "0 size 8\n0 kind double\n0 neg 1\n0 dbl -3.25\n0 third -1.08333\n0 cond 11\n0 lnot 0\n1 size 8\n1 kind double\n1 neg 1\n1 dbl -3.25\n1 third -1.08333\n1 cond 11\n1 lnot 0\n2 size 4\n2 kind int\n2 neg 1\n2 neg2 1\n2 wide -1\n2 minus 1\n2 not 0\n2 shr -1\n2 dbl -1\n2 cond 11\n2 lnot 0\n3 kind uchar\n3 neg 0\n3 neg2 0\n3 wide 255\n3 minus -255\n3 not -256\n3 shr 127\n3 dbl 255\n3 cond 11\n3 lnot 0\n(open)\n4 neg 1\n4 neg2 1\n4 wide -9\n4 minus 9\n4 not 8\n4 shr -5\n4 dbl -9\n4 cond 11\n4 lnot 0\n5 size 1\n5 kind schar\n5 neg 0\n5 neg2 1\n5 wide 0\n5 minus 0\n5 not -1\n5 shr 0\n5 dbl 0\n5 cond 22\n5 lnot 1\n6 size 8\n6 kind double\n6 neg 1\n6 dbl -128\n6 third -42.6667\n6 cond 11\n6 lnot 0\n7 size 8\n7 kind double\n7 neg 0\n7 dbl 0\n7 third 0\n7 cond 22\n7 lnot 1\n8 size 4\n8 kind ulong\n8 neg 0\n8 neg2 0\n8 wide 1\n8 minus 4294967295\n8 not 4294967294\n8 shr 0\n8 dbl 1\n8 cond 11\n8 lnot 0\n9 size 4\n9 kind int\n9 neg 0\n9 neg2 1\n9 wide 1\n9 minus -1\n9 not -2\n9 shr 0\n9 dbl 1\n9 cond 11\n9 lnot 0\n10 size 4\n10 kind ulong\n10 neg 0\n10 neg2 0\n10 wide 300\n10 minus 4294966996\n10 not 4294966995\n10 shr 150\n10 dbl 300\n10 cond 11\n10 lnot 0\n(open)\n(open)\n11 neg 0\n11 neg2 0\n11 wide 31\n11 minus -31\n11 not -32\n11 shr 15\n11 dbl 31\n11 cond 11\n11 lnot 0\n12 size 4\n12 kind int\n12 neg 0\n12 neg2 1\n12 wide 1\n12 minus -1\n12 not -2\n12 shr 0\n12 dbl 1\n12 cond 11\n12 lnot 0\n13 size 4\n13 kind long\n13 neg 0\n13 neg2 1\n13 wide 1\n13 minus -1\n13 not -2\n13 shr 0\n13 dbl 1\n13 cond 11\n13 lnot 0\n14 size 4\n14 kind int\n14 neg 0\n14 neg2 1\n14 wide 1\n14 minus -1\n14 not -2\n14 shr 0\n14 dbl 1\n14 cond 11\n14 lnot 0\n15 size 4\n15 kind int\n15 neg 0\n15 neg2 1\n15 wide 1\n15 minus -1\n15 not -2\n15 shr 0\n15 dbl 1\n15 cond 11\n15 lnot 0\n16 size 4\n16 kind int\n16 neg 0\n16 neg2 1\n16 wide 1\n16 minus -1\n16 not -2\n16 shr 0\n16 dbl 1\n16 cond 11\n16 lnot 0\n17 size 8\n17 kind llong\n17 neg 1\n17 neg2 1\n17 wide -2147483648\n17 minus 2147483648\n17 not 2147483647\n17 shr -1073741824\n17 dbl -2147483648\n17 cond 11\n17 lnot 0\n18 size 2\n(open)\n18 neg 0\n18 neg2 0\n18 wide 301\n18 minus -301\n18 not -302\n18 shr 150\n18 dbl 301\n18 cond 11\n18 lnot 0\n19 size 4\n19 kind int\n19 neg 0\n19 neg2 0\n19 wide 99\n19 minus -99\n19 not -100\n19 shr 49\n19 dbl 99\n19 cond 11\n19 lnot 0\n20 size 4\n20 kind float\n20 neg 0\n20 dbl 0\n20 third 0\n20 cond 22\n20 lnot 1\n21 size 8\n21 kind double\n21 neg 0\n21 dbl 1.5\n21 third 0.5\n21 cond 11\n21 lnot 0\n22 size 4\n22 kind int\n22 neg 0\n22 neg2 1\n22 wide 1\n22 minus -1\n22 not -2\n22 shr 0\n22 dbl 1\n22 cond 11\n22 lnot 0\n23 size 4\n23 kind int\n23 neg 1\n23 neg2 1\n23 wide -294967296\n23 minus 294967296\n23 not 294967295\n23 shr -147483648\n23 dbl -294967296\n23 cond 11\n23 lnot 0\n24 size 4\n24 kind float\n24 neg 0\n24 dbl 239\n24 third 79.6667\n24 cond 11\n24 lnot 0\n25 size 4\n25 kind int\n25 neg 0\n25 neg2 1\n25 wide 0\n25 minus 0\n25 not -1\n25 shr 0\n25 dbl 0\n25 cond 22\n25 lnot 1\n26 size 4\n26 kind int\n26 neg 0\n26 neg2 1\n26 wide 0\n26 minus 0\n26 not -1\n26 shr 0\n26 dbl 0\n26 cond 22\n26 lnot 1\n27 size 4\n27 kind int\n27 neg 0\n27 neg2 1\n27 wide 0\n27 minus 0\n27 not -1\n27 shr 0\n27 dbl 0\n27 cond 22\n27 lnot 1\n28 size 4\n28 kind long\n28 neg 0\n28 neg2 1\n28 wide 1\n28 minus -1\n28 not -2\n28 shr 0\n28 dbl 1\n28 cond 11\n28 lnot 0\n29 size 4\n29 kind ulong\n29 neg 0\n29 neg2 0\n29 wide 2147483648\n29 minus 2147483648\n29 not 2147483647\n29 shr 1073741824\n29 dbl 2147483648\n29 cond 11\n29 lnot 0\n30 size 1\n30 kind char\n30 neg 0\n30 neg2 1\n30 wide 0\n30 minus 0\n30 not -1\n30 shr 0\n30 dbl 0\n30 cond 22\n30 lnot 1\n31 size 4\n31 kind ulong\n31 neg 0\n31 neg2 0\n31 wide 4\n31 minus 4294967292\n31 not 4294967291\n31 shr 2\n31 dbl 4\n31 cond 11\n31 lnot 0\n32 size 1\n32 kind bool\n32 neg 0\n32 neg2 1\n32 wide 1\n32 minus -1\n32 not -2\n32 shr 0\n32 dbl 1\n32 cond 11\n32 lnot 0\n33 size 1\n33 kind bool\n33 neg 0\n33 neg2 1\n33 wide 1\n33 minus -1\n33 not -2\n33 shr 0\n33 dbl 1\n33 cond 11\n33 lnot 0\n34 size 8\n34 kind double\n34 neg 0\n34 dbl 1\n34 third 0.333333\n34 cond 11\n34 lnot 0\n35 size 1\n35 kind uchar\n35 neg 0\n35 neg2 1\n35 wide 0\n35 minus 0\n35 not -1\n35 shr 0\n35 dbl 0\n35 cond 22\n35 lnot 1\n36 size 4\n36 kind unsigned\n36 neg 0\n36 neg2 0\n36 wide 0\n36 minus 0\n36 not 4294967295\n36 shr 0\n36 dbl 0\n36 cond 22\n36 lnot 1\n37 size 1\n37 kind uchar\n37 neg 0\n37 neg2 1\n37 wide 1\n37 minus -1\n37 not -2\n37 shr 0\n37 dbl 1\n37 cond 11\n37 lnot 0\n38 size 4\n38 kind long\n38 neg 1\n38 neg2 1\n38 wide -10\n38 minus 10\n38 not 9\n38 shr -5\n38 dbl -10\n38 cond 11\n38 lnot 0\n39 size 1\n39 kind schar\n39 neg 0\n39 neg2 0\n39 wide 5\n39 minus -5\n39 not -6\n39 shr 2\n39 dbl 5\n39 cond 11\n39 lnot 0\n40 size 4\n40 kind int\n40 neg 0\n40 neg2 1\n40 wide 0\n40 minus 0\n40 not -1\n40 shr 0\n40 dbl 0\n40 cond 22\n40 lnot 1\n41 size 4\n41 kind int\n41 neg 0\n41 neg2 1\n41 wide 1\n41 minus -1\n41 not -2\n41 shr 0\n41 dbl 1\n41 cond 11\n41 lnot 0\n42 size 4\n42 kind int\n42 neg 0\n42 neg2 1\n42 wide 1\n42 minus -1\n42 not -2\n42 shr 0\n42 dbl 1\n42 cond 11\n42 lnot 0\n43 size 4\n43 kind int\n43 neg 0\n43 neg2 1\n43 wide 1\n43 minus -1\n43 not -2\n43 shr 0\n43 dbl 1\n43 cond 11\n43 lnot 0\n44 kind ushort\n44 neg 0\n44 neg2 0\n44 wide 65535\n44 minus -65535\n44 not -65536\n44 shr 32767\n44 dbl 65535\n44 cond 11\n44 lnot 0\n45 size 8\n45 kind double\n45 neg 0\n45 dbl 0\n45 third 0\n45 cond 22\n45 lnot 1\n46 size 4\n46 kind int\n46 neg 0\n46 neg2 1\n46 wide 0\n46 minus 0\n46 not -1\n46 shr 0\n46 dbl 0\n46 cond 22\n46 lnot 1\n47 size 4\n47 kind int\n47 neg 0\n47 neg2 1\n47 wide 0\n47 minus 0\n47 not -1\n47 shr 0\n47 dbl 0\n47 cond 22\n47 lnot 1\n48 size 8\n48 kind ullong\n48 neg 0\n48 neg2 0\n48 wide 2147483647\n48 minus -2147483647\n48 not -2147483648\n48 shr 1073741823\n48 dbl 2147483647\n48 cond 11\n48 lnot 0\n49 size 4\n49 kind int\n49 neg 0\n49 neg2 0\n49 wide 97\n49 minus -97\n49 not -98\n49 shr 48\n49 dbl 97\n49 cond 11\n49 lnot 0\n50 size 2\n50 kind short\n50 neg 1\n50 neg2 1\n50 wide -3\n50 minus 3\n50 not 2\n50 shr -2\n50 dbl -3\n50 cond 11\n50 lnot 0\n51 size 4\n51 kind charp\n51 wide 0\n51 null 1\n51 cond 22\n51 lnot 1\n52 size 4\n52 kind int\n52 neg 0\n52 neg2 1\n52 wide 0\n52 minus 0\n52 not -1\n52 shr 0\n52 dbl 0\n52 cond 22\n52 lnot 1\n53 size 4\n53 kind unsigned\n53 neg 0\n53 neg2 0\n53 wide 4294967294\n53 minus 2\n53 not 1\n53 shr 2147483647\n53 dbl 4294967294\n53 cond 11\n53 lnot 0\n54 size 4\n54 kind int\n54 neg 0\n54 neg2 1\n54 wide 1\n54 minus -1\n54 not -2\n54 shr 0\n54 dbl 1\n54 cond 11\n54 lnot 0\n55 size 8\n55 kind llong\n55 neg 0\n55 neg2 0\n55 wide 4000000019\n55 minus -4000000019\n55 not -4000000020\n55 shr 2000000009\n55 dbl 4000000019\n55 cond 11\n55 lnot 0\n56 size 4\n56 kind int\n56 neg 0\n56 neg2 0\n56 wide 2147483645\n56 minus -2147483645\n56 not -2147483646\n56 shr 1073741822\n56 dbl 2147483645\n56 cond 11\n56 lnot 0\n57 size 8\n57 kind ullong\n57 neg 0\n57 neg2 0\n57 wide 0\n57 minus 0\n57 not -1\n57 shr 0\n57 dbl 0\n57 cond 22\n57 lnot 1\n58 size 1\n58 kind bool\n58 neg 0\n58 neg2 1\n58 wide 1\n58 minus -1\n58 not -2\n58 shr 0\n58 dbl 1\n58 cond 11\n58 lnot 0\n59 size 4\n59 kind unsigned\n59 neg 0\n59 neg2 0\n59 wide 5\n59 minus 4294967291\n59 not 4294967290\n59 shr 2\n59 dbl 5\n59 cond 11\n59 lnot 0\n60 size 4\n60 kind int\n60 neg 1\n60 neg2 1\n60 wide -6\n60 minus 6\n60 not 5\n60 shr -3\n60 dbl -6\n60 cond 11\n60 lnot 0\n61 size 8\n61 kind ullong\n61 neg 0\n61 neg2 0\n61 wide 1\n61 minus -1\n61 not -2\n61 shr 0\n61 dbl 1\n61 cond 11\n61 lnot 0\n62 size 1\n62 kind schar\n62 neg 1\n62 neg2 1\n62 wide -4\n62 minus 4\n62 not 3\n62 shr -2\n62 dbl -4\n62 cond 11\n62 lnot 0\n63 size 4\n63 kind int\n63 neg 0\n63 neg2 1\n63 wide 1\n63 minus -1\n63 not -2\n63 shr 0\n63 dbl 1\n63 cond 11\n63 lnot 0\n64 size 4\n64 kind int\n64 neg 0\n64 neg2 0\n64 wide 2147483644\n64 minus -2147483644\n64 not -2147483645\n64 shr 1073741822\n64 dbl 2147483644\n64 cond 11\n64 lnot 0\n65 size 4\n65 kind long\n65 neg 1\n65 neg2 0\n65 wide -2147483647\n65 minus 2147483647\n65 not 2147483646\n65 shr -1073741824\n65 dbl -2147483647\n65 cond 11\n65 lnot 0\n66 size 4\n66 kind int\n66 neg 0\n66 neg2 1\n66 wide 1\n66 minus -1\n66 not -2\n66 shr 0\n66 dbl 1\n66 cond 11\n66 lnot 0\n67 size 1\n67 kind bool\n67 neg 0\n67 neg2 1\n67 wide 1\n67 minus -1\n67 not -2\n67 shr 0\n67 dbl 1\n67 cond 11\n67 lnot 0\n68 size 4\n68 kind int\n68 neg 0\n68 neg2 1\n68 wide 1\n68 minus -1\n68 not -2\n68 shr 0\n68 dbl 1\n68 cond 11\n68 lnot 0\n69 size 2\n69 kind ushort\n69 neg 0\n69 neg2 0\n69 wide 65535\n69 minus -65535\n69 not -65536\n69 shr 32767\n69 dbl 65535\n69 cond 11\n69 lnot 0\n70 size 4\n70 kind float\n70 neg 1\n70 dbl -0.5\n70 third -0.166667\n70 cond 11\n70 lnot 0\n71 size 8\n71 kind ullong\n71 neg 0\n71 neg2 0\n71 wide 23\n71 minus -23\n71 not -24\n71 shr 11\n71 dbl 23\n71 cond 11\n71 lnot 0\n72 size 4\n72 kind long\n72 neg 1\n72 neg2 1\n72 wide -10\n72 minus 10\n72 not 9\n72 shr -5\n72 dbl -10\n72 cond 11\n72 lnot 0\n73 size 4\n73 kind int\n73 neg 0\n73 neg2 0\n73 wide 2147483647\n73 minus -2147483647\n73 not -2147483648\n73 shr 1073741823\n73 dbl 2147483647\n73 cond 11\n73 lnot 0\n74 size 4\n74 kind int\n74 neg 0\n74 neg2 1\n74 wide 0\n74 minus 0\n74 not -1\n74 shr 0\n74 dbl 0\n74 cond 22\n74 lnot 1\n75 size 4\n75 kind voidp\n75 wide 1\n75 null 0\n75 cond 11\n75 lnot 0\n76 size 4\n76 kind int\n76 neg 0\n76 neg2 0\n76 wide 255\n76 minus -255\n76 not -256\n76 shr 127\n76 dbl 255\n76 cond 11\n76 lnot 0\n(open)\n77 neg 1\n77 neg2 1\n77 wide -20\n77 minus 20\n77 not 19\n77 shr -10\n77 dbl -20\n77 cond 11\n77 lnot 0\n78 size 4\n78 kind int\n78 neg 0\n78 neg2 1\n78 wide 1\n78 minus -1\n78 not -2\n78 shr 0\n78 dbl 1\n78 cond 11\n78 lnot 0\n79 size 8\n79 kind llong\n79 neg 1\n79 neg2 1\n79 wide -20\n79 minus 20\n79 not 19\n79 shr -10\n79 dbl -20\n79 cond 11\n79 lnot 0\n80 size 4\n80 kind int\n80 neg 0\n80 neg2 1\n80 wide 0\n80 minus 0\n80 not -1\n80 shr 0\n80 dbl 0\n80 cond 22\n80 lnot 1\n81 size 4\n81 kind int\n81 neg 1\n81 neg2 1\n81 wide -2\n81 minus 2\n81 not 1\n81 shr -1\n81 dbl -2\n81 cond 11\n81 lnot 0\n82 size 4\n82 kind int\n82 neg 0\n82 neg2 1\n82 wide 0\n82 minus 0\n82 not -1\n82 shr 0\n82 dbl 0\n82 cond 22\n82 lnot 1\n83 size 4\n(open)\n83 neg 0\n83 neg2 0\n83 wide 2147483647\n83 minus -2147483647\n83 not -2147483648\n83 shr 1073741823\n83 dbl 2147483647\n83 cond 11\n83 lnot 0\n84 size 1\n84 kind bool\n84 neg 0\n84 neg2 1\n84 wide 1\n84 minus -1\n84 not -2\n84 shr 0\n84 dbl 1\n84 cond 11\n84 lnot 0\n85 size 8\n85 kind ullong\n85 neg 0\n85 neg2 0\n85 wide -4000000001\n85 minus 4000000001\n85 not 4000000000\n85 shr 9223372034854775807\n85 dbl 18446744069709551616\n85 cond 11\n85 lnot 0\n86 size 4\n86 kind int\n86 neg 1\n86 neg2 1\n86 wide -1\n86 minus 1\n86 not 0\n86 shr -1\n86 dbl -1\n86 cond 11\n86 lnot 0\n87 size 4\n87 kind float\n87 neg 0\n87 dbl 2.5\n87 third 0.833333\n87 cond 11\n87 lnot 0\n88 size 4\n88 kind int\n88 neg 0\n88 neg2 1\n88 wide 1\n88 minus -1\n88 not -2\n88 shr 0\n88 dbl 1\n88 cond 11\n88 lnot 0\n89 size 4\n89 kind int\n89 neg 1\n89 neg2 1\n89 wide -2\n89 minus 2\n89 not 1\n89 shr -1\n89 dbl -2\n89 cond 11\n89 lnot 0\n90 size 4\n90 kind int\n90 neg 1\n90 neg2 1\n90 wide -7\n90 minus 7\n90 not 6\n90 shr -4\n90 dbl -7\n90 cond 11\n90 lnot 0\n91 size 4\n91 kind int\n91 neg 0\n91 neg2 1\n91 wide 0\n91 minus 0\n91 not -1\n91 shr 0\n91 dbl 0\n91 cond 22\n91 lnot 1\n92 size 4\n92 kind int\n92 neg 0\n92 neg2 1\n92 wide 1\n92 minus -1\n92 not -2\n92 shr 0\n92 dbl 1\n92 cond 11\n92 lnot 0\n93 size 4\n93 kind float\n93 neg 0\n93 dbl 2.5\n93 third 0.833333\n93 cond 11\n93 lnot 0\n94 size 2\n94 kind ushort\n94 neg 0\n94 neg2 0\n94 wide 2\n94 minus -2\n94 not -3\n94 shr 1\n94 dbl 2\n94 cond 11\n94 lnot 0\n95 size 4\n95 kind int\n95 neg 0\n95 neg2 1\n95 wide 0\n95 minus 0\n95 not -1\n95 shr 0\n95 dbl 0\n95 cond 22\n95 lnot 1\n96 size 1\n(open)\n96 neg 1\n96 neg2 1\n96 wide -3\n96 minus 3\n96 not 2\n96 shr -2\n96 dbl -3\n96 cond 11\n96 lnot 0\n97 size 8\n97 kind llong\n97 neg 0\n97 neg2 0\n97 wide 4000000000\n97 minus -4000000000\n97 not -4000000001\n97 shr 2000000000\n97 dbl 4000000000\n97 cond 11\n97 lnot 0\n98 size 4\n98 kind ulong\n98 neg 0\n98 neg2 0\n98 wide 2147483647\n98 minus 2147483649\n98 not 2147483648\n98 shr 1073741823\n98 dbl 2147483647\n98 cond 11\n98 lnot 0\n99 size 4\n99 kind int\n99 neg 0\n99 neg2 1\n99 wide 0\n99 minus 0\n99 not -1\n99 shr 0\n99 dbl 0\n99 cond 22\n99 lnot 1\n100 size 4\n100 kind int\n100 neg 0\n100 neg2 1\n100 wide 1\n100 minus -1\n100 not -2\n100 shr 0\n100 dbl 1\n100 cond 11\n100 lnot 0\n101 size 4\n101 kind unsigned\n101 neg 0\n101 neg2 0\n101 wide 1\n101 minus 4294967295\n101 not 4294967294\n101 shr 0\n101 dbl 1\n101 cond 11\n101 lnot 0\n102 size 4\n102 kind int\n102 neg 1\n102 neg2 1\n102 wide -2\n102 minus 2\n102 not 1\n102 shr -1\n102 dbl -2\n102 cond 11\n102 lnot 0\n103 size 8\n103 kind llong\n103 neg 0\n103 neg2 0\n103 wide 4000000000\n103 minus -4000000000\n103 not -4000000001\n103 shr 2000000000\n103 dbl 4000000000\n103 cond 11\n103 lnot 0\n104 size 4\n104 kind unsigned\n104 neg 0\n104 neg2 0\n104 wide 1\n104 minus 4294967295\n104 not 4294967294\n104 shr 0\n104 dbl 1\n104 cond 11\n104 lnot 0\n105 size 4\n105 kind ulong\n105 neg 0\n105 neg2 0\n105 wide 2147483648\n105 minus 2147483648\n105 not 2147483647\n105 shr 1073741824\n105 dbl 2147483648\n105 cond 11\n105 lnot 0\n106 size 4\n106 kind int\n106 neg 0\n106 neg2 1\n106 wide 0\n106 minus 0\n106 not -1\n106 shr 0\n106 dbl 0\n106 cond 22\n106 lnot 1\n107 size 4\n107 kind int\n107 neg 0\n107 neg2 0\n107 wide 255\n107 minus -255\n107 not -256\n107 shr 127\n107 dbl 255\n107 cond 11\n107 lnot 0\n108 size 4\n108 kind int\n108 neg 0\n108 neg2 1\n108 wide 0\n108 minus 0\n108 not -1\n108 shr 0\n108 dbl 0\n108 cond 22\n108 lnot 1\n109 size 2\n109 kind ushort\n109 neg 0\n109 neg2 1\n109 wide 0\n109 minus 0\n109 not -1\n109 shr 0\n109 dbl 0\n109 cond 22\n109 lnot 1\n110 size 4\n110 kind int\n110 neg 1\n110 neg2 1\n110 wide -256\n110 minus 256\n110 not 255\n110 shr -128\n110 dbl -256\n110 cond 11\n110 lnot 0\n111 size 4\n111 kind int\n111 neg 0\n111 neg2 1\n111 wide 1\n111 minus -1\n111 not -2\n111 shr 0\n111 dbl 1\n111 cond 11\n111 lnot 0\n112 size 4\n112 kind int\n112 neg 0\n112 neg2 1\n112 wide 1\n112 minus -1\n112 not -2\n112 shr 0\n112 dbl 1\n112 cond 11\n112 lnot 0\n113 size 8\n113 kind llong\n113 neg 0\n113 neg2 1\n113 wide 0\n113 minus 0\n113 not -1\n113 shr 0\n113 dbl 0\n113 cond 22\n113 lnot 1\n114 size 4\n114 kind int\n114 neg 0\n114 neg2 1\n114 wide 0\n114 minus 0\n114 not -1\n114 shr 0\n114 dbl 0\n114 cond 22\n114 lnot 1\n115 size 4\n115 kind int\n115 neg 0\n115 neg2 1\n115 wide 1\n115 minus -1\n115 not -2\n115 shr 0\n115 dbl 1\n115 cond 11\n115 lnot 0\n116 size 8\n116 kind llong\n116 neg 1\n116 neg2 1\n116 wide -65518\n116 minus 65518\n116 not 65517\n116 shr -32759\n116 dbl -65518\n116 cond 11\n116 lnot 0\n117 size 4\n117 kind int\n117 neg 0\n117 neg2 1\n117 wide 0\n117 minus 0\n117 not -1\n117 shr 0\n117 dbl 0\n117 cond 22\n117 lnot 1\n118 size 8\n118 kind ullong\n118 neg 0\n118 neg2 0\n118 wide 2\n118 minus -2\n118 not -3\n118 shr 1\n118 dbl 2\n118 cond 11\n118 lnot 0\n119 size 8\n119 kind ullong\n119 neg 0\n119 neg2 0\n119 wide 0\n119 minus 0\n119 not -1\n119 shr 0\n119 dbl 0\n119 cond 22\n119 lnot 1"
+},
+"types-9": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "0 size 4\n0 kind int\n0 neg 0\n0 neg2 1\n0 wide 0\n0 minus 0\n0 not -1\n0 shr 0\n0 dbl 0\n0 cond 22\n0 lnot 1\n1 size 4\n1 kind ulong\n1 neg 0\n1 neg2 0\n1 wide 4294967295\n1 minus 1\n1 not 0\n1 shr 2147483647\n1 dbl 4294967295\n1 cond 11\n1 lnot 0\n2 size 4\n2 kind int\n2 neg 0\n2 neg2 1\n2 wide 0\n2 minus 0\n2 not -1\n2 shr 0\n2 dbl 0\n2 cond 22\n2 lnot 1\n3 size 2\n3 kind short\n3 neg 0\n3 neg2 0\n3 wide 300\n3 minus -300\n3 not -301\n3 shr 150\n3 dbl 300\n3 cond 11\n3 lnot 0\n4 size 2\n4 kind short\n4 neg 0\n4 neg2 0\n4 wide 299\n4 minus -299\n4 not -300\n4 shr 149\n4 dbl 299\n4 cond 11\n4 lnot 0\n5 size 4\n5 kind float\n5 neg 0\n5 dbl 2.5\n5 third 0.833333\n5 cond 11\n5 lnot 0\n6 size 8\n6 kind llong\n6 neg 0\n6 neg2 1\n6 wide 1\n6 minus -1\n6 not -2\n6 shr 0\n6 dbl 1\n6 cond 11\n6 lnot 0\n7 size 1\n(open)\n7 neg 0\n7 neg2 0\n7 wide 5\n7 minus -5\n7 not -6\n7 shr 2\n7 dbl 5\n7 cond 11\n7 lnot 0\n8 size 4\n8 kind float\n8 neg 0\n8 dbl 2.5\n8 third 0.833333\n8 cond 11\n8 lnot 0\n9 size 4\n9 kind int\n9 neg 0\n9 neg2 1\n9 wide 1\n9 minus -1\n9 not -2\n9 shr 0\n9 dbl 1\n9 cond 11\n9 lnot 0\n10 size 4\n10 kind int\n10 neg 0\n10 neg2 1\n10 wide 0\n10 minus 0\n10 not -1\n10 shr 0\n10 dbl 0\n10 cond 22\n10 lnot 1\n11 size 4\n11 kind int\n11 neg 0\n11 neg2 1\n11 wide 0\n11 minus 0\n11 not -1\n11 shr 0\n11 dbl 0\n11 cond 22\n11 lnot 1\n12 size 4\n12 kind int\n12 neg 0\n12 neg2 1\n12 wide 0\n12 minus 0\n12 not -1\n12 shr 0\n12 dbl 0\n12 cond 22\n12 lnot 1\n13 size 4\n13 kind float\n13 neg 1\n13 dbl -0.5\n13 third -0.166667\n13 cond 11\n13 lnot 0\n14 size 4\n14 kind unsigned\n14 neg 0\n14 neg2 0\n14 wide 4294967289\n14 minus 7\n14 not 6\n14 shr 2147483644\n14 dbl 4294967289\n14 cond 11\n14 lnot 0\n15 size 8\n15 kind double\n15 neg 0\n15 dbl 1\n15 third 0.333333\n15 cond 11\n15 lnot 0\n16 size 4\n16 kind llp\n16 wide 2147483647\n16 null 0\n16 cond 11\n16 lnot 0\n17 size 1\n17 kind bool\n17 neg 0\n17 neg2 1\n17 wide 1\n17 minus -1\n17 not -2\n17 shr 0\n17 dbl 1\n17 cond 11\n17 lnot 0\n18 size 4\n18 kind int\n18 neg 0\n18 neg2 1\n18 wide 1\n18 minus -1\n18 not -2\n18 shr 0\n18 dbl 1\n18 cond 11\n18 lnot 0\n19 size 8\n19 kind llong\n19 neg 0\n19 neg2 0\n19 wide 3000000001\n19 minus -3000000001\n19 not -3000000002\n19 shr 1500000000\n19 dbl 3000000001\n19 cond 11\n19 lnot 0\n20 size 1\n20 kind bool\n20 neg 0\n20 neg2 1\n20 wide 1\n20 minus -1\n20 not -2\n20 shr 0\n20 dbl 1\n20 cond 11\n20 lnot 0\n21 size 1\n21 kind uchar\n21 neg 0\n21 neg2 0\n21 wide 255\n21 minus -255\n21 not -256\n21 shr 127\n21 dbl 255\n21 cond 11\n21 lnot 0\n22 size 4\n22 kind int\n22 neg 0\n22 neg2 1\n22 wide 1\n22 minus -1\n22 not -2\n22 shr 0\n22 dbl 1\n22 cond 11\n22 lnot 0\n23 size 2\n23 kind ushort\n23 neg 0\n23 neg2 0\n23 wide 65408\n23 minus -65408\n23 not -65409\n23 shr 32704\n23 dbl 65408\n23 cond 11\n23 lnot 0\n24 size 1\n(open)\n24 neg 0\n24 neg2 1\n24 wide 0\n24 minus 0\n24 not -1\n24 shr 0\n24 dbl 0\n24 cond 22\n24 lnot 1\n25 size 4\n25 kind int\n25 neg 0\n25 neg2 1\n25 wide 1\n25 minus -1\n25 not -2\n25 shr 0\n25 dbl 1\n25 cond 11\n25 lnot 0\n26 size 2\n26 kind short\n26 neg 1\n26 neg2 1\n26 wide -32768\n26 minus 32768\n26 not 32767\n26 shr -16384\n26 dbl -32768\n26 cond 11\n26 lnot 0\n(open)\n27 neg 0\n27 neg2 0\n27 wide 2147483647\n27 minus -2147483647\n27 not -2147483648\n27 shr 1073741823\n27 dbl 2147483647\n27 cond 11\n27 lnot 0\n28 size 4\n28 kind int\n28 neg 1\n28 neg2 1\n28 wide -7\n28 minus 7\n28 not 6\n28 shr -4\n28 dbl -7\n28 cond 11\n28 lnot 0\n29 size 8\n29 kind double\n29 neg 1\n29 dbl -2.14748e+09\n29 third -7.15828e+08\n29 cond 11\n29 lnot 0\n30 size 4\n30 kind int\n30 neg 0\n30 neg2 1\n30 wide 0\n30 minus 0\n30 not -1\n30 shr 0\n30 dbl 0\n30 cond 22\n30 lnot 1\n31 size 4\n31 kind llp\n31 wide 294967295\n31 null 0\n31 cond 11\n31 lnot 0\n32 size 2\n32 kind ushort\n32 neg 0\n32 neg2 0\n32 wide 300\n32 minus -300\n32 not -301\n32 shr 150\n32 dbl 300\n32 cond 11\n32 lnot 0\n33 size 4\n33 kind long\n33 neg 1\n33 neg2 1\n33 wide -10\n33 minus 10\n33 not 9\n33 shr -5\n33 dbl -10\n33 cond 11\n33 lnot 0\n34 size 4\n34 kind int\n34 neg 0\n34 neg2 1\n34 wide 1\n34 minus -1\n34 not -2\n34 shr 0\n34 dbl 1\n34 cond 11\n34 lnot 0\n35 size 4\n35 kind gp\n35 wide 1\n35 null 0\n35 cond 11\n35 lnot 0\n36 size 4\n(open)\n36 neg 0\n36 neg2 0\n36 wide 2147483647\n(open)\n(open)\n36 shr 1073741823\n36 dbl 2147483647\n36 cond 11\n36 lnot 0\n37 size 4\n37 kind ulong\n37 neg 0\n37 neg2 0\n37 wide 13\n37 minus 4294967283\n37 not 4294967282\n37 shr 6\n37 dbl 13\n37 cond 11\n37 lnot 0\n38 size 8\n38 kind llong\n38 neg 0\n38 neg2 1\n38 wide 1\n38 minus -1\n38 not -2\n38 shr 0\n38 dbl 1\n38 cond 11\n38 lnot 0\n39 size 2\n39 kind ushort\n39 neg 0\n39 neg2 0\n39 wide 65535\n39 minus -65535\n39 not -65536\n39 shr 32767\n39 dbl 65535\n39 cond 11\n39 lnot 0\n40 size 8\n40 kind llong\n40 neg 1\n40 neg2 1\n40 wide -3000000001\n40 minus 3000000001\n40 not 3000000000\n40 shr -1500000001\n40 dbl -3000000001\n40 cond 11\n40 lnot 0\n41 size 4\n41 kind unsigned\n41 neg 0\n41 neg2 0\n41 wide 3999999999\n41 minus 294967297\n41 not 294967296\n41 shr 1999999999\n41 dbl 3999999999\n41 cond 11\n41 lnot 0\n42 size 8\n42 kind llong\n42 neg 0\n42 neg2 1\n42 wide 1\n42 minus -1\n42 not -2\n42 shr 0\n42 dbl 1\n42 cond 11\n42 lnot 0\n43 size 4\n43 kind int\n43 neg 0\n43 neg2 0\n43 wide 2\n43 minus -2\n43 not -3\n43 shr 1\n43 dbl 2\n43 cond 11\n43 lnot 0\n44 size 1\n44 kind schar\n44 neg 0\n44 neg2 0\n44 wide 84\n44 minus -84\n44 not -85\n44 shr 42\n44 dbl 84\n44 cond 11\n44 lnot 0\n45 size 2\n45 kind short\n45 neg 1\n45 neg2 1\n45 wide -2\n45 minus 2\n45 not 1\n45 shr -1\n45 dbl -2\n45 cond 11\n45 lnot 0\n46 size 4\n46 kind float\n46 neg 1\n46 dbl -1.5\n46 third -0.5\n46 cond 11\n46 lnot 0\n47 size 4\n(open)\n47 neg 0\n47 neg2 0\n47 wide 2147483646\n47 minus -2147483646\n47 not -2147483647\n47 shr 1073741823\n47 dbl 2147483646\n47 cond 11\n47 lnot 0\n48 size 4\n48 kind int\n48 neg 0\n48 neg2 1\n48 wide 0\n48 minus 0\n48 not -1\n48 shr 0\n48 dbl 0\n48 cond 22\n48 lnot 1\n49 size 4\n49 kind int\n49 neg 0\n49 neg2 1\n49 wide 0\n49 minus 0\n49 not -1\n49 shr 0\n49 dbl 0\n49 cond 22\n49 lnot 1\n50 size 8\n50 kind double\n50 neg 0\n50 dbl 9\n50 third 3\n50 cond 11\n50 lnot 0\n51 size 8\n51 kind double\n51 neg 0\n51 dbl 0\n51 third 0\n51 cond 22\n51 lnot 1\n52 size 4\n52 kind int\n52 neg 0\n52 neg2 1\n52 wide 0\n52 minus 0\n52 not -1\n52 shr 0\n52 dbl 0\n52 cond 22\n52 lnot 1\n53 size 4\n53 kind int\n53 neg 0\n53 neg2 1\n53 wide 0\n53 minus 0\n53 not -1\n53 shr 0\n53 dbl 0\n53 cond 22\n53 lnot 1\n54 size 1\n54 kind schar\n54 neg 0\n54 neg2 1\n54 wide 0\n54 minus 0\n54 not -1\n54 shr 0\n54 dbl 0\n54 cond 22\n54 lnot 1\n55 size 4\n55 kind int\n55 neg 0\n55 neg2 1\n55 wide 1\n55 minus -1\n55 not -2\n55 shr 0\n55 dbl 1\n55 cond 11\n55 lnot 0\n56 size 4\n56 kind int\n56 neg 0\n56 neg2 0\n56 wide 2\n56 minus -2\n56 not -3\n56 shr 1\n56 dbl 2\n56 cond 11\n56 lnot 0\n57 size 8\n57 kind ullong\n57 neg 0\n57 neg2 0\n57 wide 0\n57 minus 0\n57 not -1\n57 shr 0\n57 dbl 0\n57 cond 22\n57 lnot 1\n58 size 4\n58 kind ulong\n58 neg 0\n58 neg2 0\n58 wide 65535\n58 minus 4294901761\n58 not 4294901760\n58 shr 32767\n58 dbl 65535\n58 cond 11\n58 lnot 0\n59 size 2\n(open)\n59 neg 0\n59 neg2 0\n59 wide 301\n59 minus -301\n59 not -302\n59 shr 150\n59 dbl 301\n59 cond 11\n59 lnot 0\n60 size 4\n60 kind int\n60 neg 0\n60 neg2 1\n60 wide 1\n60 minus -1\n60 not -2\n60 shr 0\n60 dbl 1\n60 cond 11\n60 lnot 0\n61 size 4\n61 kind long\n61 neg 0\n61 neg2 1\n61 wide 1\n61 minus -1\n61 not -2\n61 shr 0\n61 dbl 1\n61 cond 11\n61 lnot 0\n62 size 8\n62 kind double\n62 neg 0\n62 dbl 0\n62 third 0\n62 cond 22\n62 lnot 1\n63 size 4\n63 kind int\n63 neg 1\n63 neg2 1\n63 wide -5\n63 minus 5\n63 not 4\n63 shr -3\n63 dbl -5\n63 cond 11\n63 lnot 0\n64 size 4\n64 kind int\n64 neg 0\n64 neg2 1\n64 wide 1\n64 minus -1\n64 not -2\n64 shr 0\n64 dbl 1\n64 cond 11\n64 lnot 0\n(open)\n(open)\n65 neg 1\n65 neg2 1\n65 wide -20\n65 minus 20\n65 not 19\n65 shr -10\n65 dbl -20\n65 cond 11\n65 lnot 0\n66 size 4\n66 kind ulong\n66 neg 0\n66 neg2 0\n66 wide 4294967295\n66 minus 1\n66 not 0\n66 shr 2147483647\n66 dbl 4294967295\n66 cond 11\n66 lnot 0\n67 size 4\n67 kind int\n67 neg 0\n67 neg2 0\n67 wide 32767\n67 minus -32767\n67 not -32768\n67 shr 16383\n67 dbl 32767\n67 cond 11\n67 lnot 0\n68 size 8\n68 kind llong\n68 neg 0\n68 neg2 0\n68 wide 1099511627776\n68 minus -1099511627776\n68 not -1099511627777\n68 shr 549755813888\n68 dbl 1099511627776\n68 cond 11\n68 lnot 0\n69 size 1\n69 kind schar\n69 neg 0\n69 neg2 1\n69 wide 0\n69 minus 0\n69 not -1\n69 shr 0\n69 dbl 0\n69 cond 22\n69 lnot 1\n70 size 4\n70 kind int\n70 neg 0\n70 neg2 1\n70 wide 1\n70 minus -1\n70 not -2\n70 shr 0\n70 dbl 1\n70 cond 11\n70 lnot 0\n71 size 8\n71 kind double\n71 neg 0\n71 dbl 1.5\n71 third 0.5\n71 cond 11\n71 lnot 0\n72 size 8\n72 kind ullong\n72 neg 0\n72 neg2 0\n72 wide 200\n72 minus -200\n72 not -201\n72 shr 100\n72 dbl 200\n72 cond 11\n72 lnot 0\n73 kind int\n73 neg 1\n73 neg2 1\n73 wide -6\n73 minus 6\n73 not 5\n73 shr -3\n73 dbl -6\n73 cond 11\n73 lnot 0\n74 size 1\n74 kind uchar\n74 neg 0\n74 neg2 0\n74 wide 255\n74 minus -255\n74 not -256\n74 shr 127\n74 dbl 255\n74 cond 11\n74 lnot 0\n75 size 4\n75 kind int\n75 neg 0\n75 neg2 1\n75 wide 1\n75 minus -1\n75 not -2\n75 shr 0\n75 dbl 1\n75 cond 11\n75 lnot 0\n76 size 4\n76 kind int\n76 neg 1\n76 neg2 1\n76 wide -3\n76 minus 3\n76 not 2\n76 shr -2\n76 dbl -3\n76 cond 11\n76 lnot 0\n77 size 4\n77 kind unsigned\n77 neg 0\n77 neg2 0\n77 wide 800\n77 minus 4294966496\n77 not 4294966495\n77 shr 400\n77 dbl 800\n77 cond 11\n77 lnot 0\n78 size 4\n78 kind unsigned\n78 neg 0\n78 neg2 0\n78 wide 4294967266\n78 minus 30\n78 not 29\n78 shr 2147483633\n78 dbl 4294967266\n78 cond 11\n78 lnot 0\n79 size 8\n79 kind double\n79 neg 0\n79 dbl 0\n79 third 0\n79 cond 22\n79 lnot 1\n80 size 2\n80 kind ushort\n80 neg 0\n80 neg2 1\n80 wide 0\n80 minus 0\n80 not -1\n80 shr 0\n80 dbl 0\n80 cond 22\n80 lnot 1\n81 size 4\n81 kind int\n81 neg 0\n81 neg2 1\n81 wide 1\n81 minus -1\n81 not -2\n81 shr 0\n81 dbl 1\n81 cond 11\n81 lnot 0\n82 size 1\n(open)\n82 neg 1\n82 neg2 1\n82 wide -4\n82 minus 4\n82 not 3\n82 shr -2\n82 dbl -4\n82 cond 11\n82 lnot 0\n83 size 1\n83 kind char\n83 neg 0\n83 neg2 0\n83 wide 3\n83 minus -3\n83 not -4\n83 shr 1\n83 dbl 3\n83 cond 11\n83 lnot 0\n84 size 4\n84 kind ulong\n84 neg 0\n84 neg2 0\n84 wide 4294967294\n84 minus 2\n84 not 1\n84 shr 2147483647\n84 dbl 4294967294\n84 cond 11\n84 lnot 0\n85 size 4\n85 kind int\n85 neg 0\n85 neg2 1\n85 wide 0\n85 minus 0\n85 not -1\n85 shr 0\n85 dbl 0\n85 cond 22\n85 lnot 1\n86 size 4\n86 kind int\n86 neg 0\n86 neg2 1\n86 wide 0\n86 minus 0\n86 not -1\n86 shr 0\n86 dbl 0\n86 cond 22\n86 lnot 1\n87 size 4\n87 kind unsigned\n87 neg 0\n87 neg2 0\n87 wide 199\n87 minus 4294967097\n87 not 4294967096\n87 shr 99\n87 dbl 199\n87 cond 11\n87 lnot 0\n88 kind unsigned\n88 neg 0\n88 neg2 0\n88 wide 4000000000\n88 minus 294967296\n88 not 294967295\n88 shr 2000000000\n88 dbl 4000000000\n88 cond 11\n88 lnot 0\n89 size 4\n89 kind int\n89 neg 0\n89 neg2 1\n89 wide 0\n89 minus 0\n89 not -1\n89 shr 0\n89 dbl 0\n89 cond 22\n89 lnot 1\n90 size 8\n90 kind double\n90 neg 1\n90 dbl -3.25\n90 third -1.08333\n90 cond 11\n90 lnot 0\n91 size 4\n91 kind int\n91 neg 0\n91 neg2 0\n91 wide 255\n91 minus -255\n91 not -256\n91 shr 127\n91 dbl 255\n91 cond 11\n91 lnot 0\n92 size 1\n(open)\n92 neg 1\n92 neg2 1\n92 wide -2\n92 minus 2\n92 not 1\n92 shr -1\n92 dbl -2\n92 cond 11\n92 lnot 0\n93 size 4\n93 kind int\n93 neg 0\n93 neg2 1\n93 wide 1\n93 minus -1\n93 not -2\n93 shr 0\n93 dbl 1\n93 cond 11\n93 lnot 0\n94 size 1\n(open)\n94 neg 1\n94 neg2 1\n94 wide -3\n94 minus 3\n94 not 2\n94 shr -2\n94 dbl -3\n94 cond 11\n94 lnot 0\n95 size 8\n95 kind llong\n95 neg 0\n95 neg2 0\n95 wide 19\n95 minus -19\n95 not -20\n95 shr 9\n95 dbl 19\n95 cond 11\n95 lnot 0\n96 size 2\n96 kind ushort\n96 neg 0\n96 neg2 0\n96 wide 3\n96 minus -3\n96 not -4\n96 shr 1\n96 dbl 3\n96 cond 11\n96 lnot 0\n97 size 2\n97 kind short\n97 neg 0\n97 neg2 1\n97 wide 1\n97 minus -1\n97 not -2\n97 shr 0\n97 dbl 1\n97 cond 11\n97 lnot 0\n98 size 4\n98 kind unsigned\n98 neg 0\n98 neg2 0\n98 wide 0\n98 minus 0\n98 not 4294967295\n98 shr 0\n98 dbl 0\n98 cond 22\n98 lnot 1\n99 size 8\n99 kind llong\n99 neg 0\n99 neg2 1\n99 wide 1\n99 minus -1\n99 not -2\n99 shr 0\n99 dbl 1\n99 cond 11\n99 lnot 0\n100 size 4\n100 kind int\n100 neg 0\n100 neg2 1\n100 wide 1\n100 minus -1\n100 not -2\n100 shr 0\n100 dbl 1\n100 cond 11\n100 lnot 0\n(open)\n101 neg 1\n101 neg2 1\n101 wide -5\n101 minus 5\n101 not 4\n101 shr -3\n101 dbl -5\n101 cond 11\n101 lnot 0\n102 size 1\n102 kind bool\n102 neg 0\n102 neg2 1\n102 wide 1\n102 minus -1\n102 not -2\n102 shr 0\n102 dbl 1\n102 cond 11\n102 lnot 0\n103 size 1\n103 kind uchar\n103 neg 0\n103 neg2 1\n103 wide 0\n103 minus 0\n103 not -1\n103 shr 0\n103 dbl 0\n103 cond 22\n103 lnot 1\n104 size 4\n104 kind ulong\n104 neg 0\n104 neg2 0\n104 wide 13\n104 minus 4294967283\n104 not 4294967282\n104 shr 6\n104 dbl 13\n104 cond 11\n104 lnot 0\n105 size 4\n105 kind float\n105 neg 0\n105 dbl 0\n105 third 0\n105 cond 22\n105 lnot 1\n106 size 4\n106 kind float\n106 neg 0\n106 dbl 2\n106 third 0.666667\n106 cond 11\n106 lnot 0\n107 size 1\n107 kind bool\n107 neg 0\n107 neg2 1\n107 wide 1\n107 minus -1\n107 not -2\n107 shr 0\n107 dbl 1\n107 cond 11\n107 lnot 0\n(open)\n(open)\n108 neg 0\n108 neg2 0\n108 wide 4\n108 minus -4\n108 not -5\n108 shr 2\n108 dbl 4\n108 cond 11\n108 lnot 0\n109 size 4\n109 kind int\n109 neg 0\n109 neg2 1\n109 wide 1\n109 minus -1\n109 not -2\n109 shr 0\n109 dbl 1\n109 cond 11\n109 lnot 0\n110 size 1\n110 kind uchar\n110 neg 0\n110 neg2 1\n110 wide 0\n110 minus 0\n110 not -1\n110 shr 0\n110 dbl 0\n110 cond 22\n110 lnot 1\n111 size 8\n111 kind llong\n111 neg 0\n111 neg2 0\n111 wide 1099511627776\n111 minus -1099511627776\n111 not -1099511627777\n111 shr 549755813888\n111 dbl 1099511627776\n111 cond 11\n111 lnot 0\n112 size 4\n112 kind int\n112 neg 0\n112 neg2 1\n112 wide 1\n112 minus -1\n112 not -2\n112 shr 0\n112 dbl 1\n112 cond 11\n112 lnot 0\n113 size 2\n113 kind ushort\n113 neg 0\n113 neg2 0\n113 wide 65534\n113 minus -65534\n113 not -65535\n113 shr 32767\n113 dbl 65534\n113 cond 11\n113 lnot 0\n114 size 1\n114 kind uchar\n114 neg 0\n114 neg2 1\n114 wide 1\n114 minus -1\n114 not -2\n114 shr 0\n114 dbl 1\n114 cond 11\n114 lnot 0\n115 size 2\n115 kind short\n115 neg 1\n115 neg2 1\n115 wide -32768\n115 minus 32768\n115 not 32767\n115 shr -16384\n115 dbl -32768\n115 cond 11\n115 lnot 0\n116 size 4\n116 kind long\n116 neg 0\n116 neg2 0\n116 wide 13\n116 minus -13\n116 not -14\n116 shr 6\n116 dbl 13\n116 cond 11\n116 lnot 0\n117 size 4\n117 kind long\n117 neg 1\n117 neg2 0\n117 wide -2147483647\n117 minus 2147483647\n117 not 2147483646\n117 shr -1073741824\n117 dbl -2147483647\n117 cond 11\n117 lnot 0\n118 size 4\n118 kind ulong\n118 neg 0\n118 neg2 0\n118 wide 4294967287\n118 minus 9\n118 not 8\n118 shr 2147483643\n118 dbl 4294967287\n118 cond 11\n118 lnot 0\n119 size 4\n119 kind ulong\n119 neg 0\n119 neg2 0\n119 wide 4294967292\n119 minus 4\n119 not 3\n119 shr 2147483646\n119 dbl 4294967292\n119 cond 11\n119 lnot 0"
+},
+"unaligned": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "50\n10.5\n41.5\n20.5\n16\n6 2.5 6 7"
+},
+"varargs": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "plain 2299114423\nstructures 3454019783\n66\n-5 -1099511627776  3.14 str x ff 7     | 000123 1.234568e+04 1e-05\n13 abcdefghi\n29 9\n1 2 3 4 5 6 7 8 9 10 11 12.000000"
+},
+"vars-13000002": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3201159354 5 11"
+},
+"vars-13000124": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3698906450 5 11"
+},
+"vars-13000210": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "122103184 5 11"
+},
+"vars-13000246": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2040448612 5 11"
+},
+"vars-13000300": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "668276564 4 11"
+},
+"vars-13000390": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "719681055 5 11"
+},
+"vars-13000446": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1701105961 5 11"
+},
+"vars-13000466": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3713022742 5 11"
+},
+"vars-13000538": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3977189243 5 11"
+},
+"vars-13000676": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "464262485 5 11"
+},
+"vars-13000758": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3269536911 5 11"
+},
+"vars-13000812": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2418591649 4 11"
+},
+"vars-13000842": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1674148937 5 11"
+},
+"vars-13000856": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1382644981 5 11"
+},
+"vars-13001074": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3605954641 5 11"
+},
+"vars-13001146": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3958183052 5 11"
+},
+"vars-13001318": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1292696496 5 11"
+},
+"vars-13001344": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3999752461 5 11"
+},
+"vars-13001350": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2981972044 5 11"
+},
+"vars-13001418": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1237834223 5 11"
+},
+"vars-13001440": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1943906120 5 11"
+},
+"vars-13001492": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3798544118 5 11"
+},
+"vars-13001494": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3666184829 5 11"
+},
+"vars-13001508": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "115577317 5 11"
+},
+"vars-13001516": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2407829323 5 11"
+},
+"vars-13001530": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2373467481 5 11"
+},
+"vars-13001566": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "413367332 5 11"
+},
+"vars-13001616": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "4254951717 5 11"
+},
+"vars-13001710": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2163076573 5 11"
+},
+"vars-13001738": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2439529503 5 11"
+},
+"vars-13001756": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2147367964 5 11"
+},
+"vars-13001852": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1171876733 6 11"
+},
+"vars-13001884": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2782698620 5 11"
+},
+"vars-13001928": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "793894374 5 11"
+},
+"vars-13001934": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1546896284 5 11"
+},
+"vars-13002274": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1804393711 4 11"
+},
+"vars-13002332": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2513535649 5 11"
+},
+"vars-13002380": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "947840706 5 11"
+},
+"vars-13002486": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2936402773 5 11"
+},
+"vars-13002538": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2272296118 5 11"
+},
+"vars-13002600": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2484747825 5 11"
+},
+"vars-13002628": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1549611199 5 11"
+},
+"vars-13002674": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2276977163 5 11"
+},
+"vars-13002790": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2311472550 5 11"
+},
+"vars-13002996": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2155439659 5 11"
+},
+"vars-13003008": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "14642888 1 11"
+},
+"vars-13003108": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3463743715 5 11"
+},
+"vars-13003144": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1681189644 5 11"
+},
+"vars-13003160": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3124591808 5 11"
+},
+"vars-13003254": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2872607563 5 11"
+},
+"vars-13003368": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1881926802 4 11"
+},
+"vars-13003398": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3364454084 5 11"
+},
+"vars-13003420": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "2275488554 5 11"
+},
+"vars-13003578": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1849812156 4 11"
+},
+"vars-13003688": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3612802136 5 11"
+},
+"vars-13003860": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "3124659971 6 11"
+},
+"vars-13003918": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "1814603840 5 11"
+},
+"vla_alloca": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "arrays 808023563\nalloca 3474771603\nparameters 1374787401"
+},
+"volatile_atomic": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "values 4207048330"
+},
+"waiting_values": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "a1(2,1,-1)=9 a1(2,1,0)=9 a1(2,1,1)=9 a1 220672711 0\na2(2,1,-1)=9 a2(2,1,0)=11 a2(2,1,1)=9 a2 1280943018 0\na3(2,1,-1)=9 a3(2,1,0)=-7 a3(2,1,1)=9 a3 208352697 0\na4(2,1,-1)=9 a4(2,1,0)=8 a4(2,1,1)=9 a4 2210519531 0\na5(2,1,-1)=9 a5(2,1,0)=9 a5(2,1,1)=9 a5 3311095590 0\na6(2,1,-1)=9 a6(2,1,0)=9 a6(2,1,1)=9 a6 500532433 0\na7(2,1,-1)=9 a7(2,1,0)=9 a7(2,1,1)=9 a7 220672711 0\na8(2,1,-1)=9 a8(2,1,0)=8 a8(2,1,1)=9 a8 1747835532 0\na9(2,1,-1)=9 a9(2,1,0)=10 a9(2,1,1)=9 a9 3050984837 0\na10(2,1,-1)=9 a10(2,1,0)=10 a10(2,1,1)=9 a10 2014066277 0\na11(2,1,-1)=9 a11(2,1,0)=13 a11(2,1,1)=9 a11 1860824678 0\na12(2,1,-1)=9 a12(2,1,0)=17179869274 a12(2,1,1)=9 a12 3221645255 0\na13(2,1,-1)=9.000000 a13(2,1,0)=15.125000 a13(2,1,1)=9.000000 a13 2198420196 0\na14(2,1,-1)=9 a14(2,1,0)=-1200 a14(2,1,1)=9 a14 3181648079 0\na15(2,1,-1)=9 a15(2,1,0)=410065486 a15(2,1,1)=9 a15 1825615848 0\na16(2,1,-1)=9 a16(2,1,0)=25 a16(2,1,1)=9 a16 1736837629 0\na17(2,1,-1)=9 a17(2,1,0)=13 a17(2,1,1)=9 a17 4075840293 0\na18(2,1,-1)=9 a18(2,1,0)=929 a18(2,1,1)=9 a18 1196693004 0\na19(2,1,-1)=9 a19(2,1,0)=1164 a19(2,1,1)=9 a19 3852905024 0\na20(2,1,-1)=9 a20(2,1,0)=33 a20(2,1,1)=9 a20 1864899213 0\na21(2,1,-1)=9 a21(2,1,0)=10 a21(2,1,1)=9 a21 2823708320 0\na22(2,1,-1)=9 a22(2,1,0)=17 a22(2,1,1)=9 a22 2976528929 0\na23(2,1,-1)=9 a23(2,1,0)=6 a23(2,1,1)=9 a23 1296156209 0\na24(2,1,-1)=9 a24(2,1,0)=26 a24(2,1,1)=9 a24 1987158934 0\nb1(2,1,-1)=21035 b1(2,1,0)=0 b1(2,1,1)=10016 b1 596242360 0\nb2(2,1,-1)=2100 b2(2,1,0)=2100 b2(2,1,1)=0 b2 1058584321 0\nb3(2,1,-1)=1210 b3(2,1,0)=0 b3(2,1,1)=110 b3 2601678834 0\nb4(2,1,-1)=26 b4(2,1,0)=504 b4(2,1,1)=507 b4 1055628278 0\nb5(2,1,-1)=2 b5(2,1,0)=2 b5(2,1,1)=2 b5 2193914725 0\nb6(2,1,-1)=104 b6(2,1,0)=62 b6(2,1,1)=83 b6 1353343516 0\nc1(2,1,-1)=14 c1(2,1,0)=13 c1(2,1,1)=14 c1 155331524 0\nc2(2,1,-1)=9 c2(2,1,0)=4 c2(2,1,1)=9 c2 1667090651 0\nc3(2,1,-1)=9 c3(2,1,0)=16 c3(2,1,1)=9 c3 2248473753 0\nc4(2,1,-1)=9 c4(2,1,0)=3 c4(2,1,1)=9 c4 645821410 0\nc5(2,1,-1)=9 c5(2,1,0)=8 c5(2,1,1)=9 c5 3765796511 0\nc6(2,1,-1)=9 c6(2,1,0)=-6 c6(2,1,1)=9 c6 3035054577 0\nc7(2,1,-1)=17179869274 c7(2,1,0)=9 c7(2,1,1)=17179869274 c7 1364524007 0\nc8(2,1,-1)=13.750000 c8(2,1,0)=12.750000 c8(2,1,1)=13.750000 c8 3342619653 0\nd1(2,1,-1)=9 d1(2,1,0)=10 d1(2,1,1)=9 d1 32186210 0\nd2(2,1,-1)=9 d2(2,1,0)=11 d2(2,1,1)=9 d2 1891227315 0\nd3(2,1,-1)=9 d3(2,1,0)=919 d3(2,1,1)=9 d3 1260362846 0\nd4(2,1,-1)=9 d4(2,1,0)=-85 d4(2,1,1)=9 d4 4287484465 0\nd5(2,1,-1)=9 d5(2,1,0)=9 d5(2,1,1)=9 d5 2262780371 0\nd6(2,1,-1)=9 d6(2,1,0)=29 d6(2,1,1)=9 d6 485678207 0\ne1(2,1,-1)=2676 e1(2,1,0)=673 e1(2,1,1)=1713 e1 3390011267 0\ne2(2,1,-1)=16 e2(2,1,0)=26 e2(2,1,1)=16 e2 2077198822 0\ne3(2,1,-1)=14 e3(2,1,0)=16 e3(2,1,1)=14 e3 1176613216 0\nf1(2,1,-1)=102 f1(2,1,0)=0 f1(2,1,1)=2 f1 4222456490 875\nf2(2,1,-1)=20 f2(2,1,0)=9 f2(2,1,1)=20 f2 1453531619 8225"
+},
+"waiting_values_more": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "a1(2,1,-1)=9 a1(2,1,0)=2 a1(2,1,1)=9 a1 1569031015 0\na2(2,1,-1)=9 a2(2,1,0)=3 a2(2,1,1)=9 a2 534648119 0\na3(2,1,-1)=9 a3(2,1,0)=34 a3(2,1,1)=9 a3 1599188005 0\na4(2,1,-1)=102 a4(2,1,0)=112 a4(2,1,1)=102 a4 1021354750 0\na5(2,1,-1)=94 a5(2,1,0)=94 a5(2,1,1)=101 a5 1582044176 0\na6(2,1,-1)=39 a6(2,1,0)=89 a6(2,1,1)=39 a6 941809369 0\na7(2,1,-1)=102030 a7(2,1,0)=102030 a7(2,1,1)=0 a7 3797240008 0\na8(2,1,-1)=1019 a8(2,1,0)=1024 a8(2,1,1)=1028 a8 1393287187 0\na9(2,1,-1)=9 a9(2,1,0)=16 a9(2,1,1)=9 a9 2352944678 0\na10(2,1,-1)=204 a10(2,1,0)=206 a10(2,1,1)=204 a10 3597641620 0\na11(2,1,-1)=0.500000 a11(2,1,0)=11.750000 a11(2,1,1)=0.500000 a11 1038433348 0\na12(2,1,-1)=1125899906842624 a12(2,1,0)=3298535931906 a12(2,1,1)=1125899906842624 a12 771463388 0\na13(2,1,-1)=9 a13(2,1,0)=11 a13(2,1,1)=9 a13 3893550731 0\na14(2,1,-1)=9 a14(2,1,0)=27 a14(2,1,1)=9 a14 440321236 0\n0 2 1 2 2 2 3 2"
+},
+"zero": {
+"by": "gcc, clang",
+"rc": 0,
+"text": "0 wrong"
+}
+}

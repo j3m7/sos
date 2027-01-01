@@ -10,6 +10,8 @@ shift
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Never the PC's own headers: without the library, a program still has the library's stdint.h and the like.
 headers=(-nostdinc "-I$here/libc/include" "-I$here/libc/musl/include" "-I$tcc/include")
+# A program's data is in PSRAM, where strex never stores: atomic operations by plain instructions (the compiler's lib/thumb-atomic.S).
+runtime=("$tcc/thumb-plain-atomics.a" "$tcc/thumb-libtcc1.a")
 own=("$tcc/thumb-tcc" "-B$tcc" -nostdlib "${headers[@]}")
 if [ "${1:-}" = --libc ]; then
     shift
@@ -17,8 +19,8 @@ if [ "${1:-}" = --libc ]; then
     . "$here/tools/shared-default.sh"
     if [ "$SOS_SHARED" ]; then
         exec "${own[@]}" -D__SOS_SHARED__ "$here/out/start-so.o" "$here/out/note.o" "$@" "$here/out/libc.so.1" "$here/out/libc-local.a" \
-            "$tcc/thumb-libtcc1.a"
+            "${runtime[@]}"
     fi
-    exec "${own[@]}" "$here/out/start.o" "$here/out/note.o" "$@" "$here/out/libc.a" "$tcc/thumb-libtcc1.a"
+    exec "${own[@]}" "$here/out/start.o" "$here/out/note.o" "$@" "$here/out/libc.a" "${runtime[@]}"
 fi
-exec "${own[@]}" "-I$here/start" "-I$here/../src" "$here/start/start.c" "$here/start/note.c" "$@" "$tcc/thumb-libtcc1.a" "$tcc/memory.a"
+exec "${own[@]}" "-I$here/start" "-I$here/../src" "$here/start/start.c" "$here/start/note.c" "$@" "${runtime[@]}" "$tcc/memory.a"
