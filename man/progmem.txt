@@ -112,6 +112,10 @@ COPIES IN FLASH
     64 files and begins anew with each start of the board and with each new
     version of a file. '?': it isn't known any more.
 
+    Everybody sees this too, also how often and when last a program of root's
+    ran, after it has ended. Of one outside the system's directories only the
+    file's name is shown.
+
     'progmem empty' erases all copies, in up to 75 seconds, without asking, and
     says how many. Those that programs run from stay until the programs end; if
     the board restarts before that, run it again. Until they are erased,
