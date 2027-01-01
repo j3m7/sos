@@ -669,6 +669,12 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
+# src/core/codearea.c: the copies of programs' code in flash, with the power cut at every step (#2153).
+add_executable(test_codearea test_codearea.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/config.c
+    ${SOS_ROOT}/src/core/pins.c)
+target_include_directories(test_codearea PRIVATE ${SOS_ROOT}/src)
+add_test(NAME codearea COMMAND test_codearea)
+
 # src/core/parts.c, which the test includes: what programs share, in every order of starts and ends
 # (docs/design/shared-code.md §5). And src/shell/lslib_text.c.
 add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/lslib_text.c ${SOS_ROOT}/src/shell/termtext.c)
