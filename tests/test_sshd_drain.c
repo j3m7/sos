@@ -451,6 +451,33 @@ TEST(a_channel_closed_after_eof_while_busy_ends_the_session) {
     sh_end();
 }
 
+// The same with input the busy command hasn't read: wolfSSH keeps such a channel for its data (since
+// 1.7.0), closed all the same.
+TEST(a_channel_closed_with_input_unread_ends_the_session) {
+    ssh_session_t *ss = logged_in();
+    ss->busy = sh_reads_nothing = true;
+    uint8_t b[9 + 1000], left[1];
+    memset(b, 'x', sizeof(b));
+    b[0] = 94;                                      // CHANNEL_DATA
+    put32(put32(b + 1, 0), 1000);
+    for (int i = 0; i < 16 && wolfSSH_ChannelIdPeek(ss->ssh, 0, left, 1) <= 0; i++) {
+        nmsgs = 0;
+        msg(b, sizeof(b));
+        send_more();
+    }
+    CHECK(ssh_ringbuffer_free(&ss->rb_in) == 0);
+    CHECK(wolfSSH_ChannelIdPeek(ss->ssh, 0, left, 1) > 0);
+    CHECK(ss->cstate == CS_CONNECT);
+    nmsgs = 0;
+    channel_msg(97);
+    send_more();
+    CHECK(ss->cstate == CS_NONE);
+    CHECK(!fake_conn_open(sh_conn(0)));
+    fake_all_hang_up();
+    passes(2);
+    sh_end();
+}
+
 TEST_MAIN(
     RUN(exit_waits_until_everything_sent_is_acknowledged);
     RUN(a_slow_reader_gets_all_its_output);
@@ -463,4 +490,5 @@ TEST_MAIN(
     RUN(a_connection_that_never_logged_in_is_closed_at_once);
     RUN(a_channel_closed_without_eof_ends_the_session);
     RUN(a_channel_closed_after_eof_while_busy_ends_the_session);
+    RUN(a_channel_closed_with_input_unread_ends_the_session);
 )
