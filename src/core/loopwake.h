@@ -54,7 +54,10 @@
 #define WAKE_STRANGERS (WAKE_SSH_PRE | WAKE_HTTPD)
 // The console's USB buffer has room again (shell/console_board.c). Not WAKE_CONSOLE, which is typing.
 #define WAKE_CONSOLE_ROOM (1u << (7 + 2 * WAKE_SSH_SLOTS))
-#define WAKE_CLASSES (8 + 2 * WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
+// A program asks for something of a file, and nothing but native_poll() serves it. Apart from WAKE_CORE1, so that
+// native_poll() can tell it from everything else the loop is wanted for (loop_wanted()).
+#define WAKE_FILE_CALL (1u << (8 + 2 * WAKE_SSH_SLOTS))
+#define WAKE_CLASSES (9 + 2 * WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
 
 #define LOOP_GAP_US 1000u               // decision 5's gap
 
@@ -78,6 +81,14 @@ uint64_t loop_due_at(void);
 // until the time given (it may return early; the SDK's best_effort_wfe_or_timeout()).
 uint32_t loop_pass_begin(void);
 void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us));
+
+// For a poll that would go on with its own work in this pass: is anything else waiting for the loop? True when a wake of
+// another class than `own` began this pass or came since, or when a time asked for in the last pass or in this one is over
+// (work that was ready counts as that). What comes after this poll in the pass may not have had its turn yet.
+bool loop_wanted(uint32_t own, uint64_t now_us);
+// Takes the bits of `classes` before their pass. Whoever calls it looks for their work after it, and wakes the loop again if
+// it leaves some.
+void loop_take(uint32_t classes);
 
 // Waits for jobs (§3.4): a job that waits for wakes of some classes keeps the pass it began to
 // wait in, loop_pass_now() (the count of loop_pass_begin() calls). loop_woken_since() is true once

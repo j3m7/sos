@@ -22,6 +22,8 @@ static struct {
     uint32_t pad[3];
 } wake __attribute__((aligned(16)));
 static uint64_t due_us = UINT64_MAX;    // core 0 only: the main loop's pass
+static uint64_t due_before_us = UINT64_MAX;     // ... and what the pass before had asked for
+static uint32_t pass_bits;              // what this pass took
 static uint64_t gap_at;                 // a WAKE_SSH_PRE wake ends no sleep before this
 static loopwake_stats_t st;
 // The passes, counted by loop_pass_begin(), and the last one that took each class's bit: what a
@@ -76,8 +78,18 @@ uint32_t loop_pass_begin(void) {
             st.wakes[i]++;
             class_pass[i] = pass_no;
         }
+    pass_bits = bits;
+    due_before_us = due_us;
     due_us = UINT64_MAX;
     return bits;
+}
+
+bool loop_wanted(uint32_t own, uint64_t now_us) {
+    return ((pass_bits | __atomic_load_n(&wake.bits, __ATOMIC_RELAXED)) & ~own) || due_before_us <= now_us || due_us <= now_us;
+}
+
+void loop_take(uint32_t classes) {
+    __atomic_fetch_and(&wake.bits, ~classes, __ATOMIC_ACQUIRE);
 }
 
 static void awake(void) {
