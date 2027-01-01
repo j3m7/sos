@@ -3019,6 +3019,13 @@ TEST(a_paste_with_pauses) {
     shell_poll(&sh);
     CHECK_EQ(n_executed, ran);
     CHECK(strstr(fake.out, "was dropped (6 bytes)"));
+    // ... and with it perhaps the beginning of a line whose end comes after a pause: that end doesn't run.
+    fake_now_us += 100000;
+    feed("of it\rl2\r");
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, ran + 1);
+    CHECK(!strcmp(executed[ran], "l2"));
+    CHECK(strstr(fake.out, "line without its beginning; not run"));
     // It ends within a sequence, whose end is dropped: the next key is itself.
     start(&io_plain);
     type("raw\r");
@@ -3114,6 +3121,49 @@ TEST(who_types_after_the_program_is_heard) {
     for (int i = 0; i < 40; i++)
         shell_poll(&sh);
     CHECK_EQ(n_executed, before + 2);
+    CHECK(!strstr(fake.out, "not run"));
+    for (int way = 0; way < 4; way++) {     // after Ctrl-C or Ctrl-Z the next line is whole; or without the type-ahead
+        drop_then("raw\r", 1000);
+        typed("echo ", 60000);
+        if (way & 1) {
+            fake_now_us += 100000;
+            typed("k", 60000);              // (the mark is there)
+        }
+        fake_now_us += 1000;
+        if (way == 3)
+            shell_ahead_drop(&sh);
+        else
+            type_n(way == 2 ? "\x1a" : "\x03", 1);
+        shell_poll(&sh);
+        after_steps = 0;
+        before = n_executed;
+        typed("l7\r", 60000);
+        for (int i = 0; i < 10; i++)
+            shell_poll(&sh);
+        CHECK_EQ(n_executed, before + 1);
+        CHECK(!strstr(fake.out, "not run"));
+        if (way == 2)
+            type("fg\r");                   // it was stopped: to its end
+        for (int i = 0; i < 10; i++)
+            shell_poll(&sh);
+        CHECK(!shell_busy(&sh));
+    }
+    drop_then("raw\r", 0);                  // at the prompt Ctrl-Z is no part of a line
+    typed("echo ", 60000);
+    fake_now_us += 1000;
+    type("\x1a");
+    before = n_executed;
+    typed("l7\r", 60000);
+    CHECK_EQ(n_executed, before + 1);
+    drop_then("raw\r", 1000);               // in one read with the Ctrl-C
+    typed("echo ", 60000);
+    fake_now_us += 100000;
+    typed("k", 60000);
+    before = n_executed;
+    type("\x03l7\r");
+    for (int i = 0; i < 10; i++)
+        shell_poll(&sh);
+    CHECK_EQ(n_executed, before + 1);
     CHECK(!strstr(fake.out, "not run"));
     drop_then("raw\r", 0);                  // left by Ctrl-C: a later line that is too long is called that
     typed("echo ", 60000);

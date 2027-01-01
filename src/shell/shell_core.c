@@ -2914,10 +2914,11 @@ void shell_input_lost(shell_t *sh, uint32_t n) {
 }
 
 void shell_input_drop(shell_t *sh, uint32_t n) {
-    shell_input_lost(sh, n + (uint32_t)sh->ahead.len);
+    n += (uint32_t)sh->ahead.len;
+    shell_input_lost(sh, n);
     shell_ahead_drop(sh);
     sh->in.rest = true;
-    sh->in.rest_some = sh->in.beheaded = false;
+    sh->in.rest_some = n > 0;
     sh->in.keys = (keys_t)KEYS_INIT;    // the end of a sequence under way goes with it
     sh->in.last_was_cr = false;
     sh->in.rest_us = (uint32_t)shell_now_us();
