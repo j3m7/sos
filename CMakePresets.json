@@ -16,7 +16,10 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build-release",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "SOS_FEATURE_AP": "ON",
+        "SOS_FEATURE_FORWARD": "ON",
+        "SOS_PERMANENT_COMMANDS": "ON"
       }
     },
     {

@@ -1051,6 +1051,7 @@ static char bn_word[64];                // the word it was last asked about
 static int bn_nwords;                   // and the words after it
 static char bn_ran[8][512];             // the `lua` and `sh` lines run, words joined by '|'
 static int bn_ran_n;
+static bool bn_named[8];                // was the command told that the line was made of a name?
 
 static const bn_file_t *bn_at(const char *path) {
     for (const bn_file_t *f = bn_files; f->path; f++)
@@ -1115,7 +1116,8 @@ static bool bn_may_exec(void *ctx, const char *path, byname_kind_t kind) {
     return bn_at(path) && !strstr(path, "-flat");
 }
 
-static const char *bn_gate(void *ctx, byname_kind_t kind) {
+static const char *bn_gate(void *ctx, byname_kind_t kind, const char *path) {
+    (void)path;
     (void)ctx;
     return kind == BYNAME_LUA && bn_no_lua ? "ls -l /sys/bin/lua" : NULL;
 }
@@ -1294,6 +1296,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     bool app = !strcmp(argv[0], "lua") || !strcmp(argv[0], "native");
     if ((app || !strcmp(argv[0], "sh")) && argc > file && bn_at(argv[file])) {
         char *to = bn_ran[bn_ran_n < 8 ? bn_ran_n : 7];
+        bn_named[bn_ran_n < 8 ? bn_ran_n : 7] = sh->by_name;
         to[0] = '\0';
         for (int i = 0; i < argc; i++)       // each word as it reached the command
             snprintf(to + strlen(to), 512 - strlen(to), i ? "|%s" : "%s", argv[i]);
@@ -1726,6 +1729,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"srclate", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"native", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"src", NULL, NULL, NULL, SHELL_HIDDEN},    {"srcbad", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcskip", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcfail", NULL, NULL, NULL, SHELL_HIDDEN}, {"srcno", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
@@ -15819,6 +15823,14 @@ TEST(a_native_program_runs_by_its_name_as_native_with_the_words) {
     CHECK_LACKS("unknown command");
     CHECK_EQ(bn_ran_n, 1);
     CHECK(!strcmp(bn_ran[0], "native|/var/bin/pn-prog|-c|b c||x.c"));
+    CHECK(bn_named[0] && !sh.by_name);                  // files/maystart.h: for this one call
+    type("native /var/bin/pn-prog\r");
+    CHECK(bn_ran_n == 2 && !bn_named[1]);
+    type("/var/bin/pn-prog\r");                         // its path as the first word is a name, too
+    CHECK(bn_ran_n == 3 && bn_named[2] && !sh.by_name);
+    type("bn-lua\r");
+    CHECK(bn_ran_n == 4 && !bn_named[3]);
+    bn_ran_n = 1;
     clear_out();
     type("say hi | pn-prog | grep rd\r");               // reads a pipe, with a filter after it
     idle(8);
@@ -15995,6 +16007,30 @@ TEST(a_by_name_line_in_the_background_and_timed) {
     CHECK_HAS("unknown interpreter");
     CHECK_HAS("(failed)");
     CHECK_EQ(bn_ran_n, 2);
+}
+
+// Every way in tells the command that it was a name, and no other line of the same script is told so.
+TEST(a_program_by_its_name_is_told_so_every_way) {
+    bn_as("alice", 1000, "/home/alice");
+    ff_reset();
+    ff_put("/x.sh", "pn-prog one\nnative /var/bin/pn-prog two\npn-prog three > /out\nnative /var/bin/pn-prog four\n");
+    type("sh /x.sh\r");
+    idle(40);
+    CHECK_EQ(bn_ran_n, 4);
+    CHECK(bn_named[0] && !bn_named[1] && bn_named[2] && !bn_named[3] && !sh.by_name);
+    bn_ran_n = 0;
+    type("pn-prog &\r");
+    idle(8);
+    type("native /var/bin/pn-prog &\r");
+    idle(8);
+    type("time pn-prog\r");
+    idle(8);
+    type("say hi | pn-prog\r");
+    idle(8);
+    type("say hi | native /var/bin/pn-prog\r");
+    idle(8);
+    CHECK_EQ(bn_ran_n, 5);
+    CHECK(bn_named[0] && !bn_named[1] && bn_named[2] && bn_named[3] && !bn_named[4] && !sh.by_name);
 }
 
 TEST(a_by_name_command_starts_a_pipe_chain) {
@@ -16999,6 +17035,7 @@ TEST_MAIN(
     RUN(no_card_is_an_unknown_command_as_before);
     RUN(a_by_name_line_keeps_its_redirect_and_pipe_stages);
     RUN(a_by_name_line_in_the_background_and_timed);
+    RUN(a_program_by_its_name_is_told_so_every_way);
     RUN(a_by_name_command_starts_a_pipe_chain);
     RUN(a_lua_app_after_a_pipe_reads_it_and_a_shell_script_is_refused);
     RUN(a_script_line_may_name_a_script);

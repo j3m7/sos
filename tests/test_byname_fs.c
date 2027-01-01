@@ -335,6 +335,7 @@ TEST(a_word_that_cannot_be_a_name_does_not_touch_the_card) {
 // /var/bin and alice's bin, ready to be filled.
 static void bins(void) {
     card();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
     dir("/var", 0755, 0);
     dir("/var/bin", 0755, 0);
     dir("/home", 0755, 0);
@@ -681,18 +682,41 @@ TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\n"));
     CHECK_EQ(names(""), 2);
     as(1000, "alice");
-    native_open = false;
+    native_open = false;                                // closed: what root installed starts all the same
+    which_("cc", "plot");
+    CHECK(!strcmp(said, "cc: /var/bin/cc (native)\nplot: /var/bin/plot (lua)\n"));
+    CHECK_EQ(names(""), 2);
+    CHECK(has("cc") && has("plot"));
+    put("/var/bin/closed", 0750, 0, "\177ELF\x01");       // root took it from her: that is what she hears of, not the gate
+    which_("closed", NULL);
+    CHECK(!strcmp(said, "closed: /var/bin/closed (can't be read: permission denied)\n"));
+    put("/var/bin/closed", 0754, 0, "\177ELF\x01");
+    which_("closed", NULL);
+    CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\n"));
+    CHECK_EQ(names(""), 2);
+    put("/home/alice/bin/mine", 0755, 1000, "\177ELF\x01");       // her own: the gate's
+    which_("mine", NULL);
+    CHECK(!strcmp(said, "mine: /home/alice/bin/mine (native, not allowed: ls -l /sys/bin/native)\n"));
+    CHECK_EQ(names(""), 2);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/cc", 0775), FS_OK);      // others can change it: not installed by root
     which_("cc", "plot");
     CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: ls -l /sys/bin/native)\n"
                         "plot: /var/bin/plot (lua)\n"));
     CHECK_EQ(gate_uid, 1000);
     CHECK_EQ(names(""), 1);
     CHECK(has("plot"));
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/cc", 0755), FS_OK);
+    as(SHELL_UID_NOBODY, "");
+    which_("cc", NULL);
+    CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: ls -l /sys/bin/native)\n"));
 #else
     which_("cc", "plot");
     CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: not in this firmware)\n"
                         "plot: /var/bin/plot (lua)\n"));
     CHECK_EQ(names(""), 1);                             // not offered: it can't run
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/cc", 0644), FS_OK);      // no mark would help it
+    which_("cc", NULL);
+    CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: not in this firmware)\n"));
     CHECK(has("plot"));
 #endif
 }

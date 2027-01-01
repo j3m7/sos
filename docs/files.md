@@ -164,7 +164,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 |---|---|
 | `/home/<name>` | a user's own files: only that user (and root) may enter it (0700). The user's SSH shell and SFTP session start there |
 | `/root` | root's home (0700): root's SSH shell, SFTP session and cron tasks start there. The console starts at `/`; `cd` goes to `/root`. Root's scripts and programs run from there |
-| `/sys/bin/` | the runtimes' gates: `/sys/bin/lua` is an empty file whose owner, group and mode say who may start [Lua](lua.md#who-may-start-lua) (root's, 0755 when made; root narrows it) |
+| `/sys/bin/` | the runtimes' gates: `/sys/bin/lua` is an empty file whose owner, group and mode say who may start [Lua](lua.md#who-may-start-lua) (root's, 0755 when made; root narrows it). `/sys/bin/native` says it of native programs (root's, 0700 when made); those that root installed in `/var/bin` everybody may start by name (`man native`) |
 | `/sys/log/` | the log files ([System](system.md)) |
 | `/sys/man/` | the manual pages (`man install`) |
 | `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |

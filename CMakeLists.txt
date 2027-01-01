@@ -39,6 +39,8 @@ if ((PICO_SDK_FETCH_FROM_GIT OR "$ENV{PICO_SDK_FETCH_FROM_GIT}") AND NOT PICO_SD
     set(PICO_SDK_FETCH_FROM_GIT_TAG "${SOS_PICO_SDK_TESTED}")
     message(STATUS "SOS: downloading Pico SDK ${SOS_PICO_SDK_TESTED} (PICO_SDK_FETCH_FROM_GIT_TAG)")
 endif()
+include(cmake/pico-sdk-version.cmake)
+sos_pico_sdk_home()
 include(pico_sdk_import.cmake)
 
 include(cmake/ccache.cmake)           # before project(): every target compiles through ccache
@@ -59,7 +61,6 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-include(cmake/pico-sdk-version.cmake)
 sos_check_pico_sdk_version("${PICO_SDK_VERSION_STRING}" "${SOS_PICO_SDK_TESTED}")
 
 pico_sdk_init()
@@ -706,6 +707,7 @@ set(SOS_SOURCES_NATIVE
     src/core/parts_board.c
     src/files/filehash.c
     src/files/rootalone.c
+    src/files/maystart.c
     src/net/progconn.c              # a program's connections (docs/design/program-net.md), and
     src/core/secrets.c              # `secret`, whose secrets it may have sent on them
     src/make/makefile.c             # `make`, which starts the compiler
@@ -1121,9 +1123,9 @@ if (SOS_BURN_IMAGE)
 endif()
 
 # `secure`, `bootkey add` and `revoke`, and `shred` (docs/security/keys-on-the-board.md, shred.md): what they
-# write to OTP is for good, and no board has run those writes yet (#1814). Until one has, only a build that asks for
-# them has them, for a board that may be lost. Everyday firmware has no code that programs OTP: this list
-# and the burn image's two files are all of it.
+# write to OTP is for good, and no board has run those writes yet (#1814). On in the release presets; off by default
+# elsewhere, and for our shared boards (docs/development.md, "Boards and board slots"). This list and the burn image's two
+# files are all the code that programs OTP.
 option(SOS_PERMANENT_COMMANDS "secure, bootkey add and revoke, shred: they change a board for good" OFF)
 set(SOS_PERMANENT_SOURCES
     src/core/keymode.c
@@ -1154,8 +1156,6 @@ if (SOS_PERMANENT_COMMANDS)
     target_sources(sos PRIVATE ${SOS_PERMANENT_SOURCES})
     set_source_files_properties(${SOS_PERMANENT_SOURCES} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_compile_definitions(sos PRIVATE SOS_PERMANENT_COMMANDS=1)
-    message(WARNING "SOS: this image has the PERMANENT COMMANDS (secure, bootkey add and revoke, shred). "
-                    "Only for a board that may be lost.")
 endif()
 
 option(SOS_OTP_BOOTDIS "Have the boot ROM ignore boot vectors after OTP is reset (core/otplock.c)" ON)

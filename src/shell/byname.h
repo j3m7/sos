@@ -117,7 +117,9 @@ typedef struct {
     // NULL when the caller may start what runs a `kind` (its gate, docs/design/groups.md §5, tested with
     // the starter's credential; a shell script has none), else why not, in words for "not allowed: ..."
     // ("ls -l /sys/bin/lua").
-    const char *(*gate)(void *ctx, byname_kind_t kind);
+    // `path`, for a native program, is a file that may_exec() says yes to: one that root installed needs no gate
+    // (files/maystart.h). NULL: the gate alone, for every file of that kind.
+    const char *(*gate)(void *ctx, byname_kind_t kind, const char *path);
 } byname_card_t;
 
 // Find what `word` names and what it is. `user` is the shell's user, whose `bin` is searched
