@@ -10,9 +10,10 @@ SOS's own `http` comes first for now. The program is started by its path, `/var/
 
 - **The last line but one** doesn't say how much memory TLS took: programs aren't told.
 - **No line in the log** for a request.
-- **A connection lost while the request goes out** is said as one that ended before the answer did, as SOS takes the request whole and
-  sends it while the program already waits.
-- **Ctrl-C** ends it where it is.
+- **A connection that ends early** may be said in other words. SOS takes the request and sends it while the program already waits: what is
+  lost then is said as an answer that didn't come. One that ended before the program wrote is said as "sending the request: ...", where
+  SOS's own may say that the answer didn't come.
+- **Ctrl-C** ends it where it is. Up to 4 KB of the answer that had come and weren't printed yet are lost.
 - **A pattern** (`*`) in the text of `post` may stand for more names than fit in a line of 256 bytes: SOS's own refuses that, the program
   sends them.
 - On a firmware from before it, the handshake's time is 0, the certificate's end is `?`, and of a root that is

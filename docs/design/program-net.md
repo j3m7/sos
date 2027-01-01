@@ -77,7 +77,8 @@ doesn't.
 
 **`CONN_INFO`** gives the state (opening, clear, handshake, ready, ended, failed), `tls_error()`'s text,
 whether it is TLS 1.2, whether the dates went unchecked, and the server certificate's names. Since 2027-01 also until
-when that is valid, how long the handshake took, and, when it failed for want of a trusted root, whose. These
+when that is valid, how long the handshake took, and, when it failed for want of a trusted root, whose (a new bit in `flags`, which a
+program that asks for the old size sees too: a program ignores the bits it doesn't know). These
 are texts from outside, already made one line by `tls_name_text()`; a program filters what it shows as
 it does the server's.
 

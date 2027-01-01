@@ -265,6 +265,7 @@ static int calls, exit_status;
 static int refuse_at = -1, refuse_with; // this call is answered with that
 static bool refused_print;              // ... and it was to print something
 static bool no_reader;                  // of the output
+static bool older;                      // a firmware whose CONN_INFO ends where it did before 2027
 
 // The program's memory: an allocation from `fail_from` on, `fail_many` of them, is refused.
 static int allocations, fail_from = -1, fail_many;
@@ -332,8 +333,11 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
         q.arg[0] = (uint32_t)c;
         memcpy(data, to = (void *)a, q.len = (uint32_t)(b * sizeof(sos_poll_t)));
         break;
-    case SOS_CALL_READ:
     case SOS_CALL_CONN_INFO:
+        if (older && c > offsetof(sos_conn_info_t, cert_not_after))
+            c = offsetof(sos_conn_info_t, cert_not_after);
+        // fall through
+    case SOS_CALL_READ:
         to = (void *)b;
         q.arg[1] = (uint32_t)c;
         break;
@@ -756,6 +760,19 @@ TEST(program_says_what_an_old_firmware_lacks) {
     expect("no calls", "", "http: this firmware has no connections for programs\n", true);
 }
 
+TEST(program_on_an_older_firmware) {
+    older = true;
+    serves(OK "Content-Length: 3\r\n\r\n", "ok\n");
+    run("get https://a/");
+    CHECK(!failed && !strcmp(out.text, "ok\n"));
+    CHECK(strstr(err.text, "TLS 1.3 handshake 0 ms)\n"));
+    CHECK(strstr(err.text, "--- certificate: www.example, from /C=US/CN=R, valid until ?\n"));
+    server.refused = "no trusted root";
+    run("get https://a/");
+    expect("no root", "", "http: no trusted root\n", true);
+    older = false;
+}
+
 TEST(program_ends_when_nobody_reads) {
     serves(OK "\r\n", "");
     server.again = "on and on\n";
@@ -833,6 +850,7 @@ TEST_MAIN(
     RUN(program_each_call_refused_once);
     RUN(program_without_memory);
     RUN(program_says_what_an_old_firmware_lacks);
+    RUN(program_on_an_older_firmware);
     RUN(program_ends_when_nobody_reads);
 #endif
     free(sh);
