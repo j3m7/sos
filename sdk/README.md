@@ -34,7 +34,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 
 It is TinyCC with a code generator for the RP2350's Cortex-M33, https://github.com/j3m7/tinycc, branch `sos`; `tools/build-cc.sh` names the commit.
 It reads standard C with GNU's extensions, as TinyCC does, and links static ELF programs that can lie anywhere in memory
-([docs/design/program-file.md](../docs/design/program-file.md)). There is one level of optimisation: `-O0` and `-O2` are taken and give the same.
+([docs/design/program-file.md](../docs/design/program-file.md)). There is one level of optimisation; `-O0` only leaves a `for` loop's third expression in front of the body, as in the source.
 What it hasn't, it refuses with a message:
 
 - thread-local variables, atomic operations on 8 bytes, bit-fields of 64 bits in packed structures;
