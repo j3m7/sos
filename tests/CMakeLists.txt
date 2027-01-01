@@ -1726,8 +1726,9 @@ set(IRC_CLIENT_SRC ${SOS_ROOT}/apps/irc/irc_client.c ${SOS_ROOT}/apps/irc/irc_se
 add_executable(test_irc_client test_irc_client.c ${IRC_CLIENT_SRC})
 target_include_directories(test_irc_client PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
 add_test(NAME irc_client COMMAND test_irc_client)
-# irc_view.c: its screen, on a terminal emulator, with more room for the typed line than the program lets it have.
-set(IRC_VIEW_SRC ${SOS_ROOT}/apps/irc/irc_view.c ${SOS_ROOT}/sdk/view/line.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/prompt.c
+# irc_view.c: its screen, on a terminal emulator, over libscreen without its view.c (uihost.h).
+set(IRC_VIEW_SRC ${SOS_ROOT}/apps/irc/irc_view.c ${SOS_ROOT}/sdk/view/ui.c ${SOS_ROOT}/sdk/view/line.c ${SOS_ROOT}/src/edit/screen.c
+    ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/editor.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c)
 add_executable(test_irc_view test_irc_view.c ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
 target_include_directories(test_irc_view PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc ${SOS_ROOT}/sdk/view)
@@ -3405,7 +3406,7 @@ sos_fuzz(irc_session ${SOS_ROOT}/apps/irc/irc_session.c ${SOS_ROOT}/apps/irc/irc
 sos_fuzz(irc_client ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
 foreach(t replay_irc_client fuzz_irc_client)
     if (TARGET ${t})
-        target_compile_definitions(${t} PRIVATE LINEEDIT_MAX=510)
+        target_compile_definitions(${t} PRIVATE LINEEDIT_MAX=1024)
     endif()
 endforeach()
 sos_fuzz_use(irc_msg INCLUDE ${SOS_ROOT}/apps/irc)
