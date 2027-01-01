@@ -221,6 +221,8 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *r) {
                 CHECK(!"the stack holds something");
     } else {
         answers[i - 1] = frame[0];
+        if (t.use_at && calls[i - 1].says_at == t.use_at && calls[i - 1].number != SOS_CALL_HEAP)   // `ps` has it from then on
+            CHECK(t.use.now == calls[i - 1].says.now && t.use.most == calls[i - 1].says.most && t.use.to == calls[i - 1].says.to);
         CHECK(!memcmp(returns, frame + 1, sizeof returns));     // r1 to xPSR as they were at the call
     }
     if (i >= n_calls) {

@@ -114,6 +114,7 @@ typedef struct {
     // Who has it.
     shell_t *owner;                     // shell that started the script; NULL once it's gone
     const void *owner_line;             // shell_job_owner() of the owner's line, for `ps`
+    meter_id_t meter;                   // that line's (core/meter.h); 0: none
     bool background;                    // started with `-b` or at boot: output to the log
     bool by_cron;                       // script_host_start_bg()
     // Who started it (permissions.md §8, §10), recorded at its start: `kill` and the path and
@@ -1406,6 +1407,26 @@ static uint32_t mem_used(const job_t *j, unsigned which) {
     return n < j->job->mem_limit ? n : j->job->mem_limit;
 }
 
+// What it used at most, for `time`, while its memory is still its own.
+static void note_memory(const job_t *j) {
+    if (!j->left || !mem_used(j, 1))
+        return;
+    meter_memory_t m = {.most = mem_used(j, 1), .given = j->job->mem_limit};
+    size_t at = j->more->name_at, n = j->more->name_end > at ? j->more->name_end - at : 0;
+    utf8_copy(m.name, n + 1 < sizeof m.name ? n + 1 : sizeof m.name, j->more->desc + at);
+    termtext_line(m.name, sizeof m.name - 1, m.name);
+    if (!m.name[0])
+        strcpy(m.name, "a script");
+    meter_memory(j->meter, &m);
+}
+
+// Its line, or its shell, is over before it is: script_host_poll() finishes up. The line's number may be another's by then.
+static void leaves_line(job_t *j) {
+    note_memory(j);
+    j->meter = 0;
+    j->owner = NULL;
+}
+
 // Before the runner frees it: nothing left to drain from a buffer that is going.
 static void drop_memory(job_t *j) {
     if (!j->told)
@@ -1462,15 +1483,7 @@ static void finish(job_t *j) {
     j->input_over_told = false;
     last_stack_peak = script_run_stack_peak(&j->run, &last_stack_size);
     last_float_peak = j->left ? j->left->fp_peak : 0;
-    if (j->left && mem_used(j, 1)) {    // for `time`, whose line this step is of, if it is of one
-        meter_memory_t m = {.most = mem_used(j, 1), .given = j->job->mem_limit};
-        size_t at = j->more->name_at, n = j->more->name_end > at ? j->more->name_end - at : 0;
-        utf8_copy(m.name, n + 1 < sizeof m.name ? n + 1 : sizeof m.name, j->more->desc + at);
-        termtext_line(m.name, sizeof m.name - 1, m.name);
-        if (!m.name[0])
-            strcpy(m.name, "a script");
-        meter_memory(meter_enter(0, 0), &m);
-    }
+    note_memory(j);
     drop_memory(j);                     // script_run_give() frees it, below
     if (j->repl && j->owner)            // (every path ends the question first: a guard), here
         shell_question_drop_by(j->owner, repl_answer, job_arg(j)); // or in a stopped background job
@@ -1612,7 +1625,7 @@ static void job_poll(job_t *j, bool main_loop) {
     // (shell_end() cancelled the question, or shell_init() dropped it): close the prompt.
     if (j->repl && j->owner && job_state(j) != CORE1_IDLE && !repl_job_runs(j, j->owner) &&
         !shell_question_pending_by(j->owner, repl_answer, job_arg(j))) {
-        j->owner = NULL;
+        leaves_line(j);
         j->job->repl_quit = true;
         job_stop(j);
     }
@@ -1637,7 +1650,7 @@ static void job_poll(job_t *j, bool main_loop) {
     // and the script stops as it does when its shell goes while it runs.
     if (j->input_asked && j->owner && !shell_question_pending_by(j->owner, input_answer, job_arg(j))) {
         j->input_asked = false;
-        j->owner = NULL;
+        leaves_line(j);
         job_stop(j);
     }
     // The script ended while its shell waited for the answer: stopped from elsewhere (`core1
@@ -1782,7 +1795,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
     }
     if (!answer) {
         job_stop(j);
-        j->owner = NULL;                // script_host_poll() answers the request and finishes up
+        leaves_line(j);                 // script_host_poll() answers the request and finishes up
         return;
     }
     if (req_take(j) && j->ans->type == LR_INPUT) {
@@ -1926,7 +1939,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return job_gone_say(sh, "script", cancel);
     if (cancel) {                               // Ctrl-C, or the session ended
         job_stop(j);
-        j->owner = NULL;                        // script_host_poll() finishes up
+        leaves_line(j);                         // script_host_poll() finishes up
         return false;
     }
     serve_stdin(j, sh);                         // sos.stdin: the pipe is read from here
@@ -2090,7 +2103,7 @@ static bool repl_quit_step(shell_t *sh, void *arg, bool cancel) {
     if (!j)
         return job_gone_say(sh, "prompt", cancel);
     if (cancel) {
-        j->owner = NULL;                        // script_host_poll() finishes up
+        leaves_line(j);                         // script_host_poll() finishes up
         return false;
     }
     job_poll(j, false);
@@ -2353,6 +2366,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     j->background = bg;
     j->by_cron = false;
     j->owner_line = j->owner ? shell_job_owner(sh) : NULL;
+    j->meter = j->owner ? meter_enter(0, 0) : 0;    // the line's, which runs now
     j->starter_uid = sh ? shell_uid(sh) : bg_uid;
     snprintf(j->starter_name, sizeof(j->starter_name), "%s", sh ? shell_user(sh) : bg_name);
     j->sched_started = sh ? script_started_by_schedule_or_boot(sh) : bg_uid == SHELL_UID_NOBODY;
@@ -2566,7 +2580,7 @@ unsigned script_host_in_psram(void) {
 }
 
 static void forget_owner(job_t *j) {
-    j->owner = NULL;                            // script_host_poll() finishes up
+    leaves_line(j);                             // script_host_poll() finishes up
     if (j->input_asked) {                       // sos.input: its question went with the shell,
         j->input_asked = false;                 // and the script stops as with a running job
         job_stop(j);

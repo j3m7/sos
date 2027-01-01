@@ -34,15 +34,16 @@ DESCRIPTION
             first core isn't in it ('man time'). For a card job, and for a
             script on a Pico 2 W, it is sampled, so less exact.
     MEMORY  What it uses, of what it has been given; for a script, of its
-            limit. For a program it is the state at its last call to SOS, such
-            as a print or a read: its code, variables and stack, and what it
-            has from malloc() now. 'time' shows the most it used. One size
-            alone is what it was given: the program doesn't say what it uses,
-            as one built before this, one without our C library, or a script
-            in Python. Code that several programs can share isn't in it:
-            'lslib' lists that. 'slow stack'
-            behind it: the heap was short when the script started, so its
-            stack is in PSRAM too and it runs slower ('man lua').
+            limit. For a program: its code and variables, its stack at the
+            deepest so far, and what it had from malloc() at its last call to
+            SOS, such as a print or a read. 'time' shows the most it used. One
+            size alone is what it was given: the program doesn't say what it
+            uses. That is so for one that never called malloc(), one built
+            before this or without our C library, and a script in Python. Code
+            that several programs can share isn't in it: 'lslib' lists that.
+            'slow stack' behind it: the heap was short when the script
+            started, so its stack is in PSRAM too and it runs slower
+            ('man lua').
     WHAT    A program's path, a script's path and arguments, or how far a card
             job has got; the first 95 bytes of a path. Only its user and root
             see all of this. Others see the name alone: the last part of the

@@ -2908,12 +2908,27 @@ TEST(the_memory_it_uses) {
     CHECK(!n_used && !step(false));
     CHECK(n_used == 1 && !strcmp(used_most.name, "prog") && used_most.most == rest + 67000 && used_most.given == 2 * 1024 * 1024);
     CHECK(used_most.heap == 60000 && used_most.blocks == 50000 && used_most.stack == 7000);
-    native("native /prog");
-    loaded();
+    native("native /prog");                     // the next one: nothing of the last one's, not even how deep its stack was
+    memset((void *)(uintptr_t)t->at.stack_low, 1, 64);          // the loader's
     kind->look(jobs_of_places[0].of);
+    loaded();
     CHECK(row(0, &r) && !r.used_bytes);
+    t->use_at = t->at.heap;
+    t->use.to = t->at.heap + 1000;
+    CHECK(row(0, &r) && r.used_bytes == rest + 1000);
+    t->use_at = t->use.to = 0;
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!step(false) && n_used == 1);
+    // Its line goes before it does, by Ctrl-C: said while the line is there, as of its last call.
+    native("native /prog");
+    loaded();
+    t->use_at = t->at.heap;
+    t->use.to = t->at.heap + 1000;
+    t->low_sp = t->at.stack_top - 300;
+    CHECK(!step(true) && n_used == 2 && used_most.most == rest + 1300 && used_most.stack == 300 && !used_most.blocks);
+    core1_ends(NATIVE_STOPPED, 0);
+    native_poll();
+    CHECK_EQ(n_used, 3);                        // its line's number finds nothing by now (core/meter.h)
     nothing_held();
 }
 

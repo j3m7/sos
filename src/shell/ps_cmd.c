@@ -194,17 +194,28 @@ static void list(shell_t *sh) {
     }
 }
 
-// A look at one of them in each step, then the list: a look takes up to 2.5 ms. One that ends meanwhile only moves the others up.
+typedef struct {
+    unsigned next, again;
+    uint32_t last;                      // the ID of the one before `next`
+} looks_t;
+
+// A look at one of them in each step, then the list: a look takes up to 2.5 ms. When one ends meanwhile the others move up, and it
+// begins again, a few times at most.
 static bool look_step(shell_t *sh, void *arg, bool cancel) {
-    unsigned *next = arg;
+    looks_t *l = arg;
     core1_row_t r;
-    if (!cancel && core1_row(*next, &r)) {
+    if (!cancel && l->next && l->again < 4 && (!core1_row(l->next - 1, &r) || r.id != l->last)) {
+        l->again++;
+        l->next = 0;
+    }
+    if (!cancel && core1_row(l->next, &r)) {
         if (r.looks)
-            core1_row_look(*next);
-        ++*next;
+            core1_row_look(l->next);
+        l->next++;
+        l->last = r.id;
         return true;
     }
-    heap_release(HEAP_SHELL, next);
+    heap_release(HEAP_SHELL, l);
     if (!cancel)
         list(sh);
     return false;
@@ -224,9 +235,9 @@ void ps_command(shell_t *sh, int argc, char **argv) {
     bool looks = false;
     for (unsigned i = 0; core1_row(i, &r); i++)
         looks |= r.looks;
-    unsigned *next = looks ? heap_zalloc(HEAP_SHELL, sizeof *next) : NULL;
-    if (next)
-        shell_run_job(sh, look_step, next);
+    looks_t *l = looks ? heap_zalloc(HEAP_SHELL, sizeof *l) : NULL;
+    if (l)
+        shell_run_job(sh, look_step, l);
     else
         list(sh);                       // without memory for it, what was seen before
 }

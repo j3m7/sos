@@ -179,9 +179,35 @@ TEST(what_is_used) {
     ps(1);
     steps(false, 1);
     CHECK(n_looked == 1 && strstr(out, "mail") && !strstr(out, "cc") && !held);
+    fresh(BOB);                                 // the first ends when it has been looked at: the one that moves up is not left out
+    for (uint32_t i = 0; i < 3; i++) {
+        row(104 + i, ALICE, "alice", "x");
+        rows[i].mem_bytes = 4 << 20;
+        rows[i].looks = true;
+    }
+    ps(1);
+    CHECK(job(&me, job_arg, false) && rows[0].used_bytes);
+    rows[0] = rows[1];
+    rows[1] = rows[2];
+    n_rows = 2;
+    steps(false, -1);
+    CHECK(rows[0].used_bytes && rows[1].used_bytes && !held);
+    rows[1].id = 1;
+    ps(1);                                      // it doesn't go on for ever when they never stop changing
+    unsigned n = 0;
+    for (; job && n < 100; n++) {
+        rows[0].id++;
+        rows[1].id++;
+        if (!job(&me, job_arg, false))
+            job = NULL;
+    }
+    CHECK(!job && n < 20 && !held);
+    fresh(BOB);
+    row(104, ALICE, "alice", "mail");
+    rows[0].looks = true;
     no_memory = true;
     ps(1);
-    CHECK(!job && strstr(out, "mail"));
+    CHECK(!job && strstr(out, "104"));
     no_memory = false;
 }
 

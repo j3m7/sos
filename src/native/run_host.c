@@ -189,10 +189,10 @@ static native_used_t used(const prog_t *p, uint32_t stack) {
     return native_used(&p->task->at, p->has.bytes, &use, stack);
 }
 
-// It is over, and its memory still its own: what it used, for `time`.
+// What it used, for `time`, while its memory is still its own. Before its end that is as of its last call.
 static void note_memory(const prog_t *p) {
     uint32_t stack = p->task->stack_used;
-    if (!stack && p->task->low_sp)      // core 1 was reset
+    if (!stack && p->task->low_sp)      // it still runs, or core 1 was reset
         stack = p->task->at.stack_top - p->task->low_sp;
     native_used_t u = used(p, stack);
     if (!u.known)
@@ -201,6 +201,12 @@ static void note_memory(const prog_t *p) {
     utf8_copy(m.name, sizeof m.name, short_name(p));
     termtext_line(m.name, sizeof m.name - 1, m.name);
     meter_memory(p->meter, &m);
+}
+
+// Its line is over before it is (Ctrl-C, a pipe nobody reads any more): `time` says what it had used at its last call.
+static void leaves_line(prog_t *p) {
+    note_memory(p);
+    p->owner = NULL;
 }
 
 static void native_row(void *of, core1_row_t *r) {
@@ -858,7 +864,7 @@ static void poll_task(prog_t *p) {
     // Its question went away with the shell's line or session: nobody will answer.
     if (p->asking && p->owner && !shell_question_pending_by(p->owner, input_answer, job_of(p))) {
         p->asking = false;
-        p->owner = NULL;
+        leaves_line(p);
         stop(p);
     }
     if (runs(p)) {
@@ -1193,7 +1199,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
         p->over_told = true;
     }
     if (!answer) {
-        p->owner = NULL;                // native_poll() finishes up
+        leaves_line(p);                 // native_poll() finishes up
         stop(p);
         return;
     }
@@ -1224,7 +1230,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (cancel) {                       // Ctrl-C, or the session ended: native_poll() finishes up
-        p->owner = NULL;
+        leaves_line(p);
         stop(p);
         return false;
     }

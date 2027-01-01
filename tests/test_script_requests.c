@@ -525,6 +525,13 @@ TEST(a_scripts_row) {
     stub_used_most = (meter_memory_t){0};
     collect();
     CHECK(!stub_used_most.most);
+    start();                            // Ctrl-C: said while its line is there, and not once more to whoever has the number then
+    fake_core1_uses(300, 400);
+    stub_shell_cancel();
+    CHECK_EQ(stub_used_most.most, 400);
+    stub_used_most = (meter_memory_t){0};
+    collect();
+    CHECK(!stub_used_most.most);
 
     uint32_t handle;                    // cron's: no shell
     CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
