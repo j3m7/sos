@@ -502,11 +502,9 @@ class Program:
     def strex(self, uc, at, size, _):
         """A program's data is in PSRAM on a board, and there strex never stores (RP2350 datasheet, 2.1.6)."""
         one, two = struct.unpack("<HH", uc.mem_read(at, 4))
-        if one & 0xFFF0 == 0xE840 and one & 15 != 15:                       # the word; with pc it is tt
+        if one & 0xFFF0 == 0xE840 and two >> 12 != 15:                      # the word; with 15 there it is tt
             to = two >> 8 & 15
-            if to == 15:
-                return                                                      # tt
-        elif one & 0xFFF0 == 0xE8C0 and two >> 4 & 15 in (4, 5, 7, 12, 13, 14):
+        elif one & 0xFFF0 == 0xE8C0 and two >> 4 & 15 in (4, 5, 7, 12, 13, 14, 15):
             to = two & 15
         else:
             return
