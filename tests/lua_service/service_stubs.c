@@ -229,6 +229,8 @@ void fshost_close(fshost_t *h, int result) {
     fs.closing = true;
 }
 void fshost_ask_size(fshost_t *h) { (void)h; }
+void fshost_pass_full(fshost_t *h) { (void)h; }
+void fshost_drop_input(fshost_t *h, uint32_t n, bool rest) { (void)h; (void)n; (void)rest; }
 void fshost_wake_on(fshost_t *h, uint32_t classes) { (void)h; (void)classes; }
 void fshost_say(fshost_t *h, bool failed, const char *fmt, ...) {
     (void)h, (void)failed;

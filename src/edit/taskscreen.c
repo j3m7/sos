@@ -36,6 +36,12 @@ typedef struct lscr {
     int ended_by;                       // the key that ends the task (taskscreen_ended_by())
     bool ctrl_c;                        // one came, and the task hasn't taken it
     uint64_t ctrl_c_at, ctrl_c_served;  // ... when, and ops->served_us() then
+    bool full;                          // as many keys waited as should (lsv_full()), and more than half do still
+    uint64_t full_at, full_served;      // ... since then, as for Ctrl-C; or since it had taken half a queue
+    uint32_t taken;                     // ... and so many since
+    bool losing;                        // keys were dropped, and the queue hasn't been empty since
+    uint32_t burst;                     // keys that came one right behind the other, and the last one
+    uint64_t key_at;
     uint32_t dropped;                   // bytes printed while it was open
 } lscr_t;
 
@@ -119,8 +125,40 @@ static void ctrl_c_waits(lscr_t *s) {
     s->ctrl_c_served = s->ops->served_us(s->job);
 }
 
+// The time since `at` in which core 0 didn't work for the task; `served`: ops->served_us() then.
+static uint64_t own_time(const lscr_t *s, uint64_t at, uint64_t served) {
+    uint64_t gone = time_us_64() - at;
+    served = s->ops->served_us ? s->ops->served_us(s->job) - served : 0;
+    return gone > served ? gone - served : 0;
+}
+
+static void hold_from_now(lscr_t *s) {
+    s->full_at = time_us_64();
+    s->full_served = s->ops->served_us ? s->ops->served_us(s->job) : 0;
+    s->taken = 0;
+}
+
+// The keys behind those that wait stay in the session.
+static bool lscr_keys_wait(void *self) {
+    const lscr_t *s = self;
+    return s->full && lsv_full(&s->v) && !s->closing && own_time(s, s->full_at, s->full_served) < TASKSCREEN_HOLD_US;
+}
+
+// Nobody types so many keys with so little between them: a paste. Nor leaves so many to a program that is still there.
+#define PASTE_GAP_US 100000u
+#define PASTE_KEYS 32u
+#define PASTE_LEFT 16u
+
+static bool amid_paste(const lscr_t *s) {
+    return s->losing || s->full || lsv_waiting(&s->v) >= PASTE_LEFT ||
+           (s->burst >= PASTE_KEYS && time_us_64() - s->key_at < PASTE_GAP_US);
+}
+
 static void lscr_key(fshost_t *h, void *self, int key) {
     lscr_t *s = self;
+    uint64_t now = time_us_64();
+    s->burst = now - s->key_at < PASTE_GAP_US ? s->burst + 1 : 1;
+    s->key_at = now;
     bool own_ctrl_c = s->ops->served_us;
     if (key == (own_ctrl_c ? 0x1c : 0x03)) {
         end_by(h, s, key);
@@ -133,7 +171,17 @@ static void lscr_key(fshost_t *h, void *self, int key) {
         fshost_ask_size(h);
         return;
     }
+    uint32_t lost = s->v.lost;
     lsv_key(&s->v, key);
+    s->losing = s->losing || s->v.lost != lost;
+    if (!s->ops->there(s->job))
+        return;
+    if (!s->full && lsv_full(&s->v)) {
+        s->full = true;
+        hold_from_now(s);
+    }
+    if (lscr_keys_wait(s))
+        fshost_pass_full(h);
 }
 
 static void lscr_resize(void *self, int rows, int cols) {
@@ -149,9 +197,8 @@ static void lscr_resize(void *self, int rows, int cols) {
 
 // How long until the Ctrl-C that the task doesn't take ends it, at the earliest. Not while core 0 works for it: a slow
 // save is no hang.
-static uint64_t ctrl_c_left(const lscr_t *s, uint64_t now) {
-    uint64_t served = s->ops->served_us(s->job) - s->ctrl_c_served, gone = now - s->ctrl_c_at;
-    gone = gone > served ? gone - served : 0;
+static uint64_t ctrl_c_left(const lscr_t *s) {
+    uint64_t gone = own_time(s, s->ctrl_c_at, s->ctrl_c_served);
     return gone < TASKSCREEN_CTRL_C_US ? TASKSCREEN_CTRL_C_US - gone : 0;
 }
 
@@ -190,6 +237,12 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
         uint32_t keys[SOS_SCREEN_KEYS_MAX];
         uint32_t fit = (uint32_t)((r.room - SIZE_BYTES) / sizeof(uint32_t));
         int n = lsv_take(&s->v, keys, fit < SOS_SCREEN_KEYS_MAX ? (int)fit : SOS_SCREEN_KEYS_MAX);
+        s->taken += (uint32_t)n;
+        s->losing = s->losing && lsv_has_keys(&s->v);
+        if (lsv_waiting(&s->v) < LSV_KEYS / 2)
+            s->full = false;
+        else if (s->taken >= LSV_KEYS / 2)      // it gets on with them
+            hold_from_now(s);
         if (s->ctrl_c && !lsv_has_key(&s->v, 0x03))
             s->ctrl_c = false;
         else if (s->ctrl_c && n)                // it is behind those: the task is at its keys
@@ -247,7 +300,7 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
     uint64_t due = lscr_serve(h, s, now);
     if (!s->ctrl_c || s->closing)
         return due;
-    uint64_t left = ctrl_c_left(s, now);
+    uint64_t left = ctrl_c_left(s);
     if (!left) {
         end_by(h, s, 0x03);
         return FSHOST_NOW;
@@ -257,7 +310,13 @@ static uint64_t lscr_step(fshost_t *h, void *self) {
 
 static void lscr_stop(fshost_t *h, void *self, bool cancel) {
     lscr_t *s = self;
-    if (s->dropped && !cancel && !s->ended_by && !(s->ops->shows_dropped && s->ops->shows_dropped(s->job)))
+    if (cancel)
+        return;
+    // The rest of a paste isn't typed at the prompt. Who ended it knows that the keys before that are gone.
+    bool amid = amid_paste(s);
+    if (amid || s->v.lost)
+        fshost_drop_input(h, s->v.lost + (amid && !s->ended_by ? lsv_waiting(&s->v) : 0), amid);
+    if (s->dropped && !s->ended_by && !(s->ops->shows_dropped && s->ops->shows_dropped(s->job)))
         fshost_say(h, false, "%s: %lu bytes printed while the screen was open were dropped",
                    s->name, (unsigned long)s->dropped);
 }
@@ -271,7 +330,7 @@ static void lscr_free(void *self) {
     heap_release(HEAP_EDIT, s);
 }
 
-#define LSCR_OPS(ends) { .ctrl_c_first = (ends), .key = lscr_key, .step = lscr_step, .resize = lscr_resize, \
+#define LSCR_OPS(ends) { .ctrl_c_first = (ends), .end_key = (ends) ? 0 : 0x1c, .keys_wait = lscr_keys_wait, .key = lscr_key, .step = lscr_step, .resize = lscr_resize, \
                          .stop = lscr_stop, .free = lscr_free }
 static const fsview_ops_t ctrl_c_ends = LSCR_OPS(true), ctrl_c_is_a_key = LSCR_OPS(false);
 

@@ -71,6 +71,10 @@ static shell_job_fn job;
 static shell_key_fn job_key;
 static void *job_arg;
 void shell_raw_pass_full(shell_t *sh) { (void)sh; }
+void shell_input_drop(shell_t *sh, uint32_t n) { (void)sh; (void)n; }
+void shell_input_lost(shell_t *sh, uint32_t n) { (void)sh; (void)n; }
+static char end_key;
+void shell_raw_end_key(shell_t *sh, char c) { (void)sh; end_key = c; }
 void shell_raw_ctrl_c_first(shell_t *sh, bool on) { (void)sh; (void)on; }
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     (void)sh;
@@ -289,6 +293,7 @@ static void fake_free(void *self) {
     snprintf(events + strlen(events), sizeof(events) - strlen(events), "F%d", index_of(f));
 }
 static const fsview_ops_t fake_ops = {
+    .end_key = 0x1c,
     .key = fake_key,
     .step = fake_step,
     .resize = fake_resize,
@@ -394,6 +399,7 @@ TEST(a_view_opens_another_and_gets_its_result) {
     pass();
     CHECK(shows("<upper>"));
     CHECK(!shows("<base>"));
+    CHECK_EQ(end_key, 0x1c);                // the top view's, for the shell
     key('x');
     CHECK_EQ(up->keys, 1);                  // 'o' went to the base, 'x' to the top
     CHECK_EQ(base->keys, 1);

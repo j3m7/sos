@@ -752,8 +752,16 @@ script doesn't: there it ends the script, as before.
 - **One that takes its keys and ignores Ctrl-C** is ended by Ctrl-\, as on Linux, at once and whatever it does. The
   program never sees that key. `kill` from another session does the same.
 - **`ssh` to another machine** isn't such a program. There both keys go to the other side, and `~.` leaves.
-- **SOS drops nothing that was typed before a Ctrl-C,** since it may be a key like the others. When the 64 keys that wait
-  leave no room, it takes the last one's place.
+- **SOS drops nothing that was typed before a Ctrl-C,** since it may be a key like the others.
+- **Keys wait for the program.** SOS keeps about 250; the rest of a paste stays in the session, and then with the sender,
+  until the program takes some. One that takes fewer than 128 in 5 s, without the time core 0 works for it, holds nothing back any more,
+  so that a Ctrl-C behind a paste is found. At a program that hangs, the 5 s of that Ctrl-C begin only then: up to 10 s in all.
+  What has no room then is dropped, and a Ctrl-C takes the last one's place.
+- **Ctrl-\ overtakes the keys that wait,** as Ctrl-C does for a script: in the 256 bytes of type-ahead, and over SSH also in
+  the 1 KB behind them. On the console one further back waits until the program has got that far, or falls behind as above.
+- **When a program ends in the middle of a paste,** the rest is typed nowhere: not at the prompt, nor for what runs next. It is
+  dropped until nothing has come for 300 ms or somebody types, a key by itself, and the shell says how much it was. A line that may have lost its beginning so isn't run. That is a paste: 32 keys with less than 100 ms
+  between them, or 16 that the program hasn't taken. Fewer go with the program, without a word, as before.
 - **The rest of the typed line doesn't run** (`tetris; rm x`) when Ctrl-\ or the 5 s end a program, or when it ends itself
   with 130, as one does that answers Ctrl-C by it.
 - **A program built before this** ignores the key, so its own way to quit or Ctrl-\ ends it.

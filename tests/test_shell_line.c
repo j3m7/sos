@@ -278,6 +278,10 @@ static bool chunky_step(shell_t *sh, void *arg, bool cancel) {
 static int raw_keys_got[64], n_raw_keys, raw_steps, raw_cancels;
 static bool raw_quit;
 static uint64_t raw_key_us;                 // what each key takes
+static bool raw_drops;                      // it ends with shell_input_drop()
+static int raw_then;                        // ... and its own job goes on for so many steps
+static bool after_screen(shell_t *s, void *arg, bool cancel);
+static int after_steps;
 static int raw_holds;                       // steps that say the next pass gives no key
 
 static void fake_raw_key(shell_t *sh, int key, void *arg) {
@@ -304,6 +308,13 @@ static bool fake_raw_step(shell_t *sh, void *arg, bool cancel) {
     if (cancel) {
         raw_cancels++;
         return false;
+    }
+    if (raw_quit && raw_drops)
+        shell_input_drop(sh, 0);
+    if (raw_quit && raw_then) {
+        after_steps = raw_then;
+        shell_run_job(sh, after_screen, NULL);
+        return true;
     }
     return !raw_quit;
 }
@@ -2905,6 +2916,319 @@ static void ctrl_c_behind_page_keys(const shell_io_t *io, int keys) {
 TEST(ctrl_c_overtakes_the_keys_that_wait) {
     ctrl_c_behind_page_keys(&io_drop, 256);
     ctrl_c_behind_page_keys(&io_plain, 40);     // all in the type-ahead: no drop_to needed
+}
+
+// A channel that gives only so much in a pass.
+static int pass_left;                       // what a pass may still read
+static int part_read(void *ctx, char *buf, int len) {
+    int n = fake_read(ctx, buf, len < pass_left ? len : pass_left);
+    pass_left -= n;
+    return n;
+}
+static const shell_io_t io_parts = {
+    .name = "ssh", .read = part_read, .write = fake_write, .logout = fake_logout, .crlf = false,
+    .write_space = fake_write_space,
+};
+
+// A program that ends in the middle of a paste: with shell_input_drop() no line of the rest runs, in the type-ahead or
+// behind it, whatever comes after the screen: nothing, the program's own job for some steps, another part of the line.
+static bool after_screen(shell_t *s, void *arg, bool cancel) {
+    (void)s, (void)arg;
+    return !cancel && --after_steps > 0;
+}
+static int lines_run_of_a_paste(const char *line, bool drops, int steps, size_t each) {
+    start(&io_parts);
+    pass_left = 1000;
+    type_n(line, strlen(line));
+    raw_drops = drops;
+    raw_then = steps;
+    static char in[9000];
+    size_t n = (size_t)snprintf(in, sizeof in, "\x11");
+    while (n < (drops ? sizeof in : 3000) - 20)     // those that run are all shown
+        n += (size_t)snprintf(in + n, sizeof in - n, "l1 of a paste\r");
+    int before = n_executed;
+    feed(in);
+    for (int i = 0; i < 400; i++) {
+        pass_left = (int)each;
+        shell_poll(&sh);
+        fake_now_us += 20000;
+    }
+    raw_drops = false;
+    raw_then = 0;
+    CHECK(!shell_job_running(&sh));
+    CHECK_EQ(fake.in_pos, fake.in_len);
+    int ran = 0;
+    for (int i = before; i < n_executed; i++)
+        ran += i < (int)(sizeof executed / sizeof executed[0]) && !strncmp(executed[i], "l1", 2);
+    CHECK_EQ(drops, strstr(fake.out, "input that the program didn't take was dropped (") != NULL);
+    before = n_executed;
+    pass_left = 1000;
+    type("l2\r");
+    CHECK_EQ(n_executed, before + 1);
+    return ran;
+}
+TEST(the_rest_of_a_paste_is_not_for_the_prompt) {
+    CHECK(lines_run_of_a_paste("raw\r", false, 0, 1000) > 0);
+    for (size_t each = 30; each <= 30000; each *= 10)
+        for (int steps = 0; steps <= 10; steps += steps ? 9 : 1) {
+            CHECK_EQ(lines_run_of_a_paste("raw\r", true, steps, each), 0);
+            CHECK_EQ(lines_run_of_a_paste("raw ; l3\r", true, steps, each), 0);
+        }
+}
+
+// The network's pauses in the rest of a paste: nothing for some passes after the program's end, then another segment.
+// How many lines of that one run.
+static int after_a_pause(uint32_t pause_us) {
+    start(&io_parts);
+    pass_left = 1000;
+    type("raw\r");
+    raw_drops = true;
+    pass_left = 1000;
+    type("\x11");                            // it ends here
+    raw_drops = false;
+    int before = n_executed;
+    for (uint32_t us = 0; us < pause_us; us += 10000) {
+        fake_now_us += 10000;
+        shell_poll(&sh);
+    }
+    pass_left = 1000;
+    feed("rest of it\rl1 of a paste\r");
+    for (int i = 0; i < 50; i++) {
+        fake_now_us += 10000;
+        pass_left = 1000;
+        shell_poll(&sh);
+    }
+    return n_executed - before;
+}
+TEST(a_paste_with_pauses) {
+    CHECK_EQ(after_a_pause(0), 0);
+    CHECK_EQ(after_a_pause(90000), 0);
+    CHECK_EQ(after_a_pause(250000), 0);
+    CHECK_EQ(after_a_pause(350000), 2);     // longer than it waits: typed, for all it knows
+    // What was typed ahead by then goes too.
+    start(&io_plain);
+    type("raw\r");
+    raw_drops = true;
+    raw_key_us = 200000;                    // one key a pass: the rest waits in the type-ahead
+    int ran = n_executed;
+    type("\x11l1\rl1\r");
+    raw_drops = false;
+    raw_key_us = 0;
+    CHECK(!shell_job_running(&sh) && !sh.ahead.len);
+    fake_now_us += 400000;
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, ran);
+    CHECK(strstr(fake.out, "was dropped (6 bytes)"));
+    // ... and with it perhaps the beginning of a line whose end comes after a pause: that end doesn't run.
+    fake_now_us += 100000;
+    feed("of it\rl2\r");
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, ran + 1);
+    CHECK(!strcmp(executed[ran], "l2"));
+    CHECK(strstr(fake.out, "line without its beginning; not run"));
+    // It ends within a sequence, whose end is dropped: the next key is itself.
+    start(&io_plain);
+    type("raw\r");
+    raw_drops = true;
+    type("\x11\x1b[");
+    raw_drops = false;
+    shell_poll(&sh);
+    fake_now_us += 400000;
+    shell_poll(&sh);
+    int before = n_executed;
+    type("A2\r");
+    CHECK_EQ(n_executed, before + 1);
+    CHECK(!strcmp(executed[before], "A2"));
+}
+
+// What ends the drop: a key by itself, after a moment without one; Ctrl-C and Ctrl-Z at once. Not a few bytes of a paste.
+static void drop_then(const char *line, int steps) {
+    start(&io_plain);
+    type_n(line, strlen(line));
+    raw_drops = true;
+    raw_then = steps;
+    type("\x11");
+    raw_drops = false;
+    raw_then = 0;
+}
+static void typed(const char *s, uint32_t gap_us) {
+    for (; *s; s++) {
+        fake_now_us += gap_us;
+        type_n(s, 1);
+        shell_poll(&sh);
+    }
+}
+TEST(who_types_after_the_program_is_heard) {
+    drop_then("raw\r", 0);
+    int before = n_executed;
+    typed("one two\r", 200000);             // 5 keys a second, from the end on
+    CHECK_EQ(n_executed, before + 1);
+    CHECK(!strcmp(executed[before], "one two"));
+    CHECK(!strstr(fake.out, "was dropped"));
+    for (int job = 0; job < 2; job++) {     // its beginning came too fast and is gone: the rest of that line doesn't run
+        drop_then("raw\r", job ? 20 : 0);
+        before = n_executed;
+        typed("echo ", 60000);
+        fake_now_us += 100000;
+        typed("keep\r", 60000);
+        for (int i = 0; i < 30; i++)
+            shell_poll(&sh);
+        CHECK_EQ(n_executed, before);
+        CHECK(strstr(fake.out, "was dropped (5 bytes)"));
+        CHECK(strstr(fake.out, "line without its beginning; not run"));
+        CHECK(!strstr(fake.out, "while a job ran"));
+        typed("l9\r", 60000);               // the next one does
+        CHECK_EQ(n_executed, before + 1);
+    }
+    for (int late = 0; late < 2; late++) {  // the pause was longer than the drop; a second later it is a new line
+        drop_then("raw\r", 0);
+        before = n_executed;
+        typed("echo ", 60000);
+        fake_now_us += 400000;
+        shell_poll(&sh);
+        CHECK(strstr(fake.out, "was dropped (5 bytes)"));
+        fake_now_us += late ? 1000000 : 100000;
+        typed("keep\r", 60000);
+        CHECK_EQ(n_executed, before + late);
+    }
+    // While the job goes on, more than the type-ahead holds comes behind such a line: that is said as ever, and the
+    // line that was cut there doesn't run, whatever completes it.
+    drop_then("raw\r", 1000);
+    typed("echo ", 60000);
+    fake_now_us += 100000;
+    typed("k\r", 60000);
+    static char many[SHELL_LINE_MAX + 100];
+    for (size_t i = 0; i < sizeof many - 1; i++)
+        many[i] = i % 20 == 19 ? '\r' : 'r';
+    feed(many);
+    after_steps = 0;
+    before = n_executed;
+    for (int i = 0; i < 40; i++)
+        shell_poll(&sh);
+    type("XYZ\r");
+    shell_poll(&sh);
+    CHECK(strstr(fake.out, "while a job ran; some lost"));
+    CHECK(strstr(fake.out, "line without its beginning; not run"));
+    CHECK(n_executed > before);
+    for (int i = before; i < n_executed && i < 16; i++)
+        CHECK(!strcmp(executed[i], "rrrrrrrrrrrrrrrrrrr"));
+    drop_then("raw\r", 1000);               // erased while the job goes on: those behind it run, though one starts a job
+    typed("echo ", 60000);
+    fake_now_us += 100000;
+    typed("k\x7fjob\rl7\r", 60000);
+    after_steps = 0;
+    before = n_executed;
+    for (int i = 0; i < 40; i++)
+        shell_poll(&sh);
+    CHECK_EQ(n_executed, before + 2);
+    CHECK(!strstr(fake.out, "not run"));
+    for (int way = 0; way < 4; way++) {     // after Ctrl-C or Ctrl-Z the next line is whole; or without the type-ahead
+        drop_then("raw\r", 1000);
+        typed("echo ", 60000);
+        if (way & 1) {
+            fake_now_us += 100000;
+            typed("k", 60000);              // (the mark is there)
+        }
+        fake_now_us += 1000;
+        if (way == 3)
+            shell_ahead_drop(&sh);
+        else
+            type_n(way == 2 ? "\x1a" : "\x03", 1);
+        shell_poll(&sh);
+        after_steps = 0;
+        before = n_executed;
+        typed("l7\r", 60000);
+        for (int i = 0; i < 10; i++)
+            shell_poll(&sh);
+        CHECK_EQ(n_executed, before + 1);
+        CHECK(!strstr(fake.out, "not run"));
+        if (way == 2)
+            type("fg\r");                   // it was stopped: to its end
+        for (int i = 0; i < 10; i++)
+            shell_poll(&sh);
+        CHECK(!shell_busy(&sh));
+    }
+    drop_then("raw\r", 0);                  // at the prompt Ctrl-Z is no part of a line
+    typed("echo ", 60000);
+    fake_now_us += 1000;
+    type("\x1a");
+    before = n_executed;
+    typed("l7\r", 60000);
+    CHECK_EQ(n_executed, before + 1);
+    drop_then("raw\r", 1000);               // in one read with the Ctrl-C
+    typed("echo ", 60000);
+    fake_now_us += 100000;
+    typed("k", 60000);
+    before = n_executed;
+    type("\x03l7\r");
+    for (int i = 0; i < 10; i++)
+        shell_poll(&sh);
+    CHECK_EQ(n_executed, before + 1);
+    CHECK(!strstr(fake.out, "not run"));
+    drop_then("raw\r", 0);                  // left by Ctrl-C: a later line that is too long is called that
+    typed("echo ", 60000);
+    fake_now_us += 100000;
+    typed("keep\x03", 60000);
+    static char longer[SHELL_LINE_MAX + 20];
+    memset(longer, 'x', sizeof longer - 2);
+    longer[sizeof longer - 2] = '\r';
+    feed(longer);
+    shell_poll(&sh);
+    CHECK(strstr(fake.out, "line over "));
+    drop_then("raw\r", 0);                  // an arrow key and a character past ASCII are keys too
+    fake_now_us += 150000;
+    type("\xc3\xa9");
+    shell_poll(&sh);
+    CHECK(strstr(fake.out, "\xc3\xa9"));
+    drop_then("raw\r", 0);                  // the last bytes of a paste aren't
+    before = n_executed;
+    fake_now_us += 150000;
+    type("ls\r");
+    fake_now_us += 400000;
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, before);
+    CHECK(strstr(fake.out, "was dropped (3 bytes)"));
+    drop_then("raw\r", 1000);               // Ctrl-C reaches what runs behind the screen, however soon
+    CHECK(shell_job_running(&sh));
+    type("l1\rl1\r");
+    fake_now_us += 1000;
+    type("\x03");
+    shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+    drop_then("raw\r", 0);                  // the next login isn't told
+    type("l1\rl1\r");
+    shell_discard_input(&sh);
+    clear_out();
+    fake_now_us += 400000;
+    shell_poll(&sh);
+    CHECK(!strstr(fake.out, "was dropped"));
+}
+
+// Ctrl-\ has the same right of way in a program whose own key Ctrl-C is, which waits its turn there.
+TEST(another_end_key_overtakes_the_keys_that_wait) {
+    for (int k = 0; k < 2; k++) {
+        start(&io_drop);
+        type("raw\r");
+        shell_raw_end_key(&sh, 0x1c);
+        raw_holds = 3;
+        type("");
+        n_raw_keys = 0;
+        static char in[1201];
+        memset(in, 'x', 1200);
+        in[1199] = k ? 0x03 : 0x1c;
+        feed(in);
+        shell_poll(&sh);
+        CHECK_EQ(n_raw_keys, k ? 0 : 1);
+        if (!k)
+            CHECK_EQ(raw_keys_got[0], 0x1c);
+        raw_holds = 0;
+        while (fake.in_pos < fake.in_len || sh.ahead.len)
+            shell_poll(&sh);
+        CHECK_EQ(n_raw_keys, k ? 1200 : 1);
+        type("\x11");
+        shell_poll(&sh);                        // the step before may have held it
+        CHECK(!shell_job_running(&sh));
+    }
 }
 
 // The same while the program's work holds every key (a page of a very tall terminal): the next pass.
@@ -8400,16 +8724,6 @@ TEST(what_is_dropped_is_read_to_its_end_in_a_slow_pass) {
 
 // So is a paste that comes in over several passes, as one longer than SSH's buffer does: it ends when
 // nothing has come for 100 ms.
-static int pass_left;                       // what a pass may still read
-static int part_read(void *ctx, char *buf, int len) {
-    int n = fake_read(ctx, buf, len < pass_left ? len : pass_left);
-    pass_left -= n;
-    return n;
-}
-static const shell_io_t io_parts = {
-    .name = "ssh", .read = part_read, .write = fake_write, .logout = fake_logout, .crlf = false,
-    .write_space = fake_write_space,
-};
 TEST(what_is_dropped_may_come_in_over_several_passes) {
     char paste[1200] = "askfresh\r";
     while (strlen(paste) < sizeof(paste) - 20)
@@ -16360,6 +16674,10 @@ TEST_MAIN(
     RUN(a_raw_pass_ends_after_100_ms_of_keys);
     RUN(a_raw_step_can_hold_the_keys_for_a_pass);
     RUN(ctrl_c_overtakes_the_keys_that_wait);
+    RUN(the_rest_of_a_paste_is_not_for_the_prompt);
+    RUN(a_paste_with_pauses);
+    RUN(who_types_after_the_program_is_heard);
+    RUN(another_end_key_overtakes_the_keys_that_wait);
     RUN(ctrl_c_overtakes_work_that_holds_the_keys);
     RUN(ctrl_c_waits_its_turn_in_other_programs);
     RUN(a_raw_pass_does_not_end_inside_a_sequence);
