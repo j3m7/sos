@@ -107,6 +107,8 @@ seq 5000 > "$work/root/n"
 keys "60x6 / n o enter !show !ctrl-c show q" n
 has "searching: 64 of 5000 rows (Ctrl-C stops)"
 has "stopped"
+keys "60x6 / n o enter !show !40x5 !show !ctrl-c show q" n           # a new size meanwhile: drawn for it at once, not at the end
+[ "$(grep -c '^searching: 64 of 5000 rows' "$work/out")" = 2 ] || { echo "$level: a new size during a search"; cat "$work/out"; exit 1; }
 keys "60x6 / 4 9 9 9 enter marks q" n                # one that goes on to its match, far behind the first step
 grep -q '^<8>4999 *<0>$' "$work/out" || { echo "$level: not found: 4999"; cat "$work/out"; exit 1; }
 keys "60x6 e ctrl-r l enter L enter show ctrl-g ctrl-q ctrl-q q" t
