@@ -293,6 +293,7 @@ void ui_edit_saved(ui_edit *e, bool ok, const char *text) {
         editor_saved_quietly(&e->e);
 }
 void ui_edit_message(ui_edit *e, const char *text) { editor_message(&e->e, text); }
+void ui_edit_changed(ui_edit *e) { editor_set_modified(&e->e); }
 void ui_edit_goto(ui_edit *e, size_t at) { editor_goto(&e->e, at); }
 bool ui_edit_modified(const ui_edit *e) { return editor_modified(&e->e); }
 bool ui_edit_asking(const ui_edit *e) { return editor_asking(&e->e); }

@@ -17,7 +17,8 @@ their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the 
 NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for, NET_ISSUER whose root is missing,
 and `?some_words` among the keys waits until the screen shows "some words".
-FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5.
+FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an open to write, and "14:1:do" runs $DO before that call. CUT=<n>: the power goes before the n-th call that changes files, status 99.
+`do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
 one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call.
@@ -201,7 +202,9 @@ def loader(sos):
 class Program:
     def __init__(self, sos, root, argv):
         self.root, self.files, self.dirs, self.status = os.path.realpath(root), {}, {}, None
+        self.changes = 0                # calls that change files, for $CUT
         self.served = {}                # how many of each, for $FAIL
+        self.card = 1
         self.marked = {}                # inode: path, of the unfinished files
         self.calls = self.most = self.use = 0
         with open(argv[0], "rb") as f:
@@ -267,7 +270,7 @@ class Program:
         self.pause = None
         self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
-    NAMED = {"backspace": 0x7f, "space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-c": 3, "ctrl-o": 15, "ctrl-q": 17, "ctrl-r": 18, "ctrl-s": 19,
+    NAMED = {"backspace": 0x7f, "space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "delete": 0x107, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-c": 3, "ctrl-o": 15, "ctrl-q": 17, "ctrl-r": 18, "ctrl-s": 19,
              "ctrl-g": 7, "ctrl-k": 11, "ctrl-n": 14, "ctrl-u": 21, "ctrl-w": 23, "ctrl-y": 25, "ctrl-end": 0x10f, "shift-down": 0x111}
 
     @staticmethod
@@ -369,6 +372,12 @@ class Program:
         self.keys.pop(0)
         if k in ("show", "marks"):
             self.print_screen(k == "marks")
+            return self.screen(n, a)
+        if k == "do":                       # somebody else's change to the files meanwhile
+            subprocess.run(["sh", "-c", os.environ["DO"]], cwd=self.root, check=True)
+            return self.screen(n, a)
+        if k == "card":
+            self.card += 1
             return self.screen(n, a)
         if k[0].isdigit() and "x" in k:
             return self.resize(k, a)
@@ -604,7 +613,7 @@ class Program:
 
     def stat(self, s, at, room):
         self.put(at, struct.pack("<IIQqIIIIII", min(room, 48), s.st_mode, s.st_size, s.st_mtime_ns // 10**9, s.st_ino & 0xFFFFFFFF, 0,
-                                 int(os.environ.get("OWNER", s.st_uid)), s.st_gid, s.st_mtime_ns % 10**9, 1)[:room])
+                                 int(os.environ.get("OWNER", s.st_uid)), s.st_gid, s.st_mtime_ns % 10**9, self.card)[:room])
         return 0
 
     def marks(self):                    # the unfinished files that are still there
@@ -612,10 +621,18 @@ class Program:
         return self.marked
 
     def serve(self, n, a):
-        self.served[n] = self.served.get(n, 0) + 1
+        name = "1w" if n == 1 and a[2] & 3 else str(n)
+        self.served[name] = self.served.get(name, 0) + 1
         for which, nth, err in (f.split(":") for f in os.environ.get("FAIL", "").split()):
-            if n == int(which) and nth in ("*", str(self.served[n])):
-                return -int(err)
+            if which == name and nth in ("*", str(self.served[name])):
+                if err != "do":
+                    return -int(err)
+                subprocess.run(["sh", "-c", os.environ["DO"]], cwd=self.root, check=True)
+        if name == "1w" or n in (9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 23) or n == 4 and a[0] > 2:
+            self.changes += 1
+            if self.changes == int(os.environ.get("CUT", 0)):
+                print("the power is cut before call", name, flush=True)
+                os._exit(99)                # nothing is tidied up, as on a board
         put, path = self.put, self.path
         signed = lambda v: v - (1 << 32) if v >> 31 else v
         if n == 44 and self.piped or self.net and (41 <= n <= 46 or (2 <= n <= 4 and 64 <= a[0] <= 65)):
@@ -733,7 +750,7 @@ class Program:
                 return -22
             at = path(a[0], a[1])
             s = os.stat(at)
-            if (ino, gen, card) != (s.st_ino & 0xffffffff, 0, 1):
+            if (ino, gen, card) != (s.st_ino & 0xffffffff, 0, self.card):
                 return -116
             if nsec != 0x3ffffffe:
                 os.utime(at, ns=(time.time_ns() if nsec == 0x3fffffff else sec * 10**9 + nsec,) * 2)

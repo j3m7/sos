@@ -176,6 +176,7 @@ size_t ui_edit_read(const ui_edit *e, size_t *at, char *out, size_t cap);
 // It was saved, or not, and what the last row says to it. NULL: nobody is told, and a message or question stays.
 void ui_edit_saved(ui_edit *e, bool ok, const char *text);
 void ui_edit_message(ui_edit *e, const char *text);
+void ui_edit_changed(ui_edit *e);       // since 1.2: the text counts as changed, as one that was recovered
 void ui_edit_goto(ui_edit *e, size_t at);       // the cursor to byte `at`
 bool ui_edit_modified(const ui_edit *e);
 bool ui_edit_asking(const ui_edit *e);          // a search or a replacement has the last row and every key
