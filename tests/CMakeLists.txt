@@ -2986,7 +2986,7 @@ target_compile_definitions(test_byname_fs_plain PRIVATE FS_MEM_ENTRIES=1024)
 target_compile_options(test_byname_fs_plain PRIVATE -USOS_HAVE_NATIVE -DSOS_HAVE_NATIVE=0)
 add_test(NAME byname_fs_plain COMMAND test_byname_fs_plain)
 # The same in a build without Lua.
-add_executable(test_byname_fs_no_lua test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
+add_executable(test_byname_fs_no_lua test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c
     ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_byname_fs_no_lua PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
