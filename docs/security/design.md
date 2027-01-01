@@ -83,8 +83,8 @@ what the burn command writes.
 
 ### Writing it: the burn image (#87)
 
-`secure` is to take this over ([keys-on-the-board.md](keys-on-the-board.md) §5): it is in builds with
-`-DSOS_PERMANENT_COMMANDS=ON` only, until a board has run it.
+`secure` is to take this over ([keys-on-the-board.md](keys-on-the-board.md) §5): it is in the release
+builds, and no board has run it yet.
 
 A console command, `rootsecret burn` (with `plan` and `rehearse`), takes 32 bytes from the
 TRNG and writes them to the first blank page of the list. The secret never leaves the board and

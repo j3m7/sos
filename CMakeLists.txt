@@ -1122,9 +1122,9 @@ if (SOS_BURN_IMAGE)
 endif()
 
 # `secure`, `bootkey add` and `revoke`, and `shred` (docs/security/keys-on-the-board.md, shred.md): what they
-# write to OTP is for good, and no board has run those writes yet (#1814). Until one has, only a build that asks for
-# them has them, for a board that may be lost. Everyday firmware has no code that programs OTP: this list
-# and the burn image's two files are all of it.
+# write to OTP is for good, and no board has run those writes yet (#1814). On in the release presets; off by default
+# elsewhere, and for our shared boards (docs/development.md, "Boards and board slots"). This list and the burn image's two
+# files are all the code that programs OTP.
 option(SOS_PERMANENT_COMMANDS "secure, bootkey add and revoke, shred: they change a board for good" OFF)
 set(SOS_PERMANENT_SOURCES
     src/core/keymode.c
@@ -1155,8 +1155,6 @@ if (SOS_PERMANENT_COMMANDS)
     target_sources(sos PRIVATE ${SOS_PERMANENT_SOURCES})
     set_source_files_properties(${SOS_PERMANENT_SOURCES} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
     target_compile_definitions(sos PRIVATE SOS_PERMANENT_COMMANDS=1)
-    message(WARNING "SOS: this image has the PERMANENT COMMANDS (secure, bootkey add and revoke, shred). "
-                    "Only for a board that may be lost.")
 endif()
 
 option(SOS_OTP_BOOTDIS "Have the boot ROM ignore boot vectors after OTP is reset (core/otplock.c)" ON)

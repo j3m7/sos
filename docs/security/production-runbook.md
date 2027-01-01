@@ -1,7 +1,7 @@
 # Securing a production board: runbook (DRAFT, do not run)
 
 > **To change with `secure`** ([keys-on-the-board.md](keys-on-the-board.md) §5; `man secure`): the board will do steps 3 and
-> 4 itself. That is written but no board has run it, so it is only in builds with `-DSOS_PERMANENT_COMMANDS=ON`. Until
+> 4 itself. That is written but no board has run it, though the release builds have it. Until
 > it has, this runbook holds, with the burn image.
 
 > **This is a draft. Do not run any of it.** There is no production board yet. Before this page
