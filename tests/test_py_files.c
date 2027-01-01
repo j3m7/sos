@@ -252,6 +252,12 @@ TEST(modes) {
     FAILS("open('a', 'a').read()", "EBADF");
     FAILS("f = open('a')\nf.close()\nf.read()", "ValueError: the file is closed");
     FAILS("f = open('a')\nf.close()\nf.seek(0)", "ValueError: the file is closed");
+    // Places up to 4 GiB: one past that is refused, and the file stays where it was.
+    PRINTS("f = open('a', 'rb')\nprint(f.seek(0x7fffffff), f.seek(0x7fffffff, 1), f.tell())\n"
+           "for by in (1, 2, 0x7fffffff):\n try: print(f.seek(by, 1))\n except OverflowError as e: print(e)\n"
+           "print(f.tell(), f.seek(-1, 1), f.seek(3), f.tell())",
+           "2147483647 4294967294 4294967294\nthe file's place is past 4 GiB\nthe file's place is past 4 GiB\n"
+           "the file's place is past 4 GiB\n4294967294 4294967293 3 3\n");
     FAILS("open()", "TypeError");
     FAILS("open(5)", "TypeError");
 }
