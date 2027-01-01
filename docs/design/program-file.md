@@ -69,6 +69,7 @@ our compiler's objects, which checks our linker. It can't share code or leave it
    ([shared-code.md](shared-code.md) §5). Nothing sets or reads it yet, and a file that has it is refused.
    The next bit (`SOS_NOTE_PRIVATE`), also in a library's note: no copy of this file's code is written to flash. It is for the
    file's own code only: a marked program with an unmarked library keeps its own part out. Older firmware refuses such a file.
+   Our linker sets it with `-private-code`.
 
 It comes from the start code, not from the compiler: the version belongs to the headers a program was built with. A file without
 it is refused as "not built for SOS". A static Linux program would otherwise start, and fault.

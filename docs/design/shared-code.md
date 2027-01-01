@@ -388,8 +388,8 @@ After an update of `mail` that `alice` still runs from before:
 
 ## 11. Shared libraries
 
-A program can have part of its code in up to four libraries, files of root's in `/var/lib`. Built behind the switch `SOS_SHARED_LIBS`, off: there
-is no library to install yet. What a library is for, and its limits: [shared-library-trial.md](shared-library-trial.md).
+A program can have part of its code in up to four libraries, files of root's in `/var/lib`. Built behind the switch `SOS_SHARED_LIBS`, off.
+The first library is the C library, below. What a library is for, and its limits: [shared-library-trial.md](shared-library-trial.md).
 
 **The file** is ELF in two parts, as a program is, with a dynamic symbol table and a name of its own (`DT_SONAME`), which has to be its file's name. Its
 note is a program's (program-file.md §3) and 32 bytes more: the SHA-256 of the whole file, made with zeros in that place (`sdk/tools/lib-hash.py`). It
@@ -434,5 +434,19 @@ code, and one function (`next()` in `codeload.c`) decides where code comes from.
 **Tested** on the PC: two small libraries of which one needs the other, each of their bytes damaged in turn, kills after each step, every read and look failing in turn, short
 memory, files replaced, written over and removed, a card changed in a PC; a fuzzer for the three files at once (`fuzz_native_lib.c`). On an emulated Cortex-M33
 with its protection: programs that write a library's code or constants, run its data, or have SOS write there.
+
+**The C library** is `libc.so.1`, in the package `libc` (`apps/libc`), made by `sdk/tools/libc-so.sh`. `SOS_SHARED` (`sdk/tools/shared-default.sh`) says whether
+programs are made to use it; it is off.
+
+- **What it offers** is a list, `sdk/libc/offers.txt`: each name, and the version it came with. The headers mark the same names as the library's, by which
+  the compiler knows that r9 has to be loaded again behind a call. `sdk/tests/offers.py` compares the two.
+- **What stays in each program** (`libc-local.a`): maths, the screen, `setjmp()`, and the small functions of `string.h`, for which the way into the library
+  takes longer than their work.
+- **An object file goes into either kind of program.** The other way round the linker refuses: a file compiled without the marks can't call the library.
+- **`cc` asks one file:** with `lib/libc.so` in its directory, a linker script that names `/var/lib/libc.so.1`, its programs share the library. Without it
+  each has the library in it.
+- **`cc.static`** is the same compiler with the library in it, and so are the programs it makes. With `libc.so.1` missing or damaged, `cc` and all programs
+  that share it don't start; `cc.static` and what it makes do. It is built with `cc`, from the same object files.
+- **A package says that it needs `libc`.** `apps/pack.py` refuses a program that names a library its package doesn't need.
 
 **Nothing here takes core 1 for granted,** as §5 says for programs.

@@ -5,6 +5,10 @@
 extern "C" {
 #endif
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 int getopt(int, char * const [], const char *);
 extern char *optarg;
 extern int optind, opterr, optopt, optreset;
@@ -22,6 +26,10 @@ int getopt_long_only(int, char *const *, const char *, const struct option *, in
 #define no_argument        0
 #define required_argument  1
 #define optional_argument  2
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }

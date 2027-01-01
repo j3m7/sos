@@ -12,7 +12,7 @@ unset GITHUB_BASE_REF GITHUB_REF_NAME    # CI's, which would say what branch thi
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 t=$d/t
-mkdir -p "$t"/tools "$t"/apps/{note/bin,note/man,note/tests,lib,game} "$t"/sdk/{tests,examples} "$t/made/lic"
+mkdir -p "$t"/tools "$t"/apps/{note/bin,note/man,note/tests,kit,game} "$t"/sdk/{tests,examples} "$t/made/lic"
 cp "$top/apps/pack.py" "$t/apps/"
 cp "$top/tools/lint-app-versions.py" "$t/tools/"
 cd "$t"
@@ -22,13 +22,13 @@ echo '#!/bin/sh' > apps/note/bin/note
 echo 'note' > apps/note/man/note.txt
 echo 'test' > apps/note/tests/t.lua
 echo 'read me' > apps/note/README.md
-printf '%s\n' 'name: lib' 'version: 1.0.0' 'bin: lib made/lib' \
-    'source: apps/lib/README.md=README.md sdk apps/lib/lib.c made/lic/=sdk/made' > apps/lib/PKG.in
+printf '%s\n' 'name: kit' 'version: 1.0.0' 'bin: kit made/kit' \
+    'source: apps/kit/README.md=README.md sdk apps/kit/kit.c made/lic/=sdk/made' > apps/kit/PKG.in
 printf '%s\n' 'name: game' 'version: 1.0.0' 'bin: game made/game' 'tree: made/lic' 'source: apps/game=.' \
-    'source-with: lib' > apps/game/PKG.in
-echo 'lib' > apps/lib/README.md
+    'source-with: kit' > apps/game/PKG.in
+echo 'kit' > apps/kit/README.md
 echo 'game' > apps/game/README.md
-echo 'int lib;' > apps/lib/lib.c
+echo 'int kit;' > apps/kit/kit.c
 echo 'int game;' > apps/game/game.c
 echo 'int c;' > sdk/c.c
 echo 'licences' > sdk/LICENCES.md
@@ -39,7 +39,7 @@ git init -q -b main
 git add apps sdk tools
 git commit -qm one
 echo 'a licence' > made/lic/LICENCE
-echo 'a program' | tee made/lib > made/game
+echo 'a program' | tee made/kit > made/game
 
 check() { tools/lint-app-versions.py "$@" > "$d/out" 2>&1; }
 fail() { echo "lint-app-versions-test: $1"; cat "$d/out"; exit 1; }
@@ -59,7 +59,7 @@ passes 'no branch'
 if check packages; then fail "a ref that was named and isn't there: passed"; fi
 
 # Publish: what pack.py makes, on a branch of its own.
-apps/pack.py --out "$d/repo" lib > /dev/null
+apps/pack.py --out "$d/repo" kit > /dev/null
 apps/pack.py --out "$d/repo" game note > /dev/null
 publish() {
     local index=$d/index f
@@ -117,22 +117,22 @@ back
 # Programs: their sources, and the other source package's.
 echo 'int game = 1;' > apps/game/game.c
 refused "a program's source" 'game: 1.0.0 is published' game.c
-if grep -q '^lint-app-versions: lib:' "$d/out"; then fail "a game's source counted for lib"; fi
+if grep -q '^lint-app-versions: kit:' "$d/out"; then fail "a game's source counted for kit"; fi
 version game 1.0.1
 passes "a program's source with a new number" packages
 back
 echo 'int c = 1;' > sdk/c.c
-refused 'the shared source' 'game: 1.0.0' 'lib: 1.0.0' sdk/c.c
-version lib 1.0.1
+refused 'the shared source' 'game: 1.0.0' 'kit: 1.0.0' sdk/c.c
+version kit 1.0.1
 version game 1.0.1
 passes 'the shared source with new numbers' packages
 back
 echo 'other licences' > sdk/LICENCES.md
 refused 'the licences' sdk/LICENCES.md
 back
-echo 'int lib = 1;' > apps/lib/lib.c
-refused "the other program's own source" 'lib: 1.0.0'
-if grep -q '^lint-app-versions: game:' "$d/out"; then fail "lib's own source counted for game"; fi
+echo 'int kit = 1;' > apps/kit/kit.c
+refused "the other program's own source" 'kit: 1.0.0'
+if grep -q '^lint-app-versions: game:' "$d/out"; then fail "kit's own source counted for game"; fi
 back
 
 # A later publish: an older number still passes with its own contents (a release branch), and the newest counts.

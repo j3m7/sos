@@ -21,6 +21,10 @@ extern "C" {
 
 #include <bits/alltypes.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #define UIO_MAXIOV 1024
 
 ssize_t readv (int, const struct iovec *, int);
@@ -47,6 +51,10 @@ ssize_t pwritev2 (int, const struct iovec *, int, off_t, int);
 #define RWF_NOWAIT 0x00000008
 #define RWF_APPEND 0x00000010
 #define RWF_NOAPPEND 0x00000020
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

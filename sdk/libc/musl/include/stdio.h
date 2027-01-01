@@ -25,6 +25,10 @@ extern "C" {
 
 #include <bits/alltypes.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #if __cplusplus >= 201103L
 #define NULL nullptr
 #elif defined(__cplusplus)
@@ -222,6 +226,10 @@ FILE *fopencookie(void *, const char *, cookie_io_functions_t);
 #define fsetpos64 fsetpos
 #define fpos64_t fpos_t
 #define off64_t off_t
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

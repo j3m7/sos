@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # libc.sh <compiler's directory>: out/libc.a (the library) and out/start.o (the beginning of a program that uses it)
-# and out/note.o (what a program says about itself).
+# and out/note.o (what a program says about itself); and the library as a shared one (tools/libc-so.sh).
 set -euo pipefail
 export LC_ALL=C                             # the order of the files in the library
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
@@ -17,7 +17,7 @@ for name in $(grep -ohE '\b(tzrule|timeconv)_[a-z_]+\(' ../src/time/tzrule.h ../
     flags+=("-D$name=__libc_$name")
 done
 objects=()
-for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/setjmp.S libc/sqrt.S libc/sqrtf.S; do
+for c in libc/*.c libc/heap/*.c ../src/time/tzrule.c ../src/time/timeconv.c libc/setjmp.S libc/sqrt.S libc/sqrtf.S libc/aeabi.S; do
     [ "$c" = libc/start.c ] && continue             # out/start.o, in every program
     o=out/libc/$(basename "$(dirname "$c")")_$(basename "${c%.*}").o
     text=()
@@ -35,3 +35,5 @@ objects+=(out/libc/musl_*.o)
 rm -f out/libc.a
 "${cc[@]}" -ar rcs out/libc.a "${objects[@]}"
 "${cc[@]}" "${flags[@]}" -c start/note.c -o out/note.o
+rm -f out/libc.so.1
+[ "${SOS_CC_FORM:-two}" = one ] || tools/libc-so.sh "$tcc"      # a library needs programs in two parts

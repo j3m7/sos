@@ -9,6 +9,10 @@ extern "C" {
 #include <bits/alltypes.h>
 #include <bits/ioctl.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #define N_TTY           0
 #define N_SLIP          1
 #define N_MOUSE         2
@@ -113,6 +117,10 @@ extern "C" {
 #define SIOCPROTOPRIVATE   0x89E0
 
 int ioctl (int, int, ...);
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }

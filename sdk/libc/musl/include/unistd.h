@@ -36,6 +36,10 @@ extern "C" {
 
 #include <bits/alltypes.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 int pipe(int [2]);
 int pipe2(int [2], int);
 int close(int);
@@ -184,8 +188,10 @@ int getentropy(void *, size_t);
 extern int optreset;
 #endif
 
-#ifdef _GNU_SOURCE
+#if defined(_GNU_SOURCE) || defined(__SOS_SHARED__)	/* a program that declares it itself, as POSIX says, gets the mark from here */
 extern char **environ;
+#endif
+#ifdef _GNU_SOURCE
 int setresuid(uid_t, uid_t, uid_t);
 int setresgid(gid_t, gid_t, gid_t);
 int getresuid(uid_t *, uid_t *, uid_t *);
@@ -477,6 +483,10 @@ pid_t gettid(void);
 #define _CS_V7_ENV	1149
 #define _CS_POSIX_V7_THREADS_CFLAGS	1150
 #define _CS_POSIX_V7_THREADS_LDFLAGS	1151
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }

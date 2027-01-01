@@ -7,6 +7,10 @@ extern "C" {
 
 #include <features.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 int   isalnum(int);
 int   isalpha(int);
 int   isblank(int);
@@ -68,6 +72,10 @@ int   toascii(int);
 #define isascii(a) (0 ? isascii(a) : (unsigned)(a) < 128)
 #endif
 
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

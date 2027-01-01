@@ -18,7 +18,10 @@ card=$sdk/out/card
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/root/var" "$work/root/w"
+mkdir "$work/root/var/lib"
+[ ! -e "$card/var/lib" ] || cp "$card"/var/lib/* "$work/root/var/lib/"
 cp -R "$card/var/cc" "$work/root/var/"
+export LIBS=$work/root/var/lib              # where the emulator has the card's /var/lib
 cd "$work/root"
 # <heap wanted at most> <arguments>: the board's cc
 cc() { MEM=$1 "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . "${CC:-$sdk/out/cc}" "${@:2}"; }
@@ -60,6 +63,10 @@ if [ "$(od -An -tu1 -j7 -N1 "$sdk/out/cc" | tr -d ' ')" = 65 ]; then
     cc $small -mno-fdpic -mfdpic w/hello.c -o w/last
     cmp w/hello w/last
 fi
+cc $small -private-code w/hello.c -o w/marked
+[ "$("$sdk/tests/marked.sh" w/hello w/marked | tr '\n' ' ')" = "open private " ] || fail "-private-code: the loader doesn't find the mark"
+"${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . w/marked > said || true
+grep -qi hello said || fail "a program with -private-code: $(cat said)"
 echo "cc: compiles, links and says errors"
 
 # Whether a program is made is for the whole command to say: options in a file, a source from the input, one of another name.
@@ -140,6 +147,31 @@ cmp w/hello w/hello4
 mv home/apps/cc var/cc
 echo "cc: finds its files"
 
+# cc.static: needs no shared library, and neither do its programs. Its object files go into either kind.
+if [ -e var/cc/lib/libc.so ]; then
+    static() { NAME=/var/bin/cc.static CC=$sdk/out/cc.static cc $small "$@"; }
+    static w/hello.c -o w/static
+    static -c w/hello.c -o w/static.o
+    cmp w/static.o w/hello.o
+    cc $small w/static.o -o w/hello5
+    cmp w/hello w/hello5
+    for bad in missing damaged; do
+        if [ $bad = missing ]; then mv var/lib/libc.so.1 w/good; else tr '\0' '\1' < w/good > var/lib/libc.so.1; fi
+        ! cc $small w/hello.c -o w/none > said 2>&1 || fail "cc starts with the library $bad"
+        static w/hello.c -o w/static2 || fail "cc.static with the library $bad"
+        cmp w/static w/static2
+        says_hello w/static2 "cc.static with the library $bad"
+    done
+    mv w/good var/lib/libc.so.1
+    mkdir -p home/apps
+    mv var/cc home/apps/cc
+    cp "$sdk/out/cc.static" home/bin/
+    NAME=/home/bin/cc.static CC=home/bin/cc.static cc $small w/hello.c -o w/static2
+    cmp w/static w/static2
+    mv home/apps/cc var/cc
+    echo "cc.static: works without the shared library"
+fi
+
 # What its PKG.in takes is what the package has.
 (cd "$card/var/cc" && find . -type f | sed 's,^\./,,' | sort) > "$work/has"
 (cd "$card/board" && read -ra patterns < <(sed -n 's/^files: //p' PKG.in) &&
@@ -163,17 +195,24 @@ END
 chmod +x "$work/bin/native"
 cd "$work/root/board"
 mkdir var                                   # the directory is "/" there
-cp -R ../var/cc var/
+cp -R ../var/cc ../var/lib var/
 long=$(make -r -n cc | awk 'length > 255 || NF > 32')
 [ -z "$long" ] || fail "too long for SOS's shell: $long"
 board_make() { PATH=$work/bin:$PATH MAKE_DIR=$PWD "$work/make" "$@"; }
 board_make cc > said || fail "make: $(cat said)"
 cmp cc "$sdk/out/cc"
 grep -q 'up to date' < <(board_make cc) || fail "made again though nothing changed"
+if [ -e "$sdk/out/cc.static" ]; then
+    board_make cc.static > said || fail "make: $(cat said)"
+    cmp cc.static "$sdk/out/cc.static"
+fi
 echo "cc: makes itself with the board's make, the same $(stat -c %s cc) bytes"
 
 # Not in the source package itself, which has no pack.py.
-if [ -e "$sos/.git" ]; then
+if [ -e "$card/var/lib" ] && ! grep -q '^needs: .*libc' "$sos/apps/cc/PKG.in"; then
+    echo "cc: not packed: made to share the library, and its PKG.in doesn't need libc"
+    pkg=""
+elif [ -e "$sos/.git" ]; then
     export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'   # root may run this in somebody's checkout
     "$sos/apps/pack.py" --uncommitted --out "$work/repo" cc > /dev/null
     mkdir "$work/unpacked"
@@ -186,6 +225,7 @@ if [ -e "$sos/.git" ]; then
         sdk/tools/build-self.sh "$work/pc"
     ) > "$work/log" 2>&1 || { tail -5 "$work/log"; fail "the source package doesn't build"; }
     cmp "$work/unpacked/sdk/out/cc" "$sdk/out/cc"
+    [ ! -e "$sdk/out/cc.static" ] || cmp "$work/unpacked/sdk/out/cc.static" "$sdk/out/cc.static"
     diff -r "$work/unpacked/sdk/out/card/board" "$card/board"
     echo "cc: its source package builds the same"
 fi
@@ -194,7 +234,7 @@ if [ "$pkg" ]; then
     [ -e "$work/repo" ] || fail "the part with test_pkg_cmd needs a git checkout"
     mkdir "$work/src"
     cp -R "$card/board" "$work/src/cc"
-    cp "$sdk/out/cc" "$work/src/cc/cc"
+    cp "$card"/var/bin/* "$work/src/cc/"
     tar xzOf "$work"/repo/cc-[0-9]*[0-9].tgz apps/cc/PKG > "$work/src/cc.PKG"
     (cd "$work/src" && find cc -type f ! -path 'cc/tinycc/*') > "$work/src/cc.files"
     echo cc > "$work/src/apps"

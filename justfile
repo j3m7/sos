@@ -65,9 +65,14 @@ test-sdk cc="build-cc":
     sdk/tools/build-cc.sh {{ quote(cc) }}
     sdk/tests/programs.sh {{ quote(cc) }}
     sdk/tests/libc.sh {{ quote(cc) }}
+    SOS_SHARED=1 sdk/tests/libc.sh {{ quote(cc) }}
+    sdk/tests/offers.py
     sdk/tests/bool.sh {{ quote(cc) }}
     sdk/tests/screen.sh {{ quote(cc) }}
     sdk/tests/views.sh {{ quote(cc) }}
+    SOS_SHARED=1 sdk/tests/self.sh {{ quote(cc) }}
+    SOS_SHARED=1 apps/tetris/tests/test.sh {{ quote(cc) }}
+    SOS_SHARED=1 apps/irc/tests/test.sh {{ quote(cc) }}
     sdk/tests/self.sh {{ quote(cc) }}
     apps/tetris/tests/test.sh {{ quote(cc) }}
     apps/mail/tests/test.sh {{ quote(cc) }}

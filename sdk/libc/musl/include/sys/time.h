@@ -8,6 +8,10 @@ extern "C" {
 
 #include <sys/select.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 int gettimeofday (struct timeval *__restrict, void *__restrict);
 
 #define ITIMER_REAL    0
@@ -68,6 +72,10 @@ __REDIR(lutimes, __lutimes_time64);
 __REDIR(settimeofday, __settimeofday_time64);
 __REDIR(adjtime, __adjtime64);
 #endif
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

@@ -15,6 +15,10 @@ extern "C" {
 
 #include <bits/alltypes.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #define FD_SETSIZE 1024
 
 typedef unsigned long fd_mask;
@@ -38,6 +42,10 @@ int pselect (int, fd_set *__restrict, fd_set *__restrict, fd_set *__restrict, co
 #if _REDIR_TIME64
 __REDIR(select, __select_time64);
 __REDIR(pselect, __pselect_time64);
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

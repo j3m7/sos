@@ -7,6 +7,10 @@ extern "C" {
 
 #include <stdio.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #define FSETLOCKING_QUERY 0
 #define FSETLOCKING_INTERNAL 1
 #define FSETLOCKING_BYCALLER 2
@@ -26,6 +30,10 @@ size_t __freadahead(FILE *);
 const char *__freadptr(FILE *, size_t *);
 void __freadptrinc(FILE *, size_t);
 void __fseterr(FILE *);
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }

@@ -17,7 +17,7 @@ their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the 
 NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words".
-A program's shared libraries come from <directory>/lib, or from LIBS, and lie behind its arena."""
+A program's shared libraries come from <directory>/lib, from LIBS, or without either from sdk/out, and lie behind its arena."""
 import fcntl
 import base64
 import ctypes as C
@@ -183,7 +183,7 @@ class Program:
         args = (4 * words + len(block) + 7) & ~7
         arena, out = (C.c_uint8 * (self.arena_size + room))(), (C.c_uint32 * 6)()
         why = loader(sos).shim(image, len(image), arena, C.c_uint32(BASE), self.arena_size, args, out, room,
-                               os.environ.get("LIBS", os.path.join(root, "lib")).encode())
+                               (os.environ.get("LIBS") or next((d for d in [os.path.join(root, "lib")] if os.path.isdir(d)), os.path.join(os.path.dirname(os.path.abspath(__file__)), "../out"))).encode())
         if why:
             sys.exit(f"refused: {why.decode()}")
         entry, r9, self.heap, self.low, self.top, self.data = out

@@ -20,6 +20,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `tools/apart.py` | takes a program file apart and checks it, more strictly than the loader does |
 | `tools/run.py` | runs a program on the PC, in an emulated processor |
 | `tools/build-self.sh` | builds the compiler itself as a program for SOS, `out/cc`, and what goes with it on a card, `out/card` |
+| `tools/libc-so.sh` | the C library as a shared one, `out/libc.so.1`, called by `tools/libc.sh`. `SOS_SHARED=1` makes `cc.sh` and `build-self.sh` use it ([design](../docs/design/shared-code.md)) |
 
     cd sdk
     tools/build-cc.sh ~/sos-cc
@@ -69,6 +70,10 @@ is needed: `native -m 4M /var/bin/cc ...`.
 
 A program that says what heap it needs gets that and its code, data and stack, however small; one that doesn't gets 2 MB:
 `cc -heap-size=16384 hello.c -o hello`. Past that heap `malloc()` returns NULL, so leave some room.
+
+SOS may keep a copy of a program's code in the board's flash, where anybody who has the board can read it, also if the card is encrypted.
+`cc -private-code hello.c -o hello` marks a program whose code is never to be copied there. Say it where the program is linked; a shared
+library is marked in the same way, by itself (`-shared -private-code`).
 
 `+`, `-`, `*`, `/` and `sqrt()` of doubles use the chip's coprocessor when the firmware opens it to programs, and software otherwise, with the same
 results to the last bit. The math functions are made of them; those for floats (`sinf`) are faster still, and `sqrtf()` is one

@@ -4069,6 +4069,24 @@ TEST(a_library_changed_in_a_pc) {
     }
 }
 
+// The package to install: libone for libone.so.1, libone2 for libone.so.2.
+TEST(a_later_library_is_missing) {
+    uint8_t later[4096];
+    libs_fresh();
+    memcpy(later, of_lib_file[L_USE], lib_len[L_USE]);
+    unsigned names = 0;
+    for (size_t i = 0; i + 11 < lib_len[L_USE]; i++)
+        if (!memcmp(later + i, "lib", 3) && !memcmp(later + i + 6, ".so.1", 6)) {
+            later[i + 10] = '2';
+            names++;
+        }
+    CHECK(names > 0);
+    put_lib(L_USE, later, lib_len[L_USE]);
+    native("native /var/bin/use");
+    CHECK(failed && strstr(said, ".so.2, which isn't there ('pkg install lib") && strstr(said, "2')"));
+    all_over();
+}
+
 // Replaced by an update while programs use it, written over in its place, and removed.
 TEST(a_library_replaced) {
     for (int how = 0; how < 2; how++) {
@@ -4475,6 +4493,7 @@ static void with_libraries(void) {
     RUN(a_library_is_read_once);
     RUN(a_library_changed_in_a_pc);
     RUN(a_library_replaced);
+    RUN(a_later_library_is_missing);
     RUN(a_library_that_others_can_change);
     RUN(a_damaged_library);
     RUN(what_is_no_library);

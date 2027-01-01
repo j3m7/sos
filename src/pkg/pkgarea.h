@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Where packages are installed (docs/design/packages.md §4), and the step that puts one in place (§5). An area is
-// the system's (/var/apps, /var/bin, /var/man) or a user's (~/apps, ~/bin). Through the file layer as whoever
+// the system's (/var/apps, /var/bin, /var/man, /var/lib) or a user's (~/apps, ~/bin). Through the file layer as whoever
 // runs the command: tests/test_pkg_cmd.c, on the card in memory and over ext4, with a cut at every change.
 //
 // The working directories, in the area's `apps`, private to the installer:
@@ -27,8 +27,8 @@
 
 typedef struct {
     const fs_cred_t *who;
-    char top[48];                   // "/var" or "/home/<name>": apps/, bin/ and man/ are in it
-    bool pages;                     // manual pages are installed: the system's area alone
+    char top[48];                   // "/var" or "/home/<name>": apps/, bin/, man/ and lib/ are in it
+    bool pages;                     // manual pages and libraries are installed: the system's area alone
 } pkgarea_t;
 
 void pkgarea_system(pkgarea_t *a, const fs_cred_t *who);
@@ -37,9 +37,9 @@ bool pkgarea_home(pkgarea_t *a, const fs_cred_t *who, const char *home);    // f
 // "<top>/<in><rest>". An empty path when it doesn't fit, which every call of the file layer refuses.
 const char *pkgarea_path(const pkgarea_t *a, char out[PKGAREA_PATH], const char *in, const char *rest);
 
-// Whether the file at `path`, listed in a PKG, goes into this area: all but pages in a user's.
+// Whether the file at `path`, listed in a PKG, goes into this area: all but pages and libraries in a user's.
 bool pkgarea_takes(const pkgarea_t *a, const char *path);
-static inline bool pkg_path_outside(const char *path) {     // a launcher or a page: not below apps/
+static inline bool pkg_path_outside(const char *path) {     // a launcher, a page or a library: not below apps/
     return path[0] != 'a';
 }
 
@@ -55,7 +55,8 @@ bool pkgarea_none(fs_err_t err);
 // if there is none; *may_pass: it may be read another time.
 char *pkgarea_pkg(const pkgarea_t *a, const char *name, size_t *len, pkg_t *p, const char **why, bool *may_pass);
 
-typedef enum { PKGPUT_MORE, PKGPUT_DONE, PKGPUT_FAILED } pkgput_result_t;
+// PKGPUT_BUSY: the library at `at` is being read, as a program starts. The next step tries again; or give up with pkgput_give_up().
+typedef enum { PKGPUT_MORE, PKGPUT_DONE, PKGPUT_FAILED, PKGPUT_BUSY } pkgput_result_t;
 
 typedef struct {
     const pkgarea_t *area;
@@ -79,6 +80,7 @@ typedef struct {
 // `p` is zeroed at first, and may be used again once it is done. pkgput_step() makes at most one change.
 void pkgput_start(pkgput_t *p, const pkgarea_t *a, bool all);
 pkgput_result_t pkgput_step(pkgput_t *p);
+pkgput_result_t pkgput_give_up(pkgput_t *p);    // after PKGPUT_BUSY: it has FAILED; the next run goes on
 void pkgput_stop(pkgput_t *p);      // gives back what it holds, wherever it is
 
 #endif
