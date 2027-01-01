@@ -14,6 +14,7 @@
 #include "hardware/structs/m33.h"
 #include "hardware/sync.h"
 #include "machine.h"
+#include "native/load_lib.h"
 #include "native/run.h"
 
 #define NUM(p) ((uint32_t)(uintptr_t)(p))
@@ -23,8 +24,10 @@
 _Static_assert(ARENA - ASIDE == RECORD_BYTES, "as the hostile programs have it");
 #define BYTES  (is(prog->name, "dirty") ? 3u << 20 : 256u << 10)     // `dirty` has 1.6 MB of its own
 #define CODE   0x70800000u              // code in memory of its own, for several copies of a program
+#define LIBS   0x70900000u              // the libraries' code
 #define ANY    0xffffffffu
 #define RECORD 0xfffffffeu
+#define LIBRARY 0xfffffffdu
 
 typedef struct {
     const char *name;
@@ -34,12 +37,14 @@ static bool is(const char *file, const char *name) {
     size_t n = strlen(name);
     return !strncmp(file, name, n) && file[n] == '.';
 }
+static bool has_libs(const char *file) { return !strcmp(file + strlen(file) - 5, ".libs"); }
+extern const uint8_t lib_two[], lib_two_end[], lib_one[], lib_one_end[];    // in the order in which those programs name them
 extern const program_t programs[], programs_end[];      // the list run.sh makes
 
 static const struct {
     const char *name, *says;
     native_end_t end;
-    uint32_t status, fault;             // the address it was stopped at: ANY for one in its own memory, RECORD for one in what core 0 and 1 keep of it there
+    uint32_t status, fault;             // the address it was stopped at: ANY for one in its own memory, RECORD for one in what core 0 and 1 keep of it there, LIBRARY for one in a library's code
 } WANT[] = {
     { "hello", "hello\n", NATIVE_EXITED, 0, 0 },
     { "tables", "good\n", NATIVE_EXITED, 0, 0 },
@@ -64,6 +69,11 @@ static const struct {
     { "record_write", "", NATIVE_FAULTED, 0, RECORD },
     { "record_read_low", "", NATIVE_FAULTED, 0, RECORD },
     { "record_write_low", "", NATIVE_FAULTED, 0, RECORD },
+    { "use", "both libraries work\n", NATIVE_EXITED, 0, 0 },
+    { "lib_write_code", "", NATIVE_FAULTED, 0, LIBRARY },
+    { "lib_write_constant", "", NATIVE_FAULTED, 0, LIBRARY },
+    { "lib_run_data", "", NATIVE_FAULTED, 0, ANY },
+    { "lib_calls", "held\n", NATIVE_EXITED, 0, 0 },
     { "loop", "", NATIVE_CUT, 0, 0 },   // or NATIVE_STOPPED, when it was in a call
     { "flood", NULL, NATIVE_CUT, 0, 0 },
 };
@@ -91,6 +101,9 @@ static uint32_t said_n;
 static uint8_t damage;                  // spoils the relocations
 static uint32_t code_at;                // where its code lies, if not in its arena
 static bool code_there;                 // another copy has loaded it already
+static load_t libs[2];                  // a program's libraries
+static const uint8_t *const lib_file[2] = { lib_two, lib_one };
+static unsigned libs_n;
 static bool cut_off;                    // it is to be left while it runs
 static uint8_t words[256];              // its arguments
 static uint32_t words_n;
@@ -151,6 +164,9 @@ static void load(void) {
     for (int i = 0; i < LOAD_PIECES; i++)
         if (!code_there || l->piece[i].to < l->mem.code.start || l->piece[i].to >= l->mem.code.end)
             memcpy((void *)(uintptr_t)l->piece[i].to, prog->from + l->piece[i].from, l->piece[i].len);
+    for (unsigned k = 0; k < libs_n; k++)
+        for (int i = 0; i < LOAD_PIECES; i++)
+            memcpy((void *)(uintptr_t)libs[k].piece[i].to, lib_file[k] + libs[k].piece[i].from, libs[k].piece[i].len);
     memcpy((void *)(uintptr_t)l->stack_top, words, words_n);
     uint32_t *dynamic = (uint32_t *)(uintptr_t)(l->elf.base + l->elf.dynamic), rel = 0;
     if (damage == 1 && l->elf.base) {   // the dynamic section asks for a library
@@ -185,7 +201,7 @@ void core1_place_pause(core1_place_t *p) { (void)p; }
 
 static bool no_code;
 static unsigned tables_changed;         // the routine's region goes before the program's first instruction
-void core1_place_table(core1_place_t *p) { CHECK(p->table.n == (tables_changed++ ? 2 : 3)); }
+void core1_place_table(core1_place_t *p) { CHECK(p->table.n == libs_n + (tables_changed++ ? 2 : 3)); }
 
 void agent(void) {                      // SysTick: the program is to be left
     REG(0xe000e010) = 0;
@@ -200,7 +216,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
         uint32_t rings = box_rings();
         if (p->mark)
             return BOX_LOOK;
-        CHECK(p->table.n == (tables_changed > 1 ? 2 : 3));
+        CHECK(p->table.n == libs_n + (tables_changed > 1 ? 2 : 3));
         core1_regions_t t = p->table;
         if (no_code)                    // the routine faults where it lies, in the firmware's own code
             t.may[0] = 0, t.at[0] = (core1_span_t){ 0x60000000, 0x60000020 };
@@ -232,6 +248,17 @@ static const char *run(const program_t *g, bool cut) {
     uint32_t args = native_args(NULL, 0, 3, argv, 1, env);
     core1_span_t arena = { ARENA, ARENA + BYTES };
     why = code_at ? load_layout_apart(&task.at, head, more, size, code_at, arena, args) : load_layout(&task.at, head, more, size, arena, args);
+    libs_n = has_libs(g->name) ? 2 : 0;
+    for (unsigned k = 0; !why && k < libs_n; k++) {
+        uint32_t n = NUM(k ? lib_one_end : lib_two_end) - NUM(lib_file[k]), m = load_lib_more_at(lib_file[k], n, &why);
+        if (m)
+            why = load_lib_layout(&libs[k], lib_file[k], lib_file[k] + m, n, LIBS + k * 0x10000u, (core1_span_t){ task.at.heap, task.at.stack_low });
+        task.at.heap = libs[k].heap;
+        task.at.mem.lib[k] = libs[k].mem.code;
+        task.aside->libs.elf[k] = libs[k].elf;
+        task.aside->libs.n = k + 1;
+    }
+    task.aside->libs.uses[0][0] = 1, task.aside->libs.uses[0][1] = task.aside->libs.uses[1][0] = 2;
     if (why)
         return why;
     CHECK(args <= sizeof words);
@@ -286,6 +313,24 @@ static unsigned copies(const program_t *g, unsigned w) {
     return 1;
 }
 
+// The library lacks a function that the program wants: it never starts, and the name is there for the message.
+static void libs_missing(const program_t *g) {
+    static uint8_t other[8192];
+    uint32_t n = NUM(g->end) - NUM(g->from), found = 0;
+    CHECK(n <= sizeof other);
+    if (n > sizeof other)
+        return;
+    memcpy(other, g->from, n);
+    for (uint32_t i = 0; i + 10 <= n; i++)
+        if (!memcmp(other + i, "two_twice", 10))
+            other[i + 4] = 'T', found++;
+    const program_t is = { g->name, other, other + n };
+    code_at = CODE;
+    CHECK(found == 1 && !run(&is, false));
+    CHECK(task.end == NATIVE_MISSING && !said_n && !task.module && !strcmp((const char *)task.aside->data, "two_Twice"));
+    code_at = 0;
+}
+
 int tests(void) {
     fault_boot();
     box_ring_init();
@@ -301,6 +346,7 @@ int tests(void) {
         if (w == sizeof WANT / sizeof *WANT)
             continue;
         damage = 0;
+        code_at = has_libs(g->name) ? CODE : 0;
         const char *why = run(g, WANT[w].end == NATIVE_CUT);
         if (why)
             say("  refused: %s\n", why);
@@ -320,6 +366,8 @@ int tests(void) {
             CHECK((uint32_t)task.status == WANT[w].status);
         if (WANT[w].fault == RECORD)
             CHECK(task.fault.addr >= ASIDE && task.fault.addr < ARENA);
+        else if (WANT[w].fault == LIBRARY)
+            CHECK(task.fault.addr >= task.at.mem.lib[1].start && task.fault.addr < task.at.mem.lib[1].end);
         else if (task.end == NATIVE_FAULTED && WANT[w].fault != ANY)
             CHECK(task.fault.addr == WANT[w].fault);
         CHECK(!WANT[w].says || !strcmp(said, WANT[w].says));
@@ -329,6 +377,14 @@ int tests(void) {
             CHECK(task.use.now == 0xffffffff && task.use.most == 0xffffffff && task.use.to == 0xffffffff && task.stack_used > 32 && task.stack_used < 4096);
         if (task.at.elf.two && !is(g->name, "dirty"))       // (its memory takes seconds to clear)
             shared += copies(g, w);
+        CHECK(!libs_n || task.at.heap > libs[1].heap);      // the functions' descriptors are in front of it
+        for (unsigned k = 0; k < libs_n; k++)
+            CHECK(!memcmp((const void *)(uintptr_t)libs[k].mem.code.start, lib_file[k], 64));
+        if (libs_n) {
+            libs_missing(g);
+            libs_n = 0;
+            continue;
+        }
         // The same with its tables spoiled: found in the box, and the program never starts.
         damage = 1;
         if (is(g->name, "dirty"))

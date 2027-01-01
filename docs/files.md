@@ -176,6 +176,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
 | `/var/python/lib/` | Python modules, root's; only an image built with Python makes it ([design](design/micropython.md)) |
 | `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |
+| `/var/lib/` | shared libraries for native programs, root's ([design](design/shared-code.md#11-shared-libraries)); empty until there is a package of one |
 | `/var/apps/` | apps of several files, one directory each, with a launcher in a `bin` (root's; a user's own go in `~/apps`): [Lua](lua.md#apps-of-several-files) |
 | `/var/www/` | root's pages for the web server; a user's own go in `~/public_html` (`man httpd`) |
 | `/var/conf/httpd.conf` | the web server's rules, if you want any: types, headers, names, `.gz` copies (`man httpd`) |

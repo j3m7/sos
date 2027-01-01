@@ -5,6 +5,7 @@
 // every number of the file's may be a lie, so all sums are in 64 bits.
 
 #include "native/load_elf.h"
+#include "native/load_lib.h"
 
 #include <string.h>
 
@@ -28,6 +29,7 @@ typedef struct {
     uint32_t calls, heap, finds;
 } note_t;
 _Static_assert(sizeof(note_t) == ELF_NOTE, "our note");
+_Static_assert(ELF_NOTE == LOAD_LIB_HASH && ELF_NOTE + 32 == LOAD_LIB_MORE, "a library's: the same, and a hash");
 
 enum { LOAD = 1, DYNAMIC = 2, INTERPRETER = 3, NOTE = 4, THREAD = 7, STACK = 0x6474e551 };
 enum { RUN = 1, WRITE = 2 };
@@ -70,12 +72,12 @@ static const char *header(elf_t *h, const uint8_t *head, uint64_t file) {
     return NULL;
 }
 
-uint32_t elf_note_at(const uint8_t *head, uint64_t file, const char **why) {
+static uint32_t note_at(const uint8_t *head, uint64_t file, uint32_t bytes, const char **why) {
     elf_t h;
     *why = header(&h, head, file);
     for (unsigned i = 0; !*why && i < h.segments; i++) {
         segment_t s = segment(head, i);
-        if (s.type == NOTE && s.file == ELF_NOTE) {
+        if (s.type == NOTE && s.file == bytes) {
             if ((uint64_t)s.from + s.file > file)
                 *why = DAMAGED;
             else if (s.from)            // (0 is the header, and says "none")
@@ -87,9 +89,11 @@ uint32_t elf_note_at(const uint8_t *head, uint64_t file, const char **why) {
     return 0;
 }
 
-static const char *note(note_t *n, const uint8_t *more) {
+uint32_t elf_note_at(const uint8_t *head, uint64_t file, const char **why) { return note_at(head, file, ELF_NOTE, why); }
+
+static const char *note(note_t *n, const uint8_t *more, bool lib) {
     memcpy(n, more, sizeof *n);
-    if (n->name_len != 4 || n->len != 12 || n->type != 1 || memcmp(n->name, "SOS", 4))
+    if (n->name_len != 4 || n->len != (lib ? 44 : 12) || n->type != 1 || memcmp(n->name, "SOS", 4))
         return NOT_OURS;
     if (n->calls != ELF_CALLS || n->finds)
         return "the program is built for another version of SOS";
@@ -105,12 +109,12 @@ typedef struct {
     load_piece_t piece[LOAD_PIECES];                // `to` from 0 as well
 } parts_t;
 
-static const char *parts(parts_t *p, const elf_t *h, const uint8_t *head, uint64_t file) {
+static const char *parts(parts_t *p, const elf_t *h, const uint8_t *head, uint64_t file, bool lib) {
     memset(p, 0, sizeof *p);
     p->align = CORE1_REGION_STEP;
     p->stack = LOAD_STACK;
     uint64_t end = 0;
-    bool entry = false, written = false;
+    bool entry = lib && !h->entry, written = false;      // nobody starts a library
     for (unsigned i = 0; i < h->segments; i++) {
         segment_t s = segment(head, i);
         if (s.type == INTERPRETER)
@@ -178,7 +182,7 @@ uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint3
     elf_t h;
     note_t n;
     parts_t p;
-    if (header(&h, head, file) || note(&n, more) || parts(&p, &h, head, file) || !n.heap)
+    if (header(&h, head, file) || note(&n, more, false) || parts(&p, &h, head, file, false) || !n.heap)
         return 0;
     // elf_layout()'s parts, and what the alignment can cost.
     uint64_t program = p.data_end;
@@ -189,15 +193,19 @@ uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint3
     return all < most ? (uint32_t)all : most;
 }
 
-uint32_t elf_code(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t *align) {
+static uint32_t code_of(const uint8_t *head, const uint8_t *more, uint64_t file, bool lib, uint32_t *align) {
     elf_t h;
     note_t n;
     parts_t p;
-    if (header(&h, head, file) || h.abi != FDPIC || note(&n, more) || parts(&p, &h, head, file) ||
+    if (header(&h, head, file) || h.abi != FDPIC || note(&n, more, lib) || parts(&p, &h, head, file, lib) ||
         up(p.text, CORE1_REGION_STEP) > UINT32_MAX)
         return 0;
     *align = p.align;
     return (uint32_t)up(p.text, CORE1_REGION_STEP);
+}
+
+uint32_t elf_code(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t *align) {
+    return code_of(head, more, file, false, align);
 }
 
 const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t code, core1_span_t arena,
@@ -207,9 +215,9 @@ const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint
     parts_t p;
     const char *why = header(&h, head, file);
     if (!why)
-        why = note(&n, more);
+        why = note(&n, more, false);
     if (!why)
-        why = parts(&p, &h, head, file);
+        why = parts(&p, &h, head, file, false);
     if (why)
         return why;
 
@@ -250,4 +258,176 @@ const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint
     l->elf = (load_elf_t){ .base = (uint32_t)base, .data_base = data_base, .two = h.abi == FDPIC, .dynamic = p.dynamic, .dynamic_len = p.dynamic_len, .text = p.text,
                            .data = p.data, .data_file = p.data_file, .data_end = p.data_end };
     return NULL;
+}
+
+// --- a program's libraries (load_lib.h) ---------------------------------------------------------------------------------
+
+enum { NEEDED = 1, STRINGS = 5, STRING_BYTES = 10, OWN_NAME = 14 };     // of the dynamic section
+
+uint32_t load_lib_more_at(const uint8_t head[LOAD_HEAD], uint64_t file, const char **why) {
+    if (file >= LOAD_HEAD_YAFF && elf_is(head))
+        return note_at(head, file, LOAD_LIB_MORE, why);
+    *why = NOT_OURS;
+    return 0;
+}
+
+uint32_t load_lib_code(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_LIB_MORE], uint64_t file, uint32_t *align) {
+    return elf_is(head) ? code_of(head, more, file, true, align) : 0;
+}
+
+uint32_t load_lib_data(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_LIB_MORE], uint64_t file) {
+    elf_t h;
+    note_t n;
+    parts_t p;
+    if (!elf_is(head) || header(&h, head, file) || h.abi != FDPIC || note(&n, more, true) || parts(&p, &h, head, file, true))
+        return 0;
+    uint64_t bytes = (uint64_t)p.align + (p.data_end - region_of(p.data)) + 8;
+    return bytes < UINT32_MAX ? (uint32_t)bytes : UINT32_MAX;
+}
+
+// The bytes at address `at` of the part that isn't written: where they are in the file. 0: they aren't all there.
+static uint32_t in_file(const parts_t *p, uint32_t at, uint32_t bytes) {
+    for (unsigned i = 0; i < p->pieces; i++) {
+        const load_piece_t *k = &p->piece[i];
+        if (k->to < p->text && at >= k->to && at - k->to <= k->len && bytes <= k->len - (at - k->to))
+            return k->from + (at - k->to);
+    }
+    return 0;
+}
+
+static const char *heads(elf_t *h, parts_t *p, const uint8_t *head, uint64_t file, bool lib) {
+    const char *why = header(h, head, file);
+    if (!why && lib && h->abi != FDPIC)
+        why = NOT_OURS;
+    return why ? why : parts(p, h, head, file, lib);
+}
+
+uint32_t load_lib_image(const uint8_t head[LOAD_HEAD], uint64_t file, uint32_t *from) {
+    elf_t h;
+    parts_t p;
+    uint32_t first = UINT32_MAX, end = 0;
+    *from = 0;
+    if (!elf_is(head) || heads(&h, &p, head, file, true))
+        return 0;
+    for (unsigned i = 0; i < p.pieces; i++) {
+        const load_piece_t *k = &p.piece[i];
+        if (k->to < p.data || !k->len)
+            continue;
+        first = k->from < first ? k->from : first;
+        end = k->from + k->len > end ? k->from + k->len : end;
+    }
+    *from = first < end ? first : 0;
+    return first < end ? end - first : 0;
+}
+
+uint32_t load_dynamic_at(const uint8_t head[LOAD_HEAD], uint64_t file, bool lib, uint32_t *len, const char **why) {
+    elf_t h;
+    parts_t p;
+    *why = NULL;
+    *len = 0;
+    if (!elf_is(head) || ((elf_t *)memcpy(&h, head, sizeof h))->abi != FDPIC)
+        return 0;                       // in one part: it has no libraries
+    *why = heads(&h, &p, head, file, lib);
+    uint32_t at = *why ? 0 : in_file(&p, p.dynamic, p.dynamic_len);
+    if (!*why && p.dynamic_len > LOAD_DYNAMIC)
+        *why = "its table of libraries is too long";
+    if (!*why && !at)
+        *why = DAMAGED;
+    if (*why)
+        return 0;
+    *len = p.dynamic_len;
+    return at;
+}
+
+const char *load_names(load_names_t *n, const uint8_t head[LOAD_HEAD], uint64_t file, bool lib, const uint8_t *dynamic, uint32_t len) {
+    elf_t h;
+    parts_t p;
+    uint32_t strings = 0, bytes = 0, own = 0;
+    memset(n, 0, sizeof *n);
+    const char *why = heads(&h, &p, head, file, lib);
+    if (why)
+        return why;
+    for (uint32_t i = 0; i + 8 <= len; i += 8) {
+        uint32_t w[2];
+        memcpy(w, dynamic + i, sizeof w);
+        if (!w[0])
+            break;
+        if (w[0] == NEEDED) {
+            if (n->needs == LOAD_LIBS)
+                return "it needs more than four libraries";
+            n->need[n->needs++] = w[1];
+        } else if (w[0] == STRINGS) {
+            strings = w[1];
+        } else if (w[0] == STRING_BYTES) {
+            bytes = w[1];
+        } else if (w[0] == OWN_NAME) {
+            own = w[1];
+        }
+    }
+    if (!n->needs && !own)
+        return lib ? DAMAGED : NULL;
+    // A library has a name of its own and a program has none.
+    uint32_t from = in_file(&p, strings, bytes);
+    if (!from || lib != (own != 0) || own >= bytes)
+        return DAMAGED;
+    n->own = own ? from + own : 0;
+    for (unsigned i = 0; i < n->needs; i++) {
+        if (n->need[i] >= bytes)
+            return DAMAGED;
+        n->need[i] += from;
+    }
+    return NULL;
+}
+
+bool load_name_ok(const char *name, uint32_t room) {
+    uint32_t i = 0;
+    for (; i < room && name[i]; i++) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '+' || c == '-' || (c == '.' && i)))
+            return false;
+    }
+    return i && i < room;
+}
+
+const char *load_lib_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_LIB_MORE], uint64_t file,
+                            uint32_t code, core1_span_t free) {
+    elf_t h;
+    note_t n;
+    parts_t p;
+    memset(l, 0, sizeof *l);
+    const char *why = elf_is(head) ? heads(&h, &p, head, file, true) : NOT_OURS;
+    if (!why)
+        why = note(&n, more, true);
+    if (why)
+        return why;
+    uint32_t bytes = (uint32_t)up(p.text, CORE1_REGION_STEP);
+    if (!code || code % p.align || (uint64_t)code + up(p.text, CORE1_REGION_STEP) > UINT32_MAX)
+        return DAMAGED;                 // never: load_lib_code() said what it needs
+    // As far into an alignment as in the file. The sums can wrap: data_base may be less than 0.
+    uint32_t data_base = (uint32_t)up((uint32_t)(free.start - region_of(p.data)), p.align);
+    uint64_t data = (uint64_t)free.start + (uint32_t)(data_base + region_of(p.data) - free.start);
+    uint64_t heap = up(data + (p.data_end - region_of(p.data)), 8);
+    if (heap > free.end)
+        return "the program needs more memory";
+    for (unsigned i = 0; i < p.pieces; i++) {
+        l->piece[i] = p.piece[i];
+        l->piece[i].to += p.piece[i].to < p.data ? code : data_base;
+    }
+    l->apart = true;
+    l->mem.code = (core1_span_t){ code, code + bytes };
+    l->heap = (uint32_t)heap;
+    l->elf = (load_elf_t){ .base = code, .data_base = data_base, .two = true, .dynamic = p.dynamic, .dynamic_len = p.dynamic_len,
+                           .text = p.text, .data = p.data, .data_file = p.data_file, .data_end = p.data_end };
+    return NULL;
+}
+
+void link_fixes(link_fix_t *f, const load_t *l, const load_libs_t *libs) {
+    memset(f, 0, sizeof *f);
+    f->n = 1 + (libs->n < LOAD_LIBS ? libs->n : LOAD_LIBS);
+    f->heap = f->descs = l->heap;
+    f->heap_end = l->stack_low;
+    for (unsigned i = 0; i < f->n; i++) {
+        f->module[i].elf = i ? libs->elf[i - 1] : l->elf;
+        memcpy(f->module[i].uses, libs->uses[i], sizeof f->module[i].uses);
+    }
 }

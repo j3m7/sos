@@ -502,6 +502,11 @@ add_executable(test_ap_order test_ap_order.c)
 target_include_directories(test_ap_order PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ap_order COMMAND test_ap_order)
 
+# src/net/ap_refused.c: WPA3 clients of the board's own network that were refused with an old key.
+add_executable(test_ap_refused test_ap_refused.c ${SOS_ROOT}/src/net/ap_refused.c)
+target_include_directories(test_ap_refused PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ap_refused COMMAND test_ap_refused)
+
 # src/net/wifi_events.h: which of the chip's events the driver gets.
 add_executable(test_wifi_events test_wifi_events.c)
 target_include_directories(test_wifi_events PRIVATE ${SOS_ROOT}/src)
@@ -686,17 +691,17 @@ add_test(NAME openfiles COMMAND test_openfiles)
 
 # src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
 # §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
-add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 target_include_directories(test_native_load PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_load PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_load COMMAND test_native_load)
 # ... and an ELF file's (src/native/load_elf.c, docs/design/program-file.md).
-add_executable(test_native_elf test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+add_executable(test_native_elf test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 target_include_directories(test_native_elf PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_elf PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_elf COMMAND test_native_elf)
 # The same with the two parts of a file that has two further from each other than they are in it.
-add_executable(test_native_elf_apart test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+add_executable(test_native_elf_apart test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 target_include_directories(test_native_elf_apart PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_elf_apart PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native" LOAD_APART=36864u)
 add_test(NAME native_elf_apart COMMAND test_native_elf_apart)
@@ -723,12 +728,21 @@ add_executable(test_core1_clear test_core1_clear.c ${SOS_ROOT}/src/core/core1_cl
 target_include_directories(test_core1_clear PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/clear ${SOS_ROOT}/src)
 add_test(NAME core1_clear COMMAND test_core1_clear)
 add_executable(test_native_core1 test_native_core1.c stub_core1_clear.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c ${SOS_ROOT}/src/native/box_check.c
     ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
     ${SOS_ROOT}/src/core/core1_regions.c)
 target_include_directories(test_native_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
 target_compile_definitions(test_native_core1 PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
 add_test(NAME native_core1 COMMAND test_native_core1)
+# The same with shared libraries built in: a program without one goes the same way.
+add_executable(test_native_core1_libs test_native_core1.c stub_core1_clear.c ${SOS_ROOT}/src/native/run_core1.c ${SOS_ROOT}/src/native/run_call.c
+    ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_box_frame.c ${SOS_ROOT}/src/core/core1_box_sau.c
+    ${SOS_ROOT}/src/core/core1_regions.c)
+target_include_directories(test_native_core1_libs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
+target_compile_definitions(test_native_core1_libs PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
+target_compile_definitions(test_native_core1_libs PRIVATE SOS_SHARED_LIBS=1)
+add_test(NAME native_core1_libs COMMAND test_native_core1_libs)
 # src/net/progconn.c: a program's connections (program-net.md), over a TLS that does what the test says.
 add_executable(test_progconn test_progconn.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c
     ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -746,13 +760,17 @@ add_executable(test_native_host ${NATIVE_HOST_SRC})
 # And as a test build, which times the program's calls (`load polls`).
 add_executable(test_native_host_timed ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/core/polltime.c)
 target_compile_definitions(test_native_host_timed PRIVATE SOS_TEST_COMMANDS=1)
-foreach(t native_host native_host_timed)
+# And without shared libraries, as the switch has it.
+add_executable(test_native_host_one ${NATIVE_HOST_SRC})
+foreach(t native_host native_host_timed native_host_one)
     target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_${t} PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
     target_link_libraries(test_${t} PRIVATE wolfcrypt_host)
     target_link_options(test_${t} PRIVATE -Wl,--wrap=filehash_begin)
     add_test(NAME ${t} COMMAND test_${t})
 endforeach()
+target_compile_definitions(test_native_host PRIVATE SOS_SHARED_LIBS=1)
+target_compile_definitions(test_native_host_timed PRIVATE SOS_SHARED_LIBS=1)
 
 # src/files/rootalone.c: is an open file root's alone, so that others may have what is in it?
 add_executable(test_rootalone test_rootalone.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC} ${SOS_ROOT}/src/core/heaptag.c)
@@ -3437,10 +3455,11 @@ sos_fuzz(openfiles ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.
 sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A native program's file, and its tables alone.
-sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 sos_fuzz(parts)                                                  # what programs share, step by step
-sos_fuzz(native_elf ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
-sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(native_elf ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
+sos_fuzz(native_lib ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
+sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
 # result (ext4, tests/fuzz/ext4_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)

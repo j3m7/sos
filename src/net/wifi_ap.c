@@ -19,6 +19,7 @@
 #include "net/ap_conf.h"
 #include "net/ap_dhcp.h"
 #include "net/ap_dns.h"
+#include "net/ap_refused.h"
 #include "net/dns_servers.h"
 #include "net/fw_in.h"
 #include "net/prefix.h"
@@ -77,6 +78,7 @@ static bool old_key;                        // up with the passphrase from befor
 static bool forwards;                       // it passes packets on, with what it started with
 static uint8_t again[4][6];                 // clients to send away; under the driver's lock
 static unsigned again_n;
+static ap_refused_t refused;                // under it too
 static absolute_time_t next_said;
 
 // For the driver's hook, which runs inside cyw43_wifi_set_up(). lwIP keeps the hostname's pointer.
@@ -193,19 +195,35 @@ static void send_away(const uint8_t mac[6], uint32_t reason) {
 // the chip but gets no keys: it starts the exchange only for a new association. So such a client is
 // told that it has to start over. Here the driver handles an event: no request to the chip.
 void wifi_ap_came_back(const uint8_t mac[6]) {
+    ap_refused_again(&refused, mac, to_ms_since_boot(get_absolute_time()));
     if (again_n < count_of(again))          // one too many tries again by itself
         memcpy(again[again_n++], mac, 6);
+}
+
+// In the driver's event too.
+void wifi_ap_associated(const uint8_t mac[6], uint32_t reason) {
+    ap_refused_assoc(&refused, mac, reason, to_ms_since_boot(get_absolute_time()));
 }
 
 static void send_away_again(void) {
     uint8_t macs[count_of(again)][6];
     cyw43_arch_lwip_begin();
+    unsigned first = again_n;               // from here on: those that were refused
+    while (again_n < count_of(again) &&
+           ap_refused_due(&refused, again[again_n], to_ms_since_boot(get_absolute_time())))
+        again_n++;
     unsigned n = again_n;
     memcpy(macs, again, sizeof(macs));
     again_n = 0;
     cyw43_arch_lwip_end();
     for (unsigned i = 0; i < n; i++) {
         send_away(macs[i], REASON_INVALID);
+        if (i >= first) {                   // once a minute each
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi ap: a client that came with an old key "
+                    "(%02x:%02x:%02x:%02x:%02x:%02x) has to log in once more", macs[i][0], macs[i][1],
+                    macs[i][2], macs[i][3], macs[i][4], macs[i][5]);
+            continue;
+        }
         // Not each time: one that always comes back in this way does so every few seconds.
         if (time_reached(next_said)) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi ap: a client from before "
@@ -300,6 +318,9 @@ static void poll_clients(void) {
 
 static void take_down(void) {
     cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, cyw43_arch_get_country_code());
+    cyw43_arch_lwip_begin();
+    memset(&refused, 0, sizeof(refused));
+    cyw43_arch_lwip_end();
     ap_dhcp_free();
 }
 

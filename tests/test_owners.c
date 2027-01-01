@@ -115,6 +115,7 @@ TEST(the_layout_after_a_format) {
     CHECK(is_dir("/var/man", 0755, 0));
     CHECK(is_dir("/var/lua/lib", 0755, 0));
     CHECK(is_dir("/var/bin", 0755, 0));
+    CHECK(is_dir("/var/lib", 0755, 0));
     CHECK(is_dir("/var/apps", 0755, 0));
     CHECK(is_dir("/var/www", 0755, 0));
 #ifdef SOS_EXT4_TWIN_TEST

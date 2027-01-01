@@ -173,40 +173,10 @@ static bool clear(core1_place_t *p, uint32_t at, uint32_t end) {
     return true;
 }
 
-static native_end_t run(core1_place_t *p, native_task_t *t) {
+// The addresses are in: the program itself, from its first instruction to its end.
+static native_end_t run_program(core1_place_t *p, native_task_t *t, uint32_t r9) {
     native_end_t end;
     const load_t *l = &t->at;
-    if (!box_sau_ok(NULL) || !box_faults_ok())
-        return NATIVE_BAD_CHIP;
-    // What the last user left. The code region is core 0's to clear.
-    if (!clear(p, l->mem.data.start, l->mem.data.end))
-        return NATIVE_STOPPED;
-    __dmb();
-    t->stage = NATIVE_READY;
-    core1_wake();
-    if (!wait_for(p, t, NATIVE_LOADED))
-        return NATIVE_STOPPED;
-
-    // Now it is known where the code lies. This code can't write there from here on.
-    if (!box_regions(&p->table, &l->mem, native_fix_at()))
-        return NATIVE_BAD_CHIP;         // never: the loader laid it out for this
-    core1_place_table(p);
-
-    __dsb();
-    __isb();                            // the code was written as data
-
-    // The addresses, put in by load_fix() as the program would run. Its description lies on the stack,
-    // and the first call is its end: the program's own code hasn't run. The program never sees the routine's region.
-    uint32_t top = (l->stack_top - sizeof(load_fix_t)) & ~7u;
-    load_fix_t *f = (load_fix_t *)(uintptr_t)top;
-    *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
-    begin(t, (uint32_t)(uintptr_t)load_fix, top, (uint32_t)(uintptr_t)native_fix_back | 1, (uint32_t[4]){ top }, 0);
-    if (!go(p, t, &end))
-        return end;
-    uint32_t bad = *(uint32_t *)(uintptr_t)t->regs.psp;     // which of the two only chooses the words
-    if (bad)
-        return bad == 2 ? NATIVE_NOT_OUR_TWO : NATIVE_DAMAGED;
-    uint32_t r9 = f->r9;                // the box may have written anything here: a register of its own, which nothing else reads
     if (!box_regions(&p->table, &l->mem, (core1_span_t){0}))
         return NATIVE_BAD_CHIP;         // never: the last one had one more
     core1_place_table(p);
@@ -265,6 +235,79 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
         was[0] = (uint32_t)w.value;
         memcpy(frame, was, sizeof was);
     }
+}
+
+#ifdef SOS_SHARED_LIBS
+// As below, for a program with libraries: link_fix() finds the names and puts all addresses in.
+static native_end_t run_linked(core1_place_t *p, native_task_t *t) {
+    native_end_t end;
+    load_t *l = &t->at;
+    uint32_t top = (l->stack_top - sizeof(link_fix_t)) & ~7u;
+    link_fix_t *f = (link_fix_t *)(uintptr_t)top;
+    link_fixes(f, l, &t->aside->libs);
+    begin(t, (uint32_t)(uintptr_t)link_fix, top, (uint32_t)(uintptr_t)native_fix_back | 1, (uint32_t[4]){ top }, 0);
+    if (!go(p, t, &end))
+        return end;
+    // All of this is the box's word, each read once. It can only choose words, its own r9, and how much of its memory it does without.
+    uint32_t bad = *(volatile uint32_t *)(uintptr_t)t->regs.psp, r9 = f->module[0].r9;
+    uint32_t module = *(volatile uint32_t *)&f->at, name = *(volatile uint32_t *)&f->name, heap = *(volatile uint32_t *)&f->heap;
+    t->module = module <= t->aside->libs.n ? module : 0;
+    if (bad == LINK_MISSING) {
+        uint32_t n = 0;
+        for (; n < NATIVE_NAME - 1 && box_may(&l->mem, name + n, 1, false); n++)
+            if (!(t->aside->data[n] = *(const uint8_t *)(uintptr_t)(name + n)))
+                break;
+        t->aside->data[n] = 0;
+        return NATIVE_MISSING;
+    }
+    if (bad)
+        return bad == LINK_NOT_OURS ? NATIVE_NOT_OUR_TWO : bad == LINK_NO_ROOM ? NATIVE_NO_ROOM : NATIVE_DAMAGED;
+    if (heap % 8 || heap < l->heap || heap > l->stack_low)
+        return NATIVE_DAMAGED;
+    l->heap = heap;
+    return run_program(p, t, r9);
+}
+#endif
+
+static native_end_t run(core1_place_t *p, native_task_t *t) {
+    native_end_t end;
+    const load_t *l = &t->at;
+    if (!box_sau_ok(NULL) || !box_faults_ok())
+        return NATIVE_BAD_CHIP;
+    // What the last user left. The code region is core 0's to clear.
+    if (!clear(p, l->mem.data.start, l->mem.data.end))
+        return NATIVE_STOPPED;
+    __dmb();
+    t->stage = NATIVE_READY;
+    core1_wake();
+    if (!wait_for(p, t, NATIVE_LOADED))
+        return NATIVE_STOPPED;
+
+    // Now it is known where the code lies. This code can't write there from here on.
+    if (!box_regions(&p->table, &l->mem, native_fix_at()))
+        return NATIVE_BAD_CHIP;         // never: the loader laid it out for this
+    core1_place_table(p);
+
+    __dsb();
+    __isb();                            // the code was written as data
+
+#ifdef SOS_SHARED_LIBS
+    if (t->aside->libs.n)
+        return run_linked(p, t);
+#endif
+    // The addresses, put in by load_fix() as the program would run. Its description lies on the stack,
+    // and the first call is its end: the program's own code hasn't run. The program never sees the routine's region.
+    uint32_t top = (l->stack_top - sizeof(load_fix_t)) & ~7u;
+    load_fix_t *f = (load_fix_t *)(uintptr_t)top;
+    *f = load_fixes(l, (uint8_t *)(uintptr_t)l->mem.code.start);
+    begin(t, (uint32_t)(uintptr_t)load_fix, top, (uint32_t)(uintptr_t)native_fix_back | 1, (uint32_t[4]){ top }, 0);
+    if (!go(p, t, &end))
+        return end;
+    uint32_t bad = *(uint32_t *)(uintptr_t)t->regs.psp;     // which of the two only chooses the words
+    if (bad)
+        return bad == 2 ? NATIVE_NOT_OUR_TWO : NATIVE_DAMAGED;
+    uint32_t r9 = f->r9;                // the box may have written anything here: a register of its own, which nothing else reads
+    return run_program(p, t, r9);
 }
 
 void native_entry(core1_place_t *p) {

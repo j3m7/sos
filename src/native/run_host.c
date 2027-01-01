@@ -54,6 +54,27 @@
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `kill`
 
 // All core 0 knows of one program.
+// A program and its libraries: number 0 is the program.
+#ifdef SOS_SHARED_LIBS
+#define MODULES LOAD_MODULES
+#else
+#define MODULES 1u
+#endif
+
+// Its libraries while it is loaded.
+typedef struct {
+    char name[LOAD_LIB_NAME];
+    fs_file_t file;
+    codeload_t *load;
+    load_t at;                          // as load_lib_layout() leaves it
+} lib_t;
+typedef struct {
+    unsigned n;
+    lib_t lib[LOAD_LIBS];
+    uint8_t uses[LOAD_MODULES][LOAD_LIBS];
+    bool done[LOAD_MODULES];            // all of it is in its place; number 0 is the program
+} libs_t;
+
 typedef struct {
     native_task_t *task;                // NULL: none
     native_aside_t *aside;              // task->aside as it was at the start: core 1 writes in *task, and core 0 through this
@@ -64,7 +85,8 @@ typedef struct {
     uint32_t piece_done;
     uint32_t cleared;                   // bytes of the code region, before the first piece
     codeload_t *load;                   // one in two parts, while it is loaded; the three above are for the others
-    codeload_has_t has;                 // ... and its code, until its memory has been given back
+    codeload_has_t has[MODULES];        // ... and its code, until its memory has been given back; behind it its libraries'
+    libs_t *libs;                       // while it is loaded; NULL: it has none
     char load_error[128];               // why the file couldn't be loaded; "": it could
     char cut_why[160];                  // its fault, or that it was cut off; "": neither
     bool end_noted;                     // note_end() has looked
@@ -108,9 +130,9 @@ typedef struct {
 #endif
 } prog_t;
 
+_Static_assert(CORE1_PLACES * MODULES <= PARTS_USERS, "the references there can be at once (core/parts.h)");
 #define PROGS CORE1_PLACES              // docs/design/two-programs.md
 static prog_t progs[PROGS];
-_Static_assert(PROGS <= PARTS_MAX, "a line in the list of shared parts for each record that can have one (core/parts.h)");
 
 // The program a job is of; NULL when that has gone.
 static prog_t *prog_of(const void *job) {
@@ -141,7 +163,27 @@ static uint32_t out_waiting(const prog_t *p) {
     return n > NATIVE_OUT ? NATIVE_OUT : n;
 }
 
+// Its memory is given back and nothing of it runs any more: whatever code it has, all of it.
+static void give_code(void *of) {
+    prog_t *p = of;
+    for (unsigned i = 0; i < MODULES; i++)
+        codeload_give(&p->has[i]);
+}
+
+static bool has_code(const prog_t *p) {
+    bool has = false;
+    for (unsigned i = 0; i < MODULES; i++)
+        has = has || codeload_has(&p->has[i]);
+    return has;
+}
+
 static void file_done(prog_t *p) {
+    for (unsigned i = 0; p->libs && i < p->libs->n; i++) {
+        codeload_end(p->libs->lib[i].load);
+        fs_close(&p->libs->lib[i].file);
+    }
+    heap_release(HEAP_NATIVE, p->libs);
+    p->libs = NULL;
     if (p->file_open)
         fs_close(&p->file);
     p->file_open = false;
@@ -187,9 +229,17 @@ static const char *short_name(const prog_t *p) {
 }
 
 // Core 1's words, each read once: it may be changing them.
+// Code beside its arena that nobody shares.
+static uint32_t own_code(const prog_t *p) {
+    uint32_t n = 0;
+    for (unsigned i = 0; i < MODULES; i++)
+        n += p->has[i].bytes;
+    return n;
+}
+
 static native_used_t used(const prog_t *p, uint32_t stack) {
     const sos_use_t use = { p->task->use.now, p->task->use.most, p->task->use.to };
-    return native_used(&p->task->at, p->has.bytes, &use, stack);
+    return native_used(&p->task->at, own_code(p), &use, stack);
 }
 
 // What it used, for `time`, while its memory is still its own. Before its end that is as of its last call.
@@ -227,7 +277,7 @@ static void native_row(void *of, core1_row_t *r) {
         r->state = CORE1_ROW_ASKS;
     // Code that it shares, or may share, is in `lslib` and nobody's here.
     const load_t *l = &p->task->at;
-    uint32_t bytes = l->apart ? l->mem.data.end - l->mem.data.start + p->has.bytes : l->mem.data.end - l->mem.code.start;
+    uint32_t bytes = l->apart ? l->mem.data.end - l->mem.data.start + own_code(p) : l->mem.data.end - l->mem.code.start;
     r->mem_bytes = (bytes + 1023) & ~1023u;     // `ps` says it in KB; what lies beside code is no whole number of them
     native_used_t u = used(p, p->stack_seen);
     r->used_bytes = u.known ? u.now : 0;
@@ -271,39 +321,154 @@ static const char *gate_refusal(const shell_t *sh) {
     return why;
 }
 
-static bool read_at(prog_t *p, uint32_t at, void *to, uint32_t n) {
+static bool read_at(fs_file_t *f, uint32_t at, void *to, uint32_t n) {
     size_t got = 0;
-    return fs_seek(&p->file, at) == FS_OK && fs_read(&p->file, to, n, &got) == FS_OK && got == n;
+    return fs_seek(f, at) == FS_OK && fs_read(f, to, n, &got) == FS_OK && got == n;
 }
 
 // The arena without -m. What is wrong with the file is prepare()'s to say.
 // `code`: what of it lies beside the arena, so that a program that says nothing takes no more memory for that.
-static uint32_t own_size(const prog_t *p, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint32_t code) {
-    uint32_t n = load_wish(head, more, fs_size(&p->file), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
+static uint32_t own_size(const prog_t *p, const codeload_heads_t *is, uint32_t code) {
+    uint32_t n = load_wish(is->head, is->more, fs_size(&p->file), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
     if (!n)
         n = NATIVE_MEM;
     return n - code >= NATIVE_LEAST && n > code ? n - code : NATIVE_LEAST;
 }
 
-// What of the file its layout needs. NULL, or why it can't be run.
-static const char *read_heads(prog_t *p, uint8_t head[LOAD_HEAD], uint8_t more[LOAD_MORE]) {
-    uint64_t size = fs_size(&p->file);
-    memset(head, 0, LOAD_HEAD);
-    memset(more, 0, LOAD_MORE);
+// What of a program's or a library's file its layout needs. NULL, or why it can't be run.
+static const char *read_heads(fs_file_t *f, bool lib, codeload_heads_t *is) {
+    uint64_t size = fs_size(f);
+    memset(is, 0, sizeof *is);
     if (size < LOAD_HEAD_YAFF)
         return "not a program file";
-    if (!read_at(p, 0, head, size < LOAD_HEAD ? (uint32_t)size : LOAD_HEAD))
+    if (!read_at(f, 0, is->head, size < LOAD_HEAD ? (uint32_t)size : LOAD_HEAD))
         return "the file can't be read";
     const char *why;
-    uint32_t len, at = load_more_at(head, size, &len, &why);
+    uint32_t len = LOAD_LIB_MORE, at = lib ? load_lib_more_at(is->head, size, &why) : load_more_at(is->head, size, &len, &why);
     if (!at)
         return why;
-    return read_at(p, at, more, len) ? NULL : "the file can't be read";
+    return read_at(f, at, is->more, len) ? NULL : "the file can't be read";
+}
+
+#ifdef SOS_SHARED_LIBS
+#define LIB_DIR CARD_LIB "/"
+
+// What a library's message says: "/var/lib/libc.so.1: <why>". NULL stays NULL. `said`: one message at a time, and it is at once
+// printed or copied; never `why` itself.
+static char said[sizeof ((prog_t *)0)->load_error];
+static const char *of_lib(const char *name, const char *why) {
+    if (why)
+        snprintf(said, sizeof said, LIB_DIR "%s: %s", name, why);
+    return why ? said : NULL;
+}
+
+// One more library, `name`: open, and its code's memory taken if it is clear already that it needs some.
+static const char *add_lib(prog_t *p, const fs_cred_t *who, const char *name, codeload_heads_t *is) {
+    char path[sizeof LIB_DIR + LOAD_LIB_NAME];
+    lib_t *lib = &p->libs->lib[p->libs->n];
+    snprintf(path, sizeof path, LIB_DIR "%s", name);
+    fs_err_t err = fs_open(&lib->file, who, path, FS_O_READ);
+    if (err == FS_NOENT) {
+        const char *end = strstr(name, ".so");
+        snprintf(said, sizeof said, "it needs %s, which isn't there ('pkg install %.*s')", path, (int)(end ? end - name : (long)strlen(name)), name);
+        return said;
+    }
+    if (err != FS_OK)
+        return of_lib(name, fs_strerror(err));
+    strcpy(lib->name, name);
+    p->libs->n++;                       // from here on file_done() closes it
+    const char *why = read_heads(&lib->file, true, is);
+    uint32_t align, code = why ? 0 : load_lib_code(is->head, is->more, fs_size(&lib->file), &align);
+    if (!why && !code)
+        why = "it isn't a library for this version of SOS, or damaged";
+    if (!why)
+        why = codeload_begin(&lib->load, &p->has[p->libs->n], &lib->file, path, is, code, align, true, who);
+    return of_lib(name, why);
+}
+
+// The libraries that the program names, and those that they name, each once. *data: what their data takes of the arena at most.
+static const char *find_libs(prog_t *p, const fs_cred_t *who, codeload_heads_t *is, uint32_t *data) {
+    const char *why;
+    *data = 0;
+    for (unsigned m = 0; m <= (p->libs ? p->libs->n : 0); m++) {
+        fs_file_t *f = m ? &p->libs->lib[m - 1].file : &p->file;
+        const char *own = m ? p->libs->lib[m - 1].name : NULL;
+        if (m) {
+            *is = *codeload_heads(p->libs->lib[m - 1].load);
+            uint32_t n = load_lib_data(is->head, is->more, fs_size(f));
+            *data = n < MEMLIMIT_LUA_MAX - *data ? *data + n : MEMLIMIT_LUA_MAX;    // more than there is: no memory then
+        }
+        uint8_t dynamic[LOAD_DYNAMIC];
+        load_names_t names = { 0 };
+        uint32_t len, at = load_dynamic_at(is->head, fs_size(f), m, &len, &why);
+        if (!why && at && !read_at(f, at, dynamic, len))
+            why = "the file can't be read";
+        if (!why && at)
+            why = load_names(&names, is->head, fs_size(f), m, dynamic, len);
+        for (unsigned i = 0; !why && i < names.needs + (m != 0); i++) {
+            char name[LOAD_LIB_NAME] = "";
+            uint32_t from = i < names.needs ? names.need[i] : names.own;
+            uint64_t left = fs_size(f) - from;
+            if (!read_at(f, from, name, left < sizeof name ? (uint32_t)left : sizeof name) || !load_name_ok(name, sizeof name)) {
+                why = "a library's name in it isn't one";
+                break;
+            }
+            if (i == names.needs) {
+                if (strcmp(name, own)) {
+                    snprintf(said, sizeof said, LIB_DIR "%s: it says that it is %s", own, name);
+                    return said;
+                }
+                break;
+            }
+            if (!p->libs && !(p->libs = heap_zalloc(HEAP_NATIVE, sizeof *p->libs)))
+                return "out of memory";
+            unsigned k = 0;
+            while (k < p->libs->n && strcmp(p->libs->lib[k].name, name))
+                k++;
+            if (k == LOAD_LIBS)
+                return "it needs more than four libraries";
+            p->libs->uses[m][i] = (uint8_t)(k + 1);
+            if (k == p->libs->n) {
+                codeload_heads_t *other = heap_alloc(HEAP_NATIVE, sizeof *other);
+                const char *no = other ? add_lib(p, who, name, other) : "out of memory";
+                heap_release(HEAP_NATIVE, other);
+                if (no)
+                    return no;
+            }
+        }
+        if (why)
+            return m ? of_lib(own, why) : why;
+    }
+    return NULL;
+}
+#endif
+
+// One in two parts: its layout, and those of its libraries behind it. Only the code's addresses depend on where the code is.
+static const char *lay_out(prog_t *p, core1_span_t arena, uint32_t args) {
+    load_t *l = &p->task->at;
+    const codeload_heads_t *is = codeload_heads(p->load);
+    const char *why = load_layout_apart(l, is->head, is->more, fs_size(&p->file), codeload_at(p->load), arena, args);
+#ifdef SOS_SHARED_LIBS
+    load_libs_t *libs = &p->aside->libs;
+    for (unsigned i = 0; !why && p->libs && i < p->libs->n; i++) {
+        lib_t *lib = &p->libs->lib[i];
+        is = codeload_heads(lib->load);
+        why = load_lib_layout(&lib->at, is->head, is->more, fs_size(&lib->file), codeload_at(lib->load), (core1_span_t){ l->heap, l->stack_low });
+        l->heap = lib->at.heap;
+        l->mem.lib[i] = lib->at.mem.code;
+        libs->elf[i] = lib->at.elf;
+    }
+    if (!why && p->libs) {
+        memcpy(libs->uses, p->libs->uses, sizeof libs->uses);
+        libs->n = p->libs->n;
+    }
+#endif
+    return why;
 }
 
 // The file is open. Its layout in the memory taken for it, and its arguments.
 static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, const core1_mem_t *mem,
-                           const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], int argc, char *const *argv) {
+                           const codeload_heads_t *is, int argc, char *const *argv) {
     const char *why;
     char user[8 + CONFIG_USER_NAME_MAX], home[8 + sizeof(CARD_HOME "/") + CONFIG_USER_NAME_MAX];
     char dir[sizeof(CARD_HOME "/") + CONFIG_USER_NAME_MAX];
@@ -333,9 +498,9 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     if (!len)
         why = "too many arguments (256 words, 4 KB)";
     else if (p->load)
-        why = load_layout_apart(&p->task->at, head, more, fs_size(&p->file), codeload_at(p->load), arena, len);
+        why = lay_out(p, arena, len);
     else
-        why = load_layout(&p->task->at, head, more, fs_size(&p->file), arena, len);
+        why = load_layout(&p->task->at, is->head, is->more, fs_size(&p->file), arena, len);
     if (!why) {
         p->args = heap_alloc(HEAP_NATIVE, len);
         if (!p->args)
@@ -407,29 +572,37 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     p->file_open = true;
     files_warn_untrusted(sh, "native", path);
 
-    uint8_t head[LOAD_HEAD], more[LOAD_MORE];
-    why = read_heads(p, head, more);
-    uint32_t align, code = why ? 0 : load_code(head, more, fs_size(&p->file), &align);
+    codeload_heads_t is;
+    why = read_heads(&p->file, false, &is);
+    uint32_t align, code = why ? 0 : load_code(is.head, is.more, fs_size(&p->file), &align), libs = 0;
+    const uint32_t size = why ? 0 : own_size(p, &is, code);
     if (code)                           // first: what is left is the arena's
-        why = codeload_begin(&p->load, &p->has, &p->file, path, head, more, code, align);
+        why = codeload_begin(&p->load, &p->has[0], &p->file, path, &is, code, align, false, cred);
+#ifdef SOS_SHARED_LIBS
+    if (!why && code)
+        why = find_libs(p, cred, &is, &libs);
+    if (p->libs)
+        libs = (libs + LOAD_DESCS + 1023u) & ~1023u;        // the arena is whole KB, as own_size() has it
+#endif
     if (why) {
         file_done(p);
+        give_code(p);
         return why;
     }
     core1_mem_want_t want = { .tag = HEAP_NATIVE, .block = sizeof(native_task_t), .aside = sizeof(native_aside_t),
-                              .arena = limit ? limit : own_size(p, head, more, code), .pool = HEAP_POOL_PSRAM };
+                              .arena = limit ? limit : size + libs, .pool = HEAP_POOL_PSRAM };
     const core1_mem_t *mem = NULL;
     core1_place_t *place = core1_place_take(&want);
     if (!place)
         why = core1_places_ending() ? "core 1 is still stopping a program: try again in a second" : no_memory(want.arena, code);
     if (!why) {
         p->place = place;
-        core1_place_beside(place, codeload_give, &p->has);
+        core1_place_beside(place, give_code, p);
         mem = core1_place_memory(place);
         p->task = (native_task_t *)(void *)mem->block;
         memset(p->task, 0, sizeof *p->task);
         p->task->aside = p->aside = (native_aside_t *)(void *)mem->aside;
-        why = prepare(p, sh, cred, mem, head, more, argc, argv);
+        why = prepare(p, sh, cred, mem, &is, argc, argv);
     }
     if (!why) {
         p->calls = heap_zalloc(HEAP_NATIVE, sizeof *p->calls);
@@ -471,6 +644,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         place->doubles_kept = p->task->doubles;     // zeros: the whole task is
         if (p->load)
             codeload_go(p->load, p->gen);
+        for (unsigned i = 0; p->libs && i < p->libs->n; i++)
+            codeload_go(p->libs->lib[i].load, p->gen);
         why = box_regions_loading(&place->table, &p->task->at.mem)
                   ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = short_name(p), .id = p->gen, .of = p })
                   : "its memory can't be protected (a bug)";
@@ -488,7 +663,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         if (place)
             core1_place_give(place);
         else
-            codeload_give(&p->has);
+            give_code(p);
     }
     return why;
 }
@@ -528,27 +703,39 @@ static bool load_done(prog_t *p) {
     return false;
 }
 
-// One in two parts: its layout again, now that it is known where its code lies. Core 1 waits, and looks at it after NATIVE_LOADED.
-static const char *place_code(prog_t *p) {
-    uint8_t head[LOAD_HEAD], more[LOAD_MORE];
-    codeload_heads(p->load, head, more);
-    load_t *l = &p->task->at;
-    return load_layout_apart(l, head, more, fs_size(&p->file), codeload_at(p->load), l->mem.data, p->args_len);
-}
-
+// A step for the program or one of its libraries, whichever has something to do. One that waits for another start doesn't hold up
+// the rest: two programs could wait for each other's libraries else, until both give up.
 static bool load_apart(prog_t *p) {
-    const char *why;
-    uint64_t due;
-    bool cleared = p->task->stage == NATIVE_READY;
+    bool cleared = p->task->stage == NATIVE_READY, all = true;
     __dmb();
-    codeload_step_t is = codeload_step(p->load, &p->task->at, p->aside->data, sizeof p->aside->data, cleared, time_us_64(), &due, &why);
-    if (is == CODELOAD_DONE)
-        why = place_code(p);
-    if (is == CODELOAD_DONE || is == CODELOAD_FAILED)
-        return why ? load_failed(p, why) : load_done(p);
-    if (is == CODELOAD_LATER && due != UINT64_MAX)
-        loop_due(due);
-    return is == CODELOAD_MORE;
+    for (unsigned i = 0; i < 1 + (p->libs ? p->libs->n : 0); i++) {
+        const char *why;
+        uint64_t due;
+        lib_t *lib = i ? &p->libs->lib[i - 1] : NULL;
+        bool *done = p->libs ? &p->libs->done[i] : NULL;
+        if (done && *done)
+            continue;
+        codeload_step_t is = codeload_step(lib ? lib->load : p->load, lib ? &lib->at : &p->task->at, p->aside->data, sizeof p->aside->data,
+                                           cleared, time_us_64(), &due, &why);
+        if (is == CODELOAD_MORE)
+            return true;
+        if (is == CODELOAD_FAILED)
+#ifdef SOS_SHARED_LIBS
+            return load_failed(p, lib ? of_lib(lib->name, why) : why);
+#else
+            return load_failed(p, why);
+#endif
+        if (is == CODELOAD_LATER && due != UINT64_MAX)
+            loop_due(due);
+        all = all && is == CODELOAD_DONE;
+        if (done)
+            *done = is == CODELOAD_DONE;
+    }
+    if (!all)
+        return false;
+    // The layout again, now that it is known where all code lies. Core 1 waits, and looks at it after NATIVE_LOADED.
+    const char *why = lay_out(p, p->task->at.mem.data, p->args_len);
+    return why ? load_failed(p, why) : load_done(p);
 }
 
 // One step of the loading: core 1 has cleared the memory and waits. False: it is over, the file is bad, or it has to wait.
@@ -572,7 +759,7 @@ static bool load_part(prog_t *p) {
         uint32_t n = sizeof p->aside->data - (part->from + p->piece_done) % sizeof p->aside->data;
         if (n > part->len - p->piece_done)
             n = part->len - p->piece_done;
-        if (!read_at(p, part->from + p->piece_done, p->aside->data, n))
+        if (!read_at(&p->file, part->from + p->piece_done, p->aside->data, n))
             return load_failed(p, "the file can't be read, or was cut short");
         memcpy(arena + (part->to - l->mem.code.start) + p->piece_done, p->aside->data, n);
         p->piece_done += n;
@@ -985,6 +1172,18 @@ static void drain(prog_t *p, shell_t *sh) {
         loop_due_now();
 }
 
+#ifdef SOS_SHARED_LIBS
+// Why link_fix() didn't get to its end. Core 1 left the name in the record (run_core1.c); it is the file's, so it is shown as text.
+static const char *link_error(const prog_t *p) {
+    char name[NATIVE_NAME];
+    if (p->task->end == NATIVE_NO_ROOM)
+        return "the program needs more memory";
+    termtext_line(name, sizeof name - 1, (const char *)p->aside->data);
+    snprintf(said, sizeof said, "%s '%s', which the installed libraries don't have: update them", p->task->module ? "a library of it needs" : "it needs", name);
+    return said;
+}
+#endif
+
 static void report(prog_t *p, shell_t *sh) {
     if (p->close_error[0]) {
         shell_eprintf(sh, "native: %s: %s\n", p->desc, p->close_error);
@@ -1003,6 +1202,10 @@ static void report(prog_t *p, shell_t *sh) {
     } else {
         shell_eprintf(sh, "native: %s: %s\n", p->desc,
                       p->task->end == NATIVE_STOPPED   ? "stopped"
+#ifdef SOS_SHARED_LIBS
+                      : p->task->end == NATIVE_MISSING || p->task->end == NATIVE_NO_ROOM ? link_error(p)
+                      : p->task->end == NATIVE_DAMAGED && p->task->module ? "a library of it is damaged"
+#endif
                       : p->task->end == NATIVE_DAMAGED ? "the program file is damaged"
                       : p->task->end == NATIVE_NOT_OUR_TWO ? LOAD_NOT_OUR_TWO
                       : p->task->end == NATIVE_BAD_CHIP
@@ -1295,7 +1498,7 @@ bool native_stop_user(uint16_t uid) {
 
 void native_command(shell_t *sh, int argc, char **argv) {
     prog_t *p = progs;
-    while (p < progs + PROGS - 1 && (p->task || codeload_has(&p->has)))
+    while (p < progs + PROGS - 1 && (p->task || has_code(p)))
         p++;                            // with none free start() says so
     int at = 1;
     uint32_t limit = 0;

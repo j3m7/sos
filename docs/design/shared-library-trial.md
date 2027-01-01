@@ -354,20 +354,20 @@ Nothing in the files, the loader or `lslib` may take libc for the only one, even
 **What changes against §3 to §5:**
 - **A library may need others:** screen needs libc. Each file says it in `DT_NEEDED`, program and library alike. The loader collects them all before it takes any memory, each once, also in a circle. A program gets **at most four**, with a message for more.
 - **Each has its own data in every program and its own r9.** The arena has the program's data, then that of each library. Calls between two libraries go the same way as from the program.
-- **A name is looked up only in the libraries that the module itself names.** The search is in their order. If two of a program's libraries offer the same name, the start is refused: Linux takes the first one, which hides mistakes.
+- **A name is looked up only in the libraries that the module itself names.** The search is in their order. If two of a program's libraries offer the same name, the linker refuses to make the program. At the start the first one is taken, as on Linux: asking all of them for every name would make each start longer.
 - **The reference is a list of four** in the program's record, taken and given back together. A start that waits for one library while it holds another can't block anybody, as loading never waits for a user. If one fails, all are given back.
 - **Marks:** each library's headers mark its functions as "outside", with one macro for all, not one for libc.
 - **Start and end code** of a library (`.init_array`) stays refused. C libraries don't need it, C++ ones would.
 
 **Whose they are:** a program that root starts has root's rights, as on Linux (the user, 2026-12-31), and a library runs with them. So:
-- **A library in `/lib` that anybody but root can change is refused,** for every starter, by the test of shared-code.md §5, step 2. "Its own copy" is for programs only; for a library "no" means that the program doesn't start, and the message names the library. The same holds for the libraries that a library needs.
-- **They are found by their bare name in `/lib`,** nowhere else: a name with a `/` is refused, there is no search path, no variable for one, and nothing beside the program is looked at.
+- **A library in `/var/lib` that anybody but root can change is refused,** for every starter, by the test of shared-code.md §5, step 2. "Its own copy" is for programs only; for a library "no" means that the program doesn't start, and the message names the library. The same holds for the libraries that a library needs.
+- **They are found by their bare name in `/var/lib`,** nowhere else: a name with a `/` is refused, there is no search path, no variable for one, and nothing beside the program is looked at.
 - **One open file from the test to the last byte,** opened with the starter's rights. While it is open nobody can open it for writing, and what is being written can't be opened to be run (ext4.md §4.3). Root can still take the file from a user who starts a program: the read then says so, and the start fails.
 
-**Where they lie:** `/lib/<name>.so.<number>`, root's, as libc. The number changes when old programs no longer work with it, and both files can be there. Each library is a package of its own, and a program's package names those it needs.
+**Where they lie:** `/var/lib/<name>.so.<number>`, root's, as libc. The number changes when old programs no longer work with it, and both files can be there. Each library is a package of its own, and a program's package names those it needs.
 An update replaces the file by a rename, and `lslib` shows who still runs with the old one.
 
-**When `/lib` is missing or damaged,** no program that needs a library starts. So what repairs an installation doesn't need one: getting files onto the board and installing a package stay in the firmware, as a static program lies on the card as well. An editor for such a case can be static, about 40 KB more on the card.
+**When `/var/lib` is missing or damaged,** no program that needs a library starts. So what repairs an installation doesn't need one: getting files onto the board and installing a package stay in the firmware, as a static program lies on the card as well. An editor for such a case can be static, about 40 KB more on the card.
 
 **What each library costs:**
 
