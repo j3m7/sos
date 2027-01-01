@@ -785,7 +785,18 @@ TEST(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing) {
     CHECK_EQ(names(".x"), 0);
 }
 
-#if !SOS_HAVE_LUA
+#if SOS_HAVE_PROGRAMS_ONLY
+TEST(which_names_the_package_of_a_ported_command) {
+    bins();
+    which_("tar", "nosuch");
+    CHECK(!strcmp(said, "tar: not found (tar is a program now: sudo pkg install tar)\nnosuch: not found\n"));
+    put("/var/bin/tar", 0755, 0, "\177ELF\x01");
+    which_("tar", NULL);
+    CHECK(!strncmp(said, "tar: /var/bin/tar (native", 25));
+}
+
+TEST_MAIN(RUN(which_names_the_package_of_a_ported_command);)
+#elif !SOS_HAVE_LUA
 // A build without Lua: a script is found, and told from others, but nothing offers it.
 TEST(which_says_that_there_is_no_lua) {
     bins();

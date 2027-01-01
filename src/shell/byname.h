@@ -61,6 +61,29 @@ static inline const char *byname_left_out(const char *name) {
     return NULL;
 }
 
+#define BYNAME_NOW_PROGRAM "%s is a program now: sudo pkg install %s"   // the name, byname_package()
+
+// The package with the program `name`, if this build leaves that command to it (SOS_FEATURE_PROGRAMS_ONLY): the name then starts
+// the program. Else NULL. The list is of the commands that are programs on the card too. One more: a line here, and
+// `#if !SOS_HAVE_PROGRAMS_ONLY` around its entry in the command table and its lines in `help`; the linker leaves out what
+// nothing uses then. `man install` stays in the firmware: it writes /sys/man for any user.
+static inline const char *byname_package(const char *name) {
+    static const struct {
+        const char *name, *package;
+    } ported_commands[] = {
+        {"tar", "tar"}, {"unzip", "tar"}, {"less", "base"}, {"edit", "base"}, {"man", "base"},
+    };
+    for (size_t i = 0; SOS_HAVE_PROGRAMS_ONLY && i < sizeof(ported_commands) / sizeof(ported_commands[0]); i++)
+        if (!strcmp(name, ported_commands[i].name))
+            return ported_commands[i].package;
+    return NULL;
+}
+
+// Are these words the program's, though the table has a command of that name: `man`, but for `man install`?
+static inline bool byname_passed_on(int argc, char *const *argv) {
+    return SOS_HAVE_PROGRAMS_ONLY && argc > 0 && !strcmp(argv[0], "man") && (argc < 2 || strcmp(argv[1], "install"));
+}
+
 // What a native program's file starts with (native/load.c reads the rest). In a build without them too: such a file is
 // never taken for a shell script. Nor is one in the format before ELF, which the loader refuses in plain words.
 #define BYNAME_ELF_MAGIC "\177ELF"

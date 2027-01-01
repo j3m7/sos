@@ -68,6 +68,8 @@ combos=(
     "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-no-libs-test:--features-of plus2w -DSOS_SHARED_LIBS=OFF -DSOS_TEST_COMMANDS=ON"     # without shared libraries (shared-code.md §11)
     "plus2w-no-code-in-flash-test:--features-of plus2w -DSOS_CODE_IN_FLASH=OFF -DSOS_TEST_COMMANDS=ON"     # programs run from PSRAM alone (program-file.md §8)
+    # Without the commands that are programs too (docs/building.md), as somebody who tries those builds it:
+    "plus2w-programs-only-release:--preset release --features-of plus2w -DSOS_FEATURE_PROGRAMS_ONLY=ON"
     # Lua and Python are off there by default, until each is a program of its own. These keep what the firmware has of
     # them building: Lua alone, and both, as the image that somebody makes with them and with the test commands.
     "plus2w-lua-release:--preset release --features-of plus2w -DSOS_FEATURE_LUA=ON"

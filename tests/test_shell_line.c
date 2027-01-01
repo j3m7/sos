@@ -1040,6 +1040,9 @@ static const bn_file_t bn_files[] = {
     {"/home/alice/bn-cwd", "#!/sys/bin/lua\n", false},
     {"/home/alice/tools/bn-x", "#!/sys/bin/lua\n", false},
     {"/var/bin/pn-prog", "\177ELF\x01", false},
+#if SOS_HAVE_PROGRAMS_ONLY
+    {"/var/bin/less", "\177ELF\x01", false}, {"/var/bin/man", "\177ELF\x01", false},
+#endif
     {"/var/bin/bn-flat", "#!/sys/bin/lua\n", false},       // not marked to run (bn_may_exec())
     {NULL, NULL, false},
 };
@@ -1286,6 +1289,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
     if (!SOS_HAVE_LUA && !strcmp(argv[0], "lua"))
+        return false;
+    if (byname_package(argv[0]) && (strcmp(argv[0], "man") || byname_passed_on(argc, argv)))     // as shell.c
         return false;
     if (strcmp(argv[0], "nosuch") && !shell_redirect_open(sh))     // as shell_dispatch()
         return true;
@@ -1708,12 +1713,19 @@ static const shell_cmd_t t_files[] = {
     {"head", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"grep", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"wc", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
+#if !SOS_HAVE_PROGRAMS_ONLY
     {"tar", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN | SHELL_HIDDEN},
+#else
+    {"man", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
+#endif
     {"cp", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
     {"mv", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
     {"rm", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
-    {"echo", NULL, NULL, NULL, 0}, {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN},
+    {"echo", NULL, NULL, NULL, 0},
+#if !SOS_HAVE_PROGRAMS_ONLY
+    {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN},
+#endif
     {"chat", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"jobs", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"fg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
@@ -16841,7 +16853,55 @@ TEST(tty_gives_programs_the_screen) {
     CHECK(!strstr(fake.out, "terminal"));
 }
 
-#if !SOS_HAVE_LUA
+#if SOS_HAVE_PROGRAMS_ONLY
+// A build that leaves the ported commands to their programs (test_shell_line_programs_only). In /var/bin here: less and man.
+static const char *checked(const char *line) {
+    static char why[120];
+    const char *no = shell_sub_check(&sh, line, true, why, sizeof(why));
+    return no ? no : "";
+}
+TEST(ported_commands_start_their_programs) {
+    bn_card = true;
+    bn_ran_n = 0;
+    start(&io_plain);
+    type("less a.txt\r");                               // not `more`
+    type("man ls\r");
+    type("man\r");
+    type("echo a | less\r");
+    CHECK_EQ(bn_ran_n, 4);
+    CHECK(!strcmp(bn_ran[0], "native|/var/bin/less|a.txt"));
+    CHECK(!strcmp(bn_ran[1], "native|/var/bin/man|ls"));
+    CHECK(!strcmp(bn_ran[2], "native|/var/bin/man"));
+    CHECK(!strcmp(bn_ran[3], "native|/var/bin/less"));
+    type("man install\r");                              // the firmware's
+    CHECK_EQ(bn_ran_n, 4);
+    CHECK(!strstr(fake.out, "unknown") && !strstr(fake.out, "is a program now"));
+    CHECK(shell_is_builtin("ls"));
+    CHECK(!shell_is_builtin("man") && !shell_is_builtin("less") && !shell_is_builtin("tar"));
+    bn_card = false;
+}
+TEST(a_ported_command_that_is_not_installed_names_its_package) {
+    bn_card = true;
+    start(&io_plain);
+    type("tar tf a.tar\r");
+    CHECK_OUT("tar tf a.tar\ntar is a program now: sudo pkg install tar\nsos> ");
+    clear_out();
+    type("echo a | tar t\r");
+    CHECK_HAS("tar is a program now: sudo pkg install tar\n");
+    CHECK(!strstr(fake.out, "filter"));
+    CHECK(!strcmp(checked("unzip a.zip"), "unzip is a program now: sudo pkg install tar"));
+    CHECK(!strcmp(checked("edit a"), "edit is a program now: sudo pkg install base"));
+    CHECK(!strcmp(checked("less a"), ""));              // a script may start it, as any program
+    CHECK(!strcmp(checked("more a"), "more needs the screen: not in a script"));
+    type("nosuch\r");
+    CHECK_HAS("nosuch: unknown command (try 'help')\n");
+    bn_card = false;                                    // and with no card
+    clear_out();
+    type("less a\r");
+    CHECK_HAS("less is a program now: sudo pkg install base\n");
+}
+TEST_MAIN(RUN(ported_commands_start_their_programs); RUN(a_ported_command_that_is_not_installed_names_its_package);)
+#elif !SOS_HAVE_LUA
 // A build without Lua (test_shell_line_no_lua): a script's start says so, by `lua` and by its name, and so does a
 // language that isn't there; any other unknown word is that.
 TEST(a_build_without_lua_says_so) {

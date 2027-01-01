@@ -65,6 +65,7 @@ endif()
 foreach(f LUA HTTPD WIREGUARD NATIVE PYTHON AP FORWARD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
+add_compile_definitions(SOS_HAVE_PROGRAMS_ONLY=0)      # this one leaves commands out
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
 # sets the property SOS_BOARD_PLUS2 (test_pin_cmd_plus2).
 add_compile_definitions(
@@ -187,6 +188,15 @@ add_executable(test_shell_line test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${
 target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 target_link_options(test_shell_line PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 add_test(NAME shell_line COMMAND test_shell_line)
+# The build that leaves the ported commands to their programs (SOS_FEATURE_PROGRAMS_ONLY): cases of its own.
+add_executable(test_shell_line_programs_only test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_shell_line_programs_only PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_shell_line_programs_only PRIVATE -Wl,--wrap=heap_zalloc_in)
+target_compile_options(test_shell_line_programs_only PRIVATE -USOS_HAVE_PROGRAMS_ONLY -DSOS_HAVE_PROGRAMS_ONLY=1 -Wno-unused-function -Wno-unused-variable)
+add_test(NAME shell_line_programs_only COMMAND test_shell_line_programs_only)
 # What a build without Lua says of a script and of `lua`: one case of its own.
 add_executable(test_shell_line_no_lua test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -1494,6 +1504,18 @@ target_include_directories(test_cron PRIVATE ${SOS_ROOT}/src)
 # heap_alloc() wrapped: the table loaded while small allocations fail (#889).
 target_link_options(test_cron PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron COMMAND test_cron)
+# The same with SOS_FEATURE_PROGRAMS_ONLY: a case of its own.
+add_executable(test_cron_programs_only stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
+    ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
+    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
+    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/options.c)
+target_include_directories(test_cron_programs_only PRIVATE ${SOS_ROOT}/src)
+target_link_options(test_cron_programs_only PRIVATE -Wl,--wrap=heap_alloc)
+target_compile_options(test_cron_programs_only PRIVATE -USOS_HAVE_PROGRAMS_ONLY -DSOS_HAVE_PROGRAMS_ONLY=1 -Wno-unused-function -Wno-unused-variable)
+add_test(NAME cron_programs_only COMMAND test_cron_programs_only)
 # And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the task's runner in the
 # pool, then that it lands there and a full pool's fallback to SRAM.
 add_executable(test_cron_psram stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
@@ -2983,6 +3005,15 @@ target_include_directories(test_byname_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_byname_fs PRIVATE FS_MEM_ENTRIES=1024)   # a directory of 300 names
 add_test(NAME byname_fs COMMAND test_byname_fs)
+# The same with SOS_FEATURE_PROGRAMS_ONLY: a case of its own.
+add_executable(test_byname_fs_programs_only test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${FS_MEM_SRC})
+target_include_directories(test_byname_fs_programs_only PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_byname_fs_programs_only PRIVATE FS_MEM_ENTRIES=1024)
+target_compile_options(test_byname_fs_programs_only PRIVATE -USOS_HAVE_PROGRAMS_ONLY -DSOS_HAVE_PROGRAMS_ONLY=1 -Wno-unused-function -Wno-unused-variable)
+add_test(NAME byname_fs_programs_only COMMAND test_byname_fs_programs_only)
 # The same in a build without native programs (docs/design/native.md §8).
 add_executable(test_byname_fs_plain test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
     ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c

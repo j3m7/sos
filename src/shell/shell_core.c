@@ -1646,6 +1646,8 @@ __attribute__((weak)) size_t shell_byname_names(shell_t *sh, const char *prefix,
 }
 
 bool shell_is_builtin(const char *name) {
+    if (byname_package(name))           // `man` has an entry, for `man install`
+        return false;
     for (const shell_cmd_t *const *t = shell_all_tables(); t && *t; t++)
         for (const shell_cmd_t *c = *t; c->name; c++)
             if (!strcmp(c->name, name))
@@ -1752,6 +1754,8 @@ static void capture_unask(shell_t *sh) {
 }
 
 void shell_words_alias(words_t *w) {
+    if (byname_package("less"))         // a program of its own
+        return;
     for (int i = 0; i < w->n; i++)
 #if SOS_HAVE_FILES
         if ((i == 0 || word_kind(w, i - 1) == WORD_PIPE) && word_kind(w, i) == WORD_PLAIN
@@ -1872,7 +1876,7 @@ static const char *capture_launch(shell_t *sh, void (*entry)(shell_t *, void *),
     return NULL;
 }
 
-static const char *unknown_hint(const char *name);
+static void say_unknown(shell_t *sh, const char *name, void (*say)(shell_t *, const char *, ...) __attribute__((format(printf, 2, 3))));
 
 typedef struct {
     const words_t *w;
@@ -1884,7 +1888,7 @@ static void capture_execute(shell_t *sh, void *arg) {
     const words_t *outer = sh->words;
     sh->words = l->w;
     if (!execute(sh, l->argc, l->w->v))
-        own_word(sh, "%s: unknown command (%s)\n", l->w->v[0], unknown_hint(l->w->v[0]));
+        say_unknown(sh, l->w->v[0], own_word);
     sh->words = outer;
 }
 
@@ -2490,13 +2494,16 @@ bool shell_line_goes_on(shell_t *sh, bool cancel) {
 // scripts, cron and `&` as for a single command that doesn't run (#879).
 static void bg_unask(shell_t *sh, shell_bg_t *e);
 
-static const char *unknown_hint(const char *name) {
-    const char *left_out = byname_left_out(name);
-    return left_out ? left_out : "try 'help'";
+static void say_unknown(shell_t *sh, const char *name, void (*say)(shell_t *, const char *, ...) __attribute__((format(printf, 2, 3)))) {
+    const char *left_out = byname_left_out(name), *package = byname_package(name);
+    if (package)
+        say(sh, BYNAME_NOW_PROGRAM "\n", name, package);
+    else
+        say(sh, "%s: unknown command (%s)\n", name, left_out ? left_out : "try 'help'");
 }
 
 static void no_command(shell_t *sh, const char *name) {
-    shell_eprintf(sh, "%s: unknown command (%s)\n", name, unknown_hint(name));
+    say_unknown(sh, name, shell_eprintf);
     sh->job.failed = sh->job.misused = true;
     sh->job.status = SHELL_NO_COMMAND;
 }
@@ -4907,7 +4914,11 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
         return NULL;
     if (!sh && byname_is_system_path(name))         // cron's, which looks at the file itself
         return NULL;
-    const char *left_out = byname_left_out(name);
+    const char *left_out = byname_left_out(name), *package = byname_package(name);
+    if (package) {
+        snprintf(why, size, BYNAME_NOW_PROGRAM, name, package);
+        return why;
+    }
     snprintf(why, size, "%.32s%s%s%s%s", name, UNKNOWN, left_out ? " (" : "", left_out ? left_out : "", left_out ? ")" : "");
     return why;
 }

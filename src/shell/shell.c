@@ -504,8 +504,10 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "sd [info]         SD card status ('clocks sd': its clock)\n");
     files_help(sh);
     gzip_help(sh);
+#if !SOS_HAVE_PROGRAMS_ONLY
     tar_help(sh);
     unzip_help(sh);
+#endif
     pkg_help(sh);
 #endif
 #if SOS_HAVE_HTTPD
@@ -517,7 +519,9 @@ static void cmd_help(shell_t *sh) {
     wg_help(sh);
 #endif
 #if SOS_HAVE_FILES
+#if !SOS_HAVE_PROGRAMS_ONLY
     shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
+#endif
     shell_printf(sh, "more <file>       read a file a screen at a time (q quits, h lists the keys)\n");
 #endif
     shell_printf(sh, "<command> | more  read any command's output the same way (help | more)\n");
@@ -532,7 +536,11 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "                  stages chain: help | grep file | tail 5 | more\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "* and ? in a path   the names that match: cat /sys/log/*.log (man intro)\n");
+#if SOS_HAVE_PROGRAMS_ONLY
+    shell_printf(sh, "man install       fetch the manual's pages ('man', a program, shows them)\n");
+#else
     shell_printf(sh, "man [<topic>]     the manual: list pages or read one (man install fetches them)\n");
+#endif
 #endif
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
     shell_printf(sh, "lua <file> [<arg>...] | lua -e <code>  run a Lua script (on core 1; Ctrl-C stops)\n");
@@ -3557,11 +3565,15 @@ static const shell_cmd_t commands[] = {
     {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_FILES
+#if !SOS_HAVE_PROGRAMS_ONLY             // byname.h
     {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
+#endif
     {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
+#if !SOS_HAVE_PROGRAMS_ONLY
     // `less` is `more` (#989): shell_words_alias() makes it "more" before this table is asked;
     // the entry is for Tab. Not in `help` (the user's decision, 2026-12-06).
     {"less", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
+#endif
 #endif
     {"watch", NULL, watch_command, NULL, SHELL_SCREEN | SHELL_KEEPS},
 #if defined(SOS_TEST_COMMANDS) && SOS_HAVE_FILES
@@ -3605,8 +3617,10 @@ static const shell_cmd_t *const command_tables[] = {commands, info_commands, con
                                                       du_commands, find_commands, cmp_commands, modes_commands, tail_commands,
                                                       sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
-                                                      gzip_commands, tar_commands,
-                                                      unzip_commands, pkg_commands,
+                                                      gzip_commands, pkg_commands,
+#if !SOS_HAVE_PROGRAMS_ONLY
+                                                      tar_commands, unzip_commands,
+#endif
 #endif
 #if SOS_HAVE_HTTPD
                                                       httpd_commands,
@@ -3653,5 +3667,7 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     // The console's lock was checked on the raw line (run_line(), login_gate()); the rights of
     // the words are checked by shell_dispatch(), which looks the command up in the tables.
+    if (byname_passed_on(argc, argv))           // false: then it is looked for as a program
+        return false;
     return shell_dispatch(sh, command_tables, argc, argv);   // false: run_line() says so
 }
