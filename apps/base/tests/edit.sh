@@ -298,6 +298,22 @@ fresh                                       # a full card, where the file goes f
 DO="mv x mine; echo theirs > x" FAIL="18:2:28 24:1:do" keys 0 "N $S ctrl-q ctrl-q" x
 has "only saved as x.~edit"
 is x theirs; is mine old; is x.~edit Nold
+# ... and nothing is removed between the last look at the file and its replacement: what comes then is seen after it.
+fresh
+DO="mv x mine; echo theirs > x" FAIL="18:1:5 24:1:do" keys 0 "N $S $S ctrl-q ctrl-q" x
+has "not saved: another file has that name now"
+is x theirs; is mine Nold; files mine x
+# After another mount its own files are still its own: the left .~save goes, and a full card's .~edit too.
+fresh
+FAIL=18:1:5 keys 0 "N $S card $S $S ctrl-q" x
+has "saved, 5 bytes"; is x Nold 640; files x
+fresh; put x.~edit whole 600 10; rm "$r/x"
+FAIL="18:1:28" keys 0 "N card $S $S ctrl-q" x
+has "saved, 7 bytes"; is x Nwhole 600; files x
+# A directory that comes to the name.
+fresh
+DO="mv x mine; mkdir x" FAIL=1:2:do keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: Is a directory"; is mine old 640; files mine x
 # Another card: asked once.
 fresh
 keys 0 "N card $S $S ctrl-q" x
