@@ -57,7 +57,8 @@ net=1 NET_ERROR="no root" NET_ISSUER="/CN=R" run root 1 get https://a/hello
 for pid in "${pids[@]}"; do wait "$pid"; done
 bad() { echo "http: $1:"; cat "$work/$2".*; exit 1; }
 for name in "${names[@]}"; do [ ! -e "$work/$name.bad" ] || bad "$name" "$name"; done
-# A command behind it, or a file, is told when the output isn't all there should have been, and only then.
+# A command behind it, or a file, is told when the output isn't all there should have been. That it isn't told after a success
+# shows tests/test_http_cmd.c: the emulator says it only of a run that failed.
 for name in "${names[@]}"; do
     case $name in usage | cut | size | headers | root) told=1 ;; *) told=0 ;; esac
     [ "$(grep -c '^its output is cut$' "$work/$name.err")" = "$told" ] || bad "$name: not told that the output is cut, or told wrongly" "$name"
