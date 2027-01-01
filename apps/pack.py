@@ -216,10 +216,13 @@ def numbers(version):
     return tuple(map(int, version.split("."))) if version else (0,)
 
 
-def offered_since(program):
-    """The newest version in sdk/libc/offers.txt of the names in this program."""
-    lines = [line.split() for line in read(os.path.join(TOP, "sdk/libc/offers.txt")).decode().splitlines() if line[:1] != "#"]
-    return max(numbers(since) for name, since in lines if b"\0" + name.encode() + b"\0" in program)
+OFFERS = {"libc": "sdk/libc/offers.txt", "libcompress": "sdk/compress/offers.txt"}
+
+
+def offered_since(package, program):
+    """The newest version, in the list of what this library offers, of the names in this program."""
+    lines = [line.split() for line in read(os.path.join(TOP, OFFERS[package])).decode().splitlines() if line[:1] != "#"]
+    return max((numbers(since) for name, since in lines if b"\0" + name.encode() + b"\0" in program), default=(0,))
 
 
 def contents(app, r):
@@ -246,8 +249,8 @@ def contents(app, r):
                 package = lib.decode() + ("" if number == b"1" else number.decode())
                 if package not in {*needs, app}:
                     raise Bad(f"{app}: {path} uses {lib.decode()}.so.{number.decode()}: the package needs {package}")
-                if package == "libc" != app and (least := offered_since(got[f"{kind}/{name}"])) > needs["libc"]:
-                    raise Bad(f"{app}: {path} uses a function that came with libc {'.'.join(map(str, least))}: the package needs libc >= that")
+                if package in OFFERS and package != app and (least := offered_since(package, got[f"{kind}/{name}"])) > needs[package]:
+                    raise Bad(f"{app}: {path} uses a function that came with {package} {'.'.join(map(str, least))}: the package needs {package} >= that")
     if "tree" in r:
         tree = os.path.join(TOP, r["tree"])
         if not os.path.isdir(tree):

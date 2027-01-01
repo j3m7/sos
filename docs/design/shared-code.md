@@ -450,4 +450,14 @@ programs are made to use it; it is on.
   `cc.static`.
 - **A package says that it needs `libc`.** `apps/pack.py` refuses a program that names a library its package doesn't need.
 
+**Compression** is `libcompress.so.1`, in the package `libcompress` (`apps/libcompress`), made by `sdk/tools/compress.sh`. It has zlib, from the commit that the
+firmware has, unchanged.
+
+- **One library for all kinds,** as a program can have only four. Others come with new versions, and none goes away.
+- **What it offers** is `sdk/compress/offers.txt`, all with zlib's own names. `offers.py` compares it with `zlib.h` and with the library.
+- **zlib's header can't have our marks,** as it stays unchanged. `zlib.h` in `cc`'s directory is ours: it puts them around the original, and makes a
+  length 64 bits in every program (`z_off_t`), as it is in the library.
+- **`cc -lz`** finds `lib/libz.so`, a linker script that names `/var/lib/libcompress.so.1`; `cc -static` and `cc.static` take `lib/libz.a`. Both come with `cc`,
+  which doesn't need the package `libcompress` itself: without it `-lz` says which file is missing.
+
 **Nothing here takes core 1 for granted,** as §5 says for programs.

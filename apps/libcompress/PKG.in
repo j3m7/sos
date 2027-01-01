@@ -1,0 +1,9 @@
+name: libcompress
+version: 1.0.0
+about: compression that programs share: zlib
+needs: libc >= 1.0
+board: psram
+lib: libcompress.so.1 sdk/out/libcompress.so.1
+tree: sdk/out/card/licences-compress
+source: apps/libcompress apps/libcompress/README.md=README.md LICENSE
+source-with: cc
