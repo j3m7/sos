@@ -24,7 +24,7 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 15, 19, 23, 29, 47, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 17, 19, 23, 29, 47, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
 }
@@ -33,13 +33,15 @@ TEST(numbers) {
 TEST(asks) {
     enum { D = 0x11202000, C = 0x11200000, END = 0x11210000 };
     static const struct {
-        uint32_t number, a[4], arg[2], in[2][2], out[2];
+        uint32_t number, a[4], arg[4], in[2][2], out[2];
     } S[] = {
         { SOS_CALL_OPEN, { C, 5, SOS_O_RDWR, 0644 }, { SOS_O_RDWR, 0644 }, { { C, 5 } }, { 0 } },
         { SOS_CALL_OPEN, { D, 0, 0, 0 }, { 0 }, { { D, 0 } }, { 0 } },
         { SOS_CALL_OPEN, { END - 255, 255, 0, 0 }, { 0 }, { { END - 255, 255 } }, { 0 } },
         { SOS_CALL_CLOSE, { 3, 7, 7, 7 }, { 3 }, { { 0 } }, { 0 } },
         { SOS_CALL_FSYNC, { 3, 7, 7, 7 }, { 3 }, { { 0 } }, { 0 } },
+        { SOS_CALL_FSETATTR, { 3, 0644, 7, 8 }, { 3, 0644, 7, 8 }, { { 0 } }, { 0 } },
+        { SOS_CALL_UTIMENS, { C, 5, 7, 8 }, { 7, 8 }, { { C, 5 } }, { 0 } },
         { SOS_CALL_READ, { 3, D, 100 }, { 3, 100 }, { { 0 } }, { D, 100 } },
         { SOS_CALL_READ, { 0, D, 0xe000 }, { 0, 4096 }, { { 0 } }, { D, 4096 } },
         { SOS_CALL_WRITE, { 3, C, 10 }, { 3 }, { { C, 10 } }, { 0 } },
@@ -68,7 +70,7 @@ TEST(asks) {
         CHECK_EQ(l.req.number, S[i].number);
         CHECK_EQ(l.req.arg[0], S[i].arg[0]);
         CHECK_EQ(l.req.arg[1], S[i].arg[1]);
-        CHECK_EQ(l.req.arg[2] | l.req.arg[3], 0);
+        CHECK(l.req.arg[2] == S[i].arg[2] && l.req.arg[3] == S[i].arg[3]);
         CHECK_EQ(l.req.len, S[i].in[0][1] + S[i].in[1][1]);
         for (int k = 0; k < 2; k++) {
             CHECK_EQ(l.in[k].at, S[i].in[k][0]);

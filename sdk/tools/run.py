@@ -485,6 +485,18 @@ class Program:
         if n == 14:
             os.fsync(self.fd(a[0]))
             return 0
+        if n in (15, 16):               # a date; an open file's mode and date
+            sec, nsec = a[2:4]
+            if nsec not in (0x3fffffff, 0x3ffffffe) and (nsec > 999999999 or sec > 0x7fffffff):
+                return -22
+            at = path(a[0], a[1]) if n == 15 else self.fd(a[0])
+            if n == 16 and fcntl.fcntl(at, fcntl.F_GETFL) & 3 == os.O_RDONLY:
+                return -13
+            if n == 16 and a[1] != 0xffffffff:
+                os.fchmod(at, a[1] & 0o777)     # as SOS: no set-uid, set-gid or sticky
+            if nsec != 0x3ffffffe:
+                os.utime(at, ns=(time.time_ns() if nsec == 0x3fffffff else sec * 10**9 + nsec,) * 2)
+            return 0
         if n == 8:
             os.stat(path(a[0], a[1]))
             return 0 if os.access(path(a[0], a[1]), a[2]) else -13

@@ -59,6 +59,9 @@ typedef struct fs_backend {
     // follows (fs_sync_for_reset()).
     fs_err_t (*sync_all)(bool reset);
     fs_err_t (*close)(fs_file_store_t *f, const fs_time_t *mtime, unsigned mode);
+    // fs_set_open(): the time and the mode as close()'s (NULL, FS_CLOSE_KEEPS_MODE: as it is), at once and in one change,
+    // or neither. A close without a time leaves `*mtime` then, if nothing was written since. FS_INVAL: a time that isn't held.
+    fs_err_t (*set_open)(fs_file_store_t *f, const fs_time_t *mtime, unsigned mode);
 
     // Names and directories.
     fs_err_t (*stat)(const fs_cred_t *who, const char *path, fs_stat_t *st);

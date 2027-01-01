@@ -90,6 +90,12 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         if (l.what == NATIVE_ASK)       // the box has it readable too
             memcpy(&l.req.arg[2], (const void *)(uintptr_t)a[1], sizeof(int64_t));
         return l;
+    case SOS_CALL_FSETATTR:
+        l = by_number(number, a[0], a[1]);
+        l.req.arg[2] = a[2];
+        l.req.arg[3] = a[3];
+        return l;
+    case SOS_CALL_UTIMENS:
     case SOS_CALL_OPEN:
         return with_path(mem, number, a, a[2], a[3]);
     case SOS_CALL_ACCESS:

@@ -13,6 +13,7 @@
 #include "core/heaptag.h"
 #include "core/psheap.h"
 #include "edit/taskscreen_abi.h"
+#include "files/openfiles_abi.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "lua/lua_lang.h"
@@ -987,13 +988,161 @@ TEST(an_errors_lines_have_a_limit) {
     }
 }
 
+// --- several at once: the screen, open files, the prompt ---
+
+// Script `who` opens `name`, or reads its file `arg` if `name` is NULL: the answer's result.
+static int64_t file_call(unsigned who, const char *name, uint32_t arg) {
+    fake_core1_who(who);
+    script_call_t c = {.number = name ? SOS_CALL_OPEN : SOS_CALL_READ, .arg = {name ? SOS_O_RDONLY : arg, name ? 0 : 8}};
+    fake_core1_ask(LR_FILES, "", 0, 0, name, name ? (uint32_t)strlen(name) : 0);
+    script_req.call = c;
+    script_host_poll(true);
+    CHECK(answered() && !script_ans.error[0]);
+    return script_ans.result;
+}
+
+// A script's end closes the files it left open, one a pass. Meanwhile another one ends too, and a third reads on in
+// its own, which has the same number.
+TEST(an_end_while_anothers_files_are_closed) {
+    if (!SEVERAL)
+        return;
+    begin();
+    uint32_t handle[4] = {0};
+    static const char *const names[] = {"/zero", "/one", "/two", "/three"};
+    for (unsigned i = 1; i < 4; i++)
+        CHECK(!start_task(1000, "ann", &handle[i]));
+    for (unsigned i = 1; i < 4; i++) {
+        CHECK_EQ(fs_mem_put(names[i], names[i], strlen(names[i])), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, names[i], 0644), FS_OK);
+        for (unsigned n = 0; n < 3; n++)
+            CHECK_EQ(file_call(i, names[i], 0), SOS_FD_FIRST + n);
+    }
+    fake_core1_who(1);
+    fake_core1_end();
+    script_host_poll(true);
+    script_host_poll(true);
+    CHECK_EQ(script_host_bg_state(handle[1]), SCRIPT_BG_RUNNING);   // nobody hears of it before the last one is closed
+    fake_core1_who(2);
+    fake_core1_end();
+    int64_t got = file_call(3, NULL, SOS_FD_FIRST);
+    CHECK(got == 6 && !memcmp(fake_core1_job()->data, "/three", 6));
+    CHECK_EQ(script_host_bg_state(handle[2]), SCRIPT_BG_RUNNING);
+    for (int i = 0; i < 8; i++)
+        script_host_poll(true);
+    CHECK(script_host_bg_state(handle[1]) != SCRIPT_BG_RUNNING);
+    CHECK(script_host_bg_state(handle[2]) != SCRIPT_BG_RUNNING);
+    CHECK_EQ(script_host_bg_state(handle[3]), SCRIPT_BG_RUNNING);
+    got = file_call(3, NULL, SOS_FD_FIRST + 1);
+    CHECK(got == 6 && !memcmp(fake_core1_job()->data, "/three", 6));
+    end_all();
+}
+
+static void screen_ask(uint32_t op, uint32_t ms) {
+    fake_core1_ask(LR_SCREEN, "", op, ms, NULL, 0);
+    script_req.len = op == SOS_CALL_SCREEN_KEY ? SOS_SCREEN_DATA : 0;
+}
+
+// The screen is one script's: its keys go to that one, another one is served beside it and has none, and its end leaves the screen.
+TEST(a_screen_is_one_scripts) {
+    if (!SEVERAL)
+        return;
+    begin();
+    uint32_t handle;
+    CHECK(!start_task(1000, "ann", &handle));
+    fake_core1_who(0);
+    screen_ask(SOS_CALL_SCREEN_OPEN, 0);
+    stub_shell_step();
+    stub_screen_size(24, 80);
+    for (int i = 0; i < 3; i++)
+        stub_shell_step();
+    CHECK(answered() && !script_ans.error[0]);
+    screen_ask(SOS_CALL_SCREEN_KEY, SOS_SCREEN_FOREVER);
+    stub_shell_step();
+    CHECK(!answered());
+
+    fake_core1_who(1);
+    screen_ask(SOS_CALL_SCREEN_KEY, SOS_SCREEN_FOREVER);
+    script_host_poll(true);
+    CHECK(answered() && !strcmp((const char *)script_ans.error, "the screen isn't open"));
+    screen_ask(SOS_CALL_SCREEN_OPEN, 0);
+    script_host_poll(true);
+    CHECK(answered() && strstr((const char *)script_ans.error, "no screen"));
+    fake_core1_ask(LR_TIME, "", 0, 0, NULL, 0);
+    script_host_poll(true);
+    CHECK(answered() && !script_ans.error[0]);
+    fake_core1_end();
+    for (int i = 0; i < 3; i++)
+        script_host_poll(true);
+    CHECK(script_host_bg_state(handle) != SCRIPT_BG_RUNNING);
+
+    fake_core1_who(0);
+    CHECK(!answered() && !fake_core1_stopping());
+    stub_screen_key('k');
+    stub_shell_step();
+    CHECK(answered() && script_ans.result == 1);
+    CHECK_EQ(fake_core1_job()->data[4], 'k');       // behind the size
+    screen_ask(SOS_CALL_SCREEN_CLOSE, 0);
+    stub_shell_step();
+    CHECK(answered() && !script_ans.error[0]);
+    end_all();
+}
+
+// Two prompts in one session, the first with a line that still runs (Ctrl-Z): Tab is for the one that asks, and stopping
+// the first leaves the question of the second, which gets the next line.
+TEST(two_prompts_in_one_session) {
+    if (!SEVERAL)
+        return;
+    begin();
+    collect();
+    char lua[] = "lua", *argv[] = {lua}, one[] = "one()", two[] = "two()";
+    unsigned who[2];
+    for (unsigned i = 0; i < 2; i++) {
+        stub_line = i + 1;
+        lua_command(&stub_sh, 1, argv);
+        who[i] = fake_core1_current();
+        CHECK(stub_shell_question() && fake_core1_at_prompt());
+        if (!i) {
+            stub_shell_answer(one);
+            stub_shell_step();
+            CHECK(!strcmp((const char *)fake_core1_job()->repl_line, "one()") && !fake_core1_at_prompt());
+        }
+    }
+    CHECK(who[0] != who[1]);
+    fake_core1_who(who[0]);
+    CHECK(!fake_core1_at_prompt());             // the question is the other one's
+    const uint32_t seq = fake_core1_job()->repl_seq;
+    fake_core1_who(who[1]);
+    const uint32_t before = fake_core1_job()->repl_seq;
+    stub_shell_tab();
+    CHECK(fake_core1_job()->repl_seq == before + 1 && fake_core1_job()->repl_complete);
+    fake_core1_line_done();
+    fake_core1_who(who[0]);
+    CHECK(fake_core1_job()->repl_seq == seq && !fake_core1_job()->repl_complete);
+
+    fake_core1_kill();
+    CHECK(fake_core1_stopping());
+    fake_core1_end();
+    for (int i = 0; i < 4; i++) {
+        stub_shell_step();
+        script_host_poll(true);
+    }
+    core1_row_t r;
+    CHECK(!fake_core1_row(&r));                 // it is gone
+    fake_core1_who(who[1]);
+    CHECK(fake_core1_alive() && !fake_core1_stopping() && stub_shell_question() && fake_core1_at_prompt());
+    stub_shell_answer(two);
+    stub_shell_step();
+    CHECK(!strcmp((const char *)fake_core1_job()->repl_line, "two()"));
+    end_all();
+}
+
 TEST_MAIN(RUN(refused_reboots_have_the_scripts_limit); RUN(an_errors_lines_have_a_limit);
           RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
           RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(the_name_in_a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
           RUN(each_has_its_own_file_and_hash); RUN(a_question_goes_with_its_script); RUN(a_sessions_end_ends_all_of_its_own);
           RUN(a_shells_job_serves_its_own); RUN(one_that_is_over_keeps_no_connection); RUN(messages_to_all_have_one_limit);
-          RUN(each_has_its_own_user); RUN(a_session_has_several); RUN(a_script_does_not_read_another); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
+          RUN(each_has_its_own_user); RUN(a_session_has_several); RUN(a_script_does_not_read_another); RUN(an_end_while_anothers_files_are_closed); RUN(a_screen_is_one_scripts); RUN(two_prompts_in_one_session); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);
           RUN(one_of_a_script_that_is_over_is_let_go_of); RUN(a_stop_answers_one);
           RUN(a_response_being_read_stays); RUN(the_next_one_waits_after_one_given_up);
           RUN(the_next_one_starts_at_once_after_an_answer_or_a_stop); RUN(the_next_script_starts_at_once);

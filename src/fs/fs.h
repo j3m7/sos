@@ -288,6 +288,11 @@ fs_err_t fs_close_at(fs_file_t *f, fs_time_t mtime);
 // file that must become narrower is narrowed before it is written.
 fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const fs_time_t *mtime, unsigned mode);
 
+// The same without the close, for a program's futimens() and fchmod(): the time, the mode or both (NULL: as it is), at
+// once and in one change. The rules are fs_close_as()'s, for the time too, and what is refused changes nothing; a time
+// the card can't hold is FS_INVAL. What is written after it stamps the file anew.
+fs_err_t fs_set_open(fs_file_t *f, const fs_cred_t *who, const fs_time_t *mtime, const unsigned *mode);
+
 // Names and directories.
 fs_err_t fs_stat(const fs_cred_t *who, const char *path, fs_stat_t *st);
 fs_err_t fs_opendir(fs_dir_t *d, const fs_cred_t *who, const char *path);

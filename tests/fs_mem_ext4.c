@@ -393,6 +393,11 @@ static fs_err_t w_set_mode(const fs_cred_t *who, const char *path, unsigned mode
     return hit(FS_MEM_SET_MODE, &err) ? err : fs_ext4_backend.set_mode(who, path, mode);
 }
 
+static fs_err_t w_set_open(fs_file_store_t *f, const fs_time_t *mtime, unsigned mode) {
+    fs_err_t err;
+    return hit(FS_MEM_SET_MODE, &err) ? err : fs_ext4_backend.set_open(f, mtime, mode);
+}
+
 static fs_err_t w_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint16_t gid) {
     fs_err_t err;
     return hit(FS_MEM_SET_OWNER, &err) ? err : fs_ext4_backend.set_owner(who, path, uid, gid);
@@ -495,7 +500,7 @@ const fs_backend_t fs_mem_backend = {
     .read_only = w_read_only,
     .open = w_open, .read = w_read, .write = w_write, .seek = w_seek, .tell = w_tell,
     .size = w_size, .file_id = w_file_id, .fstat = w_fstat, .truncate = w_truncate, .sync = w_sync,
-    .sync_all = w_sync_all, .close = w_close, .stat = w_stat, .opendir = w_opendir, .readdir = w_readdir,
+    .sync_all = w_sync_all, .close = w_close, .set_open = w_set_open, .stat = w_stat, .opendir = w_opendir, .readdir = w_readdir,
     .dir_size = w_dir_size, .dir_id = w_dir_id, .dir_tell = w_dir_tell, .dir_seek = w_dir_seek,
     .closedir = w_closedir, .mkdir = w_mkdir, .remove = w_remove, .rename = w_rename,
     .replace = w_replace,
