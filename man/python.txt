@@ -1,0 +1,109 @@
+NAME
+    python - run Python scripts on the second core (Pico Plus 2 W)
+
+SYNOPSIS
+    python [-p | -s] [-m <size>] [-f]
+    python [-p | -s] [-m <size>] [-f] <file> [<arg>...]
+    python [-p | -s] [-m <size>] [-f] -e <code>
+    python [-p | -s] [-m <size>] [-f] -b <file> [<arg>...]
+    <command> | python <file> [<arg>...]
+    <command> | python -e <code>
+
+DESCRIPTION
+    Only on a Pico Plus 2 W whose image was built with it (SOS_FEATURE_PYTHON,
+    off by default); others say that 'python' is an unknown command.
+
+    The language is MicroPython 1.29: Python 3's syntax and most of its
+    built-in types, but not all of Python, and few of its modules.
+
+    'python' alone opens a prompt. 'python <file>' runs a script from the
+    card, which must be readable and marked to run ('chmod +x'), and
+    'python -e <code>' the code given. 'python -b <file>' runs a script in
+    the background, its output in the log ('dmesg'). The words after <file>
+    are sys.argv[1] and on. A script isn't started by its name alone, as Lua's
+    are.
+
+    The options are those of 'lua' ('man lua'): -m, the most memory it may
+    use; -s, in the heap in place of PSRAM; -p, in PSRAM, the default; -f, a
+    fast stack or no start.
+
+    Scripts run beside compiled programs and other scripts, four in all. An
+    open prompt has one of the four places; while it waits for a line, it
+    takes no time from the others.
+
+THE PROMPT
+    One set of variables lasts for the whole session. The value of an
+    expression is shown, and '_' is the last one shown:
+
+      alice@sos> python
+      MicroPython 1.29.0 on core 1. Ctrl-C interrupts; Ctrl-D or 'exit' leaves.
+      > n = 20
+      > n * 2 + 2
+      42
+      > _ + 1
+      43
+      > for i in range(2):
+      ...     print(i)
+      ...
+      0
+      1
+
+    'def', 'if', 'for' and the like go on over several lines, with '...' in
+    front, until an empty line. So does an open bracket, until it is closed.
+    Such a statement has 16 KB at most; a longer one is dropped with an error.
+
+    An error prints where it happened, and the prompt goes on with everything
+    that was set before. Ctrl-C stops the line that runs, or drops what is
+    typed, all lines of an unfinished statement. A line that catches the
+    Ctrl-C (KeyboardInterrupt) is cut off after 2 seconds.
+
+    Tab completes names and, behind a dot, what belongs to them ('sys.ar' to
+    'sys.argv'), without running any of the script's code. A name that begins
+    with '_' is offered once its '_' is typed. Up, Down and Ctrl-R recall the
+    prompt's own lines, which are gone when it ends.
+
+    Ctrl-D on an empty line, 'exit' or exit() leaves. exit('why') leaves with
+    that message, and the command has failed. The prompt ends with its
+    session. In a root shell, and with 'sudo python', it is root's for every
+    line until it is left, and shows '# ' where yours shows '> '.
+
+    When the memory is full a line fails with MemoryError, and the prompt goes
+    on: 'del <name>' gives back what only that name held. What a line wrote
+    to a file is on the card when the line is over, closed or not; if the card
+    is full, that line says so for each such file. After Ctrl-C nothing more
+    of a line is shown, no such message either.
+
+MODULES
+    'import' has sys, os, time, json, re, math, struct, binascii, random,
+    heapq and some more of MicroPython's, and 'sos', the board's own: sos.http,
+    sos.log, sos.health, sos.sensors, sos.hash and others. open() works as in
+    Python, with six files open at once. There are no threads and no sockets.
+
+    Your own modules are looked for in the script's directory, then in
+    /home/<you>/lib (root's: /root/lib), then in /var/python/lib. The prompt
+    and -e look in the lib directories first and last in the directory you
+    stand in.
+
+STOPPING
+    Ctrl-C, or 'kill' from elsewhere, raises KeyboardInterrupt, so 'finally'
+    and 'with' still work; 2 seconds later a script that goes on is ended.
+
+WHO MAY START PYTHON
+    At first only root. It goes by the execute right on the file
+    /sys/bin/python ('ls -l /sys/bin/python' shows it), for every way to start
+    it, the prompt too. Root opens it to a group:
+
+        group add python
+        chown root:python /sys/bin/python
+        chmod 0750 /sys/bin/python
+        group join python alice
+
+    'sd adopt' closes it again. Without an adopted card only root may.
+
+    A script works on the card's files as the user who started it. One that
+    root starts has root's rights, and imports only modules that are root's
+    alone: not one that group or others can write, or that lies in such a
+    directory ('man lua' says more).
+
+SEE ALSO
+    lua, native, ps, kill, chmod, group, sudo, dmesg

@@ -27,6 +27,7 @@ static uint8_t payload[SCRIPT_REQ_DATA];
 static unsigned calls[SOS_CALL_CLOSEDIR + 1];
 static unsigned stop_at, asked;                 // Ctrl-C at that call; 0: never
 static bool stop;
+static bool cut;                                // at the prompt: this line is aborted at its first READDIR
 
 static script_told_t told = {.job = {.data = payload, .cwd = "/home"}};
 script_told_t *script_me = &told;
@@ -47,7 +48,7 @@ script_result_t script_call(const script_call_t *c, const void *data, size_t len
                             const uint8_t **got, uint32_t *got_len) {
     CHECK(len <= SCRIPT_REQ_DATA && c->number < sizeof(calls) / sizeof(calls[0]));
     calls[c->number]++;
-    if (++asked == stop_at)
+    if (++asked == stop_at || (cut && c->number == SOS_CALL_READDIR))
         stop = true;
     if (asked == leave_at)
         ANN.uid = ANN.gid = 1001;
@@ -85,7 +86,7 @@ static void write_text(void *ctx, const char *s, size_t len, py_text_t what) {
 
 static py_stop_t poll(void *ctx) {
     (void)ctx;
-    return stop ? PY_INTERRUPT : PY_GO;
+    return !stop ? PY_GO : cut ? PY_ABORT : PY_INTERRUPT;
 }
 
 static uint32_t seed(void *ctx) {
@@ -100,6 +101,30 @@ static const char *stat_file(void *ctx, const char *path, py_kind_t *kind) {
     return NULL;
 }
 
+// The prompt's lines, if that is what runs; after each, how many files are open is printed. CUT in front of one: `cut`.
+#define CUT "\x01"
+static const char *const *typed;
+
+static py_next_t next_line(void *ctx, const char **text, bool *reset) {
+    (void)ctx;
+    (void)reset;
+    const char *s = *typed++;
+    if (!s)
+        return PY_QUIT;
+    cut = *s == *CUT;
+    stop = false;
+    *text = s + cut;
+    return PY_LINE;
+}
+
+static void line_done(void *ctx, bool more) {
+    (void)more;
+    char n[16];
+    write_text(ctx, n, (size_t)snprintf(n, sizeof(n), "<%d>", (int)fs_mem_open_files()), PY_OUT);
+}
+
+static const py_prompt_t prompt = {next_line, line_done, NULL, NULL};
+
 typedef struct {
     const char *src;
     size_t heap_len;
@@ -110,7 +135,8 @@ static void *job(void *arg) {
     job_t *j = arg;
     static const py_ops_t ops = {write_text, poll, NULL, stat_file, seed, NULL};
     char *heap = malloc(j->heap_len);
-    j->result = py_run(&(py_script_t){.name = "t.py", .code = j->src, .code_len = strlen(j->src)}, heap,
+    j->result = py_run(&(py_script_t){.name = "t.py", .code = j->src, .code_len = strlen(j->src),
+                                      .prompt = typed ? &prompt : NULL}, heap,
                        j->heap_len, STACK, &ops, NULL);
     free(heap);
     return NULL;
@@ -451,6 +477,60 @@ TEST(memory_runs_out) {
     CHECK(done > 20 && failed > 20);
 }
 
+// At the prompt: what a line wrote is on the card after it, and a file nobody can use any more is closed.
+TEST(at_the_prompt) {
+    setup();
+    static const char *const lines[] = {
+        "open('a', 'w').write('abc')", "import os; os.stat('a')[6]",
+        "f = open('b', 'w')", "f.write('12')", "os.stat('b')[6]", "f.write('3')", "os.stat('b')[6]",
+        "f = None", "0", "with open('a') as g: g.read()", "", "1", NULL,
+    };
+    typed = lines;
+    CHECK_EQ(run(""), PY_DONE);
+    typed = NULL;
+    CHECK_STR(err, "");
+    CHECK_STR(out, "3\n<0>3\n<0><1>2\n<1>2\n<1>1\n<1>3\n<1><0>0\n<0><0>'abc'\n<0>1\n<0>");
+}
+
+// Each file that can't be written says so after the line that wrote it, and the others are written.
+TEST(a_full_card_at_the_prompt) {
+    setup();
+    fs_mem_set_capacity(300);
+    static const char *const lines[] = {
+        "import os; a, b, c, d = [open(n, 'w') for n in 'abcd']",
+        "a.write('x' * 200); b.write('x' * 200); c.write('x' * 200); d.write('12')", "a = b = c = 0", "'on'", NULL,
+    };
+    typed = lines;
+    CHECK_EQ(run(""), PY_DONE);
+    typed = NULL;
+    CHECK_STR(err, "");
+    unsigned errors = 0;
+    const char *over = strstr(out, "<4>") ? strstr(strstr(out, "<4>") + 3, "<4>") : NULL;     // after the second line
+    for (const char *at = out; (at = strstr(at, "OSError: (28, ")) != NULL; at++) {
+        errors++;
+        CHECK(over && at < over);
+    }
+    CHECK_EQ(errors, 2);
+    CHECK(over && !strcmp(over, "<4><1>'on'\n<1>"));
+}
+
+// A listing that is aborted closes its directory: there are places for two.
+TEST(aborted_listings) {
+    setup();
+    static const char *const lines[] = {
+        "import os; open('a', 'w').close()", CUT "os.listdir()", CUT "os.listdir()", CUT "os.listdir()", "os.listdir()", NULL,
+    };
+    typed = lines;
+    CHECK_EQ(run(""), PY_DONE);
+    typed = NULL;
+    cut = false;
+    CHECK_STR(err, "");
+    CHECK_STR(out, "<0><0><0><0>['a']\n<0>");
+    CHECK_EQ(calls[SOS_CALL_OPENDIR], 4);
+    CHECK_EQ(calls[SOS_CALL_CLOSEDIR], 4);
+}
+
 TEST_MAIN(RUN(write_and_read); RUN(modes); RUN(refusals); RUN(buffer); RUN(pieces); RUN(write_after_reading); RUN(forgotten);
           RUN(forgotten_deep); RUN(card_troubles); RUN(fsync); RUN(rights_change); RUN(all_written_at_the_end);
-          RUN(os_module); RUN(stopped); RUN(memory_runs_out);)
+          RUN(os_module); RUN(stopped); RUN(memory_runs_out); RUN(at_the_prompt);
+          RUN(aborted_listings); RUN(a_full_card_at_the_prompt);)
