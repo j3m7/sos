@@ -76,13 +76,20 @@ keys 1 "" 'refused it asks a question'
 has "watch: refused it asks a question: it asks a question"
 PIPED=1 keys 1 "" mem < /dev/null
 has "watch: mem: not in a pipe"
+# The first run fills the screen, whatever its size.
+SIZE=100x50 keys 0 ".200 show q" -n 60 'seq -f %099g 1 200'
+has "keeps 5050"
+has "$(printf '%099d' 49)"
+# What ends the emulator ends the line too.
+KEYS=".200" LINES_RUN=1 run 'sleep 37.25; true' > "$work/out" 2>&1 || true
+if pgrep -f '^sh -c sleep 37.25' > /dev/null; then echo "the line goes on without its program"; exit 1; fi
 # A new size: the run after it keeps what fits there.
 keys 0 "?run space .200 100x30 .200 space .200 show q" -n 60 sh count
 has "keeps 3030"
 
 # The line from its words: each is one word for the shell again.
 keys 0 ".200 q" echo 'a b' '*' "it's" '' plain/x.y '$?' 'a;b'
-has "(runs: echo 'a b' '*' \\i\\t\\'\\s '' plain/x.y '\$?' 'a;b'; keeps"
+has "(runs: echo 'a b' '*' 'it'\\''s' '' plain/x.y '\$?' 'a;b'; keeps"
 long=$(printf 'x%.0s' {1..257})
 keys 0 ".200 q" "${long:1}"
 keys 1 "" "$long"
@@ -93,10 +100,16 @@ keys 1 "" "$(printf "'%.0s" {1..140})" b
 has "watch: the line is too long"
 keys 1 "" ' '
 has "watch: nothing to run"
+keys 1 "" echo $'a\tb'
+has "watch: a line with a tab"
+runs 0
+# 72 bytes and an apostrophe, of 2 bytes each: short enough.
+keys 0 ".200 q" echo "$(printf 'é%.0s' {1..100})'"
+runs 1
 keys 2 ""
 has "usage: watch [-n <seconds>] <command line>"
 keys 2 "" -n 2
-for n in 0 .5 0.4 60.1 61 1.55 1. x 1x -1 99999999999 ''; do keys 1 "" -n "$n" mem; has "watch: -n takes 0.5 to 60"; done
+for n in 0 .5 0.4 60.1 61 1.55 1. x 1x -1 429496731 429496730.1 99999999999 ''; do keys 1 "" -n "$n" mem; has "watch: -n takes 0.5 to 60"; done
 for n in 0.5 60 60.0 1.50; do keys 0 ".100 q" -n "$n" true; done
 # No screen.
 if run mem > "$work/out" 2>&1; then echo "without a screen: no error"; exit 1; fi

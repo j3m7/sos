@@ -91,7 +91,7 @@ static size_t draws(void *ctx, int r, char *out, size_t n, size_t cols) {
 
 // The line can't be watched: `why` is said once the screen is given back.
 static bool never(const char *words) {
-    snprintf(why, sizeof why, "%s", words);
+    snprintf(why, sizeof why, "%s", *words ? words : "it can't be run");
     return false;
 }
 
@@ -150,6 +150,8 @@ static int waits(int64_t at) {
 
 // Until the user leaves: 0. -1 with errno: the screen failed.
 static int watches(ui_screen *s) {
+    if (ui_key(s, 0) == UI_FAILED)      // the first answer is the screen's size: the first run is to fill it
+        return -1;
     for (bool at_once = true;;) {
         if (running && !looks(s))
             return 0;
@@ -200,9 +202,10 @@ static unsigned tenths(const char *s) {
     char *end;
     if (*s < '0' || *s > '9')
         return 0;
-    unsigned long n = strtoul(s, &end, 10) * 10;
-    if (n > MOST)
+    unsigned long n = strtoul(s, &end, 10);
+    if (n > MOST / 10)
         return 0;
+    n *= 10;
     if (*end == '.' && end[1] >= '0' && end[1] <= '9') {
         n += (unsigned long)(end[1] - '0');
         for (end += 2; *end == '0'; end++) {}
@@ -222,15 +225,18 @@ static bool adds(const char *word) {
         return (size_t)snprintf(job.line + n, room, "%s%s", space, word) < room;
     if (!strchr(word, '\''))
         return (size_t)snprintf(job.line + n, room, "%s'%s'", space, word) < room;
-    if (2 * strlen(word) + 2 > room)
+    size_t len = strlen(space) + strlen(word) + 2;
+    for (const char *p = word; *p; p++)
+        len += *p == '\'' ? 3 : 0;      // it's: 'it'\''s'
+    if (len >= room)
         return false;
-    char *to = stpcpy(job.line + n, space);
-    for (; *word; word++) {
-        if ((unsigned char)*word < 0x80)
-            *to++ = '\\';
-        *to++ = *word;
-    }
-    *to = '\0';
+    char *to = stpcpy(stpcpy(job.line + n, space), "'");
+    for (; *word; word++)
+        if (*word == '\'')
+            to = stpcpy(to, "'\\''");
+        else
+            *to++ = *word;
+    stpcpy(to, "'");
     return true;
 }
 
@@ -253,6 +259,9 @@ int main(int argc, char **argv) {
         return fails("", "the line is too long");
     if (!job.line[strspn(job.line, " \t")])
         return fails("", "nothing to run");
+    for (const char *p = job.line; *p; p++)
+        if ((unsigned char)*p < 0x20 || *p == 0x7f)
+            return fails("", "a line with a tab or another control character can't be watched");
     const ui_drawing d = { .size = sizeof d, .row = draws };
     ui_screen *s = ui_screen_new(&d);
     if (!s)

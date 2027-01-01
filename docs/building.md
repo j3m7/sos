@@ -257,7 +257,8 @@ sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscre
 ```
 
 `pkg` says of each of the six that the built-in command comes first, until a firmware without it. Then flash the image. A firmware from
-before 1 January 2027 has a `pkg` that refuses these names: there, flash first and install then.
+before 1 January 2027 has a `pkg` that refuses these names, and one from before `watch` was a program refuses `base` 1.1.0 and later:
+there, flash first and install then.
 
 What is different in such a build:
 

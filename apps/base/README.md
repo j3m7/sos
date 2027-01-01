@@ -63,7 +63,13 @@ It runs a command line every few seconds and shows what it says, with the option
 - **Started by root,** each different line that it runs is in the system log.
 - **Ctrl-\ and `kill` end it,** with the line that runs.
 
-It needs a firmware that has this call, and an older one doesn't load it.
+- **A pattern that matches many files** can make the line too long (256 bytes): quote it. A tab or another control character in the line is refused.
+- **Words are shown, and logged, quoted** where the shell needs it: `watch echo 'a b'` says `echo 'a b'`.
+- **It can't be at the end of a pipe:** `<command> | watch <line>` is refused.
+- **`sudo` in a line is refused,** also within a minute of your password: start `sudo watch <line>`.
+
+It needs a firmware that has this call. **`pkg` of an older one refuses this whole package** from version 1.1.0 on, `less`, `edit` and `man` with it, because
+`watch` was a name that only SOS could have: flash first, then install.
 
 ## Building them
 
@@ -80,8 +86,9 @@ On a board with the package `cc`, from the source package's `apps/base`:
 
 ```
 cc -O2 -I../../src -I../../sdk/view -heap-size=327680 less.c /var/lib/libscreen.so.1 -o less
+cc -O2 -I../../src -I../../sdk/view -heap-size=32768 -runs-lines watch.c /var/lib/libscreen.so.1 -o watch
 cc -O2 -I../../src -I../../sdk/view -heap-size=262144 edit.c /var/lib/libscreen.so.1 -o edit
 cc -O2 -I../../src -I../../sdk/view -heap-size=65536 man.c ../../src/man/man_topic.c ../../src/shell/termtext.c /var/lib/libscreen.so.1 -o man
 ```
 
-The tests are `tests/less.sh`, `tests/edit.sh` and `tests/man.sh`, part of `just test-sdk`.
+The tests are `tests/less.sh`, `tests/edit.sh`, `tests/man.sh` and `tests/watch.sh`, part of `just test-sdk`.

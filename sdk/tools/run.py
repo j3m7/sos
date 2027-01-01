@@ -7,7 +7,7 @@ Cortex-M33 (Python's `unicorn` package), loaded by the firmware's own loader. It
 checks no memory protection, and calls the firmware refuses may work here. A file in two parts has them
 36 KB apart, further than on a board, which shows an address taken from the wrong one. With MEM_SHOW set it says at the end
 how much memory was touched. With DCP set the program has the double-precision coprocessor, a model of it (dcp.py), and stderr says at the end how many of its instructions ran.
-With KEYS set there is a full screen of 24 x 80, and time passes only while the program waits. KEYS is what is typed, words with
+With KEYS set there is a full screen of 24 x 80 (SIZE=100x50: 50 rows of 100), and time passes only while the program waits. KEYS is what is typed, words with
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, `[ a b ]` is there all at once, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
@@ -265,7 +265,7 @@ class Program:
         self.keys = None if keys is None else [w for k in keys.split() for w in self.repeat(k)]
         self.piped = bool(os.environ.get("PIPED"))
         self.together = False
-        self.size = (24, 80)
+        self.size = tuple(int(v) for v in os.environ.get("SIZE", "80x24").split("x"))[::-1]
         self.rows, self.clock, self.frames = None, int(os.environ.get("CLOCK", 1_000_000_000)) * 1_000_000, 0
         net = os.environ.get("NET")         # <port> of this PC: every connection goes there, TLS or not
         first, *others = (net or "0").split()
@@ -429,13 +429,13 @@ class Program:
             line, _, rest = line.partition(b"\0")
             if size != 272 or a[1] != 272 or flags or not 1 <= keep <= 16384 or len(line) > 256 or rest.strip(b"\0") or any(c < 32 for c in line):
                 return -22
-            line = line.decode()
+            raw, line = line, line.decode(errors="replace")
             print(f"(runs: {line}; keeps {keep})", flush=True)
             self.line = {"state": 1, "flags": 0, "keep": keep, "text": b"", "why": "", "at": 0}
             if line.startswith("refused ") or line == "nomem":
                 self.line.update(state=4 if line == "nomem" else 3, why=line.partition(" ")[2])
             else:
-                self.line["of"] = subprocess.Popen(["sh", "-c", line], cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+                self.line["of"] = subprocess.Popen(["sh", "-c", raw], cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
             return 96
         if not self.line:
             return -9
@@ -704,6 +704,7 @@ class Program:
             self.changes += 1
             if self.changes == int(os.environ.get("CUT", 0)):
                 print("the power is cut before call", name, flush=True)
+                self.end_line()
                 os._exit(99)                # nothing is tidied up, as on a board
         put, path = self.put, self.path
         signed = lambda v: v - (1 << 32) if v >> 31 else v
@@ -932,7 +933,11 @@ if __name__ == "__main__":
     if len(sys.argv) < 4:
         sys.exit(__doc__)
     program = Program(sys.argv[1], sys.argv[2], sys.argv[3:])
-    ended = program.run()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        ended = program.run()
+    finally:
+        program.end_line()
     for unfinished in program.marks().values():
         os.unlink(unfinished)
     if ended and program.cut_output:
