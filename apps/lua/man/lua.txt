@@ -28,24 +28,32 @@ DESCRIPTION
     Ctrl-C ends it. A script can't catch that.
 
   Modules
-    require "name" looks for name.lua and name/init.lua in /var/lua/lib and
-    then in the working directory. For modules of your own elsewhere:
+    require "name" looks for name.lua and name/init.lua in these places and
+    takes the first:
 
-        package.path = "/home/alice/lib/?.lua;" .. package.path
+        the directory of the script (not with -e, piped input, the prompt)
+        ~/lib, your own modules
+        /var/lua/lib
+        the working directory
+
+    A script changes that with package.path.
+
+    WHAT ROOT RUNS loads only modules that are root's alone: the file and
+    the directories above it are root's, and group and others can't write
+    them. For another one require says "root's scripts don't load it".
 
     There are no modules in C.
 
   Memory
-    A script has 2 MB. More, up to 8 MB in all, for who may use 'native'
+    A script has 1 MB. More, up to 8 MB in all, for who may use 'native'
     ('man native'):
 
         native -m 4M /var/bin/lua big.lua
 
-    Beyond it the error is "not enough memory"; pcall() catches it. It can
-    come while there is still garbage to collect, when long strings are
-    made. This at the start of the script has Lua collect sooner:
-
-        collectgarbage("incremental") collectgarbage("param", "pause", 120)
+    Beyond it the error is "not enough memory"; pcall() catches it. Garbage
+    is collected sooner than Lua does it elsewhere, so that a script can use
+    most of its memory. collectgarbage("param", "pause", 250) sets Lua's own
+    value.
 
   Limits
     Functions that Lua calls through C (from string.gsub, table.sort, pcall,
@@ -61,6 +69,12 @@ DESCRIPTION
     The library sos isn't here yet, nor lfs. A script that needs them runs
     only in a firmware with Lua built in. So does one that is started by its
     name through a first line '#!/sys/bin/lua': start it with 'lua <file>'.
+
+INSTALLING IT FROM A FILE
+    While the package isn't in the repository, from its archive and, unless
+    it is installed, the C library's:
+
+        alice$ sudo pkg install --unsigned libc-<version>.tgz lua-<version>.tgz
 
 EXIT STATUS
     0, or what the script gives to os.exit(). 1 after an error that nothing
