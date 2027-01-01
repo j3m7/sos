@@ -1,0 +1,32 @@
+# tar: tar and unzip as programs
+
+The `tar` and `unzip` that SOS has as commands of its own, made from the same sources ([`src/files`](../../src/files)) as programs for a
+Pico Plus 2 W. Words, options, messages and results are the same, so `man tar` and `man unzip` hold, but for what is below. They run
+without privilege on the second core, with the rights of whoever starts them, and take their memory from PSRAM for as long as they run.
+
+They need a firmware without the two commands: with them, `pkg` refuses this package. They share `/var/lib/libc.so.1` and
+`/var/lib/libcompress.so.1`, which only root installs (`pkg install libcompress`).
+
+**What is different**
+
+- **Ctrl-C** ends the program at once: no counts and no `stopped:` line. The file it was writing goes, and what was extracted whole stays.
+  The directories it had made, and hadn't given their date and mode yet, stay private (0700), all of them. Extracting again doesn't open
+  those, as a directory that is there is only narrowed. Remove what was extracted first, or use `chmod`.
+- **No line in the log** at the end.
+- **Another user's command may run between two of its steps.** So each step says which file it is about: what somebody else puts in the
+  place of a file or a directory that tar made keeps its contents, owner and mode, and tar says that it skipped the entry. What is in an
+  entry's way is removed once. If something is there again, the entry is skipped: `something is in the way again`.
+- **A directory in use** that is in the way of a file is said as `a directory in use is in the way`, also if it is your own.
+- **No** `busy: … is running in another shell`: several of them can run at the same time, each with its own memory.
+- **`tar c`** keeps two directories open at most, and not four. It reads each entry's date and mode after its name: one that has gone by
+  then isn't in the archive.
+
+**If the card is taken out** while one of them runs, and another is put in, it stops: `the card changed`. It changes nothing on the other
+card, with one exception. If that happens just between its look at a file or an empty directory that is in an entry's way and the removal, one with
+exactly the same path on the other card is removed.
+
+## Building it
+
+On a PC: `just packages` makes the package. `apps/tar/build.sh` makes the two programs, after `sdk/tools/build-self.sh`. Two files are
+only the program's: `card.c` has the firmware's file layer by a program's calls, and `host.c` its shell. `tests/` has what is tried in
+the emulator; the tests of every rule are the command's own (`tests/test_tar.c`, `tests/test_unzip.c`), run over the programs too.

@@ -76,13 +76,15 @@ jobs:
             for f in "${files[@]}"; do
               case $f in
                 .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
-                apps/irc/irc_*.[ch] | apps/mail/*.[ch]) sdk=true ;;      # host tests build them too
-                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
+                apps/irc/irc_*.[ch] | apps/mail/*.[ch] | apps/tar/*.[ch] | apps/tar/pico/*) sdk=true ;;      # host tests build them too
+                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/tar/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
                 src/native/* | src/core/core1_regions.* | \
                 src/make/make.* | src/make/makefile.* | src/shell/words.* | tests/test_make.c | \
                 src/files/openfiles_abi.h | src/files/path.* | src/shell/termtext.* | src/shell/keys.* | \
+                src/files/extract* | src/files/tar* | src/files/gz.* | src/files/gzw.* | src/files/unz* | src/files/zip_parse.* | \
+                src/shell/progline.* | src/time/tzshow.* | \
                 src/shell/charwidth* | src/edit/* | src/time/timeconv.* | src/time/tzrule.* | \
                 src/net/progconn_abi.h | src/net/progress.h | src/core/heaptag.* | src/core/memlimit.h | \
                 src/core/sealer.h | src/core/utf8cut.h | \
