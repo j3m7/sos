@@ -46,8 +46,8 @@ regions are needed. Its registers are kept whole during a call. The connection c
 - **What there is once:** the stop flag, the heartbeat, the tick with its alarm, the bounds the fault handler goes by. Each program gets its own.
 - **State for each program.** `run_host.c` holds one task, one request, one table of files and one of connections, as
   statics. All of it becomes one per program. Which mailbox a request came in says who asks, never the program.
-- **Memory.** An arena is 2 MB unless the program or the command line says otherwise, and the Plus 2 W has 8 MB of
-  PSRAM, shared with scripts, mail and archives. So about three programs of that size fit at most. Programs
+- **Memory.** An arena has a heap of 1 MB unless the program or the command line says otherwise, and the Plus 2 W has 8 MB of
+  PSRAM, shared with scripts, mail and archives. So four programs of that size fit (*board*, 2027-01-01). Programs
   that need less have to say so. A running program can't be moved, so gaps may stay too small to use.
 - **SRAM.** Each program's block holds the mailbox's 4 KB, 2 KB of output and its registers: about 7 KB.
 - **What else runs there.** Card jobs run with privilege and may hold locks, and a lock knows its owner by the core alone. So they get core 1 alone.
@@ -164,7 +164,7 @@ All as recommended:
 2. **Lua scripts beside programs:** not in the first step with two programs (now 2; since 2026-12-28 in 3), but nothing in the design rules it out. Until then a script needs
    core 1 to itself, as now.
 3. **The arena:** fixed sizes to begin with. The aim is that the program's file says what it needs (the user). The file's header
-   has fields for the heap and the stack already, and the arena is made to fit them; a file that doesn't say what heap it needs gets 2 MB.
+   has fields for the heap and the stack already, and the arena is made to fit them; a file that doesn't say what heap it needs gets 1 MB of it (2 MB in all until 2027-01-01).
 4. **How long one call may hold the loop:** set after it is measured (§6).
 5. **Boxed calls on the Pico 2 W too:** yes. (Dropped since.)
 

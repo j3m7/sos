@@ -8,6 +8,7 @@
 # echo timed), 4 (Lua on core 1), 8 (cron and wall) and 10 (the monitor, on root's session), and
 # levels 1 (each lane alone) and 2 (a worker in every session users may have, the lanes in turn).
 # Detached shells and tries past a limit are written for level 3, which can't be chosen yet.
+# Lanes 4 and 8 need an image with Lua (-DSOS_FEATURE_LUA=ON, off by default): on another, leave them out with --only.
 #
 #   tools/board/torture.py run --who NAME --board dev-3 --quick     # about 25 minutes
 #   tools/board/torture.py run --who NAME --board dev-3             # about 2 hours: ask the user first
