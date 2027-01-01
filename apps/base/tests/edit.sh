@@ -156,7 +156,7 @@ FAIL=38:4:12 keys 1 "N e w ctrl-q ctrl-q" x
 has "what you wrote is in x.~save"
 is x old 640; files x x.~save; grep -qE '^Ne?w?old$' "$r/x.~save" || fail "the text is gone"
 fresh
-FAIL=38:2:12 keys 1 "ctrl-q" x
+FAIL=38:1:12 keys 1 "ctrl-q" x
 files x
 
 # A card that is too full to replace a file: the old one goes first. And one that renames nothing: the text stays where it is.
