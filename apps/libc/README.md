@@ -1,7 +1,7 @@
 # libc: the C library that programs share
 
 `/var/lib/libc.so.1`, for programs made to use it: they are smaller on the card, and in memory its code is there once for all of them
-(`man lslib`). Only root installs it, for everyone:
+(`man progmem`). Only root installs it, for everyone:
 
 ```
 pkg install libc

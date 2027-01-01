@@ -352,6 +352,29 @@ int shell_read_in(shell_t *s, void *buf, size_t len) {
     piped_in += n;
     return (int)n;
 }
+bool shell_input_ready(const shell_t *s) { (void)s; return (piped_in && *piped_in) || pipe_over; }
+
+// The line that the program is the last command of: what the shell does with the others is tests/test_shell_line.c's.
+static bool line_screen;                // the others are stepped by the screen
+static unsigned line_fed, line_on, line_ended;
+static uint64_t line_due = UINT64_MAX;
+void shell_line_screen(shell_t *s, bool on) { (void)s; line_screen = on; }
+bool shell_line_has_screen(const shell_t *s) { (void)s; return line_screen; }
+uint64_t shell_line_feed(shell_t *s, uint32_t *wake_on) { (void)s; CHECK(line_screen); line_fed++; *wake_on |= 2; return line_due; }
+static shell_job_fn line_job;           // the program's own, which the line steps again
+static void *line_arg;
+bool shell_line_goes_on(shell_t *s, bool cancel) {
+    line_screen = false;
+    if (cancel) {
+        line_ended++;
+        line_job(s, line_arg, true);
+        return false;
+    }
+    line_on++;
+    job = line_job;
+    job_arg = line_arg;
+    return true;
+}
 bool timesync_clock_set(void) { return clock_set; }
 
 // The full screen: a host with one view, as edit/fshost.c steps it.
@@ -391,7 +414,7 @@ static uint32_t input_lost;
 void fshost_pass_full(fshost_t *h) { (void)h; pass_full = true; }
 void fshost_drop_input(fshost_t *h, uint32_t n, bool rest) { (void)h; input_drops += rest; input_lost = n; }
 static uint32_t wake_on;
-void fshost_wake_on(fshost_t *h, uint32_t classes) { (void)h; wake_on = classes; }
+void fshost_wake_on(fshost_t *h, uint32_t classes) { (void)h; wake_on |= classes; }
 void fshost_say(fshost_t *h, bool bad, const char *fmt, ...) {
     (void)h, (void)bad;
     size_t n = strlen(said);
@@ -2166,22 +2189,20 @@ TEST(screen_refusals) {
     core1_ends(NATIVE_EXITED, 0);
     step(false);
     nothing_held();
-    // Its input or output is a pipe.
-    for (int i = 0; i < 2; i++) {
-        fresh();
-        *(i ? &in_pipe : &out_pipe) = true;
-        native("native /prog");
-        loaded();
-        *(i ? &in_pipe : &out_pipe) = i;        // outside its step the shell speaks of another job's output
-        screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
-        CHECK(waits());
-        *(i ? &in_pipe : &out_pipe) = true;
-        CHECK(step(false) && !fs.ops);
-        CHECK_EQ(answer(), -SOS_ENOTTY);
-        core1_ends(NATIVE_EXITED, 0);
-        step(false);
-        nothing_held();
-    }
+    // Its output is a pipe.
+    fresh();
+    out_pipe = true;
+    native("native /prog");
+    loaded();
+    out_pipe = false;                           // outside its step the shell speaks of another job's output
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(waits());
+    out_pipe = true;
+    CHECK(step(false) && !fs.ops);
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
 }
 
 // What it printed last is shown if it failed with the screen open.
@@ -2837,6 +2858,169 @@ TEST(ctrl_c_and_a_slow_call) {
     nothing_held();
 }
 
+// A pipe into a program that has a screen: it reads while that is open, and waits for both.
+static void waits_for_pipe(uint32_t ms, bool keys) {
+    sos_poll_t l[2] = { { .handle = SOS_POLL_INPUT, .want = SOS_POLL_READ }, { .handle = SOS_POLL_KEYS, .want = SOS_POLL_READ } };
+    screen_asks(SOS_CALL_POLL, ms, 0, l, (uint32_t)((1u + keys) * sizeof *l));
+}
+static int pipe_got(void) {             // bit 0: the pipe, bit 1: a key; -1: it waits
+    if (t->mail == NATIVE_ASKED)
+        return -1;
+    sos_poll_t l[2];
+    memcpy(l, t->aside->data, sizeof l);
+    return answer() < 0 ? t->ans.value : l[0].got | (t->ans.len > sizeof *l ? l[1].got << 1 : 0);
+}
+static void piped_screen(void) {
+    fresh();
+    in_pipe = terminal = true;
+    line_fed = line_on = line_ended = 0;
+    native("native /prog");
+    loaded();
+    waits_for_pipe(SOS_POLL_FOREVER, true);
+    CHECK_EQ(pipe_got(), -SOS_EBADF);           // no screen yet, so no keys
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    line_job = job;
+    line_arg = job_arg;
+    CHECK(step(false) && fs.ops && line_screen);
+    fs.ops->resize(fs.self, 30, 100);
+    CHECK(view());
+    CHECK_EQ(answer(), 0);
+}
+
+TEST(a_screen_and_a_pipe) {
+    piped_screen();
+    reads(4);
+    unsigned fed = line_fed;
+    CHECK(view() && waits() && line_fed > fed);
+    line_due = now + 700;                       // no faster than the others want it
+    wake_on = 0;
+    CHECK_EQ(fs.ops->step(fs.h, fs.self), line_due);
+    CHECK(wake_on & WAKE_CORE1 && wake_on & 2);
+    line_due = UINT64_MAX;
+    piped_in = "one two";
+    CHECK(view());
+    CHECK(got("one "));
+    // It leaves the pipe full and waits for a key alone.
+    sos_poll_t k = { .handle = SOS_POLL_KEYS, .want = SOS_POLL_READ };
+    screen_asks(SOS_CALL_POLL, SOS_POLL_FOREVER, 0, &k, sizeof k);
+    CHECK(view() && waits());
+    key('j');
+    native_poll();
+    CHECK_EQ(answer(), 1);
+    waits_for_pipe(SOS_POLL_FOREVER, true);
+    CHECK_EQ(pipe_got(), 3);
+    reads(9);
+    CHECK(view());
+    CHECK(got("two"));
+    screen_asks(SOS_CALL_SCREEN_KEY, 20, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    // Both are empty: it waits for the first of them.
+    waits_for_pipe(SOS_POLL_FOREVER, true);
+    CHECK(view() && view());
+    CHECK_EQ(pipe_got(), -1);
+    piped_in = "x";
+    in_loop = true;                             // what comes wakes it at once, not when something else does
+    due_at = UINT64_MAX;
+    CHECK(view());
+    CHECK_EQ(due_at, 0);
+    in_loop = false;
+    native_poll();
+    CHECK_EQ(pipe_got(), 1);
+    reads(9);
+    CHECK(view());
+    CHECK(got("x"));
+    waits_for_pipe(SOS_POLL_FOREVER, true);
+    CHECK(view());
+    key(0x03);                                  // a key like the others
+    native_poll();
+    CHECK_EQ(pipe_got(), 2);
+    screen_asks(SOS_CALL_SCREEN_KEY, 20, 0, NULL, 0);
+    CHECK(view());
+    CHECK_EQ(answer(), 1);
+    now += 6000000;
+    CHECK(view() && !places[0].stop);           // taken: it isn't ended by it
+    // The end, and it stays there. A cut input is an error.
+    pipe_over = SHELL_IN_END;
+    for (int i = 0; i < 2; i++) {
+        waits_for_pipe(SOS_POLL_FOREVER, true);
+        view();
+        native_poll();
+        CHECK_EQ(pipe_got(), 1);
+        reads(9);
+        CHECK(view());
+        CHECK(got(""));
+    }
+    pipe_over = SHELL_IN_FAILED;
+    reads(9);
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_EIO);
+    sos_poll_t l = { .handle = SOS_POLL_INPUT, .want = SOS_POLL_WRITE };
+    screen_asks(SOS_CALL_POLL, 0, 0, &l, sizeof l);
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    // It closes the screen: the line is the shell's job again, and it may open another.
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    CHECK(!view() && job && line_on == 1 && !line_screen);
+    CHECK_EQ(answer(), 0);
+    waits_for_pipe(0, false);
+    CHECK_EQ(pipe_got(), 1);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && fs.ops && line_screen);
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!view() && line_on == 2);
+    step(false);
+    CHECK(!line_ended);
+    nothing_held();
+}
+
+TEST(ends_of_a_screen_and_a_pipe) {
+    // Ctrl-\, and the session's end: the whole line.
+    for (int session = 0; session < 2; session++) {
+        piped_screen();
+        waits_for_pipe(SOS_POLL_FOREVER, true);
+        CHECK(view());
+        if (session) {
+            screen_ends(true);
+        } else {
+            key(0x1c);
+            CHECK(!view());
+        }
+        CHECK(line_ended == 1 && !line_on && place.stop);
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(3);
+        nothing_held();
+    }
+    // `kill`: that one alone, as the line sees it.
+    piped_screen();
+    place.stop = true;
+    core1_ends(NATIVE_STOPPED, 0);
+    CHECK(!view());
+    CHECK(line_on == 1 && !line_ended);
+    step(false);
+    nothing_held();
+    // No memory for the screen: the line stays the shell's.
+    fresh();
+    in_pipe = terminal = no_host = true;
+    native("native /prog");
+    loaded();
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && !fs.ops && !line_screen);
+    CHECK_EQ(answer(), -SOS_ENOMEM);
+    no_host = false;
+    core1_ends(NATIVE_EXITED, 0);
+    step(false);
+    nothing_held();
+    // Without a pipe there is nothing to wait for.
+    fresh();
+    screen_open();
+    waits_for_pipe(0, false);
+    CHECK_EQ(answer(), -SOS_EBADF);
+    core1_ends(NATIVE_EXITED, 0);
+    while (fs.ops && view()) {}
+    while (step(false)) {}
+    nothing_held();
+}
+
 TEST(keys_and_connections) {
     connects();
     waits_for_both(SOS_CONN_FIRST, 0);
@@ -3419,8 +3603,8 @@ TEST(room_for_another) {
     all_over();
 }
 
-// One pipeline can't have two; another line of the same shell can.
-TEST(no_pipe_between_two) {
+// One line may have two, with the end of each its own.
+TEST(two_in_a_line) {
     static char line[2][8];
     fresh();
     in_pipeline(line[0]);
@@ -3431,11 +3615,36 @@ TEST(no_pipe_between_two) {
     in_pipe = false;
     out_pipe = true;
     native("native /prog");
-    CHECK(failed && strstr(said, "can't be piped into another") && !tasks[1]);
-    in_pipeline(line[1]);
+    CHECK(!failed && tasks[1]);
+    loaded();
+    CHECK(!t->tty[0] && !t->tty[1]);
+    reads(9);                           // the first has nobody to ask, and no screen
+    CHECK(step(false));
+    CHECK(got("") && !question);
+    screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+    CHECK(step(false) && !fs.ops);
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    look_at(0);
+    in_pipe = true;
+    out_pipe = false;
+    reads(9);                           // the second reads what the first writes
+    CHECK(step(false));
+    CHECK_EQ(t->mail, NATIVE_ASKED);
+    piped_in = "from it";
+    CHECK(step(false));
+    CHECK(got("from it") && !question);
+    look_at(1);                         // the first ends; the second goes on
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false) && !tasks[1] && tasks[0]);
+    look_at(0);
+    CHECK(!places[0].stop);
+    in_pipeline(line[1]);               // and another line beside it
+    look_at(1);
+    in_pipe = false;
     native("native /prog");
     CHECK(!failed && tasks[1]);
     loaded();
+    CHECK(native_stop_user(sh.login_uid) && places[0].stop && places[1].stop);
     in_pipeline(NULL);
     all_over();
 }
@@ -5306,7 +5515,7 @@ TEST(off_with_libraries) {
 }
 #endif
 
-// `lslib empty` works while it is off.
+// `progmem empty` works while it is off.
 TEST(emptied_while_off) {
     writer_fresh();
     codecopy_rest(true);
@@ -5756,6 +5965,8 @@ TEST_MAIN(
     RUN(a_secret);
     RUN(connections_of_a_stopped_one);
     RUN(connections_go_on);
+    RUN(a_screen_and_a_pipe);
+    RUN(ends_of_a_screen_and_a_pipe);
     RUN(keys_and_connections);
     RUN(a_run);
     RUN(memory_a_program_asks_for);
@@ -5806,7 +6017,7 @@ TEST_MAIN(
     RUN(two_screens);
     RUN(one_screen_ends);
     RUN(room_for_another);
-    RUN(no_pipe_between_two);
+    RUN(two_in_a_line);
     RUN(one_is_still_ending);
     RUN(two_share_their_code);
     RUN(two_names_of_one_file);

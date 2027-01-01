@@ -128,7 +128,7 @@ void fshost_say(fshost_t *h, bool failed, const char *fmt, ...) {
 }
 
 void fshost_wake_on(fshost_t *h, uint32_t classes) {
-    h->wake_on = classes;
+    h->wake_on |= classes;
 }
 
 void fshost_pass_full(fshost_t *h) {

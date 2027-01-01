@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 
-#include "shell/lslib_text.h"
+#include "shell/progmem_text.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -34,20 +34,20 @@ static const char *shown(const char *path, bool whole, char to[PATH_SHOWN + 1]) 
     return to;
 }
 
-static bool ask_who(const lslib_ask_t *ask, uint32_t id, lslib_who_t *w) {
-    *w = (lslib_who_t){ .user = "?", .path = "" };
+static bool ask_who(const progmem_ask_t *ask, uint32_t id, progmem_who_t *w) {
+    *w = (progmem_who_t){ .user = "?", .path = "" };
     return ask->who(ask->arg, id, w);
 }
 
-static void users(const lslib_ask_t *ask, const part_t *p) {
-    char line[LSLIB_LINE], path[PATH_SHOWN + 1];
-    lslib_who_t w;
+static void users(const progmem_ask_t *ask, const part_t *p) {
+    char line[PROGMEM_LINE], path[PATH_SHOWN + 1];
+    progmem_who_t w;
     int width = 0;
     for (const part_ref_t *r = NULL; (r = parts_user(p, r));)
         if (ask_who(ask, r->id, &w) && (int)strlen(w.user) > width)
             width = (int)strlen(w.user);
     for (const part_ref_t *r = NULL; (r = parts_user(p, r));) {
-        if (r->id == LSLIB_WRITER) {
+        if (r->id == PROGMEM_WRITER) {
             snprintf(line, sizeof line, "%24sbeing copied to flash", "");
             ask->line(ask->arg, line);
             continue;
@@ -63,10 +63,10 @@ static void users(const lslib_ask_t *ask, const part_t *p) {
     }
 }
 
-void lslib_text(const lslib_ask_t *ask) {
-    static const char *const now[] = { [LSLIB_SAME] = "", [LSLIB_REPLACED] = " (old: the file was replaced)",
-                                       [LSLIB_GONE] = " (old: the file is gone)", [LSLIB_UNKNOWN] = "" };
-    char line[LSLIB_LINE], size[16], hash[9], path[PATH_SHOWN + 1];
+void progmem_text(const progmem_ask_t *ask) {
+    static const char *const now[] = { [PROGMEM_SAME] = "", [PROGMEM_REPLACED] = " (old: the file was replaced)",
+                                       [PROGMEM_GONE] = " (old: the file is gone)", [PROGMEM_UNKNOWN] = "" };
+    char line[PROGMEM_LINE], size[16], hash[9], path[PATH_SHOWN + 1];
     const part_t *p;
     uint32_t sum = 0;
     unsigned n = 0;
@@ -76,11 +76,11 @@ void lslib_text(const lslib_ask_t *ask) {
     }
     ask->line(ask->arg, "  SIZE  HASH      USED  FILE");
     for (; (p = parts_at(n)); n++) {
-        lslib_who_t w;
+        progmem_who_t w;
         bool mine = false;
         unsigned used = parts_users(p); // first: the list is right, and has an end
         for (const part_ref_t *r = NULL; (r = parts_user(p, r));)
-            if (r->id == LSLIB_WRITER)
+            if (r->id == PROGMEM_WRITER)
                 used--;
             else
                 mine |= ask_who(ask, r->id, &w) && w.mine;
@@ -98,19 +98,19 @@ void lslib_text(const lslib_ask_t *ask) {
     ask->line(ask->arg, line);
 }
 
-void lslib_copy(const codearea_copy_t *c, const char *name, char line[LSLIB_LINE]) {
+void progmem_copy(const codearea_copy_t *c, const char *name, char line[PROGMEM_LINE]) {
     static const char *const state[] = { [CODEAREA_FREE] = "", [CODEAREA_GOOD] = "", [CODEAREA_DAMAGED] = " (damaged: it will be erased)",
                                          [CODEAREA_LEAVING] = " (erased when no program uses it)", [CODEAREA_STUCK] = " (can't be erased)" };
     char size[16], path[PATH_SHOWN + 1];
     size_text(c->units * CODEAREA_UNIT, size, sizeof size);
     termtext_line(path, PATH_SHOWN, *name ? name : "?");
-    snprintf(line, LSLIB_LINE, "%6s  %02x%02x%02x%02x  %4s  %s%s", size, c->hash[0], c->hash[1], c->hash[2], c->hash[3], c->users ? "yes" : "no",
+    snprintf(line, PROGMEM_LINE, "%6s  %02x%02x%02x%02x  %4s  %s%s", size, c->hash[0], c->hash[1], c->hash[2], c->hash[3], c->users ? "yes" : "no",
              path, state[c->state]);
 }
 
-void lslib_copies_sum(unsigned n, uint32_t bytes, char line[LSLIB_LINE]) {
+void progmem_copies_sum(unsigned n, uint32_t bytes, char line[PROGMEM_LINE]) {
     char size[16], of[16];
     size_text(bytes, size, sizeof size);
     size_text(CODEAREA_BYTES, of, sizeof of);
-    snprintf(line, LSLIB_LINE, "%u in flash, %s of %s", n, size, of);
+    snprintf(line, PROGMEM_LINE, "%u in flash, %s of %s", n, size, of);
 }
