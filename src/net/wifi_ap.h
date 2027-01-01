@@ -47,6 +47,8 @@ void wifi_ap_poll(void);
 // A client associated again, says the chip (net/wifi.c). The driver's lock is held, and nothing may be asked
 // of the chip.
 void wifi_ap_came_back(const uint8_t mac[6]);
+// The same for one that associated, with the reason the chip gives: 0, or why it was refused.
+void wifi_ap_associated(const uint8_t mac[6], uint32_t reason);
 // Off the air at once. True if it was on it. The next wifi_ap_poll() starts it again if it is to run.
 bool wifi_ap_stop(void);
 void wifi_ap_status(wifi_ap_status_t *out);
@@ -66,6 +68,7 @@ static inline bool wifi_ap_alone(void) { return false; }
 static inline bool wifi_ap_up(void) { return false; }
 static inline void wifi_ap_poll(void) {}
 static inline void wifi_ap_came_back(const uint8_t mac[6]) { (void)mac; }
+static inline void wifi_ap_associated(const uint8_t mac[6], uint32_t reason) { (void)mac, (void)reason; }
 static inline bool wifi_ap_stop(void) { return false; }
 #endif
 

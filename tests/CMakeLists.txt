@@ -502,6 +502,11 @@ add_executable(test_ap_order test_ap_order.c)
 target_include_directories(test_ap_order PRIVATE ${SOS_ROOT}/src)
 add_test(NAME ap_order COMMAND test_ap_order)
 
+# src/net/ap_refused.c: WPA3 clients of the board's own network that were refused with an old key.
+add_executable(test_ap_refused test_ap_refused.c ${SOS_ROOT}/src/net/ap_refused.c)
+target_include_directories(test_ap_refused PRIVATE ${SOS_ROOT}/src)
+add_test(NAME ap_refused COMMAND test_ap_refused)
+
 # src/net/wifi_events.h: which of the chip's events the driver gets.
 add_executable(test_wifi_events test_wifi_events.c)
 target_include_directories(test_wifi_events PRIVATE ${SOS_ROOT}/src)

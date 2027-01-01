@@ -500,7 +500,8 @@ _Static_assert(WIFI_EVENT_LINK == CYW43_EV_LINK && WIFI_EVENT_OF_AP == CYW43_ITF
                WIFI_EVENT_DEAUTH_IND == CYW43_EV_DEAUTH_IND && WIFI_EVENT_DISASSOC_IND == CYW43_EV_DISASSOC_IND &&
                WIFI_EVENT_PRUNE == CYW43_EV_PRUNE && WIFI_REASON_RSN == CYW43_REASON_RSN_MISMATCH,
                "the driver's numbers");
-#define REASSOC_IND     10u                 // the chip's event: a client has associated again
+#define ASSOC_IND       8u                  // the chip's event: a client has associated, or was refused
+#define REASSOC_IND     10u                 // one has associated again
 void __real_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
 void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
 void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev) {
@@ -512,6 +513,8 @@ void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *
         sent_away = true;
     if (ev->interface == CYW43_ITF_AP && ev->event_type == REASSOC_IND && ev->status == 0)
         wifi_ap_came_back(ev->_1 + 8);      // the event's address
+    if (ev->interface == CYW43_ITF_AP && ev->event_type == ASSOC_IND && ev->status == 0)
+        wifi_ap_associated(ev->_1 + 8, ev->reason);
 }
 
 static bool chip_logs_in(void) {
