@@ -1179,9 +1179,9 @@ if (SOS_FORCE_CONSOLE_ONLY)
     message(STATUS "SOS: this image treats every board as console-only (SOS_FORCE_CONSOLE_ONLY)")
 endif()
 
-# Programs whose code is partly in shared libraries, in /var/lib (docs/design/shared-code.md). Off until a package with the C library
-# exists: without it such a program is refused, as it has always been.
-option(SOS_SHARED_LIBS "Programs can use the shared libraries in /var/lib" OFF)
+# Programs whose code is partly in shared libraries, in /var/lib (docs/design/shared-code.md). The package libc has the first one. OFF:
+# such a program is refused.
+option(SOS_SHARED_LIBS "Programs can use the shared libraries in /var/lib" ON)
 if (SOS_SHARED_LIBS)
     target_compile_definitions(sos PRIVATE SOS_SHARED_LIBS=1)
 endif()

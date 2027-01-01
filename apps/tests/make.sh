@@ -29,13 +29,17 @@ for what in "${source[@]}"; do
     fi
 done | (cd "$sos" && xargs -0 cp --parents -t "$work/src")
 # What apps/cc/cc.c adds.
+out=$sos/sdk/out mark="" start=$sos/sdk/out/start.o library=$sos/sdk/out/libc.a
+# shellcheck source=sdk/tools/shared-default.sh
+. "$sos/sdk/tools/shared-default.sh"
+[ ! "$SOS_SHARED" ] || mark=-D__SOS_SHARED__ start=$out/start-so.o library="$out/libc.so.1 $out/libc-local.a"
 cat > "$work/cc" <<END
 #!/usr/bin/env bash
 t=$tcc s=$sos/sdk
-first=(-B\$t -nostdlib -nostdinc -I\$s/libc/include -I\$s/libc/musl/include -I\$t/include)
+first=($mark -B\$t -nostdlib -nostdinc -I\$s/libc/include -I\$s/libc/musl/include -I\$t/include)
 case " \$* " in
 *' -c '*) exec \$t/thumb-tcc "\${first[@]}" "\$@" ;;
-*) exec \$t/thumb-tcc "\${first[@]}" \$s/out/start.o \$s/out/note.o "\$@" \$s/out/libc.a \$t/thumb-libtcc1.a ;;
+*) exec \$t/thumb-tcc "\${first[@]}" $start \$s/out/note.o "\$@" $library \$t/thumb-libtcc1.a ;;
 esac
 END
 chmod +x "$work/cc"

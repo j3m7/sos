@@ -1658,7 +1658,8 @@ docs/releasing.md has the whole process). It runs in five jobs:
    or UF2's magic anywhere, an RP2350 image's block marker, Intel HEX; gzip, tar and zip opened
    by their magic and nested ones too, a tar read to its end, a zip only if every byte of it is
    accounted for, other compressed formats refused; but
-   for an exact list of test files in the source, each up to a size), the Wi-Fi blob,
+   for an exact list of test files in the source, each up to a size or, for the ELF programs the tests read,
+   with its SHA-256), the Wi-Fi blob,
    `local.cmake`, or a file whose name isn't one package.sh makes. `tools/release/notes.sh` writes the curated notes: the tag's message, the
    settings format against the previous release's, how to build each target (with the Pico SDK's
    commit), and the dependency table. Every job runs `no-image-check.py` on what it uploads as
@@ -1886,7 +1887,8 @@ in the ordinary host tests (`fuzz_<target>` in `ctest`, through `tests/fuzz/repl
 build's sanitizers. The `seed-*` files there come from `python3 -B tests/fuzz/seeds.py`, which
 writes a few valid inputs per target; run it again after changing a format. `updimg`'s are made by
 the build instead (`tests/fuzz/updimg_seeds.c`), as a release's source archive may hold nothing that
-looks like a firmware image (`tools/release/no-image-check.py`). An input that once crashed `updimg`
+looks like a firmware image (`tools/release/no-image-check.py`; `just lint` runs it over the checkout with `--tree`,
+so an ELF file that is added or made anew needs its line in the script's `TEST_PROGRAMS`). An input that once crashed `updimg`
 is added there too, in code, not as a file. Only those
 seeds and `crash-*` or `case-*` regression inputs go in the repo: a grown or minimized corpus
 stays in `build-fuzz/corpus/` (the nightly job caches its own).

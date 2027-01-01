@@ -60,19 +60,19 @@ test-apps:
     apps/tests/all.sh
 
 # The tests of sdk/ and the apps in C, with the PC's build of our compiler (sdk/README.md), made in <cc> if it isn't there;
-# needs Python's unicorn package ($PYTHON: a Python that has it)
+# needs Python's unicorn package ($PYTHON: a Python that has it). SOS_SHARED= is the C library in each program instead of shared
 test-sdk cc="build-cc":
     sdk/tools/build-cc.sh {{ quote(cc) }}
     sdk/tests/programs.sh {{ quote(cc) }}
     sdk/tests/libc.sh {{ quote(cc) }}
-    SOS_SHARED=1 sdk/tests/libc.sh {{ quote(cc) }}
+    SOS_SHARED= sdk/tests/libc.sh {{ quote(cc) }}
     sdk/tests/offers.py
     sdk/tests/bool.sh {{ quote(cc) }}
     sdk/tests/screen.sh {{ quote(cc) }}
     sdk/tests/views.sh {{ quote(cc) }}
-    SOS_SHARED=1 sdk/tests/self.sh {{ quote(cc) }}
-    SOS_SHARED=1 apps/tetris/tests/test.sh {{ quote(cc) }}
-    SOS_SHARED=1 apps/irc/tests/test.sh {{ quote(cc) }}
+    SOS_SHARED= sdk/tests/self.sh {{ quote(cc) }}
+    SOS_SHARED= apps/tetris/tests/test.sh {{ quote(cc) }}
+    SOS_SHARED= apps/irc/tests/test.sh {{ quote(cc) }}
     sdk/tests/self.sh {{ quote(cc) }}
     apps/tetris/tests/test.sh {{ quote(cc) }}
     apps/mail/tests/test.sh {{ quote(cc) }}
@@ -134,6 +134,7 @@ lint:
     tools/lint-fixed-creds.py
     tools/lint-script-core1.sh
     tools/lint-app-versions.py
+    tools/release/no-image-check.py --tree
 
 # clang-tidy on SOS's C sources (checks in .clang-tidy); extra arguments: only those files
 [positional-arguments]

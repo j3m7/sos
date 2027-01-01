@@ -15,7 +15,6 @@ for c in examples/*.c tests/hostile/*.c tests/net/*.c; do
 done
 python3 -I tools/apart.py out/*-O2
 
-# tools/run.py takes GCC's files too: those of the firmware's own tests (tests/data/native/README.md).
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 echo '__attribute__((visibility("default"))) int three(void) { return 3; }' > "$work/mark.c"
@@ -31,6 +30,17 @@ for f in hello%s mark%s.so; do
     # shellcheck disable=SC2059
     [[ $(cmp -l "$work/$(printf "$f" "")" "$work/$(printf "$f" -private-code)" | wc -l) == 1 ]]
 done
+for f in "$work"/mark{,-private-code}.so; do tools/lib-hash.py "$f"; done
+python3 -I tools/apart.py "$work"/hello{,-private-code} "$work"/mark{,-private-code}.so
+# any other bit there is still refused
+python3 -I - "$work/hello" "$work/other" <<'P'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+b[b.index(bytes((1, 0, 0, 0)) + b"SOS\0") + 19] = 0x80
+open(sys.argv[2], "wb").write(b)
+P
+! python3 -I tools/apart.py "$work/other" > "$work/said" || { echo "programs: apart.py takes an unknown mark" >&2; exit 1; }
+grep -q 'the note of a program for SOS' "$work/said"
 echo "programs: -private-code marks programs and libraries, and the loader knows it"
 
 # tools/run.py takes GCC's files too: those of the firmware's own tests (tests/data/native/README.md).

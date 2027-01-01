@@ -7,7 +7,8 @@
 // (config.h, sdk/tools/build-cc.sh).
 //
 // Started as cc.static it makes programs with the C library in them, which need no /var/lib/libc.so.1. cc takes lib/libc.so, a linker
-// script that names that file, where there is one (sdk/tools/build-self.sh); -static-pie passes over it.
+// script that names that file, where there is one (sdk/tools/build-self.sh); -static-pie passes over it, and so does -static, which
+// is the same here: the compiler's own -static makes a program in one part.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,7 +59,6 @@ static void find_base(const char *self) {
 
 #ifdef __FDPIC__                        // made as its programs are, and so is the library beside it
 // Would this link a program in one part? The last of these options counts; with the others nothing is linked with the library.
-// (-static with -mfdpic is the compiler's to refuse.)
 static int is_one_part(int argc, char **argv) {
     static const char *const others[] = { "-c", "-E", "-S", "-r", "-ar", "-nostdlib" };
     int one = 0;
@@ -66,7 +66,7 @@ static int is_one_part(int argc, char **argv) {
         for (size_t k = 0; k < sizeof others / sizeof *others; k++)
             if (!strcmp(argv[i], others[k]))
                 return 0;
-        if (!strcmp(argv[i], "-mno-fdpic") || !strcmp(argv[i], "-static"))
+        if (!strcmp(argv[i], "-mno-fdpic"))
             one = 1;
         if (!strcmp(argv[i], "-mfdpic"))
             one = 0;
@@ -109,7 +109,7 @@ static int is_alone(int argc, char **argv) {
 int main(int argc, char **argv) {
 #ifdef __FDPIC__
     if (is_one_part(argc, argv)) {
-        fputs("cc: the C library here is only for programs that can share their code: leave out -mno-fdpic and -static\n", stderr);
+        fputs("cc: the C library here is only for programs that can share their code: leave out -mno-fdpic\n", stderr);
         return 1;
     }
 #endif
@@ -128,7 +128,11 @@ int main(int argc, char **argv) {
             all[n++] = "-static-pie";
     }
     for (int i = 1; i < argc; i++)
+#ifdef __FDPIC__
+        all[n++] = strcmp(argv[i], "-static") ? argv[i] : "-static-pie";
+#else
         all[n++] = argv[i];
+#endif
     all[n] = NULL;
     return compiler_main(n, all);
 }
