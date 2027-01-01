@@ -344,7 +344,9 @@ A board's section can ask for more, checked before anything is sent; the checks 
   (`SOS_BURN_IMAGE`, which can write OTP), one with the permanent commands (`SOS_PERMANENT_COMMANDS`) or a console-only-forced one
   (`SOS_FORCE_CONSOLE_ONLY`) is refused, found by the lines `version` prints for them. Both
   options stay in a reused build directory's cache, so a later everyday build there is still
-  special. `SOS_FLASH_SPECIAL_IMAGE=1` allows them (the [OTP runbook](otp/dev-1/RUNBOOK.md)).
+  special. The release presets have the permanent commands, so build for a shared board with
+  `cmake --preset plus2w-release -DSOS_PERMANENT_COMMANDS=OFF` (or `release`), then `just build plus2w-release`.
+  `SOS_FLASH_SPECIAL_IMAGE=1` allows them (the [OTP runbook](otp/dev-1/RUNBOOK.md)).
 
 All these refusals exit 3, and `just flash-check` runs them as well.
 
@@ -693,6 +695,7 @@ half: about 35 minutes for each run, and the builds, flashes and formats around 
    tools/board/lock.sh take --board dev-1 --who NAME --expect 150m --note "bench v0.1.0 vs main"
    just new-worktree bench-v0.1.0 v0.1.0
    (cd ~/sos-wt/bench-v0.1.0 && just build release)
+   tools/build-dir.sh build-release && cmake --preset release -DSOS_PERMANENT_COMMANDS=OFF
    just build release
    ```
 

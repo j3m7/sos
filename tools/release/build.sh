@@ -37,14 +37,15 @@ fi
 preset=$1 tag=$2 out=$3 want=${5:-}
 
 # Every release image is optimised: Release (-O2, set in CMakeLists.txt), or MinSizeRel (-Os)
-# for minsize. plus2w inherits the debug preset's build type (`just features` builds it so); the
-# -D below, given with --preset, overrides it.
+# for minsize.
 build_type=Release
 case $preset in
     minsize)
         cmake_preset=$preset key=none name=$preset build_type=MinSizeRel ;;
-    release|plus2w)
-        cmake_preset=$preset key=none name=$preset ;;
+    release)
+        cmake_preset=release key=none name=release ;;
+    plus2w)
+        cmake_preset=plus2w-release key=none name=plus2w ;;
     release-dev)
         cmake_preset=release key=$root/keys/dev-INSECURE-1.pem name=release-dev-INSECURE ;;
     *)

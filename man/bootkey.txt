@@ -1,5 +1,5 @@
 NAME
-    bootkey - the boot keys this board trusts (changing them: special builds)
+    bootkey - the boot keys this board trusts (changing them: for good)
 
 SYNOPSIS
     bootkey
@@ -25,8 +25,8 @@ DESCRIPTION
     hash in OTP leaves a board that runs nothing.
 
 ADD AND REVOKE
-    Only in a build with -DSOS_PERMANENT_COMMANDS=ON: no board has run them yet,
-    and what they write is for good. 'version' says whether this build has them.
+    What they write is for good, and no board has run them yet. The release
+    builds have them; 'version' says whether this one does.
 
     Both are for good, work only on the USB console of a board with secure
     boot on and a console password, and restart the board into key mode: no
