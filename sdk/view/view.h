@@ -37,10 +37,11 @@ int view_rows(void);
 int view_cols(void);
 uint64_t view_now_us(void);
 // Shows `s`, then waits for a key: `ms` at most, below 0 for ever. A byte or a KEY_* of keys.h, a character past ASCII
-// as its bytes one after another; KEYS_NONE when the time is over; or VIEW_FAILED.
+// as its bytes one after another; KEYS_NONE when the time is over; or VIEW_FAILED. While keys are there already, as in a
+// paste, it shows `s` once for 64 of them; it never waits before `s` is shown.
 int view_key(screen_t *s, int ms);
 
-// From now on Ctrl-C makes view_key() fail, at once and every time after, whatever keys came with it (64): each loop leaves
+// From now on Ctrl-C makes view_key() fail, at once and every time after, whatever keys wait before it (256): each loop leaves
 // as for a screen that is gone. view_interrupted() then says that it was that. The list, the pager and the editor then name
 // Ctrl-G as the key that stops a search, and Ctrl-C otherwise.
 void view_ctrl_c_ends(void);

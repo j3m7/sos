@@ -350,7 +350,7 @@ TEST(keys_have_names) {
 // capped at that, so the read loop (keys[ki++] while ki < kn) is driven right to the last slot.
 // Under the test binary's sanitiser a read one past the end would show here. l_key's clamp holds
 // kn and ki to the same range from the other side, should they ever arrive out of it (#1442).
-// The view's ring must reach the object's buffer for one answer to fill it; they are both 64.
+// The view's ring must reach the object's buffer for one answer to fill it.
 _Static_assert(LSV_KEYS >= SOS_SCREEN_KEYS_MAX, "the ring must be able to fill a key answer");
 TEST(a_full_key_buffer_stays_in_bounds) {
     reset();
@@ -433,12 +433,14 @@ TEST(keys_the_script_does_not_get) {
     CHECK(!strcmp(run("local s = screen.open() out = s:key(0) .. s:key(0) .. "
                       "tostring(s:key(0))"),
                   "bcnil"));
-    // A full queue drops what comes after.
+    // A full queue drops what comes after, and says so.
     reset();
     for (int i = 0; i < LSV_KEYS + 10; i++)
         lsv_key(&view, 'k');
     uint32_t k[LSV_KEYS + 10];
+    CHECK(view.lost && lsv_full(&view));
     CHECK_EQ(lsv_take(&view, k, LSV_KEYS + 10), LSV_KEYS);
+    CHECK(!lsv_full(&view));
 }
 
 // Core 0 keeps only what the screen can show: rows past it, and bytes past what its columns hold.

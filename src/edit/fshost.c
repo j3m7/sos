@@ -139,6 +139,10 @@ void fshost_ask_size(fshost_t *h) {
     fsterm_ask_size(&h->term);
 }
 
+void fshost_drop_input(fshost_t *h, uint32_t n, bool rest) {
+    (rest ? shell_input_drop : shell_input_lost)(h->sh, n);
+}
+
 // The top view, closed: stopped while its screen is still the terminal's, then the screen given
 // back (the last view) or the next one shown, then freed. False when it was the last: the host
 // is freed too.
@@ -237,6 +241,7 @@ bool fshost_step(shell_t *sh, void *arg, bool cancel) {
     if (draw)
         fsterm_send(sh, &h->term, v->scr);
     shell_raw_ctrl_c_first(sh, v->ops->ctrl_c_first);
+    shell_raw_end_key(sh, v->ops->end_key);
     if (v->ops->keys_wait && v->ops->keys_wait(v->self)) {
         fshost_pass_full(h);            // the next pass goes on before it takes a key
         due = FSHOST_NOW;

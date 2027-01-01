@@ -1,5 +1,5 @@
 name: mail
-version: 1.4.0
+version: 1.4.1
 about: mail: read, write, sync over IMAP, send
 needs: libc >= 1.0
 board: psram

@@ -262,6 +262,7 @@ typedef struct {
                                 // shell_job_owner()); 0: not yet
     shell_wait_t wait;          // what its last step waits for (shell_job_wait_until() etc.)
     bool ctrl_c_first;          // shell_raw_ctrl_c_first()
+    char end_key;               // shell_raw_end_key()
     uint8_t elevated;           // the line acts as root, whoever logged in (docs/design/sudo.md §5.1):
                                 // shell_uid(). It goes with the line, never to the next one. 0: no;
                                 // else SHELL_ELEVATED or SHELL_ELEVATED_LEFT
@@ -329,6 +330,12 @@ typedef struct {
     bool cut;                   // and the next one's: this one couldn't read it all
     bool dropped;               // some was: more of it may follow, until none has come for a while
     uint32_t dropped_us;        // the last of it, shell_now_us()
+    bool rest;                  // shell_input_drop(): all input is dropped
+    uint32_t rest_us, rest_n;   // ... the last of it, and how much; n stays until it is said
+    char typed[6];              // a key that ended it, to be read next
+    unsigned char typed_n;
+    bool rest_some;             // something was read and dropped, and nothing read since
+    bool beheaded;              // the line that began soon after that may not be whole: it won't run
 } shell_decode_t;
 
 // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
@@ -1010,6 +1017,8 @@ void shell_raw_pass_full(shell_t *sh);
 // For the running full-screen program: Ctrl-C ends it or what it does, so one typed behind keys that
 // still wait is given to it at once, and they are dropped. Off when it starts.
 void shell_raw_ctrl_c_first(shell_t *sh, bool on);
+// The same for another key than Ctrl-C (Ctrl-\, where Ctrl-C is the program's own); 0: none.
+void shell_raw_end_key(shell_t *sh, char c);
 // The running part of a typed line was ended by the person: the parts behind it don't run, as after a Ctrl-C.
 void shell_drop_rest(shell_t *sh);
 // Give a full-screen program (shell_run_raw) a key that didn't come from the channel, such as
@@ -1103,6 +1112,12 @@ void shell_run_elevated(shell_t *sh, char *line);
 // The question just asked is answered by what is typed from now on: what has arrived already (the rest
 // of a pasted block) is dropped.
 void shell_input_fresh(shell_t *sh);
+// From a full-screen program that ends in the middle of a paste: what is behind it is typed nowhere, whatever runs next,
+// until nothing has come for 300 ms or a key comes by itself. The shell then says how much it was, with `n` that the program
+// knows of.
+void shell_input_drop(shell_t *sh, uint32_t n);
+// Only that: so much was lost, before now.
+void shell_input_lost(shell_t *sh, uint32_t n);
 // The shell's connection has gone, or someone else's takes it over: its root questions and full-screen
 // programs end, and so does a password being asked for or checked. Root jobs that run go on, and end if
 // they ask or want the screen later (§5.3).
