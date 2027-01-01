@@ -7,7 +7,7 @@ is gone, is added again here. The manual page is [man/mail.txt](man/mail.txt): `
 package. A card may still have the page of the old built-in `mail`, and that one would be shown: root removes it with
 `man install --clean`.
 
-It needs a firmware with the command `secret` and without a built-in `mail` (with one, `pkg` refuses the package), and root
+It needs a firmware with the command `secret` and without a built-in `mail` (with one, that comes first), and root
 has to install it, for everybody, or to open `/sys/bin/native` for the user (`man native`). Root has no mail, as root has no secrets.
 
 **Before 1.1.0 it was called `pmail`.** After the upgrade, change what starts it by that name: cron entries (`cron` lists yours) and

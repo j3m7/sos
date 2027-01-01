@@ -56,7 +56,8 @@ Someone writing Lua apps wants `plot data.csv 10`, with Tab completing `plot`, a
   know is looked for as a file. An app can't take the name `ls`, `rm` or `sd`, so root typing
   `ls` gets `ls` whatever is on the card, and a fixed list is safe without a variable to set.
   The cost, as in `user-commands` D3: a built-in added later (`which` itself, say) silently
-  shadows an app of the same name.
+  shadows an app of the same name. `pkg` installs such a package and says which of its programs are shadowed; names that only SOS
+  may have it refuses ([packages.md](packages.md) §5).
 - **Only a word that looks like a name is looked for**: ASCII letters, digits, `-`, `_` and `.`,
   not starting with `-` or `.`, at most 32 bytes. Anything else (an option or a path typed by
   mistake, `.`, `..`) is "unknown command" without touching the card (`user-commands` D3).

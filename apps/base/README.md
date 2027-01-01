@@ -1,8 +1,8 @@
 # base: commands of SOS as programs
 
 The full-screen commands that are to leave the firmware, in C over the shared library [`libscreen`](../libscreen/README.md), for a Pico
-Plus 2 W. They are `less`, `edit` and `man`. There is no package of them yet: `pkg` refuses one with the name of a built-in command, and all
-are that. Until the built-ins go, the programs are started by their path:
+Plus 2 W. They are `less`, `edit` and `man`, and `just packages` makes the package `base` of them. As long as the firmware has commands of these
+names they come first, which `pkg install` says too, and the programs are started by their path:
 
 ```
 /var/bin/less <file>
@@ -56,6 +56,14 @@ sdk/tools/build-cc.sh build-cc          # the compiler, once
 sdk/tools/libc.sh build-cc              # the two libraries
 sdk/tools/screen-so.sh build-cc
 apps/base/build.sh build-cc -O2 <directory>
+```
+
+On a board with the package `cc`, from the source package's `apps/base`:
+
+```
+cc -O2 -I../../src -I../../sdk/view -heap-size=327680 less.c /var/lib/libscreen.so.1 -o less
+cc -O2 -I../../src -I../../sdk/view -heap-size=262144 edit.c /var/lib/libscreen.so.1 -o edit
+cc -O2 -I../../src -I../../sdk/view -heap-size=131072 man.c ../../src/man/man_topic.c ../../src/shell/termtext.c /var/lib/libscreen.so.1 -o man
 ```
 
 The tests are `tests/less.sh`, `tests/edit.sh` and `tests/man.sh`, part of `just test-sdk`.
