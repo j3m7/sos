@@ -16,6 +16,7 @@
 #include "test.h"
 
 static openfiles_t c;
+static openfiles_paths_t paths;
 static uint8_t data[SOS_IO_MAX];
 static openfiles_ans_t ans;
 static int passes;                      // of the last request
@@ -39,7 +40,7 @@ static void setup(void) {
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/home"), FS_OK);
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home", 1000, 1000), FS_OK);
     CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/etc"), FS_OK);
-    CHECK(openfiles_begin(&c, &ALICE, "/home"));
+    CHECK(openfiles_begin(&c, &paths, &ALICE, "/home"));
 }
 
 static int32_t serve(uint32_t number, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t len) {
@@ -428,7 +429,7 @@ TEST(dates_and_modes) {
     }
     // Another's file, though one may write it: Linux would allow "now", SOS doesn't.
     CHECK_EQ(fs_set_mode(&ALICE, "/home/a", 0666), FS_OK);
-    CHECK(openfiles_begin(&c, &BOB, "/home"));
+    CHECK(openfiles_begin(&c, &paths, &BOB, "/home"));
     fd = c_open("a", SOS_O_WRONLY, 0);
     CHECK_EQ(serve(SOS_CALL_FSETATTR, (uint32_t)fd, SOS_MODE_KEEP, 0, SOS_UTIME_NOW, 0), -SOS_EACCES);
     CHECK_EQ(on_path(SOS_CALL_UTIMENS, "a", 0, SOS_UTIME_NOW), -SOS_EACCES);
@@ -446,7 +447,7 @@ TEST(rights) {
     CHECK_EQ(on_path(SOS_CALL_ACCESS, "/etc", 8, 0), -SOS_EINVAL);
     put("a", "secret");
     CHECK_EQ(on_path(SOS_CALL_CHMOD, "a", 0600, 0), 0);
-    CHECK(openfiles_begin(&c, &BOB, "/home"));
+    CHECK(openfiles_begin(&c, &paths, &BOB, "/home"));
     CHECK_EQ(c_open("a", SOS_O_RDONLY, 0), -SOS_EACCES);
     CHECK_EQ(on_path(SOS_CALL_ACCESS, "a", SOS_R_OK, 0), -SOS_EACCES);
     CHECK_EQ(on_path(SOS_CALL_CHMOD, "a", 0644, 0), -SOS_EACCES);
@@ -579,9 +580,9 @@ TEST(a_long_path_from_a_deep_directory) {
     memset(cwd, 'x', sizeof cwd);
     cwd[0] = '/';
     cwd[OPENFILES_PATH] = 0;
-    CHECK(!openfiles_begin(&c, &ALICE, cwd));
+    CHECK(!openfiles_begin(&c, &paths, &ALICE, cwd));
     cwd[OPENFILES_PATH - 1] = 0;
-    CHECK(openfiles_begin(&c, &ALICE, cwd));
+    CHECK(openfiles_begin(&c, &paths, &ALICE, cwd));
     CHECK_EQ(c_open("a", SOS_O_RDONLY, 0), -SOS_ENAMETOOLONG);
     CHECK_EQ(c_open("/home", SOS_O_RDONLY, 0), -SOS_EISDIR);
 }
@@ -658,7 +659,7 @@ TEST(the_log_is_roots) {
         CHECK_EQ(fs_close(&f), FS_OK);
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys/log/syslog", 0644), FS_OK); // the directory keeps them out
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/sys/log", 0700), FS_OK);
-        CHECK(openfiles_begin(&c, WHO[i], "/"));
+        CHECK(openfiles_begin(&c, &paths, WHO[i], "/"));
         CHECK_EQ(fs_open(&f, WHO[i], "/sys/log/syslog", FS_O_READ), FS_ACCES);
         CHECK_EQ(c_open("/sys/log/syslog", SOS_O_RDONLY, 0), -SOS_EACCES);
         CHECK_EQ(c_open("/sys/log/syslog", SOS_O_WRONLY, 0), -SOS_EACCES);
@@ -747,7 +748,7 @@ TEST(rights_as_they_are_now) {
     who = ALICE;
     put("a", "secret");
     CHECK_EQ(on_path(SOS_CALL_CHMOD, "a", 0600, 0), 0);
-    CHECK(openfiles_begin(&c, &who, "/home"));
+    CHECK(openfiles_begin(&c, &paths, &who, "/home"));
     int32_t fd = c_open("a", SOS_O_RDONLY, 0);
     CHECK_EQ(fd, 3);
     who = BOB;

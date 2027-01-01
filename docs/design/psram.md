@@ -224,6 +224,14 @@ package and under its glitch detector and debug lock (docs/security/). So:
   the script's state. A script's state is in SRAM by default; only a script started in PSRAM mode
   (`lua -p`, §6) puts its state, and the secrets in it, in PSRAM. Whoever asks for that mode
   accepts it (the user's answers to questions 6 and 8, §10.1 and §10.2).
+- **A program's record in part** (the user, 2026-12-31; for today's programs): the data of its call, its output on the way, the
+  line typed for it, its last words and the paths of its files lie in PSRAM below its memory (`native_aside_t`, `src/native/run.h`).
+  Programs run from PSRAM, so these bytes are there in their own memory anyway, and only cross the wires to the chip a second
+  time. A stored password goes from core 0 straight to the connection and through none of them. What decides anything stays in
+  SRAM: lengths, positions, the request and its answer, registers, rights, handles. The part is in no region of any program, no
+  call may name an address in it, and it is wiped when the program ends, which doesn't make it `HEAP_INTERNAL` as the rule above
+  would. **A command that asks for a password itself** (`ssh`, `sudo`, `login`, `secret add`) and becomes a program needs the
+  user's own decision first.
 - **The editor's text and the pager's window, by path** (the user, 2026-12-10; #1167): `edit` puts
   a file's text in the pool unless `path_is_protected()` says the path is in `/sys` or `/var/conf`
   (the places only the console and root write), or doubts it; those texts stay `HEAP_INTERNAL`.

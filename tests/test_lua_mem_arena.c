@@ -23,6 +23,7 @@
 #include "core/psheap.h"
 #include "lua/lua_mem.h"
 #include "core/core1_user.h"
+#include "native/box_check.h"
 #include "script/script_bridge.h"
 #include "script/script_mem.h"
 #include "test.h"
@@ -121,6 +122,57 @@ TEST(arenas_start_at_one_place_in_the_cache) {
     CHECK(core1_mem_take(&w, &a[0]));
     CHECK_EQ((uintptr_t)a[0].arena % CORE1_ARENA_WAY, CORE1_ARENA_AT);
     core1_mem_give(&a[0]);
+    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+}
+
+// What lies aside is in the same piece of PSRAM, below all that a task may touch, whole regions' lines of its own; it is
+// wiped when it goes back, and nothing of a task's reaches it.
+TEST(what_lies_aside) {
+    fresh();
+    for (int stack = 0; stack < 2; stack++) {
+        core1_mem_t a, b;
+        core1_mem_want_t w = {.tag = HEAP_LUA, .block = 1024, .stack = stack ? 5000 : 0, .stack_psram = stack, .aside = 7001,
+                              .arena = 100 * 1024, .pool = HEAP_POOL_PSRAM};
+        CHECK(core1_mem_take(&w, &a) && core1_mem_take(&w, &b));
+        const core1_mem_t *one = &a;
+        for (int i = 0; i < 2; i++, one = &b) {
+            const uint8_t *low = stack ? one->stack : one->arena;
+            CHECK_EQ((uintptr_t)one->arena % CORE1_ARENA_WAY, CORE1_ARENA_AT);
+            CHECK(one->aside_len == 7008 && (uintptr_t)one->aside % CORE1_MEM_ALIGN == 0 && one->aside + one->aside_len == low);
+            CHECK(one->aside >= (uint8_t *)one->raw[1] && heap_pool_of(one->aside) == HEAP_POOL_PSRAM && heap_pool_of(one->block) == HEAP_POOL_SRAM);
+            CHECK(!core1_mem_owns(one, one->aside, 1) && !core1_mem_owns(one, low - 1, 2) && core1_mem_owns(one, low, 1));
+            CHECK(!core1_mem_owns(one, one == &a ? b.aside : a.aside, 1));
+            // A native program's memory is its arena: no address of the part is in what a call may name.
+            box_mem_t box = {.data = {(uint32_t)(uintptr_t)one->arena, (uint32_t)((uintptr_t)one->arena + one->arena_len)}};
+            for (size_t at = 0; at < one->aside_len; at += 4)
+                CHECK(!box_may(&box, (uint32_t)(uintptr_t)(one->aside + at), 4, false) && !box_may(&box, (uint32_t)(uintptr_t)(one->aside + at), 4, true));
+        }
+        memset(a.aside, 0x5a, a.aside_len);
+        memset(b.aside, 0x5b, b.aside_len);
+        uint8_t *was = a.aside;
+        core1_mem_give(&a);
+        unsigned left = 0;
+        for (size_t i = 0; i < 7008; i++)
+            left += was[i] == 0x5a;
+        CHECK_EQ(left, 0);
+        CHECK(b.aside[0] == 0x5b && b.aside[b.aside_len - 1] == 0x5b);
+        core1_mem_give(&b);
+        CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    }
+    // It counts in what is asked of the pool, and the largest arena that is said to fit does, with it.
+    core1_mem_t a;
+    core1_mem_want_t w = {.tag = HEAP_LUA, .block = 64, .aside = 7001, .arena = 1u << 30, .pool = HEAP_POOL_PSRAM};
+    size_t most;
+    CHECK_EQ(core1_mem_fits(&w, 0, &most), CORE1_MEM_NO_PSRAM);
+    w.arena = most;
+    CHECK_EQ(core1_mem_fits(&w, 0, NULL), CORE1_MEM_FITS);
+    CHECK(core1_mem_take(&w, &a));
+    core1_mem_give(&a);
+    // No arena in PSRAM, nowhere to put it.
+    w.arena = 4096, w.pool = HEAP_POOL_SRAM;
+    CHECK(!core1_mem_take(&w, &a));
+    w.arena = 0;
+    CHECK(!core1_mem_take(&w, &a));
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
 }
 
@@ -608,6 +660,7 @@ TEST(parts_lie_side_by_side_on_borders_of_their_own) {
 TEST_MAIN(
     RUN(the_block_and_the_arena);
     RUN(arenas_start_at_one_place_in_the_cache);
+    RUN(what_lies_aside);
     RUN(a_fast_stack_leaves_the_spare_room); RUN(a_stack_goes_to_psram_when_sram_is_short);
     RUN(a_large_arena_keeps_the_stack_in_sram);
     RUN(the_largest_arena_beside_a_stack_in_psram);

@@ -91,8 +91,20 @@ typedef enum {
     NATIVE_FAULTED, NATIVE_CUT,
 } native_end_t;
 
+// The large parts of a program's record, in PSRAM (docs/design/psram.md §3.3): bytes that come from the program or go to it, and
+// so lie in its own memory there as well. In no region of any program's, and wiped at its end (core/core1_mem.h). What decides
+// anything is in native_task_t, in SRAM: lengths, places, the request, its answer, registers.
+typedef struct {
+    uint8_t data[SOS_IO_MAX];           // a call's; before the start a piece of the program on its way
+    char out[NATIVE_OUT];               // the output's ring
+    char line[NATIVE_LINE];             // core 0's alone: what the person typed, until it is read
+    char last[NATIVE_LAST];             // ... and the end of what it printed under its screen
+    openfiles_paths_t paths;            // core 0's alone
+} native_aside_t;
+
 // In the task's SRAM block: in no region of the program's. Core 0 fills it before the start.
 typedef struct {
+    native_aside_t *aside;
     load_t at;
     uint32_t argc, argv, envp;
     bool tty[3];                        // file 0, 1, 2: a person is at the other end
@@ -110,18 +122,14 @@ typedef struct {
     volatile uint32_t low_sp;           // the lowest stack pointer at a call, in its stack; 0: no call yet
     volatile uint32_t stack_used;       // at its end; 0: not known
     uint32_t doubles[CORE1_DOUBLES_WORDS];  // the double coprocessor's state while another one's is in it
-    volatile uint32_t head;             // bytes ever put into `out`
+    volatile uint32_t head;             // bytes ever put into aside->out
     volatile bool err;                  // what is in it went to file 2; changes only while it is empty
     volatile uint32_t tail;             // ... and taken: core 0's
-    char out[NATIVE_OUT];
-    // A call for core 0. Core 1 fills `req` and `data` and says ASKED, last; then they are core 0's until it
-    // has filled `ans` and `data` and says ANSWERED.
+    // A call for core 0. Core 1 fills `req` and aside->data and says ASKED, last; then they are core 0's until it
+    // has filled `ans` and aside->data and says ANSWERED.
     volatile native_mail_t mail;
     openfiles_req_t req;
     openfiles_ans_t ans;
-    uint8_t data[SOS_IO_MAX];           // before the start: a piece of the program on its way into PSRAM
-    char line[NATIVE_LINE];             // core 0's alone: what the person typed, until it is read
-    char last[NATIVE_LAST];             // ... and the end of what it printed under its screen
 } native_task_t;
 
 void native_entry(core1_place_t *p);    // core 1, in the program's place; `arg` is its native_task_t

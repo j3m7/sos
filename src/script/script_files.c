@@ -20,17 +20,24 @@ static const char *words(int32_t e) {
     }
 }
 
+// Both in one piece: a script's record is its own (docs/design/psram.md).
+typedef struct {
+    openfiles_t files;                  // first: it is what the caller has
+    openfiles_paths_t paths;
+} script_open_t;
+
 bool script_files_serve(openfiles_t **files, const fs_cred_t *who, const openfiles_req_t *req,
                         uint8_t *data, openfiles_ans_t *ans, const char **why) {
     *why = NULL;
     if (!*files) {
-        *files = heap_zalloc(HEAP_LUA, sizeof(**files));
-        if (!*files) {
+        script_open_t *o = heap_zalloc(HEAP_LUA, sizeof *o);
+        if (!o) {
             *ans = (openfiles_ans_t){ .value = -SOS_ENOMEM };
             *why = "out of memory";
             return true;
         }
-        openfiles_begin(*files, who, "/");      // a script's paths come resolved
+        *files = &o->files;
+        openfiles_begin(*files, &o->paths, who, "/");      // a script's paths come resolved
     }
     if (!openfiles_serve(*files, req, data, ans))
         return false;
