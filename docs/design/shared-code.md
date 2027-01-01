@@ -34,7 +34,7 @@ What that is of a whole copy, with its variables, its heap as built today and it
 | Tetris | 115 KB | 52 KB | 45 % |
 | `cc` | 2,724 KB | 338 KB | 12 % |
 
-A program that doesn't say what heap it needs gets 2 MB for everything, code included. Its second copy then takes 2 MB less the code, as the default is made to be that (§9).
+A program that doesn't say what heap it needs gets 2 MB for everything, code included. Its second copy then takes 2 MB less the code, as the default is made to be that (§9). **Since 2027-01-01** it gets a heap of 1 MB, and its variables and stack on top, as one that says its heap; its code lies beside that.
 
 **The worth depends on use:** whether two people, or one in two sessions, run the same program. Nobody has counted that.
 

@@ -119,8 +119,8 @@ def stopped_by_other(line, after=1.5, then=(), both=False):
     return (out, said) if both else out
 
 
-# With no more memory than they need: beside two scripts of 2 MB the free PSRAM can lie in pieces that are smaller than a program's usual
-# 2 MB, and one that gets none is refused. `dirty` has 1.6 MB of its own.
+# With no more memory than they need: beside two scripts of 2 MB the free PSRAM can lie in pieces that are smaller than what a program
+# gets that says nothing (1 MB of heap, and its data), and one that gets none is refused. `dirty` has 1.6 MB of its own.
 DIRTY, HELLO, WAYS = "native -m 1700K dirty", "native -m 64K hello", "native -m 64K ways"
 
 

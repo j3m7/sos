@@ -54,8 +54,8 @@ DESCRIPTION
     started with '&'. While one waits for a key, a file, the network or a
     time, the others work; those that compute share the core evenly. Each
     Lua script that runs takes one of the four places. A fifth is refused,
-    and so is one the memory has no room for: two compilers at once don't
-    fit. A card job such as 'sd check' needs the core alone.
+    and so is one the memory has no room for. A card job such as 'sd check'
+    needs the core alone.
 
     A program may take the whole terminal and read single keys, as a script
     does with sos.screen: an editor or a game. It says what each row shows;
@@ -81,18 +81,20 @@ DESCRIPTION
     after it ('native -m 4M ./sort big.txt'), from 16K to 8M. Without it a
     program gets what its file asks for: the heap it was linked with (the
     compiler's option -heap-size=<bytes>) and its code, data and stack, 8 MB
-    at most. If the file doesn't say, it gets 2 MB. The whole piece is taken
-    from PSRAM and cleared at the start, so a larger one takes longer to
-    start. Beside two Lua scripts there may be no free piece of 2 MB left,
-    though more is free in all: the message says what there is, and a
-    smaller -m helps. A program started by its name gets what it has without
-    -m.
+    at most. If the file doesn't say, the heap is 1 MB. The whole is taken
+    from PSRAM in one piece. Beside other programs or Lua scripts there may
+    be no free piece of that size, though more is free in all: the message
+    says what there is, and a smaller -m helps. A program started by its name
+    gets what it has without -m.
+
+    When a program says "out of memory", or malloc() gives it NULL, its heap
+    is used up: start it with a larger -m, or build it with a larger
+    -heap-size. 'time' shows how much it used and had ('man time').
 
     Where a program's code and data can lie apart, as 'cc' makes them
     without an option, and its file is root's alone, all copies that run use
     the same code, in memory or from a copy in flash ('man progmem'). That code
-    isn't part of what -m sets: it is taken beside it, once. A program that
-    doesn't say what it needs then gets 2 MB less its code.
+    isn't part of what -m sets: it is taken beside it, once.
 
     A schedule may start one ('man cron'), the boot script can't.
 

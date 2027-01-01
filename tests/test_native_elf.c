@@ -213,9 +213,9 @@ TEST(no_arena_no_program) {
     CHECK(load_layout(&l, file, more, file_len, (core1_span_t){ BASE, end - 8 }, ARGS) != NULL);
     CHECK(load_layout(&l, file, more, file_len, (core1_span_t){ BASE, BASE }, ARGS) != NULL);
     CHECK(load_layout(&l, file, more, file_len, (core1_span_t){ BASE, BASE - 4096 }, ARGS) != NULL);
-    CHECK(load_wish(file, more, file_len, ARGS, 8u << 20) != 0);
+    CHECK(load_wish(file, more, file_len, 0, ARGS, 8u << 20) != 0);
     memcpy(file, "YAFF", 4);
-    CHECK_EQ(load_wish(file, more, file_len, ARGS, 8u << 20), 0);
+    CHECK_EQ(load_wish(file, more, file_len, 0, ARGS, 8u << 20), 0);
     uint32_t align;
     CHECK_EQ(load_code(file, more, file_len, &align), 0);
 }
@@ -309,14 +309,19 @@ TEST(stacks_and_heaps) {
     put(k + S_MEMORY, 0);
     const uint32_t most = 8u << 20;
     CHECK(says(NULL));
-    CHECK_EQ(load_wish(file, more, file_len, ARGS, most), 0);     // it asks for nothing
+    CHECK_EQ(load_wish(file, more, file_len, 0, ARGS, most), 0);     // it asks for nothing
+    const uint32_t unsaid = load_wish(file, more, file_len, 50000, ARGS, most);
+    put(n + 20, 50000);
+    CHECK(says(NULL));
+    CHECK(unsaid && unsaid == load_wish(file, more, file_len, 0, ARGS, most));
+    CHECK_EQ(load_wish(file, more, file_len, 90000, ARGS, most), unsaid);   // what it says goes before
     // What it asks for is enough wherever the arena lies, with every alignment, and no more than that costs.
     for (uint32_t align = 1; align <= 4096; align *= 2)
         for (uint32_t heap = 1; heap < 200000; heap = heap * 3 + 5) {
             put(seg(LOAD, 1) + S_ALIGN, align);
             put(n + 20, heap);
             CHECK(says(NULL));
-            uint32_t bytes = load_wish(file, more, file_len, ARGS, most), step = align < 32 ? 32 : align;
+            uint32_t bytes = load_wish(file, more, file_len, 0, ARGS, most), step = align < 32 ? 32 : align;
             CHECK(bytes % 4096 == 0 && bytes <= step + end + heap + LOAD_STACK + ARGS + 64 + 4096);
             for (uint32_t at = 0x11000000; at < 0x11001000; at += 480) {
                 CHECK(!load_layout(&l, file, more, file_len, (core1_span_t){ at, at + bytes }, ARGS));
@@ -325,7 +330,7 @@ TEST(stacks_and_heaps) {
         }
     put(n + 20, 0xffffffff);
     CHECK(says(NULL));
-    CHECK_EQ(load_wish(file, more, file_len, ARGS, most), most);
+    CHECK_EQ(load_wish(file, more, file_len, 0, ARGS, most), most);
     read_file("tables.elf");
     bool fits = false;                          // from nothing up: refused, then never again
     for (uint32_t bytes = 0; bytes < 64 * 1024; bytes += 32) {
@@ -546,7 +551,7 @@ TEST(two_parts) {
     for (uint32_t want = 10000; want < 14096; want += 64) {
         put(heap, want);
         memcpy(more, file + get(seg(NOTE, 0) + S_FROM), sizeof more);
-        uint32_t bytes = load_wish(file, more, file_len, ARGS, 8u << 20);
+        uint32_t bytes = load_wish(file, more, file_len, 0, ARGS, 8u << 20);
         CHECK(!load_layout(&l, file, more, file_len, (core1_span_t){ 0x11000020, 0x11000020 + bytes }, ARGS));
         CHECK(l.stack_low - l.heap >= want);
     }
@@ -555,7 +560,7 @@ TEST(two_parts) {
     for (uint32_t align = 1; align <= 4096; align *= 2) {
         put(d + S_ALIGN, align);
         CHECK(says(NULL));
-        uint32_t bytes = load_wish(file, more, file_len, ARGS, 8u << 20), step = align < 32 ? 32 : align;
+        uint32_t bytes = load_wish(file, more, file_len, 0, ARGS, 8u << 20), step = align < 32 ? 32 : align;
         CHECK(bytes && bytes <= LOAD_APART + 2 * step + text + 64 + get(d + S_MEMORY) + 10000 + LOAD_STACK + ARGS + 64 + 4096);
         for (uint32_t at = 0x11000000; at < 0x11001000; at += 480) {
             CHECK(!load_layout(&l, file, more, file_len, (core1_span_t){ at, at + bytes }, ARGS));
@@ -663,7 +668,7 @@ TEST(code_apart) {
             put(d + S_ALIGN, step);
             put(get(seg(NOTE, 0) + S_FROM) + 20, 10000);
             memcpy(more, file + get(seg(NOTE, 0) + S_FROM), sizeof more);
-            uint32_t code = load_code(file, more, file_len, &align), wish = load_wish(file, more, file_len, ARGS, 8u << 20);
+            uint32_t code = load_code(file, more, file_len, &align), wish = load_wish(file, more, file_len, 0, ARGS, 8u << 20);
             CHECK(code == ((text + 31) & ~31u) && align >= 32 && align >= step && wish > code);
             for (uint32_t at = 0x11000000; at < 0x11001000; at += 992) {
                 load_t m;

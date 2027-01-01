@@ -88,10 +88,10 @@ Install its package (../apps/README.md), or copy `out/card/var` of `tools/build-
     cc hello.c -o hello
     ./hello
 
-`cc` asks for a heap of 2 MB (`-heap-size` when it is linked), about 2.5 MB in all. For a very large source file more
+`cc` asks for a heap of 1.5 MB (`-heap-size` when it is linked), about 2 MB in all. For a very large source file more
 is needed: `native -m 4M /var/bin/cc ...`.
 
-A program that says what heap it needs gets that and its code, data and stack, however small; one that doesn't gets 2 MB:
+A program that says what heap it needs gets that and its code, data and stack, however small; one that doesn't gets a heap of 1 MB, and the rest on top:
 `cc -heap-size=16384 hello.c -o hello`. Past that heap `malloc()` returns NULL, so leave some room.
 
 A program's own stacks, for coroutines say, have to lie inside the stack it was given: take a larger `-stack-size`. Elsewhere, in the heap or among

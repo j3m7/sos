@@ -74,9 +74,10 @@ typedef struct {
 // isn't a program's this firmware can run (*why).
 uint32_t load_more_at(const uint8_t head[LOAD_HEAD], uint64_t file, uint32_t *len, const char **why);
 
-// The arena for a program that says how much heap it needs (`cc -heap-size=N`): 0 when it doesn't, or isn't
-// a program; `most` at most. `args` as for load_layout().
-uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t args, uint32_t most);
+// The arena for a program: the heap it says it needs (`cc -heap-size=N`), or `unsaid` if it doesn't say, with its code, data and
+// stack. `most` at most; 0 when it isn't a program, or neither says a heap. `args` as for load_layout().
+uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t unsaid,
+                   uint32_t args, uint32_t most);
 
 // The layout of a file of `file` bytes in the arena (32-byte aligned), with `args` bytes from stack_top on for the caller.
 // NULL, or why not.
