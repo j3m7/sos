@@ -9,7 +9,7 @@
  * the square of the unit's middle with X exactly, and a root in the unit beside is still nearest to the end that they share. The root of
  * a double is never such a middle itself. Of the difference it reads bits 88 to 95 as the sign, and that is about 2^71 at the most.
  *
- * The table is the one of an RP2350 A2, read out: 1/sqrt of the middle of each 1/64 from 1 to 2 and each 1/64 from 2 to 4, rounded to 9 bits.
+ * The table is the one of an RP2350 A2, read out, and an A4 has the same (dcp-tables.c, 2026-12-31): 1/sqrt of the middle of each 1/64 from 1 to 2 and each 1/64 from 2 to 4, rounded to 9 bits.
  * Long doubles must have 64 bits. By hand, some seconds: gcc -O2 -fopenmp sdk/tests/sqrt-proof.c -lm && ./a.out */
 #include <math.h>
 #include <stdio.h>

@@ -14,6 +14,7 @@
 #include "files/rootalone.h"
 
 #define CLEAR_STEP (16 * 1024u)
+#define CODE_MAX (16 * 1024 * 1024u)    // more than any PSRAM has; a file can name up to 4 GB
 #define PATH_ROOM 256u                  // files_root_alone() takes no longer one
 
 // What a piece of code's memory begins with. No program can read or write it: the code's region starts behind it.
@@ -52,7 +53,7 @@ static uint32_t place_in(const codeload_t *c, uint32_t from) {
     return from + ((want - from) & (CORE1_ARENA_WAY - 1));
 }
 
-static uint32_t memory_bytes(const codeload_t *c) {
+static uint32_t memory_bytes(const codeload_t *c) {     // no sum with the code's size can wrap: it is CODE_MAX at most
     return label_bytes(c->path) + CORE1_ARENA_WAY + c->code;
 }
 
@@ -146,8 +147,12 @@ const char *codeload_begin(codeload_t **out, codeload_has_t *has, fs_file_t *f, 
     c->shares = files_root_alone(f, path, &c->st);
     c->st.size = fs_size(f);
     c->more_at = load_more_at(head, c->st.size, &c->more_len, &why);
-    next(c);
-    why = c->what == LOADS ? take(c) : NULL;
+    if (code > CODE_MAX) {
+        why = "its code is too large";
+    } else {
+        next(c);
+        why = c->what == LOADS ? take(c) : NULL;
+    }
     if (why)
         codeload_end(c);
     else
