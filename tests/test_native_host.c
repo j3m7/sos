@@ -487,6 +487,7 @@ bool loop_wanted(uint32_t own, uint64_t at) {
     return !following || !following(at);
 }
 void loop_take(uint32_t classes) { woken &= ~classes; }
+void loop_rest_follows(void) {}
 static uint64_t due_at;
 static bool in_loop;                    // main_loop(): what a pass asks for counts as on a board, the earliest
 void loop_due(uint64_t at) { due_at = in_loop && due_at < at ? due_at : at; }
@@ -3364,6 +3365,13 @@ TEST(file_calls_follow_in_one_pass) {
     ends_with_files();
 }
 
+static bool stopped_then(uint64_t at) {
+    bool more = programs_go_on(at);
+    if (looked == 2)
+        core1_place_stop(&place);
+    return more;
+}
+
 static unsigned other_call;             // what the first program asks once it has its answer
 static bool asks_other(uint64_t at) {
     (void)at;
@@ -3394,6 +3402,17 @@ TEST(other_calls_wait_for_their_pass) {
         following = NULL;
         t->mail = NATIVE_NO_MAIL;
     }
+    // Without a request no time is lost in looking for the next.
+    follow_begins(0, 0);
+    native_poll();
+    CHECK_EQ(looked, 0);
+    // Stopped, with a request there: it isn't served.
+    follow_begins(100, 0);
+    following = stopped_then;
+    ask_size(0);
+    native_poll();
+    CHECK(answers[0] == 2 && t->mail == NATIVE_ASKED);
+    following = NULL;
     CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_WRITE, .arg = { SOS_CONN_FIRST } }));
     CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_CLOSE, .arg = { SOS_CONN_FIRST + SOS_CONN_MAX - 1 } }));
     CHECK(native_file_call(&(openfiles_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 } }));

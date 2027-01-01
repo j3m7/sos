@@ -22,7 +22,8 @@ static struct {
     uint32_t pad[3];
 } wake __attribute__((aligned(16)));
 static uint64_t due_us = UINT64_MAX;    // core 0 only: the main loop's pass
-static uint64_t due_before_us = UINT64_MAX;     // ... and what the pass before had asked for
+static uint64_t due_rest_us = UINT64_MAX;       // ... of it, what was asked for after loop_rest_follows()
+static uint64_t due_before_us = UINT64_MAX;     // ... and that of the pass before
 static uint32_t pass_bits;              // what this pass took
 static uint64_t gap_at;                 // a WAKE_SSH_PRE wake ends no sleep before this
 static loopwake_stats_t st;
@@ -52,10 +53,12 @@ void loop_wake(uint32_t classes) {
 void loop_due(uint64_t at_us) {
     if (at_us < due_us)
         due_us = at_us;
+    if (at_us < due_rest_us)
+        due_rest_us = at_us;
 }
 
 void loop_due_now(void) {
-    due_us = 0;
+    due_us = due_rest_us = 0;
 }
 
 uint64_t loop_due_at(void) {
@@ -79,13 +82,17 @@ uint32_t loop_pass_begin(void) {
             class_pass[i] = pass_no;
         }
     pass_bits = bits;
-    due_before_us = due_us;
-    due_us = UINT64_MAX;
+    due_before_us = due_rest_us;
+    due_us = due_rest_us = UINT64_MAX;
     return bits;
 }
 
 bool loop_wanted(uint32_t own, uint64_t now_us) {
     return ((pass_bits | __atomic_load_n(&wake.bits, __ATOMIC_RELAXED)) & ~own) || due_before_us <= now_us || due_us <= now_us;
+}
+
+void loop_rest_follows(void) {
+    due_rest_us = UINT64_MAX;
 }
 
 void loop_take(uint32_t classes) {

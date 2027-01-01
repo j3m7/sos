@@ -1168,6 +1168,7 @@ void native_poll(void) {
     }
     if (served)
         serve_following(first, from);
+    loop_rest_follows();                // the copy below counts as what comes after
     codecopy_poll();
 }
 

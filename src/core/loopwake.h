@@ -83,9 +83,11 @@ uint32_t loop_pass_begin(void);
 void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us));
 
 // For a poll that would go on with its own work in this pass: is anything else waiting for the loop? True when a wake of
-// another class than `own` began this pass or came since, or when a time asked for in the last pass or in this one is over
-// (work that was ready counts as that). What comes after this poll in the pass may not have had its turn yet.
+// another class than `own` began this pass or came since, or when a time asked for in this pass is over, or one that the polls
+// after this one asked for in the last pass (work that was ready counts as that): they haven't had their turn yet.
 bool loop_wanted(uint32_t own, uint64_t now_us);
+// That poll is done: who asks for a time from here on in this pass comes after it. Without this call everybody does.
+void loop_rest_follows(void);
 // Takes the bits of `classes` before their pass. Whoever calls it looks for their work after it, and wakes the loop again if
 // it leaves some.
 void loop_take(uint32_t classes);
