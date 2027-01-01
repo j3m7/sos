@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""apart.py [-v] <file>...: takes program files and shared libraries apart and says where one breaks the rules of docs/design/program-file.md
-and shared-code.md §11, more strictly than the loader. Exits 1 if a file breaks one."""
+"""apart.py [-v] [-with-strex | -only-strex] <file>...: takes program files and shared libraries apart and says where one breaks the rules of docs/design/program-file.md
+and shared-code.md §11, more strictly than the loader. Exits 1 if a file breaks one.
+-with-strex: a strex is meant, for a variable in the chip's SRAM. -only-strex: says nothing but where there is one."""
 import hashlib
 import re
 import struct
@@ -122,12 +123,11 @@ def take_apart(name, verbose):
         note = note[:4] + struct.pack("<I", 12) + note[8:28]
     rule(note and len(note) == 28 and note[:16] == struct.pack("<III4s", 4, 12, 1, b"SOS\0")
          and note[24:] in (bytes(4), struct.pack("<I", PRIVATE)), "the note of a program for SOS")
-    for off, at, size, writable in parts:
-        for x in [] if writable else exclusives(b[off:off + size]):
-            rule(False, f"strex at {at + x:#x}: it never stores in PSRAM, and the program hangs there (cc -mplain-atomics)")
     rule(two or not data or data & ~31 >= code, "data in the code's last 32 bytes")
+    stuck = [f"strex at {at + x:#x}: it never stores in PSRAM, and the program hangs there (our cc: -mplain-atomics; meant: -with-strex)"
+             for off, at, size, writable in parts if not writable for x in exclusives(b[off:off + size])]
     if wrong:
-        return wrong
+        return wrong + stuck
 
     def word(at):
         for off, start, size, _ in parts:
@@ -175,14 +175,16 @@ def take_apart(name, verbose):
         print(f"{'two parts' if two else 'one part'}, code {code}, data {end - data if data else 0}, "
               f"relocations {sum(count_of.values())}, "
               f"heap {struct.unpack_from('<I', note, 20)[0]}")
-    return wrong
+    return wrong + stuck
 
 
 def main():
-    verbose = "-v" in sys.argv[1:]
+    options = [a for a in sys.argv[1:] if a in ("-v", "-with-strex", "-only-strex")]
     failed = False
-    for name in [a for a in sys.argv[1:] if a != "-v"]:
-        for text in sorted(set(take_apart(name, verbose))):
+    for name in [a for a in sys.argv[1:] if a not in options]:
+        for text in sorted(set(take_apart(name, "-v" in options))):
+            if "-with-strex" in options and text.startswith("strex") or "-only-strex" in options and not text.startswith("strex"):
+                continue
             print(f"{name}: {text}")
             failed = True
     sys.exit(failed)

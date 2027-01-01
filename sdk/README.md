@@ -46,8 +46,8 @@ What it hasn't, it refuses with a message:
 Atomic operations (`<stdatomic.h>`) are plain loads and stores in programs for SOS: `-mplain-atomics`, which `cc` on a board and `tools/cc.sh`
 turn on. A program's data is in PSRAM, where the processor's own `ldrex` and `strex` never succeed. The plain ones are right as long as a
 program has one thread, no signal handlers and no memory that others write to. The compiler by itself links the real ones, for code whose
-variables are in the chip's SRAM: `-mno-plain-atomics` on a board. GCC puts the real ones into the code; `tools/apart.py` refuses a program
-that has any.
+variables are in the chip's SRAM: `-mno-plain-atomics` on a board. GCC puts the real ones into the code; `tools/apart.py`, which
+`tools/gcc.sh` runs, refuses a program that has any, unless told that they are meant (`-with-strex`).
 
 Constructors and destructors run in programs with the C library only (`tools/cc.sh` without `--libc` leaves them out).
 
