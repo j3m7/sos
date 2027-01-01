@@ -72,8 +72,8 @@ byname_kind_t byname_first_line(const char *head, size_t n, script_opts_t *opts,
         *opts = o;
     if (shown && size)
         shown[0] = '\0';
-    const size_t magic = sizeof(BYNAME_NATIVE_MAGIC) - 1;
-    if (n >= magic && (!memcmp(head, BYNAME_NATIVE_MAGIC, magic) || !memcmp(head, BYNAME_ELF_MAGIC, magic)))
+    const size_t magic = sizeof(BYNAME_ELF_MAGIC) - 1;
+    if (n >= magic && (!memcmp(head, BYNAME_ELF_MAGIC, magic) || !memcmp(head, BYNAME_OLD_MAGIC, magic)))
         return BYNAME_NATIVE;
     if (n < 2 || head[0] != '#' || head[1] != '!')
         return BYNAME_SH;

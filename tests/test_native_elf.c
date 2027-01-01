@@ -148,7 +148,6 @@ TEST(files) {
         CHECK(l.elf.data_base % F[i].align == 0 && l.elf.two == (i == 3));
         CHECK_EQ(l.entry, l.elf.base + get(ENTRY));
         CHECK(l.entry & 1);
-        CHECK_EQ(l.table_at, 0);
         CHECK_EQ(l.stack_top, BASE + sizeof arena - 32 - ARGS);
         CHECK_EQ(l.stack_top - l.stack_low, LOAD_STACK);
         CHECK_EQ(load(), 0);
@@ -161,6 +160,7 @@ TEST(files) {
 TEST(headers) {
     static const struct { uint32_t at, v; uint8_t bytes; const char *says; } E[] = {
         { 0, 'x', 1, "not a program file" },
+        { 0, 0x46464159, 4, "the program is in an old format: build or install it again" },     // "YAFF"
         { 4, 2, 1, "not a program for this board" },
         { 5, 2, 1, "not a program for this board" },
         { MACHINE, 62, 2, "not a program for this board" },

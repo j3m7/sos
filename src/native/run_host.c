@@ -339,8 +339,6 @@ static uint32_t own_size(const prog_t *p, const codeload_heads_t *is, uint32_t c
 static const char *read_heads(fs_file_t *f, bool lib, codeload_heads_t *is) {
     uint64_t size = fs_size(f);
     memset(is, 0, sizeof *is);
-    if (size < LOAD_HEAD_YAFF)
-        return "not a program file";
     if (!read_at(f, 0, is->head, size < LOAD_HEAD ? (uint32_t)size : LOAD_HEAD))
         return "the file can't be read";
     const char *why;

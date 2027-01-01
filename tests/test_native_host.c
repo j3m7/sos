@@ -564,7 +564,7 @@ static void fresh(void) {
     fs_mem_reset();
     fs_init(&fs_mem_backend);
     char path[512];
-    snprintf(path, sizeof path, "%s/tables-O2", NATIVE_DATA);
+    snprintf(path, sizeof path, "%s/tables.elf", NATIVE_DATA);
     FILE *f = fopen(path, "rb");
     if (!f)
         abort();
@@ -705,8 +705,15 @@ TEST(a_run) {
     memset(&conf, 0, sizeof conf);
 }
 
-static void wish(uint32_t heap) {       // the header's field: `cc -heap-size=N`
-    memcpy(file + 116, &heap, 4);
+static uint32_t note_at(void) {         // SOS's note in `file`
+    for (uint32_t at = 0; at + 28 <= file_len; at += 4)
+        if (!memcmp(file + at, "\4\0\0\0\14\0\0\0\1\0\0\0SOS", 16))
+            return at;
+    abort();
+}
+
+static void wish(uint32_t heap) {       // the note's field: `cc -heap-size=N`
+    memcpy(file + note_at() + 20, &heap, 4);
     CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0755), FS_OK);
 }
@@ -714,7 +721,7 @@ static void wish(uint32_t heap) {       // the header's field: `cc -heap-size=N`
 TEST(memory_a_program_asks_for) {
     static const struct { uint32_t heap; const char *line; uint32_t from, to; } S[] = {
         { 3u << 20, "native /prog", 3u << 20, (3u << 20) + 100000 }, { 1000, "native /prog", 32 * 1024, 100000 },
-        { UINT32_MAX, "native /prog", 2u << 20, 2u << 20 },             // it doesn't say
+        { 0, "native /prog", 2u << 20, 2u << 20 },             // it doesn't say
         { 3u << 20, "native -m 256K /prog", 256 * 1024, 256 * 1024 },   // `-m` has the last word
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
@@ -780,7 +787,11 @@ static fs_err_t read_seen(fs_file_store_t *f, void *buf, size_t n, size_t *got) 
 TEST(loads_block_by_block) {
     fresh();
     native("native /prog");
-    load_piece_t data = t->at.piece[LOAD_DATA];
+    load_piece_t data = { 0 };
+    unsigned n = 0;
+    for (unsigned i = 0; i < LOAD_PIECES; i++)
+        if (t->at.piece[i].len)
+            data = t->at.piece[n = i];
     loaded();
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!step(false));
@@ -791,7 +802,15 @@ TEST(loads_block_by_block) {
     memset(file + end, 0, more);
     file_len += more;
     data.len += more;
-    memcpy(file + 16, &data.len, 4);
+    for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32) {
+        uint32_t s[8];                  // type, place in the file, address, -, bytes in the file, in memory
+        memcpy(s, file + at, sizeof s);
+        if (s[0] == 1 && s[1] == data.from) {
+            s[4] += more;
+            s[5] += more;
+            memcpy(file + at, s, sizeof s);
+        }
+    }
     CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
     fs_backend_t seen = fs_mem_backend;
     seen.read = read_seen;
@@ -799,7 +818,7 @@ TEST(loads_block_by_block) {
     fs_init(&seen);
     read_calls = read_ends = read_across = 0;
     native("native /prog");
-    CHECK(t->at.piece[LOAD_DATA].from % 4096 && t->at.piece[LOAD_DATA].len == data.len);
+    CHECK(t->at.piece[n].from % 4096 && t->at.piece[n].len == data.len);
     loaded();
     CHECK_EQ(read_across, 0);
     CHECK(read_ends > 0);
@@ -863,26 +882,10 @@ TEST(an_elf_file) {
         CHECK(!step(false));
         nothing_held();
     }
-    // The heap it asks for, in its note.
-    fresh();
-    elf("tables.elf");
-    uint32_t heap = 3u << 20, note = 0;
-    for (uint32_t at = 0; at + 28 <= file_len && !note; at += 4)
-        if (!memcmp(file + at, "\4\0\0\0\14\0\0\0\1\0\0\0SOS", 16))
-            note = at;
-    CHECK(note);
-    memcpy(file + note + 20, &heap, 4);
-    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
-    native("native /prog");
-    CHECK(t && !failed && asked > heap && asked < heap + 100000);
-    loaded();
-    core1_ends(NATIVE_EXITED, 0);
-    CHECK(!step(false));
-    nothing_held();
     // Refused, with the reason; and each read that can fail.
     fresh();
     elf("tables.elf");
-    file[note] = 5;
+    file[note_at()] = 5;
     CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
     native("native /prog");
     CHECK(failed && strstr(said, "isn't built for SOS"));
@@ -895,12 +898,13 @@ TEST(an_elf_file) {
         CHECK(failed && strstr(said, "can't be read"));
         nothing_held();
     }
-    static const char *const cut[] = { "", "\177ELF" };
-    for (unsigned i = 0; i < 2; i++) {
+    static const char *const not_one[][2] = { { "", "not a program file" }, { "\177ELF", "not a program file" },
+                                            { "YAFF\x06", "in an old format: build or install it again" } };
+    for (unsigned i = 0; i < 3; i++) {
         fresh();
-        CHECK_EQ(fs_mem_put("/prog", cut[i], strlen(cut[i])), FS_OK);
+        CHECK_EQ(fs_mem_put("/prog", not_one[i][0], strlen(not_one[i][0])), FS_OK);
         native("native /prog");
-        CHECK(failed && strstr(said, "not a program file"));
+        CHECK(failed && strstr(said, not_one[i][1]));
         nothing_held();
     }
 }

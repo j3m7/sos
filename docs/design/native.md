@@ -1,7 +1,7 @@
 # Native programs on core 1, up to a C compiler that compiles itself: design note
 
 *Programs are made by our own compiler now and are ELF files ([program-file.md](program-file.md)). What this note says of the TinyCC
-fork and of YAFF is how it was decided and built before; SOS still runs YAFF files.*
+fork and of its format, YAFF, is how it was decided and built before; both are gone since 2026-12-31 (§12.1).*
 
 Status (2026-12-25): phases 0 to 2 of §9 are done: the compiler was measured on a PC, and the box (§4)
 held in its test on a board, in test builds only. **Phase 3 (§12) is under way:** programs load,
@@ -424,69 +424,17 @@ every preset until then), and refused for any other board. An independent review
 
 ### 12.1 The loader
 
-The format is YAFF version 6 of the pinned compiler (§6). ELF files are taken beside it, and will replace it:
-[program-file.md](program-file.md). An executable of its, linked against archives
-only, imports nothing, and nothing patches its code. The file is, in this order: the header, its name,
-the architecture section, the tables, then code, PLT, constants, data and the table of addresses (the
-GOT). `.bss` lies between data and GOT and isn't in the file. Code finds its data through r9, which holds
-**the GOT's address**.
+The file is an ELF file: [program-file.md](program-file.md) says what is in it, what is refused and how its addresses are put in. Until 2026-12-31 there was a
+loader for YAFF version 6 too, the format of the compiler before ours (§6): code that finds its data through a table of addresses (r9),
+constants that the program could write, as the format doesn't tell where they end, and three kinds of fix-ups. Such a file is refused now, with a message that says
+it has to be built or installed again. The code is in git, up to 14222a35c.
 
-**Core 0 reads the header and the first 12 bytes of the architecture section** when the program is
-started, and from them, the file's size and the arena's it works out the layout, in one pure function: the
-program's MPU table follows from it. That is where a hostile file meets privileged code, so it is small and
-has a fuzzer from its first PR.
-
-| Region | Contents |
-|---|---|
-| Code | code, PLT |
-| Data | constants, data, `.bss`, GOT, the file's tables until they are used, heap, stack |
-
-**Refused:**
-- another magic, version, machine or module type; code and data not separate; no code, or an entry
-  (without its Thumb bit) outside it;
-- an import: a library, or more than the one empty symbol every file has. A weak function that nothing
-  defines is one too. A copy relocation, an
-  `init_length` other than 0;
-- **names of its own** (exports, and relocations by them): a file has them only for global names it takes
-  the address of, and `-fvisibility=hidden` leaves none but global labels in assembly code. So the loader
-  never reads the symbol tables. The build script and the compiler on the board set the option; the
-  refusal names it;
-- required hardware that isn't there or that the box keeps closed: a double-precision floating point unit,
-  the double coprocessor. Doubles are done in software at first, so the build uses the matching option
-  of the compiler;
-- a section or a table outside the file, or past `debug_offset` when there is debug data (it is never
-  loaded); constants longer than the data; a GOT that isn't whole entries of 8 bytes; a sum that
-  overflows;
-- a `data_alignment` that isn't a power of two up to 4096, or its offset not below it. The data region
-  starts on the MPU's 32 bytes, and the constants at the first address in it from which the data after
-  them gets the asked offset;
-- no room for all of it, the stack and the tables included; a file that shrank while it was read.
-
-**The constants can be written**, by their own program only. The format would let them go with the code
-(`const_rodata_length`), but it can't tell the address after the last constant, where a loop over a table
-ends, from that of the first datum: apart from each other, such a loop would run on.
-
-The constants, the data, `.bss` and the GOT keep the distances they were linked with, so the
-GOT's image from the file is copied to after `.bss`, and r9 follows from that.
-
-`stack_size` is honoured (its "default" value means 32 KB, and 4 KB is the least). `heap_size` is
-what the heap is to be at least: the arena is made large enough for it, unless the command line says how large
-it is (§6). The heap is what is left. The hot-text hint is ignored.
+**Core 0 reads the header, the program headers and SOS's note** when the program is started, and from them, the file's size and the arena's it works out
+the layout, in one pure function: the program's MPU table follows from it. That is where a hostile file meets privileged code, so it is small and has a fuzzer.
 
 **The addresses are fixed up inside the box**, by a small routine of the firmware's. It is the first
-thing that runs, unprivileged, under the program's own MPU table. In the format's order:
-1. the GOT entries no relocation names: the compiler leaves a label's address (`&&label`) there. From
-   entry 3 on, a value other than 0 and below the length of code and PLT gets the code's base; entries 0
-   to 2 are the linker's own;
-2. the local relocations, the constants' anchor (GOT entry 3) among them;
-3. the data relocations.
-
-An offset into **code** counts from the start of the code, PLT included. An offset into **data**, of a value
-or of the place to patch, counts from the start of the constants. A place needn't be on a word: a pointer
-in a packed structure isn't. A code address has its Thumb bit already. A local relocation names
-its place by the GOT entry's number, 8 bytes each. Then the routine clears the tables and gives back r9, with which
-privileged code starts the program. A hostile table makes it fault or damage its own program, as a wrong pointer in the program
-would. It checks its bounds all the same, to say "damaged" and not "fault".
+thing that runs, unprivileged, under the program's own MPU table, and gives back r9, with which privileged code starts the program. A hostile table
+makes it fault or damage its own program, as a wrong pointer in the program would. It checks its bounds all the same, to say "damaged" and not "fault".
 - **It runs in flash, where it lies in the firmware**, and isn't copied. For it alone the program's table has a third region, read and
   run, over exactly its section (`native_fix`, whole lines of 32 bytes, filled with `udf`). Privileged code takes that region away
   again when the routine has ended, before the program's first instruction, and a program that faults or is stopped inside the
@@ -502,12 +450,6 @@ straight where it goes, for up to 20 ms per pass of its loop, as the file comman
 at a time (a read across two blocks takes three card commands instead of one), with the
 arguments, and tells core 1 to go on. Core 1 is the task's from the start, so nothing else can take it or
 its memory meanwhile, and a stop works as at any other time.
-
-**Checked with real files** (2026-12-24): four programs of the repository `sos-native`, at `-O0` and
-`-O2`. Each fix-up gives the address the linker had written, moved with its section. The compiler has to
-be built with `-DTARGETOS_YasOS=1`, its own system, whose defaults the format needs, and called with
-`-ccompat`, since it reads a C of its own otherwise. None of them has run yet: that is the first
-board run's.
 
 ### 12.2 A call, step by step
 

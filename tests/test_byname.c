@@ -780,19 +780,19 @@ TEST(which_names_the_reason_a_run_gives_gate_first_then_the_mark_for_the_runs_cr
     CHECK_EQ(exec_asked, BYNAME_SH);
 }
 
-#define NATIVE_FILE "YAFF\x06"
+#define NATIVE_FILE "\177ELF\x01"
 
 TEST(a_native_program_is_told_by_its_first_four_bytes) {
     char shown[BYNAME_SHOW_MAX + 1];
-    CHECK_EQ(first("YAFF", 4, shown), BYNAME_NATIVE);
     CHECK_EQ(first("\177ELF", 4, shown), BYNAME_NATIVE);
     CHECK_EQ(first("\177EL", 3, shown), BYNAME_SH);
     CHECK(!shown[0]);
-    CHECK_EQ(first("YAFF\x06\0\0#!/x\n", 12, shown), BYNAME_NATIVE);
-    CHECK_EQ(first("YAF", 3, shown), BYNAME_SH);        // cut short: not one
-    CHECK_EQ(first("yaff", 4, shown), BYNAME_SH);
-    CHECK_EQ(first(" YAFF", 5, shown), BYNAME_SH);
-    CHECK_EQ(first("#!YAFF\n", 7, shown), BYNAME_REFUSED);
+    CHECK_EQ(first("\177ELF\0\0#!/x\n", 11, shown), BYNAME_NATIVE);
+    CHECK_EQ(first("\177elf", 4, shown), BYNAME_SH);
+    CHECK_EQ(first(" \177ELF", 5, shown), BYNAME_SH);
+    CHECK_EQ(first("#!\177ELF\n", 7, shown), BYNAME_REFUSED);
+    CHECK_EQ(first("YAFF\x06", 5, shown), BYNAME_NATIVE);       // the format before: refused when it starts, never run line by line
+    CHECK_EQ(first("YAF", 3, shown), BYNAME_SH);
     CHECK(!strcmp(byname_runner(BYNAME_NATIVE), "native") && !strcmp(byname_runner(BYNAME_LUA), "lua") &&
           !strcmp(byname_runner(BYNAME_SH), "sh"));
     CHECK(byname_is_app(BYNAME_NATIVE) && byname_is_app(BYNAME_LUA) && !byname_is_app(BYNAME_SH) &&

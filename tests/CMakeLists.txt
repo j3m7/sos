@@ -684,13 +684,7 @@ add_executable(test_openfiles test_openfiles.c ${SOS_ROOT}/src/files/openfiles.c
 target_include_directories(test_openfiles PRIVATE ${SOS_ROOT}/src)
 add_test(NAME openfiles COMMAND test_openfiles)
 
-# src/native/load.c and load_fix.c: a native program's file laid out and its addresses put in (native.md
-# §12.1); and that load_fix() needs nothing outside itself, asked of the firmware's compiler.
-add_executable(test_native_load test_native_load.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
-target_include_directories(test_native_load PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_native_load PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
-add_test(NAME native_load COMMAND test_native_load)
-# ... and an ELF file's (src/native/load_elf.c, docs/design/program-file.md).
+# src/native/load*.c: a native program's file laid out and its addresses put in (docs/design/program-file.md).
 add_executable(test_native_elf test_native_elf.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 target_include_directories(test_native_elf PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_native_elf PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
@@ -3438,12 +3432,10 @@ sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_S
 sos_fuzz(openfiles ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
-# A native program's file, and its tables alone.
-sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
+# A native program's file, and with shared libraries.
 sos_fuzz(parts)                                                  # what programs share, step by step
 sos_fuzz(native_elf ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 sos_fuzz(native_lib ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
-sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the
 # result (ext4, tests/fuzz/ext4_model.h).
 sos_fuzz(path ${SOS_ROOT}/src/files/path.c)

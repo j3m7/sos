@@ -3,7 +3,7 @@
 **Decided (the user, 2026-12-30 and 12-31), nothing built.** The library is to be built, not only tried (§10). The order: the switch to our own compiler; musl's stdio; the first optimisations; sharing a
 program's own code ([shared-code.md](shared-code.md)); then the shared C library, as below. In the user's words: "Let's go with your proposed order. Do stdio before
 then so we can be weaned off the old code. Keep the old loader format so we can do a/b testing while we optimize." So the older file
-format, YAFF, and its loader stay until the optimisations are done, and musl is taken whatever this trial shows.
+format, YAFF, and its loader stayed until the optimisations were done (they went on 2026-12-31), and musl is taken whatever this trial shows.
 
 It continues [program-file.md](program-file.md) §8 and §9: the format is decided (FDPIC as its ABI says), and
 this is the smallest thing that shows whether it works on our boards. Shared libraries
