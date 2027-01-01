@@ -65,6 +65,8 @@ bool codecopy_give_way(size_t n);
 
 // --- for `progmem` (shell/codecopy_cmd.h) ---
 bool codecopy_runs(const part_t *p);    // this code runs from a copy
+// Before a start takes memory, so that what is kept for good doesn't lie behind it. False: no memory, and starts aren't counted.
+bool codecopy_counts(void);
 // A program has its code and its libraries: each of them was started, once. And it is over, for each that was.
 void codecopy_started(const part_t *p);
 void codecopy_ended(const part_t *p);
@@ -89,6 +91,7 @@ static inline uint32_t codecopy_at(const codearea_copy_t *c) { (void)c; return 0
 static inline void codecopy_made(void) { }
 static inline bool codecopy_off(void) { return true; }
 static inline void codecopy_poll(void) { }
+static inline bool codecopy_counts(void) { return false; }
 static inline void codecopy_started(const part_t *p) { (void)p; }
 static inline void codecopy_ended(const part_t *p) { (void)p; }
 static inline void codecopy_rest(bool rest) { (void)rest; }

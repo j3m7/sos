@@ -211,6 +211,25 @@ TEST(how_much_it_is_used) {
                      "counted since the board started, 2 h 46 min ago\n3 copies made, 0 made room\n"));
     use.lost = true;
     CHECK(strstr(shows(), "\n     ?      ?           ?     1   96 KB  aaaaaaaa  foil\n"));
+    use.lost = false;
+    // In the middle of it one is started for the first time, and a copy gets a free place before the others': each is shown once.
+    begin(codecopy_cmd_use);
+    CHECK(step(false));
+    started(0xaa, "/var/bin/foil", false, 9999);
+    while (step(false))
+        ;
+    CHECK(strstr(out, "\n     1      0         now     1   96 KB  aaaaaaaa  foil\n") && !strstr(strstr(out, "foil") + 1, "foil"));
+    ended(0xaa, 10000);
+    counted = false;                    // nothing was started when it began
+    begin(codecopy_cmd_use);
+    counted = true;
+    while (step(false))
+        ;
+    CHECK(strstr(out, "  foil\n") && strstr(out, "  cc\n") && strstr(out, "  irc\n"));
+    // Two copies of one: the good one is shown.
+    codearea_damaged(&area, cc);
+    copy(0x5a, "cc", 31);
+    CHECK(strstr(shows(), "  248 KB  5a5a5a5a  cc\n") && !strstr(strstr(out, "  cc\n") + 1, "  cc\n") && !strstr(out, "now     -"));
     // Nothing while there is no room; it can be stopped; no memory.
     begin(codecopy_cmd_use);
     room = false;

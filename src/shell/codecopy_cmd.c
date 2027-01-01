@@ -72,6 +72,21 @@ typedef struct {
     uint8_t order[CODEUSE_LINES];       // as they were at the start
 } use_t;
 
+// The good one, if there is another with the same key: that is damaged, or goes.
+static const codearea_copy_t *copy_of(const codearea_t *a, const uint8_t *key) {
+    const codearea_copy_t *is = NULL;
+    for (unsigned i = 0; a && i < CODEAREA_COPIES; i++) {
+        const codearea_copy_t *c = &a->copy[i];
+        if (c->state != CODEAREA_FREE && !memcmp(c->hash, key, CODEUSE_KEY) && (!is || c->state == CODEAREA_GOOD))
+            is = c;
+    }
+    return is;
+}
+
+static bool was_shown(const use_t *j, const codeuse_t *u, const codeuse_line_t *l) {
+    return l && memchr(j->order, (int)(l - u->line), j->lines);
+}
+
 static bool use_step(shell_t *sh, void *arg, bool cancel) {
     use_t *j = arg;
     const codearea_t *a = codecopy_area();
@@ -85,15 +100,16 @@ static bool use_step(shell_t *sh, void *arg, bool cancel) {
     if (!shell_job_room(sh, 2 * PROGMEM_LINE))
         return true;
     if (j->i < j->lines) {
-        l = u ? &u->line[j->order[j->i++]] : NULL;
-        for (unsigned k = 0; l && a && (c = codearea_list(a, k)) && memcmp(c->hash, l->key, sizeof l->key); k++)
-            ;
-        if (!l || !l->starts)
+        const unsigned i = j->order[j->i++];
+        if (!u)
             return true;
-    } else {
-        c = a && j->i - j->lines < CODEAREA_COPIES ? codearea_list(a, j->i++ - j->lines) : NULL;
-        if (c && u && codeuse_find(u, c->hash))
-            return true;                // it was shown
+        l = &u->line[i];
+        c = copy_of(a, l->key);
+    } else if (a && j->i - j->lines < CODEAREA_COPIES) {        // by its place in the list, which it keeps
+        c = &a->copy[j->i++ - j->lines];
+        l = u ? codeuse_find(u, c->hash) : NULL;
+        if (c->state == CODEAREA_FREE || was_shown(j, u, l))
+            return true;                // else it may have been started since the order was made
     }
     if (l || c) {
         if (!j->n++)

@@ -582,8 +582,10 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     why = read_heads(&p->file, false, &is);
     uint32_t align, code = why ? 0 : load_code(is.head, is.more, fs_size(&p->file), &align), libs = 0;
     const uint32_t size = why ? 0 : own_size(p, &is, code);
-    if (code)                           // first: what is left is the arena's
+    if (code) {                         // first: what is left is the arena's
+        codecopy_counts();
         why = codeload_begin(&p->load, &p->has[0], &p->file, path, &is, code, align, false, cred);
+    }
 #ifdef SOS_SHARED_LIBS
     if (!why && code)
         why = find_libs(p, cred, &is, &libs);
@@ -700,10 +702,10 @@ static bool load_failed(prog_t *p, const char *why) {
 
 static bool load_done(prog_t *p) {
     file_done(p);
-    for (unsigned i = 0; i < MODULES; i++)      // code of its own alone is in no list, and isn't counted
+    p->counted = codecopy_counts();             // now: one that isn't counted doesn't end for another either
+    for (unsigned i = 0; p->counted && i < MODULES; i++)        // code of its own alone is in no list, and isn't counted
         if (p->has[i].part.part)
             codecopy_started(p->has[i].part.part);
-    p->counted = true;
     memcpy((void *)(uintptr_t)p->task->at.stack_top, p->args, p->args_len);
     heap_release(HEAP_NATIVE, p->args);
     p->args = NULL;

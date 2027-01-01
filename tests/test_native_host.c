@@ -4883,8 +4883,8 @@ TEST(a_copy_without_the_list) {
         CHECK(is_loaded(0) && from_flash(0) == !bad && version_of(0) == 0 && c->users == !bad);
         ends_at(0);
         if (bad) {                              // another file of the same length: read twice once, and remembered
+            code_of(c)[in_code] ^= 1;           // before its record is gone
             codecopy_forget();
-            code_of(c)[in_code] ^= 1;
             put_version("/var/bin/x", 1, 0755);
             for (int k = 0; k < 3; k++) {
                 read_bytes = 0;

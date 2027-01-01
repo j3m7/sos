@@ -58,14 +58,15 @@ void codecopy_forget(void) {
 
 static uint32_t uptime_s(void) { return (uint32_t)(time_us_64() / 1000000); }
 
-void codecopy_started(const part_t *p) {
-    if (!use) {
-        use = heap_alloc_from(HEAP_NATIVE, HEAP_POOL_PSRAM, sizeof *use);
-        if (!use)
-            return;
+bool codecopy_counts(void) {
+    if (!use && (use = heap_alloc_from(HEAP_NATIVE, HEAP_POOL_PSRAM, sizeof *use)))
         memset(use, 0, sizeof *use);
-    }
-    codeuse_start(use, p->hash, p->file->path, p->code, codecopy_runs(p), uptime_s());
+    return use;
+}
+
+void codecopy_started(const part_t *p) {
+    if (use)
+        codeuse_start(use, p->hash, p->file->path, p->code, codecopy_runs(p), uptime_s());
 }
 
 void codecopy_ended(const part_t *p) {
