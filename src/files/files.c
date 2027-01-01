@@ -489,22 +489,6 @@ bool files_remove_made(shell_t *sh, const char *cmd, const fs_cred_t *who, const
     return false;
 }
 
-// files_install_part_as()'s step before the rename: `part` is private until here. The owner
-// first, then the mode, as fs_take_mode().
-static fs_err_t take_perm(const fs_cred_t *who, const char *part, const files_perm_t *from) {
-    unsigned mode = from->mode & 0777u & ~FS_UMASK;
-    if (fs_cred_is_root(who)) {
-        if (from->uid || from->gid) {
-            fs_err_t err = fs_set_owner(who, part, from->uid, from->gid);
-            if (err != FS_OK)
-                return err;
-        }
-    } else if (from->gid != who->gid) {
-        mode = (mode & ~0070u) | (mode & (mode << 3) & 0070u);
-    }
-    return mode == FS_MODE_FILE_PRIVATE ? FS_OK : fs_set_mode(who, part, mode);
-}
-
 // One rename puts the .part in place. With `replace` it is a replacing one (FS_RENAME_REPLACE): a
 // file at `dest` gives way in the same change to the card, so the name has the old file or the
 // new one whenever the power goes, and no other name is used on the way. Without it the rename
@@ -543,7 +527,7 @@ static files_install_t install_part(shell_t *sh, const char *cmd, const char *wh
     }
     call_ahead();               // each look is a walk of the path
     if (err == FS_OK)
-        err = from ? take_perm(who, part, from) : fs_take_mode(who, part, dest, fresh);
+        err = from ? fs_take_perm(who, part, from->mode, from->uid, from->gid) : fs_take_mode(who, part, dest, fresh);
     if (err == FS_OK) {
         call_ahead();
         err = fs_rename(who, part, dest, replace ? FS_RENAME_REPLACE : 0);

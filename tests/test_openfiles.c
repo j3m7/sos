@@ -569,7 +569,7 @@ TEST(hostile_requests) {
     CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_RDONLY, 0, 0, 0, SOS_PATH_MAX), 3);
     CHECK_EQ(serve(SOS_CALL_READ, 3, 0xFFFFFFFFu, 0, 0, 0), SOS_IO_MAX);
     CHECK_EQ(serve(SOS_CALL_NONE, 0, 0, 0, 0, 0), -SOS_ENOSYS);
-    CHECK_EQ(serve(25, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(26, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(29, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(0xFFFFFFFFu, 0, 0, 0, 0, 0), -SOS_ENOSYS);
 }
@@ -1245,6 +1245,54 @@ TEST(a_file_goes_only_if_it_is_still_that_one) {
     CHECK_EQ(unlink_if("", is), -SOS_ENOENT);
 }
 
+// What the built-in gzip gives its output: fs_take_perm(). Private until then, and by the open file, whatever its name leads to.
+TEST(a_file_takes_the_mode_and_owner_of_an_open_one) {
+    static const struct { const fs_cred_t *who; unsigned mode; uint16_t uid, gid; unsigned want; } S[] = {
+        { &FS_ROOT, 0666, 1001, 1002, 0644 }, { &FS_ROOT, 0640, 0, 0, 0640 }, { &FS_ROOT, 0600, 1001, 1001, 0600 }, { &FS_ROOT, 0777, 0, 1002, 0755 },
+        { &ALICE, 0664, 1001, 1002, 0644 }, { &ALICE, 0654, 1001, 1002, 0644 },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        setup_pub(S[i].who);
+        CHECK_EQ(fs_mem_put("/pub/in", "in", 2), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/in", S[i].uid, S[i].gid), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/in", S[i].mode), FS_OK);
+        int32_t out = c_open("new", UNFINISHED, 0666);              // wider than private at first
+        int32_t in = c_open("in", SOS_O_RDONLY, 0);
+        CHECK(out == 3 && in == 4);
+        CHECK_EQ(c_close(out), 0);
+        // Somebody puts another file at the input's name.
+        CHECK_EQ(fs_rename(&FS_ROOT, "/pub/in", "/pub/away", 0), FS_OK);
+        CHECK_EQ(fs_mem_put("/pub/in", "theirs", 6), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/in", BOB.uid, BOB.gid), FS_OK);
+        n_told = 0;
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)in, 0), 0);
+        CHECK_EQ(n_told, 1);
+        bool root = S[i].who == &FS_ROOT;
+        who_has("/pub/new", root ? S[i].uid : S[i].who->uid, root ? S[i].gid : S[i].who->gid, S[i].want);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", 9, 0), -SOS_EBADF);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "nothing", (uint32_t)in, 0), -SOS_ENOENT);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "away", (uint32_t)in, 0), -SOS_ESTALE);      // not one it is making
+        who_has("/pub/away", S[i].uid, S[i].gid, S[i].mode);
+        ends();
+        CHECK(!is_there("/pub/new"));           // still unfinished
+    }
+    // A failure on the way leaves it private.
+    for (int what = 0; what < 2; what++) {
+        setup_pub(&FS_ROOT);
+        CHECK_EQ(fs_mem_put("/pub/in", "in", 2), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/in", 1001, 1001), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/in", 0644), FS_OK);
+        CHECK_EQ(c_close(c_open("new", UNFINISHED, 0600)), 0);
+        CHECK_EQ(c_open("in", SOS_O_RDONLY, 0), 3);
+        fs_mem_fail(what ? FS_MEM_SET_MODE : FS_MEM_SET_OWNER, 1, FS_IO);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", 3, 0), -SOS_EIO);
+        fs_mem_fail(FS_MEM_SET_MODE, 0, FS_OK);
+        fs_mem_fail(FS_MEM_SET_OWNER, 0, FS_OK);
+        CHECK_EQ(mode_of("/pub/new"), 0600);
+        ends();
+    }
+}
+
 TEST(a_mode_that_only_loses_bits) {
     setup_pub(&ALICE);
     sos_stat_t st = made("d", 0755);
@@ -1366,6 +1414,7 @@ TEST_MAIN(
     RUN(a_rename_that_takes_the_permissions_of_a_file);
     RUN(a_directory_is_finished_only_if_it_is_still_that_one);
     RUN(a_file_goes_only_if_it_is_still_that_one);
+    RUN(a_file_takes_the_mode_and_owner_of_an_open_one);
     RUN(a_mode_that_only_loses_bits);
     RUN(hostile_looks_and_changes);
     RUN(a_directory_that_somebody_works_in);

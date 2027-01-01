@@ -822,7 +822,7 @@ static const char *call_name(prog_t *p) {
         [SOS_CALL_RMDIR] = "rmdir", [SOS_CALL_CHMOD] = "chmod", [SOS_CALL_FSYNC] = "fsync",
         [SOS_CALL_UTIMENS] = "utimens", [SOS_CALL_FSETATTR] = "fsetattr",
         [SOS_CALL_KEEP] = "keep", [SOS_CALL_RENAME_AS] = "rename as", [SOS_CALL_SETATTR_IF] = "setattr if",
-        [SOS_CALL_UNLINK_IF] = "unlink if",
+        [SOS_CALL_UNLINK_IF] = "unlink if", [SOS_CALL_TAKE_PERM] = "take perm",
         [SOS_CALL_MKDIR_STAT] = "mkdir stat", [SOS_CALL_PROGRESS] = "progress",
         [SOS_CALL_OPENDIR] = "opendir", [SOS_CALL_READDIR] = "readdir", [SOS_CALL_CLOSEDIR] = "closedir",
         [SOS_CALL_GETCWD] = "getcwd", [SOS_CALL_TIME] = "time", [SOS_CALL_SCREEN_OPEN] = "screen open",

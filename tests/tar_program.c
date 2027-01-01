@@ -70,7 +70,7 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     const char *path = (const char *)a;
     bool by_path = number == SOS_CALL_OPEN || (number >= SOS_CALL_STAT && number <= SOS_CALL_CHMOD) || number == SOS_CALL_UTIMENS ||
                    (number >= SOS_CALL_KEEP && number <= SOS_CALL_OPENDIR) || number == SOS_CALL_MKDIR_STAT ||
-                   number == SOS_CALL_UNLINK_IF;
+                   number == SOS_CALL_UNLINK_IF || number == SOS_CALL_TAKE_PERM;
     tar_program_calls++;
     if (tar_program_before) {
         char name[SOS_PATH_LONG + 1] = "";
@@ -118,6 +118,7 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     case SOS_CALL_UNLINK:
     case SOS_CALL_RMDIR:
     case SOS_CALL_KEEP:
+    case SOS_CALL_TAKE_PERM:
     case SOS_CALL_OPENDIR:
         return serve(number, (uint32_t)c, (uint32_t)d, 0, 0, path, b, NULL, 0, NULL);
     case SOS_CALL_STAT:

@@ -25,7 +25,7 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 25, 29, 50, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 26, 29, 50, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
 }
@@ -99,6 +99,7 @@ TEST(asks) {
         { SOS_CALL_RENAME_AS, { C, 5, D, 7 | SOS_RENAME_NEW | SOS_RENAME_PERM(3) }, { 5, SOS_RENAME_NEW | SOS_RENAME_PERM(3) }, { { C, 5 }, { D, 10 } }, { 0 } },
         { SOS_CALL_RENAME_AS, { C, 5, D, 511 | SOS_RENAME_NEW }, { 5, SOS_RENAME_NEW }, { { C, 5 }, { D, 511 } }, { 0 } },
         { SOS_CALL_SETATTR_IF, { C, 5, D, 28 }, { 5 }, { { C, 5 }, { D, 28 } }, { 0 } },
+        { SOS_CALL_TAKE_PERM, { C, 5, 4, 9 }, { 4 }, { { C, 5 } }, { 0 } },
         { SOS_CALL_UNLINK_IF, { C, 5, D, 12 }, { 5 }, { { C, 5 }, { D, 12 } }, { 0 } },
         { SOS_CALL_MKDIR_STAT, { C, 5, 0700 | 48u << 16, D }, { 0700, 48 }, { { C, 5 } }, { D, 48 } },
         { SOS_CALL_PROGRESS, { C, 160, 7 }, { 7 }, { { C, 160 } }, { 0 } },
@@ -154,7 +155,7 @@ TEST(asks_with_bad_spans) {
         { SOS_CALL_OPEN, 0, 1, false }, { SOS_CALL_STAT, 0, 1, false }, { SOS_CALL_STAT, 2, 3, true },
         { SOS_CALL_ACCESS, 0, 1, false }, { SOS_CALL_UNLINK, 0, 1, false }, { SOS_CALL_RENAME, 0, 1, false },
         { SOS_CALL_RENAME, 2, 3, false }, { SOS_CALL_MKDIR, 0, 1, false }, { SOS_CALL_RMDIR, 0, 1, false },
-        { SOS_CALL_CHMOD, 0, 1, false }, { SOS_CALL_KEEP, 0, 1, false }, { SOS_CALL_RENAME_AS, 0, 1, false },
+        { SOS_CALL_CHMOD, 0, 1, false }, { SOS_CALL_KEEP, 0, 1, false }, { SOS_CALL_TAKE_PERM, 0, 1, false }, { SOS_CALL_RENAME_AS, 0, 1, false },
         { SOS_CALL_RENAME_AS, 2, 3, false },
         { SOS_CALL_PROGRESS, 0, 1, false }, { SOS_CALL_OPENDIR, 0, 1, false }, { SOS_CALL_READ, 1, 2, true },
         { SOS_CALL_FSTAT, 1, 2, true }, { SOS_CALL_READDIR, 1, 2, true }, { SOS_CALL_WRITE, 1, 2, false },

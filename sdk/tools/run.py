@@ -21,7 +21,7 @@ FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an op
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
-one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call.
+one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call, nor 24, 25 and 49.
 A program's shared libraries come from <directory>/lib, from LIBS, or without either from sdk/out, and lie behind its arena."""
 import fcntl
 import base64
@@ -627,7 +627,7 @@ class Program:
                 if err != "do":
                     return -int(err)
                 subprocess.run(["sh", "-c", os.environ["DO"]], cwd=self.root, check=True)
-        if name == "1w" or n in (9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 23) or n == 4 and a[0] > 2:
+        if name == "1w" or n in (9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 23, 24, 25) or n == 4 and a[0] > 2:
             self.changes += 1
             if self.changes == int(os.environ.get("CUT", 0)):
                 print("the power is cut before call", name, flush=True)
@@ -755,6 +755,14 @@ class Program:
                 os.utime(at, ns=(time.time_ns() if nsec == 0x3fffffff else sec * 10**9 + nsec,) * 2)
             if mode != 0xffffffff:
                 os.chmod(at, mode & (s.st_mode if flags else 0o777) & 0o777)
+            return 0
+        if n in (24, 25) and os.environ.get("SOS_OLD"):
+            return -38
+        if n == 25:                     # an unfinished file takes an open one's mode (the owner is the same here)
+            mode = os.fstat(self.fd(a[2])).st_mode
+            if os.stat(path(a[0], a[1])).st_ino not in self.marks():
+                return -116
+            os.chmod(path(a[0], a[1]), mode & 0o755)
             return 0
         if n == 24:                     # a file goes, if it is still that one
             at = path(a[0], a[1])
