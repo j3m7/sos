@@ -1,15 +1,17 @@
 # base: commands of SOS as programs
 
 The full-screen commands that are to leave the firmware, in C over the shared library [`libscreen`](../libscreen/README.md), for a Pico
-Plus 2 W. So far `less`; `edit` and `man` follow. There is no package of them yet: `pkg` refuses one with the name of a built-in command, and `less`
-is one. Until the built-in goes, the program is started by its path:
+Plus 2 W. So far `less` and `edit`; `man` follows. There is no package of them yet: `pkg` refuses one with the name of a built-in command, and both
+are that. Until the built-ins go, the programs are started by their path:
 
 ```
 /var/bin/less <file>
 <command> | /var/bin/less
+/var/bin/edit <file>
 ```
 
-It needs the packages `libc`, and `libscreen` 1.1.0 or later: with an older one it doesn't start, and SOS says what is missing.
+They need the packages `libc`, and `libscreen` 1.2.0 or later (1.1.0 for `less`): with an older one they don't start, and SOS says what is missing. `edit`
+needs a firmware that knows unfinished files (after 1 January 2027), or it saves nothing.
 
 ## less
 
@@ -20,7 +22,22 @@ It has the keys and the search of the built-in `more` (`man more`), as its pager
 - **Ctrl-C** first stops reading a pipe that still brings something, and leaves after that. `q` leaves at once.
 - **Without a terminal,** in the middle of a pipe or with its output in a file, it passes the text on as `cat` does.
 
-## Building it
+## edit
+
+It has the keys of the built-in `edit` (`man edit`), as its editor is the same source, and saves in the same steps: the text goes to `<file>.~save`, is
+named `<file>.~edit` once it is whole and on the card, and then replaces the file. So whenever the power goes, the last text saved is whole under one name or another,
+and the next start opens it or, if it is in a `.~save`, names it. What differs from the built-in:
+
+- **The text may grow to 128 KB,** whatever its size was when it was opened.
+- **It opens every file that its user may read,** also those under `/sys` and `/var/conf`. The text is then in the PSRAM while it is edited, where the built-in keeps those in the chip's own memory.
+- **A program that is ended in the middle of a save** leaves no half `.~save`: SOS removes it. After a power cut it stays, as with the built-in.
+- **Ctrl-\ ends it at once,** as every program, and so do `kill` and `core1 stop`: what wasn't saved is gone. The built-in ignores that key.
+- **Somebody else's change while a save writes** is asked about as well, up to the last rename: nothing of the refused save stays beside the file. If the power goes
+  just between the last two renames, the next start offers a `.~edit` that may be made from the text before such a change.
+- **If SOS has no memory left for the screen,** `edit` ends, and what wasn't saved is in `<file>.~save`. It says so.
+- **A file that was deleted while root edited it** comes back as root's, with its old mode. `edit` says so when the file's owner has changed.
+
+## Building them
 
 On a Linux PC, from the top of this repository:
 
@@ -31,4 +48,4 @@ sdk/tools/screen-so.sh build-cc
 apps/base/build.sh build-cc -O2 <directory>
 ```
 
-Its tests are `tests/less.sh`, part of `just test-sdk`.
+The tests are `tests/less.sh` and `tests/edit.sh`, part of `just test-sdk`.
