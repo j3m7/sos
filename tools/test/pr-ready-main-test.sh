@@ -21,7 +21,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 mkdir -p "$tmp"/bin "$tmp"/r/{tools,tests,src,docs,lib/a}
 printf '#!/bin/sh\nexit 0\n' | tee "$tmp/bin/just" "$tmp"/r/tools/{test-changed.py,tidy-changed.sh} >/dev/null
 cd "$tmp/r" || exit 1
-cp "$root/tools/pr-ready.sh" tools/
+cp "$root/tools/pr-ready.sh" "$root/tools/clean-tmp.sh" tools/
 chmod +x "$tmp/bin/just" tools/*
 PATH=$tmp/bin:$PATH
 for f in src/a.c src/b.c lib/a/README.md tests/CMakeLists.txt docs/a.md CMakeLists.txt; do

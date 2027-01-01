@@ -12,6 +12,7 @@ sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tools/libc.sh "$tcc" > /dev/null
 work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 gcc -w -funsigned-char -D_GNU_SOURCE tests/libc/check.c -o "$work/check"
 mkdir -p "$work/root/var/tmp/$(id -u)"            # tmpfile()'s: the emulator's user is this one
 status=0
