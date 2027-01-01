@@ -3248,6 +3248,8 @@ TEST(a_commit_outlives_the_open_write) {
                     kept = kept && holds("/closed", 100);
                 if (ways[w].run == by_replace)
                     kept = kept && holds("/old", 7000);
+                if (ways[w].run == by_a_call_that_doesnt_join)
+                    kept = kept && holds("/keep", 50);      // its own commit, after the group's
                 if (!kept)
                     printf("  committed by %s, %s, %s: lost\n", ways[w].name,
                            much ? "much" : "little", again ? "again" : "the first");
