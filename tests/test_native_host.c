@@ -487,7 +487,8 @@ bool loop_wanted(uint32_t own, uint64_t at) {
     return !following || !following(at);
 }
 void loop_take(uint32_t classes) { woken &= ~classes; }
-void loop_rest_follows(void) {}
+static unsigned rests;
+void loop_rest_follows(void) { rests++; }
 static uint64_t due_at;
 static bool in_loop;                    // main_loop(): what a pass asks for counts as on a board, the earliest
 void loop_due(uint64_t at) { due_at = in_loop && due_at < at ? due_at : at; }
@@ -3404,8 +3405,9 @@ TEST(other_calls_wait_for_their_pass) {
     }
     // Without a request no time is lost in looking for the next.
     follow_begins(0, 0);
+    rests = 0;
     native_poll();
-    CHECK_EQ(looked, 0);
+    CHECK(!looked && rests == 1);       // ... and who comes later in the pass is told apart
     // Stopped, with a request there: it isn't served.
     follow_begins(100, 0);
     following = stopped_then;
