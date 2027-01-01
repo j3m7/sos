@@ -492,6 +492,28 @@ TEST(at_the_prompt) {
     CHECK_STR(out, "3\n<0>3\n<0><1>2\n<1>2\n<1>1\n<1>3\n<1><0>0\n<0><0>'abc'\n<0>1\n<0>");
 }
 
+// Each file that can't be written says so after the line that wrote it, and the others are written.
+TEST(a_full_card_at_the_prompt) {
+    setup();
+    fs_mem_set_capacity(300);
+    static const char *const lines[] = {
+        "import os; a, b, c, d = [open(n, 'w') for n in 'abcd']",
+        "a.write('x' * 200); b.write('x' * 200); c.write('x' * 200); d.write('12')", "a = b = c = 0", "'on'", NULL,
+    };
+    typed = lines;
+    CHECK_EQ(run(""), PY_DONE);
+    typed = NULL;
+    CHECK_STR(err, "");
+    unsigned errors = 0;
+    const char *over = strstr(out, "<4>") ? strstr(strstr(out, "<4>") + 3, "<4>") : NULL;     // after the second line
+    for (const char *at = out; (at = strstr(at, "OSError: (28, ")) != NULL; at++) {
+        errors++;
+        CHECK(over && at < over);
+    }
+    CHECK_EQ(errors, 2);
+    CHECK(over && !strcmp(over, "<4><1>'on'\n<1>"));
+}
+
 // A listing that is aborted closes its directory: there are places for two.
 TEST(aborted_listings) {
     setup();
@@ -511,4 +533,4 @@ TEST(aborted_listings) {
 TEST_MAIN(RUN(write_and_read); RUN(modes); RUN(refusals); RUN(buffer); RUN(pieces); RUN(write_after_reading); RUN(forgotten);
           RUN(forgotten_deep); RUN(card_troubles); RUN(fsync); RUN(rights_change); RUN(all_written_at_the_end);
           RUN(os_module); RUN(stopped); RUN(memory_runs_out); RUN(at_the_prompt);
-          RUN(aborted_listings);)
+          RUN(aborted_listings); RUN(a_full_card_at_the_prompt);)

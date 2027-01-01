@@ -368,7 +368,12 @@ static bool line_raised(void *val, py_result_t *r) {
     }
     if (mp_obj_is_subclass_fast(mp_obj_get_type(MP_OBJ_FROM_PTR(val)), &mp_type_SystemExit)) {
         *r = report(MP_OBJ_FROM_PTR(val));
-        return true;
+        if (*r != PY_STOPPED) {
+            return true;
+        }
+        run_reporting = false;                  // Ctrl-C while its text was made, which is the script's code
+        *r = PY_DONE;
+        return false;
     }
     print_error(MP_OBJ_FROM_PTR(val));
     return false;
@@ -391,18 +396,27 @@ static MP_NOINLINE line_end_t run_line(block_t *b, const char *line, py_result_t
     return line_raised(nlr.ret_val, r) ? LINE_LEAVES : LINE_OVER;
 }
 
-static MP_NOINLINE void line_files(void) {
+// True: all done. A file that can't be written raises, and has given up its data then, so another call goes on
+// with the next one.
+static MP_NOINLINE bool line_files_once(void) {
     nlr_buf_t nlr;
     if (nlr_push(&nlr) == 0) {
         nlr_set_abort(&nlr);
         py_files_line();
         nlr_set_abort(NULL);
         nlr_pop();
-        return;
+        return true;
     }
     nlr_set_abort(NULL);
-    if (nlr.ret_val) {
-        print_error(MP_OBJ_FROM_PTR(nlr.ret_val));
+    if (!nlr.ret_val) {
+        return true;
+    }
+    print_error(MP_OBJ_FROM_PTR(nlr.ret_val));
+    return false;
+}
+
+static void line_files(void) {
+    for (int tries = 0; tries < 16 && !line_files_once(); tries++) {    // six files, a stop, and an end to it
     }
 }
 

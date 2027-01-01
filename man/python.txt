@@ -57,8 +57,8 @@ THE PROMPT
     typed, all lines of an unfinished statement. A line that catches the
     Ctrl-C (KeyboardInterrupt) is cut off after 2 seconds.
 
-    Tab completes names and, behind a dot, what belongs to them ('sys.pa' to
-    'sys.path'), without running any of the script's code. A name that begins
+    Tab completes names and, behind a dot, what belongs to them ('sys.ar' to
+    'sys.argv'), without running any of the script's code. A name that begins
     with '_' is offered once its '_' is typed. Up, Down and Ctrl-R recall the
     prompt's own lines, which are gone when it ends.
 
@@ -69,7 +69,9 @@ THE PROMPT
 
     When the memory is full a line fails with MemoryError, and the prompt goes
     on: 'del <name>' gives back what only that name held. What a line wrote
-    to a file is on the card when the line is over, closed or not.
+    to a file is on the card when the line is over, closed or not; if the card
+    is full, that line says so for each such file. After Ctrl-C nothing more
+    of a line is shown, no such message either.
 
 MODULES
     'import' has sys, os, time, json, re, math, struct, binascii, random,

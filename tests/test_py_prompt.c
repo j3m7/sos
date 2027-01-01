@@ -230,6 +230,15 @@ TEST(leaving) {
     CHECK_EQ(type_in(LINES("exit(3)", "2"), HEAP), PY_FAILED);
     CHECK_STR(out, "");
     CHECK_STR(err, "exit status 3\n");
+    // Ctrl-C while the text of what it leaves with is made: the line ends, not the prompt.
+    for (int kind = 0; kind < 2; kind++) {
+        stop_is = kind ? PY_ABORT : PY_INTERRUPT;
+        stop_at = 50;
+        CHECK_EQ(type_in(LINES("class W:", "  def __str__(s):", "    while 1: pass", "", STOP "exit(W())", "'on'", "1/0"), HEAP), PY_DONE);
+        CHECK(stopped && strstr(out, "'on'\n>") && strstr(out, "ZeroDivisionError"));
+        CHECK_STR(err, "");
+    }
+    stop_at = 0;
 }
 
 TEST(memory_runs_out) {
