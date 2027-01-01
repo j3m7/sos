@@ -19,7 +19,11 @@ static uint32_t block(uint32_t x, uint32_t n) {
     float (*volatile root)(float) = sqrtf;
     // d0 to d7 are kept by hand, as our compiler doesn't take their names below.
     register uint32_t a __asm__("r4") = x, b __asm__("r5") = n, s __asm__("r6") = 1, m __asm__("r10") = MIX;
-    register float (*f)(float) __asm__("r8") = root;
+    void *code = (void *)root;
+#ifdef __FDPIC__
+    code = *(void **)code;              // a pointer leads to the function's address and its r9, which is ours here
+#endif
+    register void *f __asm__("r8") = code;
     __asm__ volatile("vpush {d0-d7}\n 1:\n mov r0, r4\n blx r8\n lsls r1, r0, #1\n cmp r1, #0xff000000\n it hi\n movhi r0, #0x7f000000\n"
                      "eor r6, r6, r0\n mul r6, r6, r10\n ror r6, r6, #13\n adds r4, r4, #1\n subs r5, r5, #1\n bne 1b\n vpop {d0-d7}\n"
                      : "+r"(a), "+r"(b), "+r"(s), "+r"(f), "+r"(m) : : "r0", "r1", "r2", "r3", "r12", "lr", "cc", "memory");
