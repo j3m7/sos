@@ -97,6 +97,19 @@ static MP_NOINLINE bool reclaim(void) {
     return lost;
 }
 
+static void close_lost(void) {
+    const uint8_t *g;
+    uint32_t n;
+    int32_t value;
+    while (lost) {
+        unsigned fd = (unsigned)__builtin_ctz(lost);
+        lost &= lost - 1;
+        // Its data was written, or it was only read: an error says nothing to anybody. The payload may be
+        // the next call's own already.
+        script_call(&(script_call_t){SOS_CALL_CLOSE, {fd}}, script_job.data, 0, &value, &g, &n);
+    }
+}
+
 // `name`: what an error is about, or MP_OBJ_NULL. A stop asked meanwhile comes first.
 static int32_t call_on(mp_obj_t name, const script_call_t *c, const void *data, size_t len, const uint8_t **got,
                        uint32_t *got_len) {
@@ -104,13 +117,7 @@ static int32_t call_on(mp_obj_t name, const script_call_t *c, const void *data, 
     uint32_t n;
     int32_t value;
     py_stack_mark();
-    while (lost) {
-        unsigned fd = (unsigned)__builtin_ctz(lost);
-        lost &= lost - 1;
-        // Its data was written, or it was only read: an error says nothing to anybody. The payload may be
-        // this call's own already.
-        script_call(&(script_call_t){SOS_CALL_CLOSE, {fd}}, script_job.data, 0, &value, &g, &n);
-    }
+    close_lost();
     script_result_t r = script_call(c, data ? data : script_job.data, len, &value, &g, &n);
     if (r != SCRIPT_OK) {
         char why[sizeof(((script_ans_t *)0)->error)];
@@ -534,6 +541,19 @@ void py_files_end(void) {
     }
 }
 
+// What a line wrote is on the card when the prompt is back: it may wait there for hours. And a file nobody can use
+// any more is closed, so that others can open it; only a collection can tell, so there is one while any is open.
+void py_files_line(void) {
+    write_all();
+    for (unsigned fd = 0; fd < FILES; fd++) {
+        if (where[fd]) {
+            reclaim();
+            break;
+        }
+    }
+    close_lost();
+}
+
 // --- os -----------------------------------------------------------------------------------------------------
 
 static mp_obj_t os_remove(mp_obj_t path) {
@@ -603,27 +623,33 @@ static void names(mp_obj_t list, const uint8_t *p, uint32_t len) {
     }
 }
 
+// However a listing ends before its time, an abort included (which passes every nlr_push()), its directory is
+// closed: core 0 has few places for them, and a prompt lives on.
+typedef struct {
+    nlr_jump_callback_node_t node;
+    uint32_t dir;
+} listing_t;
+
+static void listing_left(void *node) {
+    int32_t value;
+    const uint8_t *got;
+    uint32_t len;
+    script_call(&(script_call_t){SOS_CALL_CLOSEDIR, {((listing_t *)node)->dir}}, script_job.data, 0, &value, &got, &len);
+}
+
 static mp_obj_t os_listdir(size_t n, const mp_obj_t *args) {
     mp_obj_t path = n ? args[0] : mp_obj_new_str_from_cstr("."), list = mp_obj_new_list(0, NULL);
-    uint32_t dir = (uint32_t)call_path(SOS_CALL_OPENDIR, path, 0, 0, NULL, NULL);
-    nlr_buf_t nlr;
-    if (nlr_push(&nlr) == 0) {
-        const uint8_t *got;
-        uint32_t len;
-        do {
-            py_enter_hook();
-            call_on(path, &(script_call_t){SOS_CALL_READDIR, {dir, SOS_IO_MAX}}, NULL, 0, &got, &len);
-            names(list, got, len);
-        } while (len);
-        nlr_pop();
-    } else {
-        int32_t value;
-        const uint8_t *got;
-        uint32_t len;
-        script_call(&(script_call_t){SOS_CALL_CLOSEDIR, {dir}}, script_job.data, 0, &value, &got, &len);
-        nlr_jump(nlr.ret_val);
-    }
-    call_on(path, &(script_call_t){SOS_CALL_CLOSEDIR, {dir}}, NULL, 0, NULL, NULL);
+    listing_t l = {.dir = (uint32_t)call_path(SOS_CALL_OPENDIR, path, 0, 0, NULL, NULL)};
+    nlr_push_jump_callback(&l.node, listing_left);
+    const uint8_t *got;
+    uint32_t len;
+    do {
+        py_enter_hook();
+        call_on(path, &(script_call_t){SOS_CALL_READDIR, {l.dir, SOS_IO_MAX}}, NULL, 0, &got, &len);
+        names(list, got, len);
+    } while (len);
+    nlr_pop_jump_callback(false);
+    call_on(path, &(script_call_t){SOS_CALL_CLOSEDIR, {l.dir}}, NULL, 0, NULL, NULL);
     return list;
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(os_listdir_obj, 0, 1, os_listdir);

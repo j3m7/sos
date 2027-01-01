@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// views <file>: the file's lines as a list (view/view.h). Enter shows the file in the pager over it (there, `J` starts
+// views <file> [end]: the file's lines as a list (view/view.h). Enter shows the file in the pager over it (there, `J` starts
 // it again), `e` opens the editor over it (Ctrl-O saves), `q` goes back or ends. views.sh runs it; it is also the example of all three.
 
 #include <errno.h>
@@ -76,7 +76,7 @@ again:;
     int key = 0;
     if (!pager_init(&pager, name, src, 0))
         return 0;
-    while ((key = view_key(&pager.scr, pager_busy(&pager) ? 0 : -1)) != VIEW_FAILED) {
+    while ((key = view_key(pager_screen(&pager), pager_busy(&pager) ? 0 : -1)) != VIEW_FAILED) {
         if (key == KEY_RESIZED)
             pager_resize(&pager, view_rows(), view_cols());
         else if (key == KEYS_NONE)
@@ -119,7 +119,7 @@ static int edit(void) {
     }
     memcpy(to, text, size);
     editor_opened(&editor);
-    while ((key = view_key(&editor.scr, -1)) != VIEW_FAILED) {
+    while ((key = view_key(editor_screen(&editor), -1)) != VIEW_FAILED) {
         if (key == KEY_RESIZED) {
             editor_resize(&editor, view_rows(), view_cols());
         } else if (key != KEYS_NONE) {
@@ -140,6 +140,8 @@ static int edit(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 2)                       // anything behind the file: Ctrl-C ends the program
+        view_ctrl_c_ends();
     name = argc > 1 ? argv[1] : "";
     if (!load())
         return perror(name), 1;
@@ -148,7 +150,7 @@ int main(int argc, char **argv) {
     if (view_open() < 0)
         return perror("screen"), 1;
     int key;
-    while ((key = view_key(&list.scr, list_busy(&list) ? 0 : -1)) != VIEW_FAILED) {
+    while ((key = view_key(list_screen(&list), list_busy(&list) ? 0 : -1)) != VIEW_FAILED) {
         if (key == KEY_RESIZED) {
             list_resize(&list, view_rows(), view_cols());
             continue;

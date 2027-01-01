@@ -1717,12 +1717,12 @@ set(IRC_CLIENT_SRC ${SOS_ROOT}/apps/irc/irc_client.c ${SOS_ROOT}/apps/irc/irc_se
 add_executable(test_irc_client test_irc_client.c ${IRC_CLIENT_SRC})
 target_include_directories(test_irc_client PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
 add_test(NAME irc_client COMMAND test_irc_client)
-# irc_view.c: its screen, on a terminal emulator, with the typed line as long as the program has it.
+# irc_view.c: its screen, on a terminal emulator, with more room for the typed line than the program lets it have.
 set(IRC_VIEW_SRC ${SOS_ROOT}/apps/irc/irc_view.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/edit/prompt.c
     ${SOS_ROOT}/src/shell/lineedit.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/charwidth.c)
 add_executable(test_irc_view test_irc_view.c ${IRC_VIEW_SRC} ${IRC_CLIENT_SRC})
 target_include_directories(test_irc_view PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/irc)
-target_compile_definitions(test_irc_view PRIVATE LINEEDIT_MAX=510)
+target_compile_definitions(test_irc_view PRIVATE LINEEDIT_MAX=1024)
 add_test(NAME irc_view COMMAND test_irc_view)
 
 # src/ssh/detach.c: detached SSH shells (docs/design/ssh-detach.md): the pool, the ring, attach
@@ -2385,6 +2385,12 @@ target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
 find_package(Threads REQUIRED)
 target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_run COMMAND test_py_run)
+# The prompt: its session in py_run.c, and py_complete.c.
+add_executable(test_py_prompt test_py_prompt.c)
+sos_add_python_sos(test_py_prompt micropython_host ${PY_NONE})
+target_include_directories(test_py_prompt PRIVATE ${SOS_ROOT}/src)
+target_link_libraries(test_py_prompt PRIVATE micropython_host m Threads::Threads)
+add_test(NAME py_prompt COMMAND test_py_prompt)
 # src/python/py_core1.c over it: a script as a task on core 1. (The sanitizers' frames are larger.)
 add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/python/py_core1.c)
 sos_add_python_sos(test_py_core1 micropython_host ${PY_NONE})

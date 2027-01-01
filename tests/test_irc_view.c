@@ -202,7 +202,7 @@ TEST(the_log_moves_on_under_a_frame) {
 }
 
 TEST(typing) {
-    char line[LINEEDIT_MAX + 1];
+    char line[IRC_VIEW_LINE + 1];
     begin(6, 20);
     type("hello");
     EQ(t_line(5), "> hello");
@@ -237,9 +237,10 @@ TEST(typing) {
     CHECK(irc_view_line(&v, line));
     EQ(line, "caf\xc3\xa9 z");
     // Too long: said, not cut.
-    for (int i = 0; i <= LINEEDIT_MAX; i++)
+    for (int i = 0; i <= IRC_VIEW_LINE; i++)
         key('a');
     CHECK(!irc_view_line(&v, line));
+    CHECK_EQ(strlen(line), IRC_VIEW_LINE);          // its own limit, though there is room for more
     CHECK_EQ(key(CTRL('N')), IRC_VIEW_NEXT);
     CHECK_EQ(key(CTRL('P')), IRC_VIEW_PREV);
     CHECK_EQ(key(CTRL('O')), IRC_VIEW_CHANNELS);

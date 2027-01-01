@@ -57,6 +57,8 @@ void script_print(const char *s, size_t len) {
     out[out_len] = '\0';
     if (memchr(s, '\n', len) && ++prints == stop_after_print)
         told.stop = true;
+    if (script_job.repl && memchr(s, '!', len))     // at the prompt a '!' is the person's Ctrl-C
+        told.stop = true;
 }
 
 static char err_out[512];           // what went to stderr, which is in `out` too, where it came
@@ -112,6 +114,47 @@ script_result_t script_read_module(const char *path, uint32_t offset, script_fil
 script_result_t script_random(void *p, size_t len) {
     memset(p, 3, len);
     return SCRIPT_OK;
+}
+
+// The prompt: what core 0 hands over, one after the other; a '\t' in front makes it a Tab's name. What came
+// of each is in `out`: "|" after a line, "+" after one that goes on, and a Tab's names in brackets.
+static const char *const *typed;
+static unsigned reset_at;                   // the line (from 1) that comes after a Ctrl-C
+static unsigned taken;
+static uint64_t stop_taken_us[32];           // how long the lines' code was asked to stop
+static uint64_t line_from;
+static char names[256];
+
+script_prompt_t script_prompt_next(void) {
+    CHECK(py_kind.line != NULL);            // else the runner knows no wait for a line, and ends the script
+    if (!typed[taken])
+        return SCRIPT_PROMPT_QUIT;
+    told.stop = false;                      // core 0 takes the stop back with the next line
+    const char *s = typed[taken++];
+    script_job.repl_reset = taken == reset_at;
+    line_from = now;
+    snprintf(script_job.repl_line, sizeof(script_job.repl_line), "%s", s + (*s == '\t'));
+    return *s == '\t' ? SCRIPT_PROMPT_TAB : SCRIPT_PROMPT_LINE;
+}
+
+static void mark(const char *s) {
+    snprintf(out + out_len, sizeof(out) - out_len, "%s", s);
+    out_len += strlen(out + out_len);
+}
+
+void script_prompt_done(bool incomplete) {
+    stop_taken_us[taken] = now - line_from;
+    mark(incomplete ? "+" : "|");
+}
+
+char *script_prompt_names(size_t *cap) { *cap = sizeof(names); return names; }
+
+void script_prompt_tab_done(size_t len) {
+    for (size_t at = 0; at < len; at += strlen(names + at) + 1) {
+        mark("[");
+        mark(names + at);
+        mark("]");
+    }
 }
 
 static void *entry(void *arg) {
@@ -271,6 +314,54 @@ static void a_stop_that_is_caught(void) {
     CHECK(now >= 2000000 && now < 2100000);
 }
 
+static void prompt(const char *const *lines) {
+    typed = lines;
+    script_job.repl = true;
+    run(NULL, HEAP);
+}
+
+static void a_prompt(void) {
+    prompt((const char *const[]){"import sys; sys.argv", "abc = 3", "\tab", "def f(n):", "  return n * abc", "", "f(2)",
+                                 "1/0", "abc", NULL});
+    CHECK(end_ok);
+    CHECK_STR(error, "");
+    CHECK_STR(out, "['']\n||[abc][abs]++|6\n|Traceback (most recent call last):\n  File \"<stdin>\", line 1, in <module>\n"
+                   "ZeroDivisionError: divide by zero\n|3\n|");
+}
+
+static void a_prompt_left_by_exit(void) {
+    prompt((const char *const[]){"exit()", "print('no')", NULL});
+    CHECK(end_ok && taken == 1);
+    CHECK_STR(out, "");
+}
+
+static void a_prompt_left_with_words(void) {
+    prompt((const char *const[]){"exit('why')", "print('no')", NULL});
+    CHECK(!end_ok && taken == 1);
+    CHECK_STR(error, "why");
+}
+
+static void a_prompts_unfinished_statement_is_dropped(void) {
+    reset_at = 2;
+    prompt((const char *const[]){"if True:", "5", NULL});
+    CHECK_STR(out, "+5\n|");
+}
+
+// Each line has both stages of a stop, from its own start: the second isn't aborted by the first one's stop.
+static void a_prompts_lines_are_stopped_each(void) {
+    prompt((const char *const[]){"def f():", " while True:", "  try:", "   print('!')", "   while True: pass",
+                                 "  except: pass", "", "f()", "print('a')", "try:", " print('b!')", " while True: pass",
+                                 "finally: print('c')", "", "4", NULL});
+    CHECK(end_ok);
+    CHECK_STR(error, "");
+    CHECK(stop_taken_us[8] >= 2000000 && stop_taken_us[8] < 2100000);
+    CHECK(stop_taken_us[14] < 1000000);
+    const char *end = strstr(out, "|a\n|");
+    CHECK(end && !strncmp(end, "|a\n|++++b!\nc\nTraceback", 22));
+    CHECK(strstr(out, "KeyboardInterrupt"));
+    CHECK_STR(out + strlen(out) - 3, "4\n|");
+}
+
 #define CHILD(test) TEST(test##_) { CHECK_EQ(in_child(test), 0); }
 CHILD(a_good_script)
 CHILD(a_file_with_words)
@@ -285,8 +376,18 @@ CHILD(one_long_line)
 CHILD(too_little_memory)
 CHILD(a_stop_runs_finally)
 CHILD(a_stop_that_is_caught)
+CHILD(a_prompt)
+CHILD(a_prompt_left_by_exit)
+CHILD(a_prompt_left_with_words)
+CHILD(a_prompts_unfinished_statement_is_dropped)
+CHILD(a_prompts_lines_are_stopped_each)
 
 TEST_MAIN(RUN(a_good_script_); RUN(a_file_with_words_); RUN(a_file_that_changes_); RUN(an_error_);
           RUN(a_long_traceback_); RUN(one_long_line_); RUN(too_little_memory_); RUN(a_stop_runs_finally_);
           RUN(a_stop_that_is_caught_); RUN(a_module_of_the_users_); RUN(no_home_no_lib_);
-          RUN(a_path_too_long_); RUN(places_that_cant_be_looked_in_);)
+          RUN(a_path_too_long_); RUN(places_that_cant_be_looked_in_);
+          RUN(a_prompt_);
+          RUN(a_prompt_left_by_exit_);
+          RUN(a_prompt_left_with_words_);
+          RUN(a_prompts_unfinished_statement_is_dropped_);
+          RUN(a_prompts_lines_are_stopped_each_);)

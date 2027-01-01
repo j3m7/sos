@@ -325,6 +325,16 @@ void editor_saved(editor_t *ed, bool ok, const char *msg) {
     editor_message(ed, msg);
 }
 
+void editor_goto(editor_t *ed, size_t at) {
+    size_t n = editor_len(ed);
+    if (at > n)
+        at = n;
+    while (at > 0 && at < n && utf8_continuation(editor_at(ed, at)))
+        at--;
+    ed->cursor = at;
+    changed(ed);
+}
+
 void editor_set_log_waiting(editor_t *ed, int n) {
     if (n != ed->log_waiting) {
         ed->log_waiting = n;
@@ -697,8 +707,11 @@ static editor_action_t find_key(editor_t *ed, int key) {
 
 // --- find and replace (#959) ---------------------------------------------------------------------
 
-#define REP_QUESTION "replace? Y yes, N no, A all, " PROMPT_STOP_KEY " stop"
-#define REP_KEYS     "yna"
+static void ask_replace(editor_t *ed) {
+    char q[64];
+    snprintf(q, sizeof(q), "replace? Y yes, N no, A all, %s stop", prompt_stop_key());
+    prompt_choose(&ed->prompt, q, "yna");
+}
 
 static bool match_at(const editor_t *ed, size_t p, const char *q, size_t qn) {
     size_t i = 0;
@@ -762,7 +775,7 @@ static void rep_advance(editor_t *ed) {
     ed->mark = p;
     ed->cursor = p + strlen(ed->last_find);
     ed->replacing = EDITOR_REP_EACH;
-    prompt_choose(&ed->prompt, REP_QUESTION, REP_KEYS);
+    ask_replace(ed);
 }
 
 // Replace the match at rep_at. False, after saying why, if the text can't grow by the difference.
@@ -891,7 +904,7 @@ static editor_action_t replace_key(editor_t *ed, int key) {
             rep_finish(ed, NULL);
         } else if (r == PROMPT_CHOSE || r == PROMPT_CANCEL) {
             ed->replacing = EDITOR_REP_EACH;        // back to this match's question
-            prompt_choose(&ed->prompt, REP_QUESTION, REP_KEYS);
+            ask_replace(ed);
         }
         break;
     }

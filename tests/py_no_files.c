@@ -24,3 +24,4 @@ MP_DEFINE_CONST_FUN_OBJ_KW(mp_builtin_open_obj, 1, py_open);
 void py_files_begin(void) {}
 void py_files_collected(void) {}
 void py_files_end(void) {}
+void py_files_line(void) {}

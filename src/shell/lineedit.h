@@ -26,8 +26,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#ifndef LINEEDIT_MAX                // (a program on core 1 may have another: apps/irc)
-#define LINEEDIT_MAX 256            // bytes of text: SHELL_LINE_MAX (src/shell/shell.h)
+#ifndef LINEEDIT_MAX                // (a program on core 1 may have more: apps/irc)
+#define LINEEDIT_MAX 256            // room for the text, bytes: SHELL_LINE_MAX (src/shell/shell.h)
 #endif
 
 typedef struct {
@@ -36,17 +36,22 @@ typedef struct {
     size_t cursor;                  // 0..len, on a character boundary
     char kill[LINEEDIT_MAX];
     size_t kill_len;
-    // Some of the line's text was lost: typed past LINEEDIT_MAX (lineedit_insert()) or cut by
+    size_t limit;                   // the most bytes of text: lineedit_limit(); 0: LINEEDIT_MAX
+    // Some of the line's text was lost: typed past the limit (lineedit_insert()) or cut by
     // lineedit_set(). Enter must refuse such a line rather than run what is left of it (#1067).
     // Cleared with the line: lineedit_clear(), lineedit_set() with a text that fits, or every
     // character deleted.
     bool lost;
 } lineedit_t;
 
+// From now on the line takes at most `max` bytes of text, LINEEDIT_MAX at the most; 0: LINEEDIT_MAX, as at first. What is
+// there stays. Clearing or wiping the line doesn't change it.
+void lineedit_limit(lineedit_t *le, size_t max);
+
 // Empty line, cursor at 0, nothing lost. The kill buffer is kept.
 void lineedit_clear(lineedit_t *le);
 
-// Replace the line with `text` (valid UTF-8, at most LINEEDIT_MAX bytes; longer is cut at a
+// Replace the line with `text` (valid UTF-8, at most the limit; longer is cut at a
 // character boundary, and the line is marked lost; zero-width characters at its start are left
 // out), cursor at the end: what Up/Down put in. The kill buffer is kept. Returns the bytes left
 // out at the start, so a position in `text` is that much less in the line.

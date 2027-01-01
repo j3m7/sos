@@ -928,8 +928,9 @@ static size_t status_row(pager_t *p, char *out, size_t n) {
         size_t total = p->scan.kind == SCAN_FIND ? p->src.size : p->scan.stop;
         size_text(done, sizeof(done), read);
         size_text(all, sizeof(all), total);
-        snprintf(line, sizeof(line), "%s: %s of %s (" PROMPT_STOP_KEY " stops)",
-                 p->scan.kind == SCAN_COUNT ? "counting lines" : "searching", done, all);
+        snprintf(line, sizeof(line), "%s: %s of %s (%s stops)",
+                 p->scan.kind == SCAN_COUNT ? "counting lines" : "searching", done, all,
+                 prompt_stop_key());
         return screen_put_text(out, n, line, cols, NULL);
     }
     if (prompt_shown(&p->prompt))           // the search prompt, or a message

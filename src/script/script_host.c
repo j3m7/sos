@@ -172,7 +172,7 @@ typedef struct {
     bool repl;                          // the owner is at the prompt (`lua` alone)
     bool repl_sent;                     // the line was handed over to core 1
     bool repl_reset_next;                       // drop the unfinished statement with the next line
-    bool repl_more;                             // the statement continues: ">> "
+    bool repl_more;                             // the statement continues: lang->more
     // Its own Up/Down and Ctrl-R history (shell_ask_history, #669): there while the prompt
     // is, wiped and freed with it in finish(); NULL if it couldn't be had (no history then).
     char *repl_hist;
@@ -2068,7 +2068,7 @@ static bool repl_tab(shell_t *sh, shell_value_fn fn, void *arg) {
 
 static void repl_ask(job_t *j, shell_t *sh) {
     // "# ": it is root's until it ends, `sudo lua` too.
-    shell_ask_eof(sh, j->repl_more ? ">> " : is_roots(j) ? "# " : "> ", repl_answer, job_arg(j));
+    shell_ask_eof(sh, j->repl_more ? j->lang->more : is_roots(j) ? "# " : "> ", repl_answer, job_arg(j));
     shell_ask_complete_chars(sh, repl_tab, j->lang->name_chars);
     shell_ask_history(sh, j->repl_hist, j->repl_hist ? SHELL_HISTORY_BYTES : 0);
 }

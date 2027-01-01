@@ -85,8 +85,14 @@ bool mp_repl_continue_with_input(const char *input) {
     int n_brace = 0;
     int in_quote = Q_NONE;
     const char *i;
+    const char *comment_end = NULL; // Changed by SOS (SOS-CHANGES.md): brackets and quotes in comments don't count
     for (i = input; *i; i++) {
-        if (*i == '\'') {
+        if (*i == '#' && in_quote == Q_NONE) {
+            while (i[1] != '\0' && i[1] != '\n') {
+                i++;
+            }
+            comment_end = i + 1;
+        } else if (*i == '\'') {
             if ((in_quote == Q_NONE || in_quote == Q_3_SINGLE) && i[1] == '\'' && i[2] == '\'') {
                 i += 2;
                 in_quote = Q_3_SINGLE - in_quote;
@@ -141,7 +147,7 @@ bool mp_repl_continue_with_input(const char *input) {
     }
 
     // continue if last character was backslash (for line continuation)
-    if (i[-1] == '\\') {
+    if (i[-1] == '\\' && i != comment_end) {
         return true;
     }
 

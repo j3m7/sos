@@ -90,7 +90,7 @@ the `tls roots add` command. `tests/test.sh` compares them with the firmware's.
 
 The lines wrapped, the newest at the bottom, a status row, and the typed line: the built-in client's, over the full-screen toolkit
 (`src/edit/screen.h`), which `sdk/view` shows. The typed line is the shell's (`src/shell/lineedit.h`), 510 bytes long here
-(`LINEEDIT_MAX`). The list of conversations is `src/edit/list.h`, shown over it by `irc.c` while the connection goes on. Host tests
+(`IRC_VIEW_LINE`; `LINEEDIT_MAX` in `compile.opts` is the room for it). The list of conversations is `src/edit/list.h`, shown over it by `irc.c` while the connection goes on. Host tests
 (`tests/test_irc_view.c`) run it on a terminal emulator.
 
 ## `irc_msg.c`: messages

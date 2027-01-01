@@ -94,7 +94,7 @@ static const char *open_editor(const char *path, const char *name) {
         return k < 0 ? strerror(errno) : "it changed just now";
     size_t at = start_of(to, n);
     editor_opened(&editor);
-    editor.cursor = editor.crlf ? 0 : at;
+    editor_goto(&editor, editor_crlf(&editor) ? 0 : at);
     return NULL;
 }
 
@@ -109,7 +109,7 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
     editor_message(&editor, note);
     view_ctrl_c_in_turn(true);
     for (;;) {
-        int key = view_key(&editor.scr, since && !tried ? IDLE_MS : -1);
+        int key = view_key(editor_screen(&editor), since && !tried ? IDLE_MS : -1);
         if (key == VIEW_FAILED) {
             int e = errno;
             if (since)
@@ -118,17 +118,17 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
             end = COMPOSE_FAILED;
             break;
         }
-        bool prompt = editor.finding || editor.replacing;
+        bool prompt = editor_asking(&editor);
         if (key == KEY_RESIZED) {
             editor_resize(&editor, view_rows(), view_cols());
         } else if (key != KEYS_NONE) {
             tried = false;
             // Leaving saves too; only if that fails the editor asks whether to leave without.
-            if ((key == 17 || key == 24) && !prompt && editor.modified && !editor.quit_armed && save_and_say(path, false))
+            if ((key == 17 || key == 24) && !prompt && editor_modified(&editor) && !editor_leaving(&editor) && save_and_say(path, false))
                 since = 0;
             editor_action_t a = editor_key(&editor, key);
             if (a == EDITOR_QUIT) {
-                end = editor.modified ? COMPOSE_DROPPED : changed(path) ? COMPOSE_CHANGED : COMPOSE_LEFT;
+                end = editor_modified(&editor) ? COMPOSE_DROPPED : changed(path) ? COMPOSE_CHANGED : COMPOSE_LEFT;
                 break;
             }
             if (a == EDITOR_SAVE) {
@@ -136,8 +136,8 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
                 since = 0;
             }
         }
-        touched = touched || editor.modified;
-        if (!editor.modified) {
+        touched = touched || editor_modified(&editor);
+        if (!editor_modified(&editor)) {
             since = 0;
             continue;
         }
@@ -146,8 +146,7 @@ compose_t compose_edit(const char *path, const char *name, const char *note, con
         if (tried || (key != KEYS_NONE && view_now_us() - since < LATEST_US))
             continue;
         if (save(path, false)) {                     // without a word: a message or a question may be on the screen
-            editor.modified = false;
-            screen_changed(&editor.scr);
+            editor_saved_quietly(&editor);
             since = 0;
         } else {
             int e = errno;
@@ -207,7 +206,7 @@ int compose_choose(const char *home, const char *account, char name[DRAFTS_NAME]
     if (!n_drafts && !list_has_message(&page))
         chosen = 2;
     while (!chosen) {
-        int key = view_key(&page.scr, list_busy(&page) ? 0 : -1);
+        int key = view_key(list_screen(&page), list_busy(&page) ? 0 : -1);
         size_t i = list_cursor(&page);
         if (key == VIEW_FAILED) {
             chosen = -1;

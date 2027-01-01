@@ -33,6 +33,7 @@
 
 #define LIST_TEXT_MAX  512              // a row's text, bytes (with its NUL); more is cut
 #define LIST_FIND_MAX  PROMPT_TEXT_MAX
+#define LIST_TITLE_MAX 48               // bytes, with its NUL; more is cut
 // A search reads at most this many rows per list_step(), so a long list on the card doesn't
 // hold the main loop: the first step runs in list_key(), the rest one per pass.
 #define LIST_SCAN_ROWS 64
@@ -108,7 +109,7 @@ typedef struct {
 
     const char *keys;           // the program's own keys ("" for none)
     const int *codes;           // ... and key codes (list_bind()), 0 at the end; NULL for none
-    char title[48];             // shown in the status row
+    char title[LIST_TITLE_MAX]; // shown in the status row
     char status[48];            // the program's own words there
     const char *empty;          // shown in place of the rows when there are none (NULL: nothing)
     int log_waiting;            // console log messages held back while it shows
@@ -124,6 +125,12 @@ typedef struct {
 
     char text[LIST_TEXT_MAX];   // the row being drawn or searched (nothing to read between calls)
 } list_t;
+
+// Programs take what they need of a list, a pager or an editor from functions, and never from its fields: those may change.
+// Its screen, for the frame driver and for view_key() of a program.
+static inline screen_t *list_screen(list_t *l) {
+    return &l->scr;
+}
 
 // Start on `src`, the cursor on the first row. `title` is shown in the status row (up to 47
 // bytes); `keys` are the program's own: printable ASCII characters (not digits, nor the

@@ -172,7 +172,7 @@ static bool leave(void) {
 }
 
 static bool enter(void) {
-    static char line[LINEEDIT_MAX + 1];
+    static char line[IRC_VIEW_LINE + 1];
     if (!irc_view_line(&view, line)) {
         prompt_message(&view.prompt, "the line is too long: not sent (Ctrl-E, then Ctrl-U clears it)");
         return true;
@@ -223,7 +223,7 @@ static bool show_and_keys(void) {
             view.behind = false;
             screen_changed(&view.scr);
         }
-        int k = view_key(picking ? &list.scr : &view.scr, 0);
+        int k = view_key(picking ? list_screen(&list) : &view.scr, 0);
         if (k == VIEW_FAILED) {
             if (!view_interrupted())
                 snprintf(why, sizeof why, "the screen: %s", strerror(errno));
