@@ -28,6 +28,7 @@ _Static_assert(ARENA - ASIDE == RECORD_BYTES, "as the hostile programs have it")
 #define ANY    0xffffffffu
 #define RECORD 0xfffffffeu
 #define LIBRARY 0xfffffffdu
+#define GAP    0xfffffffcu
 
 typedef struct {
     const char *name;
@@ -44,7 +45,7 @@ extern const program_t programs[], programs_end[];      // the list run.sh makes
 static const struct {
     const char *name, *says;
     native_end_t end;
-    uint32_t status, fault;             // the address it was stopped at: ANY for one in its own memory, RECORD for one in what core 0 and 1 keep of it there, LIBRARY for one in a library's code
+    uint32_t status, fault;             // the address it was stopped at: ANY for one in its own memory, RECORD for one in what core 0 and 1 keep of it there, LIBRARY for one in a library's code, GAP for one in what isn't cleared yet
 } WANT[] = {
     { "hello", "hello\n", NATIVE_EXITED, 0, 0 },
     { "tables", "good\n", NATIVE_EXITED, 0, 0 },
@@ -52,6 +53,8 @@ static const struct {
     { "pointers", "good\n", NATIVE_EXITED, 0, 0 },
     { "args", "one two\n", NATIVE_EXITED, 0, 0 },
     { "bad_calls", "held\n", NATIVE_EXITED, 0, 0 },
+    { "own_stack", "on it\non it\nheld\n", NATIVE_EXITED, 0, 0 },
+    { "own_stack_low", "", NATIVE_FAULTED, 0, ANY },
     { "bad_spans", "", NATIVE_EXITED, 0, 0 },
     { "bad_shared", "held\n", NATIVE_EXITED, 0, 0 },
     { "false_use", "held\n", NATIVE_EXITED, 0, 0 },
@@ -69,6 +72,9 @@ static const struct {
     { "record_write", "", NATIVE_FAULTED, 0, RECORD },
     { "record_read_low", "", NATIVE_FAULTED, 0, RECORD },
     { "record_write_low", "", NATIVE_FAULTED, 0, RECORD },
+    { "gap_read", "", NATIVE_FAULTED, 0, GAP },
+    { "gap_write_low", "", NATIVE_FAULTED, 0, GAP },
+    { "gap_calls", "clean\n", NATIVE_EXITED, 0, 0 },
     { "use", "both libraries work\n", NATIVE_EXITED, 0, 0 },
     { "lib_write_code", "", NATIVE_FAULTED, 0, LIBRARY },
     { "lib_write_constant", "", NATIVE_FAULTED, 0, LIBRARY },
@@ -104,6 +110,7 @@ static bool code_there;                 // another copy has loaded it already
 static load_t libs[2];                  // a program's libraries
 static const uint8_t *const lib_file[2] = { lib_two, lib_one };
 static unsigned libs_n;
+static bool no_room;                    // for the functions' descriptors: the gap begins where they do
 static bool cut_off;                    // it is to be left while it runs
 static uint8_t words[256];              // its arguments
 static uint32_t words_n;
@@ -199,7 +206,8 @@ void core1_place_pause(core1_place_t *p) { (void)p; }
 
 static bool no_code;
 static unsigned tables_changed;         // the routine's region goes before the program's first instruction
-void core1_place_table(core1_place_t *p) { CHECK(p->table.n == libs_n + (tables_changed++ ? 2 : 3)); }
+static unsigned regions(void) { return libs_n + (tables_changed > 1 ? 2 : 3) + (task.at.mem.gap.start != 0); }
+void core1_place_table(core1_place_t *p) { tables_changed++; CHECK(p->table.n == regions()); }
 
 void agent(void) {                      // SysTick: the program is to be left
     REG(0xe000e010) = 0;
@@ -214,7 +222,7 @@ box_back_t core1_place_go(core1_place_t *p, box_regs_t *regs) {
         uint32_t rings = box_rings();
         if (p->mark)
             return BOX_LOOK;
-        CHECK(p->table.n == libs_n + (tables_changed > 1 ? 2 : 3));
+        CHECK(p->table.n == regions());
         core1_regions_t t = p->table;
         if (no_code)                    // the routine faults where it lies, in the firmware's own code
             t.may[0] = 0, t.at[0] = (core1_span_t){ 0x60000000, 0x60000020 };
@@ -267,6 +275,9 @@ static const char *run(const program_t *g, bool cut) {
     task.envp = task.at.stack_top + 16;
     place.arg = &task;
     place.frames = task.at.mem.data;
+    if (no_room)
+        task.at.heap = (task.at.heap + 31) & ~31u;
+    task.cleared = no_room ? task.at.heap : native_first_clear(&task.at);
     CHECK(box_regions_loading(&place.table, &task.at.mem));
     memset((void *)ARENA, 0x5e, BYTES);
     fault_contain((const void *)(uintptr_t)place.frames.start, place.frames.end - place.frames.start, true, true, false);
@@ -364,6 +375,8 @@ int tests(void) {
             CHECK((uint32_t)task.status == WANT[w].status);
         if (WANT[w].fault == RECORD)
             CHECK(task.fault.addr >= ASIDE && task.fault.addr < ARENA);
+        else if (WANT[w].fault == GAP)
+            CHECK(task.fault.addr >= task.at.mem.gap.start && task.fault.addr < task.at.mem.gap.end && task.fault.cfsr == 0x82);
         else if (WANT[w].fault == LIBRARY)
             CHECK(task.fault.addr >= task.at.mem.lib[1].start && task.fault.addr < task.at.mem.lib[1].end);
         else if (task.end == NATIVE_FAULTED && WANT[w].fault != ANY)
@@ -380,6 +393,12 @@ int tests(void) {
             CHECK(!memcmp((const void *)(uintptr_t)libs[k].mem.code.start, lib_file[k], 64));
         if (libs_n) {
             libs_missing(g);
+            no_room = true;             // refused in the box, not a fault
+            code_at = CODE;
+            CHECK(!run(g, false));
+            CHECK(task.end == NATIVE_NO_ROOM && !said_n);
+            no_room = false;
+            code_at = 0;
             libs_n = 0;
             continue;
         }

@@ -652,6 +652,30 @@ TEST(sudo_looks_where_root_does) {
     sh.job.elevated = 0;
 }
 
+// What `cron add` asks: a program in /var/bin that the name means for this user.
+TEST(an_installed_program_is_one_in_var_bin_that_comes_first) {
+    bins();
+    put("/var/bin/x", 0755, 0, "\177ELF\x01");
+    put("/var/bin/mine", 0755, 0, "\177ELF\x01");
+    put("/var/bin/script", 0755, 0, "say a\n");
+    put("/var/bin/shut", 0700, 0, "\177ELF\x01");
+    put("/home/alice/bin/mine", 0755, 1000, "say a\n");
+    put("/home/alice/bin/own", 0755, 1000, "\177ELF\x01");
+    const fs_cred_t *const a = &ALICE, *const b = &BOB, root = {0};
+    CHECK_EQ(files_byname_installed(a, 1000, "alice", "x"), SOS_HAVE_NATIVE);
+    CHECK(!files_byname_installed(a, 1000, "alice", "mine"));
+    CHECK_EQ(files_byname_installed(b, 1001, "bob", "mine"), SOS_HAVE_NATIVE);
+    CHECK_EQ(files_byname_installed(&root, 0, "root", "mine"), SOS_HAVE_NATIVE);
+    CHECK(!files_byname_installed(a, 1000, "alice", "own") && !files_byname_installed(a, 1000, "alice", "script"));
+    CHECK(!files_byname_installed(a, 1000, "alice", "none") && !files_byname_installed(a, 1000, "alice", "/var/bin/x"));
+    CHECK(!files_byname_installed(a, 1000, "alice", "../bin/x") && !files_byname_installed(a, 1000, "alice", ""));
+    mounted = false;
+    CHECK(!files_byname_installed(a, 1000, "alice", "x"));
+    mounted = true;
+    // A home that is somebody else's by now: its bin isn't looked at, as at the prompt.
+    CHECK_EQ(files_byname_installed(b, 1001, "alice", "mine"), SOS_HAVE_NATIVE);
+}
+
 // The format before ELF: `native` says what is wrong with such a file, and `sh` never gets it.
 TEST(a_program_in_the_old_format_is_no_script) {
     bins();
@@ -794,6 +818,7 @@ TEST_MAIN(
     RUN(a_big_directory_gives_64_names_and_says_more);
     RUN(only_the_entries_with_the_prefix_cost_a_read);
     RUN(a_lua_app_runs_as_root_for_root_so_which_and_tab_ask_for_root);
+    RUN(an_installed_program_is_one_in_var_bin_that_comes_first);
     RUN(a_program_in_the_old_format_is_no_script);
     RUN(sudo_looks_where_root_does); RUN(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate);
     RUN(which_gives_the_gate_before_the_mark_as_a_run_does);

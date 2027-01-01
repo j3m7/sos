@@ -191,4 +191,8 @@ void files_put_name(shell_t *sh, int err, const char *name);
 // isn't cut at shell_eprintf()'s 256 bytes.
 void files_part_exists(shell_t *sh, const char *cmd, const char *part);
 
+// Is the name `name` a program that is installed in /var/bin, for the user `uid`, `user`, with the credential `who`? Not if a file of
+// that name in their own `bin` comes first, and not a script.
+bool files_byname_installed(const fs_cred_t *who, uint16_t uid, const char *user, const char *name);
+
 #endif

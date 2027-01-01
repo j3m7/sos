@@ -45,7 +45,7 @@ KEY = [os.path.expanduser(x) for x in KEYS.get(args.user, [])]
 OUT = args.programs or os.path.join(ROOT, "sdk/out")
 made = lambda n: f"{OUT}/{n}.elf" if n == "ways" else f"{OUT}/{n}-O2"      # GCC's, and our compiler's  # noqa: E731
 PROGRAMS = ["hello", "dirty", "read_sram", "run_data", "write_code", "write_constant", "write_flash", "deep_stack", "loop", "flood",
-            "sleeps", "bad_calls", "bad_spans", "bad_shared", "false_use", "stack_in_code", "forged_return", "in_screen", "ways"]
+            "sleeps", "bad_calls", "bad_spans", "bad_shared", "false_use", "stack_in_code", "forged_return", "gap_read", "gap_write_low", "gap_calls", "own_stack", "own_stack_low", "in_screen", "ways"]
 bad = 0
 
 
@@ -174,7 +174,8 @@ class Beside:
 
 def hostile():
     for name, want in (("read_sram", FAULT), ("run_data", FAULT), ("write_code", FAULT), ("write_constant", FAULT), ("write_flash", FAULT),
-                       ("deep_stack", FAULT), ("bad_calls", r"^held$"), ("bad_shared", r"^held$"), ("false_use", r"^held$"), ("stack_in_code", FAULT), ("bad_spans", None), ("forged_return", r"^held$")):
+                       ("deep_stack", FAULT), ("bad_calls", r"^held$"), ("bad_shared", r"^held$"), ("false_use", r"^held$"), ("stack_in_code", FAULT), ("bad_spans", None), ("forged_return", r"^held$"),
+                       ("gap_read", FAULT), ("gap_write_low", FAULT), ("gap_calls", r"^clean$"), ("own_stack", r"^held$"), ("own_stack_low", FAULT)):
         out = p.run(f"time native {name}", 60)
         failed = "(failed)" in out
         good = failed and re.search(want, out) if want == FAULT else not failed and re.search(want or "time: ", out, re.M)

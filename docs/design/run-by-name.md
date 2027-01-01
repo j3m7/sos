@@ -152,15 +152,14 @@ The lookup is one function, called where the shell meets a word it doesn't know:
 | A command line (the four "unknown command" places, so after `&`, `time`, `watch`, in a chain) | The lookup and the rewrite (§4) |
 | After a `\|` (`pipe_find_commands()`, [src/shell/pipe.c](../../src/shell/pipe.c)) | A Lua app reads the pipe, as `lua` does (`SHELL_STDIN`): `dmesg \| plot` works. A shell script after a `\|` is refused, as `sh` is (`user-commands` D6) |
 | A line of an `sh` script, in its check before it runs (`shell_sub_check()`, `shell_core.c`, called from `script.c`) | The lookup, as the shell running the script; the check then applies the kind's rules (a Lua app may take words and follow a `\|`, a shell script neither) |
-| `cron add` and the table's load (`shell_sub_check_as()`, `add_check` in `cron.c`) | **Refused**, with a fixed message and no lookup: `cron: give the path (lua <file>, sh <file> or native <file>)` (also for such a word after a `\|`: cron's runner looks names up like any shell, so a schedule would change meaning there too). A schedule doesn't change meaning when a file is added to a `bin` (decision C); cron's Lua tasks stay `lua [-p] [-m] <file>` |
+| `cron add` and the table's load (`put_paths()` and `add_check()` in `cron.c`, `shell_sub_check_as()`) | **Only a program in `/var/bin`**, and `cron add` writes its whole path into the entry. A schedule doesn't change meaning when a file is added to a `bin`, or when a command of that name comes or goes (decision C). A name that the user's own `bin` has first, a script, and every other word with a `/` are refused: `cron: give the path (lua <file>, sh <file>, native <file>, or /var/bin/<program>)`, also after a `\|`. The table's load lets `/var/bin/<name>` pass and looks at no file; the run does. Cron's Lua tasks stay `lua [-p] [-m] <file>` |
 
 - **A word with a `/`** is treated as a name is in each row: looked up and rewritten on a command
-  line, after a `|` and in a script's check; refused in cron, which wants the long form.
+  line, after a `|` and in a script's check; refused in cron, `/var/bin/<name>` aside.
 - **The plumbing:** the lookup needs the shell (its user, home and card). Both entry points call
   one static helper: `shell_sub_check()` with its shell, `shell_sub_check_as()` (a rights mask
-  only, cron's) with none, so no lookup happens for cron. Its message is a small change in
-  `add_check`: a first word that passes §3's name filter, or has a `/`, gets "give the path
-  (lua <file>, sh <file> or native <file>)" instead of "unknown command".
+  only, cron's) with none, so no lookup happens there for cron, which looks at
+  the card itself (`cron_port_installed()`, with the credential of the entry's user).
 
 - **A script's check now reads the card** for each line whose first word is a name. The check
   runs twice (the pass before the script starts, and again as each line starts, `script.c`), and

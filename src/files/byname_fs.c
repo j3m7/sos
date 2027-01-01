@@ -215,6 +215,21 @@ byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path
                        msize);
 }
 
+bool files_byname_installed(const fs_cred_t *who, uint16_t uid, const char *user, const char *name) {
+    if (!SOS_HAVE_NATIVE || !byname_name_ok(name) || no_card())
+        return false;
+    // Not on the stack: `cron add`, which asks, has its own line and words there.
+    struct { char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX]; } *t = fs_files_alloc(HEAP_FILES, sizeof(*t));
+    if (!t)
+        return false;
+    lookup_t l = {.who = who};                  // no shell: a name needs no working directory
+    const char *own = uid && home_is_theirs(who, uid, user) ? user : NULL;
+    bool installed = byname_find(name, own, 0, &card, &l, t->path, sizeof(t->path), NULL, t->msg, sizeof(t->msg)) == BYNAME_NATIVE &&
+                     byname_is_system_path(t->path);
+    heap_release(HEAP_FILES, t);
+    return installed;
+}
+
 // `which` (shell_core.c's weak default says "not found" for builds without the card's side).
 // Its own frame: the lookup's path and first line.
 __attribute__((noinline)) bool shell_byname_which(shell_t *sh, const char *word, char *out,

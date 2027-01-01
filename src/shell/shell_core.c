@@ -4905,6 +4905,8 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
     }
     if (!first)                         // a filter (grep, head, ...): pipe_open() parses it
         return NULL;
+    if (!sh && byname_is_system_path(name))         // cron's, which looks at the file itself
+        return NULL;
     const char *left_out = byname_left_out(name);
     snprintf(why, size, "%.32s%s%s%s%s", name, UNKNOWN, left_out ? " (" : "", left_out ? left_out : "", left_out ? ")" : "");
     return why;
@@ -5043,25 +5045,26 @@ bool shell_line_cd(const char *line) {
     return false;
 }
 
-bool shell_line_unknown_word(const char *line, char *word, size_t size) {
+unsigned shell_line_unknown_words(const char *line, char *word, size_t size) {
+    unsigned n = 0;
     char text[SHELL_LINE_MAX + 1];
     if (strlen(line) > SHELL_LINE_MAX)
-        return false;
+        return 0;
     for (size_t at = 0; words_next_part(line, &at, text, sizeof(text));) {
         words_t w;
         if (words_split(text, &w))
-            return false;
+            return 0;
         shell_words_alias(&w);
         for (int i = 0; i < w.n; i++) {
             const char *name = w.v[i];
             if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) || w.kind[i] & WORD_GLOB ||
-                (i && pipe_is_stage(name)))
+                (i && pipe_is_stage(name)) || byname_is_system_path(name))
                 continue;
-            snprintf(word, size, "%s", name);
-            return true;
+            if (!n++)
+                snprintf(word, size, "%s", name);
         }
     }
-    return false;
+    return n;
 }
 
 // End what the line left running, its job (told to cancel) and its stages.
