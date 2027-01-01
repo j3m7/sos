@@ -98,7 +98,7 @@ A program's own stacks, for coroutines say, have to lie inside the stack it was 
 the variables, it ends with "stack overflow".
 
 The heap's memory is cleared as `malloc()` comes to it, 64 KB at a time: about 3 ms each, in the program's own time. One block of 1.9 MB took
-70 ms. To read past what `malloc()` or `sbrk()` gave, or behind the variables, ends the program. An allocator of your own gets all of its
+70 ms (both with a debug build of SOS). To read past what `malloc()` or `sbrk()` gave, or behind the variables, ends the program. An allocator of your own gets all of its
 memory cleared at once, in its `SOS_CALL_HEAP`, unless it asks with `SOS_HEAP_ASKS` as the library does (`libc/sos.c`).
 
 SOS may keep a copy of a program's code in the board's flash, where anybody who has the board can read it, also if the card is encrypted.

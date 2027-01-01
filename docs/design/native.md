@@ -653,8 +653,8 @@ A program gets 2 MB unless its file says otherwise, and most use little of it. C
   pointer. A call with an address there gives `EFAULT`. Table and check are made from the same record, by `box_regions()` and `box_may()`.
 - **The library asks** (`sbrk()`): with `SOS_HEAP_ASKS` in the call for the heap's place, and with `SOS_CALL_HEAP_TO` before the heap goes
   further. Core 1 clears 64 KB or a multiple, then changes the record, then the table. 2 to 4 ms per 64 KB, in the program's own time.
-  *Measured* (2027-01-01, 218 MHz, both ways in one image): a small program with the library inside 114 -> 48 ms from start to end, with the
-  shared one 124 -> 97; those that say what heap they need 0 to 15 ms less. One that takes all 2 MB waits for it in the run instead: 70 ms in one call,
+  *Measured* (2027-01-01, 218 MHz, a debug build (`plus2w`, `-Og`), both ways in one image): a small program with the library inside
+  114 -> 48 ms from start to end, with the shared one 124 -> 97; those that say what heap they need 0 to 15 ms less. One that takes all 2 MB waits for it in the run instead: 70 ms in one call,
   or 4 ms at most at a time in small steps. `cc` on 240 KB of source: +0.6 %. Typing beside them got no slower.
 - **One that doesn't say so** has all of it cleared in its call for the heap's place, as before: programs with an older library in them
   or beside them, and those with an allocator of their own. The other way round an older SOS answers 0, and the library doesn't ask.
