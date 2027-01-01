@@ -114,7 +114,7 @@ PASS  just lint
 PASS  clang-tidy (changed sources)
 PASS  Fortify build
 PASS  fuzz programs build (clang)
-PASS  features-fast (full no-lua plus2w full-test release minsize plus2w-release pico2w-none)
+PASS  features-fast (full lua-release plus2w full-test release minsize plus2w-release pico2w-none)
 
 pr-ready: ready
 ```
