@@ -25,8 +25,9 @@
 #define NEW_MODE 0644u
 #define PRIVATE  UINT32_MAX
 
-typedef struct {            // a file as it was: known again by its size and date
+typedef struct {            // a file as it was: known again by which one it is, its size and date
     bool there;
+    uint32_t ino, gen, mode;
     uint64_t size;
     int64_t sec;
     uint32_t nsec;
@@ -81,12 +82,14 @@ static int look(const char *path, sos_stat_t *st) {
 }
 
 static seen_t as_seen(const sos_stat_t *st) {
-    return (seen_t){ true, st->size, st->mtime, st->mtime_nsec };
+    return (seen_t){ true, st->ino, st->gen, st->mode & 0777, st->size, st->mtime, st->mtime_nsec };
 }
 
 static bool is_file(const sos_stat_t *st) { return (st->mode & 0170000u) == SOS_S_IFREG; }
 
-static bool same(const seen_t *a, const seen_t *b) { return a->size == b->size && a->sec == b->sec && a->nsec == b->nsec; }
+static bool same(const seen_t *a, const seen_t *b) {
+    return a->ino == b->ino && a->gen == b->gen && a->size == b->size && a->sec == b->sec && a->nsec == b->nsec;
+}
 
 static bool newer(const seen_t *a, const seen_t *b) { return a->sec != b->sec ? a->sec > b->sec : a->nsec > b->nsec; }
 
@@ -113,15 +116,32 @@ static int card_now(uint32_t *in) {
 
 static int removes(const char *path) { return sos_call(SOS_CALL_UNLINK, (int)path, (int)strlen(path), 0, 0); }
 
-// `from` gets the name `to`; `like`, if given, is a name beside it whose mode it takes first, and for root its owner.
-// With SOS_RENAME_MINE only what this program wrote gets the name, not what somebody put in its place.
-static int renames(const char *from, const char *to, uint32_t flags, const char *like) {
-    char two[PATH_MAX + NAME_MAX + 2];
-    size_t n = strlen(to), more = like ? strlen(like) : 0;
-    memcpy(two, to, n);
-    memcpy(two + n, like, more);
-    return sos_call(SOS_CALL_RENAME_AS, (int)from, (int)strlen(from), (int)two,
-                    (int)(n | flags | SOS_RENAME_PERM(more)));
+// `from` gets the name `to`. With SOS_RENAME_MINE only what this program wrote gets it, not what somebody put in its place.
+static int renames(const char *from, const char *to, uint32_t flags) {
+    return sos_call(SOS_CALL_RENAME_AS, (int)from, (int)strlen(from), (int)to, (int)(strlen(to) | flags));
+}
+
+// Our copy at `half`, which is `is`, gets the mode of the file at `path`, and for root its owner: of `known`, by opening it, and of no
+// other file that came to that name. 1: another is there. 0 or -errno.
+static int takes(const seen_t *is, const char *path, const seen_t *known) {
+    sos_stat_t st;
+    int r, fd = sos_call(SOS_CALL_OPEN, (int)path, (int)strlen(path), SOS_O_RDONLY, 0);
+    if (fd == -ENOENT || fd == -EACCES) {       // gone, or not ours to read: the mode it had
+        sos_attr_if_t a = { .ino = is->ino, .gen = is->gen, .mode = known->mode, .nsec = SOS_UTIME_OMIT };
+        r = look(half, &st);
+        a.card = st.card;
+        return r ? r : sos_call(SOS_CALL_SETATTR_IF, (int)half, (int)strlen(half), (int)&a, sizeof a);
+    }
+    if (fd < 0)
+        return fd;
+    memset(&st, 0, sizeof st);
+    r = sos_call(SOS_CALL_FSTAT, fd, (int)&st, sizeof st, 0);
+    if (r >= 0) {
+        seen_t now = as_seen(&st);
+        r = same(&now, known) ? sos_call(SOS_CALL_TAKE_PERM, (int)half, (int)strlen(half), fd, SOS_PERM_SAME) : 1;
+    }
+    sos_call(SOS_CALL_CLOSE, fd, 0, 0, 0);
+    return r;
 }
 
 // An unfinished file of ours: it goes when this program ends. It stays now, or goes now.
@@ -159,19 +179,9 @@ static int writes(const ui_edit *e, const char *path, uint32_t as, seen_t *is) {
 }
 
 // A card too full for a replacement has the old one go first: `from` is the copy meanwhile.
-static int installs(const char *from, const char *to, uint32_t flags, const char *like) {
-    int r = renames(from, to, flags, like);
-    if (r != -ENOSPC)
-        return r;
-    if (like && !strcmp(like, last_of(to))) {           // it would go with `to`
-        sos_stat_t st;
-        if (!(r = look(to, &st)))
-            r = sos_call(SOS_CALL_CHMOD, (int)from, (int)strlen(from), (int)(st.mode & 0777), 0);
-        like = NULL;
-        if (r < 0)
-            return r;
-    }
-    return removes(to) < 0 ? -ENOSPC : renames(from, to, flags | SOS_RENAME_NEW, like);
+static int installs(const char *from, const char *to, uint32_t flags) {
+    int r = renames(from, to, flags);
+    return r != -ENOSPC ? r : removes(to) < 0 ? -ENOSPC : renames(from, to, flags | SOS_RENAME_NEW);
 }
 
 // What an earlier save of ours left in a .~save, if it is still that.
@@ -242,7 +252,8 @@ static void save(ui_edit *e) {
         is = as_seen(&st);
         kept.there = !r && is_file(&st) && same(&is, &kept);
     }
-    const char *like = there ? base : kept.there ? last_of(whole) : NULL;
+    const char *like = there ? name : kept.there ? whole : NULL;        // whose mode the text gets
+    const seen_t known = there ? before : kept;
     int n = 0;
     do
         r = writes(e, half_name(++n), like ? PRIVATE : had ? mode : NEW_MODE, &is);
@@ -263,7 +274,16 @@ static void save(ui_edit *e) {
     }
     if (left.there && left_n == n)      // that one had gone: the name is this save's
         left.there = false;
-    r = kept.there ? installs(half, whole, SOS_RENAME_MINE, like) : renames(half, whole, SOS_RENAME_MINE | SOS_RENAME_NEW, like);
+    r = like ? takes(&is, like, &known) : 0;
+    if (r > 0) {
+        if (there) {
+            goes(half);
+            return refuses(e, 1);
+        }
+        r = 0;                          // somebody's .~edit is in the way: said below
+    }
+    if (r >= 0)
+        r = kept.there ? installs(half, whole, SOS_RENAME_MINE) : renames(half, whole, SOS_RENAME_MINE | SOS_RENAME_NEW);
     if (r == -EEXIST && !kept.there) {
         goes(half);
         return ui_edit_saved(e, false, words("not saved: %s is in the way (move or remove it)", last_of(whole)));
@@ -288,7 +308,7 @@ static void save(ui_edit *e) {
         return refuses(e, r);
     }
     drop_left();
-    r = installs(whole, name, 0, NULL);
+    r = installs(whole, name, 0);
     if (r < 0) {
         kept = is;
         return ui_edit_saved(e, false, words("only saved as %s: %s", last_of(whole), strerror(-r)));
@@ -303,19 +323,22 @@ static void save(ui_edit *e) {
     ui_edit_saved(e, true, words("saved, %lu bytes%s", (unsigned long)ui_edit_length(e), other ? "; the file is yours now, it was another user's" : ""));
 }
 
-static int reads(const char *path, char *to, size_t size) {
-    int fd = open(path, O_RDONLY);
+// The text, from the file that `known` is and no other. SOS's own number of it, which the C library's needn't be.
+static int reads(const char *path, const seen_t *known, char *to, size_t size) {
+    sos_stat_t st = { 0 };
+    int fd = sos_call(SOS_CALL_OPEN, (int)path, (int)strlen(path), SOS_O_RDONLY, 0);
     if (fd < 0)
-        return fails(strerror(errno));
+        return fails(strerror(-fd));
+    int r = sos_call(SOS_CALL_FSTAT, fd, (int)&st, sizeof st, 0);
+    seen_t now = as_seen(&st);
+    bool whole_ = r >= 0 && same(&now, known);
     size_t had_ = 0;
-    ssize_t k = 1;
-    while (had_ < size && (k = read(fd, to + had_, size - had_)) > 0)
-        had_ += (size_t)k;
-    if (k > 0)
-        k = read(fd, buf, 1) > 0 ? 0 : 1;
-    int e = errno;
-    close(fd);
-    return k < 0 ? fails(strerror(e)) : k ? 0 : fails("changed while opening, try again");
+    while (whole_ && had_ < size && (r = sos_call(SOS_CALL_READ, fd, (int)to + (int)had_, (int)(size - had_), 0)) > 0)
+        had_ += (size_t)r;
+    if (whole_ && r >= 0)
+        whole_ = had_ == size && !(r = sos_call(SOS_CALL_READ, fd, (int)buf, 1, 0));
+    sos_call(SOS_CALL_CLOSE, fd, 0, 0, 0);
+    return r < 0 ? fails(strerror(-r)) : whole_ ? 0 : fails("changed while opening, try again");
 }
 
 // The screen failed (SOS may have no memory for its rows) and nobody can be asked: what isn't saved stays beside the file.
@@ -337,6 +360,8 @@ int main(int argc, char **argv) {
         return fputs("usage: edit <file>\n", stderr), 2;
     name = argv[1];
     base = last_of(name);
+    if (sos_call(SOS_CALL_TAKE_PERM, (int)"/", 1, -1, 0) == -SOS_ENOSYS)
+        return fails("this SOS is too old for it: a save wouldn't work");
     size_t n = strlen(name);
     if (n >= PATH_MAX)
         return fails(strerror(ENAMETOOLONG));
@@ -372,7 +397,7 @@ int main(int argc, char **argv) {
     ui_edit *e = ui_edit_new(name, (size_t)size, 0, &text);
     if (!e)
         return fails("not enough memory");
-    if (!is_new && reads(recovered ? whole : name, text, (size_t)size))
+    if (!is_new && reads(recovered ? whole : name, recovered ? &of_tmp : &file, text, (size_t)size))
         return 1;
     ui_edit_start(e);
     card_now(&card);

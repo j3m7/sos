@@ -62,6 +62,8 @@ status=0; run x < /dev/null > "$work/out" 2>&1 || status=$?
 [ "$status" = 1 ]; has "it needs the whole screen"
 status=0; run > "$work/out" 2>&1 || status=$?
 [ "$status" = 2 ]; has "usage: edit <file>"
+status=0; SOS_OLD=1 run n > "$work/out" 2>&1 || status=$?       # before a text is written that can't be saved
+[ "$status" = 1 ]; has "this SOS is too old for it"
 
 # What a save before this one left.
 fresh; put x.~edit whole 600 10
@@ -129,9 +131,52 @@ DO="echo theirs > x" FAIL=7:19:do keys 0 "N $S ctrl-q ctrl-q" x
 has "not saved: the file changed just now"
 is x theirs; files x
 fresh; put x.~edit whole 600 10             # one that held a recovered text holds one still
-DO="echo theirs > x; touch -d @1700000100 x" FAIL=7:20:do keys 0 "N $S ctrl-q ctrl-q" x
+DO="echo theirs > x; touch -d @1700000100 x" FAIL=7:21:do keys 0 "N $S ctrl-q ctrl-q" x
 has "not saved: the file changed just now"
 is x theirs; files x x.~edit; is x.~edit Nwhole
+fresh; put x.~edit whole 600 10
+DO="echo theirs > x; touch -d @1700000100 x" FAIL=7:20:do keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: the file changed just now"
+is x theirs; files x x.~edit; is x.~edit whole 600
+# Another's file of the same size and date at the file's name, at each step of giving the copy its mode: the copy never has that file's.
+for at in 1:2 6:2 25:2 18:1; do         # 25:1 asks whether SOS has the call
+    fresh
+    DO='if [ -e mine ]; then stat -c %a x.~edit > seen; else mv x mine; echo bad > x; chmod 666 x; touch -r mine x; fi' \
+        FAIL="$at:do 7:19:do" keys 0 "N $S ctrl-q ctrl-q" x
+    has "not saved: the file changed just now"
+    is x bad 666; is mine old 640; ! [ -s "$r/seen" ] || is seen 640
+    rm -f "$r/seen"; files mine x
+done
+# The mode as it is, the group's write permission too.
+fresh; chmod 664 "$r/x"
+keys 0 "N $S ctrl-q" x
+is x Nold 664
+# Before the save, or while it is opened: another file is a change, whatever its size and date.
+OTHER='mv x mine; echo bad > x; chmod 666 x; touch -r mine x'
+fresh
+DO=$OTHER keys 0 "N do $S ctrl-q ctrl-q" x
+has "not saved: the file changed since it was opened"
+is x bad 666; is mine old 640; files mine x
+fresh
+DO=$OTHER FAIL=1:1:do keys 1 "N" x
+has "changed while opening, try again"
+is x bad 666; files mine x
+fresh; put x.~edit whole 600 10             # the recovered text's file, too
+DO='mv x.~edit mine; echo worse > x.~edit; chmod 666 x.~edit; touch -r mine x.~edit' keys 0 "N do $S ctrl-q ctrl-q" x
+has "not saved: x.~edit is in the way"
+is x old 640; is x.~edit worse 666; is mine whole 600
+# A file that one may not read gives its mode all the same, and one that goes just then the mode that it had.
+fresh
+FAIL=1:2:13 keys 0 "N $S ctrl-q" x
+is x Nold 640; files x
+fresh
+DO="rm x" FAIL=1:2:do keys 0 "N $S ctrl-q" x
+is x Nold 640; files x
+# The mode can't be given: the text stays, its owner's alone.
+fresh
+FAIL="25:2:5" keys 0 "N $S ctrl-q ctrl-q" x
+has "only saved as x.~save: I/O error"
+is x old 640; is x.~save Nold 600; files x x.~save
 # The look itself fails: nothing is replaced, and nothing stays.
 fresh
 FAIL=7:18:5 keys 0 "N $S ctrl-q ctrl-q" x

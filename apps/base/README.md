@@ -12,7 +12,7 @@ names they come first, which `pkg install` says too, and the programs are starte
 ```
 
 They need the packages `libc`, and `libscreen` 1.2.0 or later (1.1.0 for `less`, 1.0.0 for `man`): with an older one they don't start, and SOS says what is missing. `edit`
-needs a firmware that knows unfinished files (after 1 January 2027), or it saves nothing.
+needs a firmware with the call `SOS_CALL_TAKE_PERM` (after 1 January 2027). With an older one it says so and doesn't start.
 
 ## less
 
