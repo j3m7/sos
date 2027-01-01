@@ -88,7 +88,7 @@ tls_state_t tls_poll(tls_conn_t *c) {
     ask(c);
     switch (c->info.state) {
     case SOS_CONN_READY: c->state = TLS_READY; break;
-    case SOS_CONN_ENDED: c->state = TLS_READY; break;       // what came before is still to be read, and then the end
+    case SOS_CONN_ENDED: c->state = TLS_READY; break;       // writing or reading says that it has
     case SOS_CONN_FAILED: fails(c, "no reason given"); break;
     default: break;
     }

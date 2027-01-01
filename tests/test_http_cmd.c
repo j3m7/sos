@@ -177,6 +177,7 @@ typedef struct {
     size_t len;
 } said_t;
 static said_t out, err;                 // the command's output, and its messages
+static size_t out_then;                 // the output before the last message
 
 static void add(said_t *s, const char *buf, size_t len) {
     if (len > sizeof s->text - 1 - s->len)
@@ -207,7 +208,7 @@ int shell_write_space(shell_t *s) {
     return 4096;
 }
 void shell_write(shell_t *s, const char *buf, size_t len) { (void)s; add(&out, buf, len); }
-void shell_ewrite(shell_t *s, const char *buf, size_t len) { (void)s; add(&err, buf, len); }
+void shell_ewrite(shell_t *s, const char *buf, size_t len) { (void)s; add(&err, buf, len); out_then = out.len; }
 void shell_eprintf(shell_t *s, const char *fmt, ...) {
     char line[256];                     // shell_core.c's
     va_list ap;
@@ -263,6 +264,7 @@ static progconn_t conns;
 static jmp_buf over;
 static int calls, exit_status;
 static int refuse_at = -1, refuse_with; // this call is answered with that
+static int refuse_number = -1;          // each call of this number is, but for the output
 static bool refused_print;              // ... and it was to print something
 static bool no_reader;                  // of the output
 static bool older;                      // a firmware whose CONN_INFO ends where it did before 2027
@@ -303,6 +305,8 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
         refused_print = number == SOS_CALL_WRITE && a <= 2;
         return refuse_with;
     }
+    if (number == refuse_number && (number != SOS_CALL_WRITE || a > 2))
+        return refuse_with;
     progconn_tick(&conns);
     openfiles_req_t q = { .number = (uint32_t)number, .arg = { (uint32_t)a } };
     void *to = NULL;
@@ -434,6 +438,7 @@ static void expect(const char *what, const char *want_out, const char *want_err,
         printf("%s, pieces of %zu:\n--- output\n%.600s\n--- expected\n%.600s\n--- messages\n%.600s\n--- expected\n%.600s\n--- failed: %d\n",
                what, server.piece, out.text, want_out, messages(), want_err, failed);
     CHECK(good);
+    CHECK(!err.len || out_then == out.len);     // the last message comes after all output
 }
 
 #define ENDING(status, bytes) "--- " status ", " bytes " bytes, N ms (headers after N ms; TLS 1.3 handshake N ms" MEMORY ")\n" CERTIFICATE
@@ -773,6 +778,30 @@ TEST(program_on_an_older_firmware) {
     older = false;
 }
 
+TEST(program_ends_at_once_when_a_write_fails) {
+    serves(OK "\r\n", "");
+    refuse_number = SOS_CALL_WRITE;
+    refuse_with = -SOS_EIO;
+    run("get https://a/");
+    refuse_number = -1;
+    expect("a write fails", "", "http: sending the request: the server ended the connection\n", true);
+    CHECK(now_us - 1000000 < 1000000);
+}
+
+// The time passes by sleeping, not by asking again and again.
+TEST(program_pauses_when_poll_is_refused) {
+    serves(OK "\r\n", "");
+    server.ending = SILENT;
+    server.head = "";
+    refuse_number = SOS_CALL_POLL;
+    refuse_with = -SOS_EINVAL;
+    run("get https://a/");
+    refuse_number = -1;
+    CHECK(failed && err.len);
+    CHECK(now_us - 1000000 > 5000000);
+    CHECK((uint64_t)calls < (now_us - 1000000) / 20000);        // a few for each pause of 200 ms
+}
+
 TEST(program_ends_when_nobody_reads) {
     serves(OK "\r\n", "");
     server.again = "on and on\n";
@@ -851,6 +880,8 @@ TEST_MAIN(
     RUN(program_without_memory);
     RUN(program_says_what_an_old_firmware_lacks);
     RUN(program_on_an_older_firmware);
+    RUN(program_ends_at_once_when_a_write_fails);
+    RUN(program_pauses_when_poll_is_refused);
     RUN(program_ends_when_nobody_reads);
 #endif
     free(sh);
