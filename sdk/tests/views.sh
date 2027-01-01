@@ -5,7 +5,7 @@
 # views.sh <compiler's directory>: libscreen (view/libscreen.h), the firmware's list, pager and editor for programs, with ui.c,
 # in the emulator ($PYTHON has the `unicorn` package). What each of them does is tested in tests/ of SOS; here it
 # is what they show and the keys they get. Two programs have to show the same, side by side: with libscreen.so.1
-# ("shared") and with the library's sources in it ("static"). ui-calls.c, at the end, has its other calls.
+# ("shared") and with the library built in ("static"). ui-calls.c, at the end, has its other calls.
 set -euo pipefail
 trap 'echo "views.sh: line $LINENO"' ERR
 export LC_ALL=C.UTF-8
@@ -36,8 +36,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"
 case $level in
-shared) mapfile -t files < <(view/files.sh; echo tests/ui.c) ;;
-static) mapfile -t files < <(view/files.sh --sources; echo tests/ui.c) ;;
+shared) mapfile -t files < <(echo tests/ui.c; view/files.sh) ;;
+static) mapfile -t files < <(echo tests/ui.c; SOS_SHARED='' view/files.sh) ;;
 esac
 
 # keys <words> <file> [end]: what is shown. Then `is` has the whole of it, `has` a line.

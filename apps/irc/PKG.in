@@ -5,5 +5,5 @@ needs: libc >= 1.0, libscreen >= 1.0
 board: psram
 bin: irc sdk/out/irc
 tree: sdk/out/card/licences
-source: apps/irc apps/irc/README.md=README.md LICENSE sdk/view/libscreen.h src/shell/termtext.c src/shell/termtext.h src/files/openfiles_abi.h src/core/utf8cut.h src/native/abi.h src/net/progconn_abi.h
+source: apps/irc apps/irc/README.md=README.md LICENSE sdk/view/libscreen.h src/edit/taskscreen_abi.h src/shell/termtext.c src/shell/termtext.h src/files/openfiles_abi.h src/core/utf8cut.h src/native/abi.h src/net/progconn_abi.h
 source-with: cc

@@ -5,5 +5,5 @@ needs: libc >= 1.0, libscreen >= 1.0
 board: psram
 bin: mail sdk/out/mail
 tree: sdk/out/card/licences
-source: apps/mail apps/mail/README.md=README.md LICENSE sdk/view/libscreen.h src/shell/termtext.c src/shell/termtext.h src/time/timeconv.c src/time/timeconv.h src/time/tzrule.c src/time/tzrule.h src/files/path.c src/files/path.h src/files/openfiles_abi.h src/core/sealer.h src/core/utf8cut.h src/native/abi.h src/net/progconn_abi.h src/net/progress.h
+source: apps/mail apps/mail/README.md=README.md LICENSE sdk/view/libscreen.h src/edit/taskscreen_abi.h src/shell/termtext.c src/shell/termtext.h src/time/timeconv.c src/time/timeconv.h src/time/tzrule.c src/time/tzrule.h src/files/path.c src/files/path.h src/files/openfiles_abi.h src/core/sealer.h src/core/utf8cut.h src/native/abi.h src/net/progconn_abi.h src/net/progress.h
 source-with: cc
