@@ -331,6 +331,11 @@ is left alone, so an older in-tree `build/` keeps working until it is deleted. A
 run through `just` (`cmake --preset plus2w`) builds in the checkout unless its directory is
 already a symlink: `tools/build-dir.sh build-plus2w` first.
 
+A build directory keeps the options it was configured with, also when a default changes. One for the
+Plus 2 W from before 2027-01-02 may still have `SOS_CODE_IN_FLASH=OFF`, and its images then run no program
+from flash, without a word. Once: `cmake -U SOS_CODE_IN_FLASH <directory>`. On the board, `config` has the
+line `code in flash` only if the image can do it. Releases are always configured anew.
+
 The directory beside them also holds a symlink back to each other top-level entry of the
 checkout (`src`, `lib`, `tests`...), so `../src` means the same files from the real build
 directory as from `build/`: that is what lets ccache share entries between worktrees
