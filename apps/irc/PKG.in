@@ -1,5 +1,5 @@
 name: irc
-version: 1.2.2
+version: 1.2.3
 about: an IRC client: TLS, SASL with a stored secret, saved settings
 board: psram
 bin: irc sdk/out/irc
