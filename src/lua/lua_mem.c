@@ -147,6 +147,13 @@ static void *resize(lua_mem_t *m, void *ptr, size_t osize, size_t nsize) {
 }
 #endif
 
+static void tell(const lua_mem_t *m) {
+    if (m->told) {
+        m->told[0] = m->used;
+        m->told[1] = m->peak;
+    }
+}
+
 void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     lua_mem_t *m = ud;
     if (!ptr)
@@ -154,6 +161,7 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
     if (nsize == 0) {
         release(m, ptr);
         m->used -= (uint32_t)osize;
+        tell(m);
         return NULL;
     }
     if (nsize > osize && nsize - osize > m->limit - m->used)
@@ -163,6 +171,7 @@ void *lua_mem_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
         m->used = m->used - (uint32_t)osize + (uint32_t)nsize;
         if (m->used > m->peak)
             m->peak = m->used;
+        tell(m);
     }
     return p;
 }

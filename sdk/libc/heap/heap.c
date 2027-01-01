@@ -15,6 +15,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "use.h"
+
 #define FREE 1u
 #define BEFORE_FREE 2u
 struct block {
@@ -38,6 +40,10 @@ struct block {
 static struct block *lists[LISTS];
 static uint32_t some[(LISTS + 31) / 32];
 static struct block *end;       // behind the last block, where the heap goes on: in use, of size 0
+
+// `n` bytes more are in use. The address is taken once: the compiler would make it anew for each word.
+#define MORE(n) do { uint32_t *u = &__sos_use.now, sum = *u + (uint32_t)(n); *u = sum; if (sum > u[1]) u[1] = sum; } while (0)
+#define LESS(n) (__sos_use.now -= (uint32_t)(n))
 
 static int highest(uint32_t word) {         // bit that is set
 #ifdef __GNUC__
@@ -166,6 +172,7 @@ void *malloc(size_t n) {
     if (!size)
         return NULL;
     unsigned l = list_of(size);
+    void *p;
     struct block *b = NULL, *c = lists[l];
     for (int looked = 0; c && looked < 4; c = c->next, looked++)    // the smallest of these that will do
         if (SIZE(c) >= size && (!b || SIZE(c) < SIZE(b))) {
@@ -183,9 +190,11 @@ void *malloc(size_t n) {
             goto found;
         }
     int e = errno;
-    void *p = grown(size);
-    if (p)
+    p = grown(size);
+    if (p) {
+        MORE(SIZE(BLOCK(p)));
         return p;
+    }
     for (b = lists[list_of(size)]; b; b = b->next)      // no more heap: whatever fits
         if (SIZE(b) >= size) {
             errno = e;
@@ -194,7 +203,9 @@ void *malloc(size_t n) {
     return NULL;
 found:
     take(b);
-    return use(b, SIZE(b), size);
+    p = use(b, SIZE(b), size);
+    MORE(SIZE(BLOCK(p)));
+    return p;
 }
 
 // A block that is free already is left alone. It says so also when it has become part of the one before it, until that memory
@@ -205,8 +216,10 @@ void free(void *p) {
     struct block *b = BLOCK(p);
     if (b->size & FREE)
         return;
+    size_t size = SIZE(b);
+    LESS(size);
     b->size |= FREE;
-    give(b, SIZE(b));
+    give(b, size);
 }
 
 size_t malloc_usable_size(void *p) { return p ? SIZE(BLOCK(p)) - 4 : 0; }
@@ -231,14 +244,16 @@ void *realloc(void *p, size_t n) {
     if (!size)
         return NULL;
     struct block *b = BLOCK(p);
-    size_t have = SIZE(b);
+    size_t have = SIZE(b), had = have;
     if (have < size) {
         struct block *next = AT(b, have);
         size_t more = next->size & FREE ? SIZE(next) : 0;
         if (have + more < size) {
             int e = errno;
-            if (AT(next, more) == end && at_end() && further(b, size))
+            if (AT(next, more) == end && at_end() && further(b, size)) {
+                MORE(size - had);
                 return p;
+            }
             errno = e;
             void *q = malloc(n);
             if (!q)
@@ -250,7 +265,9 @@ void *realloc(void *p, size_t n) {
         take(next);
         have += more;
     }
-    return use(b, have, size);
+    use(b, have, size);
+    MORE(SIZE(b) - had);
+    return p;
 }
 
 void *memalign(size_t to, size_t n) {
@@ -279,7 +296,9 @@ void *memalign(size_t to, size_t n) {
         BLOCK(p)->size = gap | (BLOCK(p)->size & BEFORE_FREE);
         free(p);
     }
-    return use(BLOCK(at), have, size);
+    use(BLOCK(at), have, size);
+    LESS(have - SIZE(BLOCK(at)));
+    return at;
 }
 
 void *aligned_alloc(size_t to, size_t n) { return memalign(to, n); }

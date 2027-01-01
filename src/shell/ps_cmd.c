@@ -10,6 +10,7 @@
 
 #include "chat/chat.h"
 #include "core/core1.h"
+#include "core/heaptag.h"
 #include "core/runid.h"
 #include "core/utf8cut.h"
 #if SOS_HAVE_FILES
@@ -23,7 +24,7 @@
 enum { ID, USER, WHERE, STATE, AGE, CPU, MEMORY, COLUMNS };     // and WHAT, which is as wide as it is
 
 typedef struct {
-    char at[COLUMNS][24];
+    char at[COLUMNS][32];
 } cells_t;
 
 static const struct { char name[8]; bool right; } head[COLUMNS] = {
@@ -79,7 +80,34 @@ const char *ps_user(const core1_row_t *r) {
     return r->user && r->user[0] ? r->user : shell_user_is_root(r->uid) ? "root" : "nobody";
 }
 
-static void cells(const core1_row_t *r, cells_t *c) {
+// To two digits: "7", "85", "470" and KB, "1.3", "12" and MB. That is enough, and no finer for others to watch.
+static const char *round_text(uint32_t bytes, char *to, size_t cap) {
+    uint32_t kb = bytes / 1024 + (bytes % 1024 >= 512), tenths = (kb * 10 + 512) / 1024;
+    if (kb < 100)
+        snprintf(to, cap, "%lu", (unsigned long)(kb ? kb : 1));
+    else if (kb < 995)
+        snprintf(to, cap, "%lu", (unsigned long)((kb + 5) / 10 * 10));
+    else if (tenths < 100)
+        snprintf(to, cap, "%lu.%lu", (unsigned long)(tenths / 10), (unsigned long)(tenths % 10));
+    else
+        snprintf(to, cap, "%lu", (unsigned long)((kb + 512) / 1024));
+    return kb < 995 ? "KB" : "MB";
+}
+
+// Who sees how much of its memory a program uses, which moves with what it does: everybody, as elsewhere. Only here is it decided.
+static bool shows_use(const shell_t *sh, const core1_row_t *r) {
+    (void)sh, (void)r;
+    return true;
+}
+
+// "1.1 of 4.0 MB", "85 KB of 4.0 MB".
+static void use_text(const core1_row_t *r, char *to, size_t cap) {
+    char used[8], given[8];
+    const char *u = round_text(r->used_bytes, used, sizeof used), *g = round_text(r->mem_bytes, given, sizeof given);
+    snprintf(to, cap, "%s%s%s of %s %s", used, strcmp(u, g) ? " " : "", strcmp(u, g) ? u : "", given, g);
+}
+
+static void cells(const shell_t *sh, const core1_row_t *r, cells_t *c) {
     static const char state[][9] = {[CORE1_ROW_RUNS] = "runs", [CORE1_ROW_WAITS] = "waits", [CORE1_ROW_ASKS] = "asks",
                                     [CORE1_ROW_STOPPING] = "stopping", [CORE1_ROW_ENDS] = "ends"};
     const size_t cap = sizeof c->at[0];
@@ -89,7 +117,9 @@ static void cells(const core1_row_t *r, cells_t *c) {
     snprintf(c->at[STATE], cap, "%s", state[r->state]);
     age_text(r->age_s, c->at[AGE], cap);
     cpu_text(r->cpu_us, c->at[CPU], cap);
-    if (r->mem_bytes)
+    if (r->mem_bytes && r->used_bytes && shows_use(sh, r))
+        use_text(r, c->at[MEMORY], cap);
+    else if (r->mem_bytes)
         script_opts_size_text(r->mem_bytes, c->at[MEMORY], (unsigned)cap);
     else
         snprintf(c->at[MEMORY], cap, "-");
@@ -129,21 +159,12 @@ static void one_line(core1_row_t *r) {
     termtext_line(r->what, sizeof r->what - 1, r->what);
 }
 
-void ps_command(shell_t *sh, int argc, char **argv) {
-    // `ps aux`, `ps -ef`: everything there is, which is what it shows anyway.
-    for (int i = 1; i < argc; i++) {
-        const char *w = argv[i] + (argv[i][0] == '-');
-        if ((*w && !w[strspn(w, "aAefuxw")]) || (i == argc - 1 && !strcmp(argv[i], "--")))
-            continue;
-        shell_eprintf(sh, "ps: %.40s: unknown option\nusage: ps\n", argv[i]);
-        shell_job_misused(sh);
-        return;
-    }
+static void list(shell_t *sh) {
     core1_row_t r;
     cells_t c;
     unsigned width[COLUMNS] = {0}, n = 0, used = 0;
     while (core1_row(n, &r)) {
-        cells(&r, &c);
+        cells(sh, &r, &c);
         widen(&c, width);
         n++;
     }
@@ -164,13 +185,50 @@ void ps_command(shell_t *sh, int argc, char **argv) {
         most = columns > used + 1 ? columns - used - 1 : 1;
     }
     for (unsigned i = 0; core1_row(i, &r); i++) {
-        cells(&r, &c);
+        cells(sh, &r, &c);
         if (!script_may_control(sh, r.uid))
             name_only(&r);
         one_line(&r);
         size_t len = strlen(r.what);
         line(sh, &c, width, r.what, len > most ? utf8_cut(r.what, len, most) : len);
     }
+}
+
+// A look at one of them in each step, then the list: a look takes up to 2.5 ms. One that ends meanwhile only moves the others up.
+static bool look_step(shell_t *sh, void *arg, bool cancel) {
+    unsigned *next = arg;
+    core1_row_t r;
+    if (!cancel && core1_row(*next, &r)) {
+        if (r.looks)
+            core1_row_look(*next);
+        ++*next;
+        return true;
+    }
+    heap_release(HEAP_SHELL, next);
+    if (!cancel)
+        list(sh);
+    return false;
+}
+
+void ps_command(shell_t *sh, int argc, char **argv) {
+    // `ps aux`, `ps -ef`: everything there is, which is what it shows anyway.
+    for (int i = 1; i < argc; i++) {
+        const char *w = argv[i] + (argv[i][0] == '-');
+        if ((*w && !w[strspn(w, "aAefuxw")]) || (i == argc - 1 && !strcmp(argv[i], "--")))
+            continue;
+        shell_eprintf(sh, "ps: %.40s: unknown option\nusage: ps\n", argv[i]);
+        shell_job_misused(sh);
+        return;
+    }
+    core1_row_t r;
+    bool looks = false;
+    for (unsigned i = 0; core1_row(i, &r); i++)
+        looks |= r.looks;
+    unsigned *next = looks ? heap_zalloc(HEAP_SHELL, sizeof *next) : NULL;
+    if (next)
+        shell_run_job(sh, look_step, next);
+    else
+        list(sh);                       // without memory for it, what was seen before
 }
 
 uint32_t shell_job_runid(const shell_t *sh, unsigned job) {

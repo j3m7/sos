@@ -222,6 +222,9 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
         uint32_t *frame = (uint32_t *)(uintptr_t)t->regs.psp;
         uint32_t was[BOX_FRAME_BASIC / 4];      // r0 to r3, r12, lr, pc, xPSR
         memcpy(was, frame, sizeof was);
+        if (t->regs.psp >= l->stack_low && t->regs.psp < (t->low_sp ? t->low_sp : l->stack_top))    // it may have a stack elsewhere
+            t->low_sp = t->regs.psp;
+        native_use_copy(&l->mem, t->use_at, &t->use);
         native_look_t w = native_look(&l->mem, was[4], was);
         if (w.what == NATIVE_EXIT) {
             t->status = w.value;
@@ -246,6 +249,8 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
         }
         case NATIVE_HEAP:
             memcpy((void *)(uintptr_t)w.at, (uint32_t[2]){ t->at.heap, t->at.stack_low }, 2 * sizeof(uint32_t));
+            if (w.use)
+                t->use_at = w.use;
             break;
         case NATIVE_SLEEP:
             stopped = !nap(p, w.us);
@@ -264,5 +269,11 @@ static native_end_t run(core1_place_t *p, native_task_t *t) {
 
 void native_entry(core1_place_t *p) {
     native_task_t *t = p->arg;
-    t->end = run(p, t);
+    native_end_t end = run(p, t);
+    // However it ended, its memory is still there, and nobody else's.
+    if (native_use_copy(&t->at.mem, t->use_at, &t->use))
+        t->stack_used = end == NATIVE_FAULTED && (t->fault.cfsr & CFSR_STKOF) ? t->at.stack_top - t->at.stack_low
+                                                                             : native_stack_used(&t->at, t->low_sp);
+    __dmb();
+    t->end = end;
 }

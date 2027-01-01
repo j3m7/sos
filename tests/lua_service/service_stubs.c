@@ -27,6 +27,7 @@
 #include "hardware/sync.h"
 #include "net/http.h"
 #include "pico/stdlib.h"
+#include "core/meter.h"
 #include "script/script_health.h"
 #include "script/script_host.h"
 #include "script/script_net.h"
@@ -557,3 +558,7 @@ void stub_reset(void) {
     stub_room = 512;
     stub_card = 1;
 }
+
+meter_memory_t stub_used_most;
+meter_id_t meter_enter(meter_id_t id, uint64_t now_us) { (void)id, (void)now_us; return 7; }
+void meter_memory(meter_id_t id, const meter_memory_t *m) { if (id == 7) stub_used_most = *m; }

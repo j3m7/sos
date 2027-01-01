@@ -266,6 +266,11 @@ const script_job_t *fake_core1_job(void) {
     return memory.block ? &script_job : NULL;
 }
 
+void fake_core1_uses(uint32_t now, uint32_t most) {
+    script_left.mem_used[0] = now;
+    script_left.mem_used[1] = most;
+}
+
 bool fake_core1_alive(void) {
     return state() == CORE1_RUNNING && memory.block;
 }

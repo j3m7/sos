@@ -145,7 +145,11 @@ TEST(its_own_calls) {
     CHECK(l.what == NATIVE_CLOCK && l.at == 0x1120fff8);
     CHECK(answers(look(SOS_CALL_CLOCK, 0x1120fff9, 0, 0), -SOS_EFAULT));
     l = look(SOS_CALL_HEAP, 0x1120fff8, 0, 0);
-    CHECK(l.what == NATIVE_HEAP && l.at == 0x1120fff8);
+    CHECK(l.what == NATIVE_HEAP && l.at == 0x1120fff8 && !l.use);
+    l = look(SOS_CALL_HEAP, 0x11202000, 0x1120fff4, 12);
+    CHECK(l.what == NATIVE_HEAP && l.at == 0x11202000 && l.use == 0x1120fff4);
+    l = look(SOS_CALL_HEAP, 0x11202000, 0x11200000, 12);
+    CHECK(l.what == NATIVE_HEAP && !l.use);     // in its code; the others are test_native_core1.c's
     CHECK(answers(look(SOS_CALL_HEAP, 0x1120fffc, 0, 0), -SOS_EFAULT));
     l = look(SOS_CALL_SCREEN_OPEN, 0x11202000, 4, 0);
     CHECK(l.what == NATIVE_ASK && l.req.arg[0] == 4 && l.out.at == 0x11202000 && l.out.len == 4 && !l.req.len);
@@ -250,7 +254,42 @@ TEST(arguments_that_do_not_fit) {
     CHECK_EQ(native_args(NULL, AT, -1, argv, 0, NULL), 0);
 }
 
+// The figures: 4 KB of code, 1000 bytes of variables, a heap of 10000, a stack of 4096, 96 bytes of arguments.
+TEST(what_is_used) {
+    enum { CODE = 0x11200000, DATA = CODE + 4096, HEAP = DATA + 1000, LOW = HEAP + 10000, TOP = LOW + 4096, END = TOP + 96, REST = 4096 + 1000 + 96 };
+    const uint32_t NONE = 0xffffffff;
+    load_t l = { .heap = HEAP, .stack_low = LOW, .stack_top = TOP, .mem = { .code = { CODE, DATA }, .data = { DATA, END } } };
+    static const struct { sos_use_t says; uint32_t stack, now, most, heap, blocks, deep; } S[] = {
+        { { 100, 300, HEAP + 400 }, 50, 100 + 50, 400 + 50, 400, 300, 50 },
+        { { 0, 300, HEAP + 400 }, 0, 0, 400, 400, 300, 0 },             // all given back
+        { { 0, 0, HEAP + 400 }, 50, 450, 450, 400, 0, 50 },             // a malloc() of its own: sbrk() alone is known
+        { { 0, 0, HEAP }, 4096, 4096, 4096, 0, 0, 4096 },
+        { { 100, 300, LOW }, 50, 150, 10050, 10000, 300, 50 },
+        // What can't be, and words of different moments.
+        { { 500, 300, HEAP + 400 }, 50, 350, 450, 400, 300, 50 },
+        { { 100, 600, HEAP + 400 }, 50, 150, 450, 400, 400, 50 },
+        { { NONE, 300, HEAP + 400 }, 50, 350, 450, 400, 300, 50 },
+        { { 100, NONE, HEAP + 400 }, 50, 150, 450, 400, 400, 50 },
+        { { 100, 300, NONE }, 50, 150, 10050, 10000, 300, 50 },
+        { { NONE, NONE, NONE }, NONE, 14096, 14096, 10000, 10000, 4096 },
+        { { 100, 300, HEAP - 1 }, 50, 50, 50, 0, 0, 50 },
+        { { 100, 300, 1 }, 50, 50, 50, 0, 0, 50 },
+    };
+    for (int apart = 0; apart < 3; apart++) {   // its code in its arena; beside it and shared; beside it and its own
+        l.apart = apart != 0;
+        uint32_t code = apart == 2 ? 4096 : 0, rest = apart == 1 ? REST - 4096 : REST;
+        for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+            native_used_t u = native_used(&l, code, &S[i].says, S[i].stack);
+            CHECK(u.known && u.given == rest + 14096 && u.now == rest + S[i].now && u.most == rest + S[i].most);
+            CHECK(u.heap == S[i].heap && u.blocks == S[i].blocks && u.stack == S[i].deep && u.now <= u.most && u.most <= u.given);
+        }
+        native_used_t u = native_used(&l, code, &(sos_use_t){ 100, 300, 0 }, 50);
+        CHECK(!u.known && u.given == rest + 14096 && !u.now && !u.most);
+    }
+}
+
 TEST_MAIN(
+    RUN(what_is_used);
     RUN(numbers);
     RUN(asks);
     RUN(a_list);

@@ -30,6 +30,7 @@
 #include "core/log.h"
 #include "core/loopwake.h"
 #include "core/memlimit.h"
+#include "core/meter.h"
 #include "core/settings.h"
 #ifdef SOS_UPDATE_INSTALL
 #include "core/updrun.h"
@@ -67,6 +68,7 @@
 #include "script/script_run.h"
 #include "edit/taskscreen_abi.h"
 #include "files/openfiles_abi.h"
+#include "shell/termtext.h"
 #include "shell/words.h"
 #include "time/timesync.h"
 
@@ -1399,6 +1401,12 @@ static const char *no_fast_stack(const script_lang_t *l, uint32_t limit, bool ps
 }
 
 // Before the runner frees it: nothing left to drain from a buffer that is going.
+// What it says it uses, or used at most (1), of its limit: the script can write anything there.
+static uint32_t mem_used(const job_t *j, unsigned which) {
+    uint32_t n = j->left->mem_used[which];
+    return n < j->job->mem_limit ? n : j->job->mem_limit;
+}
+
 static void drop_memory(job_t *j) {
     if (!j->told)
         return;
@@ -1454,6 +1462,15 @@ static void finish(job_t *j) {
     j->input_over_told = false;
     last_stack_peak = script_run_stack_peak(&j->run, &last_stack_size);
     last_float_peak = j->left ? j->left->fp_peak : 0;
+    if (j->left && mem_used(j, 1)) {    // for `time`, whose line this step is of, if it is of one
+        meter_memory_t m = {.most = mem_used(j, 1), .given = j->job->mem_limit};
+        size_t at = j->more->name_at, n = j->more->name_end > at ? j->more->name_end - at : 0;
+        utf8_copy(m.name, n + 1 < sizeof m.name ? n + 1 : sizeof m.name, j->more->desc + at);
+        termtext_line(m.name, sizeof m.name - 1, m.name);
+        if (!m.name[0])
+            strcpy(m.name, "a script");
+        meter_memory(meter_enter(0, 0), &m);
+    }
     drop_memory(j);                     // script_run_give() frees it, below
     if (j->repl && j->owner)            // (every path ends the question first: a guard), here
         shell_question_drop_by(j->owner, repl_answer, job_arg(j)); // or in a stopped background job
@@ -2596,6 +2613,7 @@ bool script_host_row(script_run_t *run, core1_row_t *r) {
     if (j->input_asked && (r->state == CORE1_ROW_RUNS || r->state == CORE1_ROW_WAITS))
         r->state = CORE1_ROW_ASKS;
     r->mem_bytes = j->job->mem_limit;
+    r->used_bytes = mem_used(j, 0);
     snprintf(r->what, sizeof r->what, "%.*s%s", (int)sizeof j->more->desc - 1, j->more->desc, words);
     core1_row_name(r, j->more->name_at, j->more->name_end);
     return true;

@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "heap/use.h"
 #include "native/abi.h"
 #include "net/progconn_abi.h"
 
@@ -627,24 +629,28 @@ unsigned sleep(unsigned s) {
 
 // --- memory ---
 
+struct __sos_use __sos_use;
+_Static_assert(offsetof(struct __sos_use, most) == offsetof(sos_use_t, most) && offsetof(struct __sos_use, to) == offsetof(sos_use_t, to) &&
+               sizeof(sos_use_t) == SOS_USE_BYTES, "as SOS reads it");
+
 void *sbrk(intptr_t more) {
-    static char *at, *end;
-    if (!at) {
+    static uint32_t end;
+    if (!__sos_use.to) {
         uint32_t room[2];
-        if (call(SOS_CALL_HEAP, (int)room, 0, 0, 0) < 0) {
+        if (call(SOS_CALL_HEAP, (int)room, (int)&__sos_use, SOS_USE_BYTES, 0) < 0) {
             errno = ENOMEM;
             return (void *)-1;
         }
-        at = (char *)((room[0] + 7) & ~7u);
-        end = (char *)room[1];
+        __sos_use.to = (room[0] + 7) & ~7u;
+        end = room[1];
     }
-    if (more > end - at || more < 0) {
+    uint32_t was = __sos_use.to;
+    if (more < 0 || was > end || (uint32_t)more > end - was) {
         errno = ENOMEM;
         return (void *)-1;
     }
-    char *was = at;
-    at += more;
-    return was;
+    __sos_use.to = was + (uint32_t)more;
+    return (void *)was;
 }
 
 // --- the start and the end ---

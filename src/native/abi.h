@@ -36,7 +36,8 @@ enum {
     SOS_CALL_CLOCK = 34,                // to (int64_t): since the board's start; it never goes back
     SOS_CALL_SLEEP = 35,                // how long: its low word, its high word
     // The memory that is free for the program, above its data and below its stack.
-    SOS_CALL_HEAP = 36,                 // to (uint32_t[2]): its first byte, the byte after its last
+    SOS_CALL_HEAP = 36,                 // to (uint32_t[2]): its first byte, the byte after its last; where a sos_use_t is that
+                                        // the program keeps up to date, and SOS_USE_BYTES, or 0, 0
     // 37 to 40: the full screen (edit/taskscreen_abi.h). -SOS_ENOTTY: it has no terminal of its own (a pipe, a
     // file, a shell script, the background, cron, `ssh <board> <command>`); `ssh -T` has one here, though SOS_CALL_ISATTY says no.
     // -SOS_EBUSY: one is open. -SOS_EINVAL: none is, or a draw that is too long, cut short or has unknown
@@ -45,6 +46,14 @@ enum {
     // While it is open, what the program prints isn't shown, and a read of file 0 gives -SOS_EBUSY.
     // 41 to 46: connections (net/progconn_abi.h).
 };
+
+// What the program uses of that memory, for `ps` and `time` to show. SOS looks at it during a call and at the end, and believes
+// it only so far. Without one, or with one that isn't all in memory the program may write, they show what it was given.
+typedef struct {
+    uint32_t now, most;                 // bytes that are in use, and the most there have been
+    uint32_t to;                        // the byte after the last one it has taken for a use, an address
+} sos_use_t;
+#define SOS_USE_BYTES 12u
 
 // Reading file 0: a pipe's bytes, or a line the person typed, its end included, which a program may take
 // in parts. 0 is the end: Ctrl-D, the pipe's, or nothing to read from. -SOS_EIO: what was piped in failed.

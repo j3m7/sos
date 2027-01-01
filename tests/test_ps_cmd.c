@@ -56,6 +56,15 @@ bool core1_row(unsigned i, core1_row_t *r) {
         *r = rows[i];
     return i < n_rows;
 }
+static unsigned looked[8], n_looked;
+void core1_row_look(unsigned i) { looked[n_looked++ % 8] = i; rows[i].used_bytes += rows[i].looks ? 1000 * 1024 : 0; }
+static unsigned held;
+static bool no_memory;
+void *heap_zalloc(heap_tag_t tag, size_t n) { (void)tag; return no_memory ? NULL : (held++, calloc(1, n)); }
+void heap_release(heap_tag_t tag, void *p) { (void)tag; held -= p != NULL; free(p); }
+static shell_job_fn job;
+static void *job_arg;
+void shell_run_job(shell_t *sh, shell_job_fn step, void *arg) { CHECK(sh == &me && !job); job = step; job_arg = arg; }
 bool script_may_control(const shell_t *sh, uint16_t starter) { return !sh->login_uid || sh->login_uid == starter; }
 bool chat_slot(const shell_t *sh, unsigned *slot) {
     *slot = sh == &second ? 2 : 0;
@@ -101,6 +110,16 @@ static void ps(int argc) {
     failed = 0;
     ps_command(&me, argc, argv);
 }
+// The steps of `ps`; `ends`: a row that is gone before its turn.
+static void steps(bool cancel, int ends) {
+    for (unsigned was = n_looked; job; was = n_looked) {
+        if (ends >= 0 && (int)n_looked == ends)
+            n_rows = (unsigned)ends;
+        if (!job(&me, job_arg, cancel))
+            job = NULL;
+        CHECK(n_looked - was <= 1);     // one stack in a pass at most
+    }
+}
 
 TEST(the_list_as_the_note_has_it) {
     fresh(ALICE);
@@ -127,6 +146,61 @@ TEST(a_stack_in_psram_is_said_beside_the_memory) {
     ps(1);
     CHECK(!strcmp(out, " ID  USER   WHERE  STATE  AGE   CPU           MEMORY  WHAT\n"
                        "104  alice  0      runs    3s  2.8s  2 MB slow stack  lua -e x\n"));
+}
+
+// "used of given" for who said what it uses; its stack is looked at first, one in each step, and only where there is one.
+TEST(what_is_used) {
+    fresh(BOB);
+    row(104, ALICE, "alice", "/var/bin/mail");
+    row(105, ALICE, "alice", "lua -e x");
+    row(107, BOB, "bob", "/var/bin/cc");
+    rows[0].mem_bytes = 4 * 1024 * 1024;
+    rows[0].used_bytes = 100 * 1024;
+    rows[0].looks = true;
+    core1_row_name(&rows[0], 9, 13);
+    core1_row_name(&rows[1], 0, 6);
+    rows[1].mem_bytes = 2 * 1024 * 1024;
+    rows[2].mem_bytes = 2920 * 1024;
+    rows[2].used_bytes = 85 * 1024;
+    n_looked = 0;
+    ps(1);
+    CHECK(job && !out[0]);
+    steps(false, -1);
+    CHECK(n_looked == 1 && looked[0] == 0 && !held);
+    CHECK(!strcmp(out, " ID  USER   WHERE  STATE  AGE   CPU           MEMORY  WHAT\n"
+                       "104  alice  0      runs    3s  2.8s    1.1 of 4.0 MB  mail\n"
+                       "105  alice  0      runs    3s  2.8s             2 MB  lua -e\n"
+                       "107  bob    0      runs    3s  2.8s  85 KB of 2.9 MB  /var/bin/cc\n"));
+    ps(1);                                      // Ctrl-C
+    steps(true, -1);
+    CHECK(!out[0] && !held);
+    rows[1].looks = rows[2].looks = true;       // two end before they are looked at
+    n_looked = 0;
+    ps(1);
+    steps(false, 1);
+    CHECK(n_looked == 1 && strstr(out, "mail") && !strstr(out, "cc") && !held);
+    no_memory = true;
+    ps(1);
+    CHECK(!job && strstr(out, "mail"));
+    no_memory = false;
+}
+
+TEST(sizes_to_two_digits) {
+    static const struct { uint32_t used, given; const char *text; } S[] = {
+        { 1, 1024, "1 of 1 KB" }, { 99 * 1024, 100 * 1024, "99 of 100 KB" }, { 474 * 1024, 995 * 1024, "470 KB of 1.0 MB" },
+        { 994 * 1024, 1024 * 1024, "990 KB of 1.0 MB" }, { 1126400, 4 << 20, "1.1 of 4.0 MB" }, { 10200 * 1024, 16 << 20, "10 of 16 MB" },
+        { 8 << 20, 8 << 20, "8.0 of 8.0 MB" }, { 0xffffffff, 0xffffffff, "4096 of 4096 MB" },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh(ALICE);
+        row(104, ALICE, "alice", "x");
+        rows[0].used_bytes = S[i].used;
+        rows[0].mem_bytes = S[i].given;
+        ps(1);
+        if (!strstr(out, S[i].text))
+            printf("%s", out);
+        CHECK(strstr(out, S[i].text));
+    }
 }
 
 TEST(nothing_runs_and_wrong_words) {
@@ -521,7 +595,7 @@ TEST_MAIN(
     RUN(the_number_of_a_job);
     RUN(the_list_as_the_note_has_it);
     RUN(a_stack_in_psram_is_said_beside_the_memory);
-    RUN(nothing_runs_and_wrong_words);
+    RUN(what_is_used); RUN(sizes_to_two_digits); RUN(nothing_runs_and_wrong_words);
     RUN(who_sees_the_path);
     RUN(the_name_others_see);
     RUN(a_name_makes_no_row_of_its_own);

@@ -61,7 +61,8 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
     case SOS_CALL_HEAP:
         if (!box_may(mem, a[0], 2 * sizeof(uint32_t), true))
             return answer(-SOS_EFAULT);
-        return (native_look_t){ .what = NATIVE_HEAP, .at = a[0] };
+        return (native_look_t){ .what = NATIVE_HEAP, .at = a[0],
+                                .use = a[2] == SOS_USE_BYTES && a[1] % 4 == 0 && box_may(mem, a[1], a[2], true) ? a[1] : 0 };
     case SOS_CALL_SLEEP:
         return (native_look_t){ .what = NATIVE_SLEEP, .us = (uint64_t)a[1] << 32 | a[0] };
     case SOS_CALL_WRITE:
@@ -183,4 +184,46 @@ uint32_t native_args(uint8_t *out, uint32_t at, int argc, char *const *argv, int
     if (!put(out, at, 0, &text, argc, argv) || !put(out, at, envp, &text, envc, env))
         return 0;
     return (text + 7) & ~7u;            // NATIVE_ARGS_MAX is a multiple of 8
+}
+
+// --- what it uses of its memory ---
+
+bool native_use_copy(const box_mem_t *mem, uint32_t at, volatile sos_use_t *to) {
+    if (!at || at % 4 || !box_may(mem, at, SOS_USE_BYTES, true))
+        return false;
+    const volatile sos_use_t *from = (const volatile sos_use_t *)(uintptr_t)at;
+    to->now = from->now;
+    to->most = from->most;
+    to->to = from->to;
+    return true;
+}
+
+uint32_t native_stack_used(const load_t *l, uint32_t sp) {
+    if (l->stack_top - l->stack_low > NATIVE_STACK_LOOK)
+        return sp ? l->stack_top - sp : 0;
+    const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)((l->stack_low + 3) & ~3u);
+    const volatile uint32_t *top = (const volatile uint32_t *)(uintptr_t)(l->stack_top & ~3u);
+    while (p < top && !*p)
+        p++;
+    return l->stack_top - (uint32_t)(uintptr_t)p;
+}
+
+static uint32_t least(uint32_t a, uint32_t b) {
+    return a < b ? a : b;
+}
+
+native_used_t native_used(const load_t *l, uint32_t code, const sos_use_t *use, uint32_t stack) {
+    const uint32_t room = l->stack_low - l->heap, stacks = l->stack_top - l->stack_low;
+    const uint32_t own = l->apart ? l->mem.data.end - l->mem.data.start + code : l->mem.data.end - l->mem.code.start;
+    native_used_t u = { .given = own, .known = use->to != 0 };
+    if (!u.known)
+        return u;
+    // Cut before anything is added. The three may be of different moments, and are what a program says.
+    u.heap = use->to > l->heap ? least(use->to - l->heap, room) : 0;
+    u.blocks = least(use->most, u.heap);
+    u.stack = least(stack, stacks);
+    const uint32_t rest = own - room - stacks + u.stack;    // code, variables, arguments
+    u.now = rest + (u.blocks ? least(use->now, u.blocks) : u.heap);    // with a malloc() of its own only sbrk() is known
+    u.most = rest + u.heap;
+    return u;
 }

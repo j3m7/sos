@@ -88,6 +88,7 @@ typedef struct {
     volatile uint32_t repl_done;    // the last repl_seq done
     uint8_t repl_incomplete;        // the statement continues on the next line
     uint32_t repl_names_len;
+    volatile uint32_t mem_used[2];  // for `ps` and `time`, kept up to date: bytes it holds, and the most it held; 0: its language doesn't say
     // Set before its task ends:
     uint8_t ok;
     char error[256];

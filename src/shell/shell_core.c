@@ -2524,6 +2524,17 @@ static void time_figures(shell_t *sh, meter_id_t id) {
     if (f.heap_peak[1])
         shell_eprintf(sh, ", PSRAM %lu KB", (unsigned long)((f.heap_peak[1] + 1023) / 1024));
     shell_eprintf(sh, "\n");
+    const meter_memory_t *m = &f.memory;
+    if (!m->most)
+        return;
+    shell_eprintf(sh, "mem:  %s %lu of %lu KB at most", m->name, (unsigned long)((m->most + 1023) / 1024), (unsigned long)((m->given + 1023) / 1024));
+    if (m->heap || m->stack) {
+        shell_eprintf(sh, " (heap %lu", (unsigned long)((m->heap + 1023) / 1024));
+        if (m->blocks)
+            shell_eprintf(sh, ", %lu in use", (unsigned long)((m->blocks + 1023) / 1024));
+        shell_eprintf(sh, ", stack %lu)", (unsigned long)((m->stack + 1023) / 1024));
+    }
+    shell_eprintf(sh, "\n");
 }
 
 // The line isn't timed, or no longer: its meter goes back.
