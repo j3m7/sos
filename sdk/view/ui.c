@@ -7,6 +7,7 @@
 #include "libscreen.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,10 +15,9 @@
 #include "edit/list.h"
 #include "edit/pager.h"
 #include "line.h"
-#include "page.h"
 #include "view.h"
 
-_Static_assert(UI_FAILED == VIEW_FAILED && UI_IDLE == LIST_IDLE && UI_IDLE == KEYS_NONE && UI_NONE == (int)LIST_NONE && UI_OPEN == (int)LIST_OPEN &&
+_Static_assert(UI_FAILED == VIEW_FAILED && (int)UI_IDLE == (int)KEYS_NONE && UI_NONE == (int)LIST_NONE && UI_OPEN == (int)LIST_OPEN &&
                UI_KEY == (int)LIST_KEY && UI_QUIT == (int)LIST_QUIT && UI_ANSWER == (int)LIST_ANSWER, "the answers' numbers");
 _Static_assert((int)UI_KEY_UP == KEY_UP && (int)UI_KEY_LEFT == KEY_LEFT && (int)UI_KEY_DELETE == KEY_DELETE && (int)UI_KEY_PGDN == KEY_PGDN &&
                (int)UI_KEY_WORD_RIGHT == KEY_WORD_RIGHT && (int)UI_KEY_WORD_BACKSPACE == KEY_WORD_BACKSPACE &&
@@ -104,6 +104,12 @@ static void resize_list(void *l, int rows, int cols) { list_resize(l, rows, cols
 static bool busy_list(const void *l) { return list_busy(l); }
 static void step_list(void *l, uint64_t now_us) { list_step(l, now_us); }
 
+static void make_list(ui_list *l, const char *title, list_source_t rows, const char *keys, const int *codes) {
+    l->on = (ui_screen){ list_screen(&l->l), resize_list, busy_list, step_list, &l->l };
+    list_init(&l->l, title, rows, keys);
+    list_bind(&l->l, codes);
+}
+
 ui_list *ui_list_new(const char *title, const ui_rows *rows, const char *keys, const int *codes) {
     ui_rows r;
     if (!take(&r, sizeof r, rows))
@@ -113,9 +119,7 @@ ui_list *ui_list_new(const char *title, const ui_rows *rows, const char *keys, c
     ui_list *l = malloc(sizeof *l);
     if (!l)
         return NULL;
-    l->on = (ui_screen){ list_screen(&l->l), resize_list, busy_list, step_list, &l->l };
-    list_init(&l->l, title, (list_source_t){ .count = r.count, .row = r.row, .attr = r.attr, .window = r.window, .ctx = r.ctx }, keys);
-    list_bind(&l->l, codes);
+    make_list(l, title, (list_source_t){ .count = r.count, .row = r.row, .attr = r.attr, .window = r.window, .ctx = r.ctx }, keys, codes);
     return l;
 }
 
@@ -148,6 +152,27 @@ const ui_answer *ui_list_answer(ui_list *l) {
     const list_answer_t *a = list_answer(&l->l);
     l->answer = (ui_answer){ .id = a->id, .cancelled = a->cancelled, .text = a->text, .choice = a->choice };
     return &l->answer;
+}
+
+static const char *const *page_row;
+static size_t page_rows;
+
+static size_t page_count(void *ctx) { return (void)ctx, page_rows; }
+static void page_text(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
+    (void)ctx, (void)cols;
+    snprintf(out, cap, "%s", page_row[i]);
+}
+
+int ui_page(const char *title, const char *const *row, size_t n) {
+    static ui_list page;
+    static const int back[] = { KEY_LEFT, 0 };
+    page_row = row;
+    page_rows = n;
+    make_list(&page, title, (list_source_t){ .count = page_count, .row = page_text }, "h?", back);
+    for (int did; (did = ui_list_next(&page, -1)) != UI_FAILED;)
+        if (did == UI_QUIT || did == UI_KEY || did == UI_OPEN)
+            return 0;
+    return UI_FAILED;
 }
 
 // --- a pager -----------------------------------------------------------------------------------------

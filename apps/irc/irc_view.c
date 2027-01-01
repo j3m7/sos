@@ -8,15 +8,13 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "shell/keys.h"
-
 #define CTRL(c) ((c) & 0x1f)
 #define PROMPT  "> "
 #define INDENT  2               // columns in front of a line's second row and on
 
 // The log's rows on screen: all but the status row and the typed line.
 static size_t log_rows(const irc_view_t *v) {
-    return (size_t)v->scr.rows - 2;
+    return (size_t)ui_screen_rows(v->scr) - 2;
 }
 
 // --- rows --------------------------------------------------------------------------------------------
@@ -24,13 +22,13 @@ static size_t log_rows(const irc_view_t *v) {
 // Where the row that starts at `at` of `s` ends: after the last space that fits, or where the
 // columns do when there is none in it. At least one character.
 static size_t row_end(const char *s, size_t len, size_t at, size_t cols) {
-    size_t width = at ? cols - INDENT : cols, col = 0, space = 0, p = at;
+    size_t width = at ? cols - INDENT : cols, col = 0, space = 0, p = at, n, wide;
     while (p < len) {
-        unit_t u = screen_unit((const unsigned char *)s + p, len - p, col);
-        if (col + u.width > width)
-            return space ? space : p > at ? p : p + u.len;
-        col += u.width;
-        p += u.len;
+        n = ui_char(s + p, len - p, col, &wide);
+        if (col + wide > width)
+            return space ? space : p > at ? p : p + n;
+        col += wide;
+        p += n;
         if (s[p - 1] == ' ')
             space = p;
     }
@@ -43,7 +41,7 @@ static bool row_next(const irc_view_t *v, irc_row_t *r) {
     if (r->line >= irc_log_end(l))
         return false;
     const char *s = irc_log_line(l, r->line);
-    size_t len = strlen(s), end = row_end(s, len, r->at, (size_t)v->scr.cols);
+    size_t len = strlen(s), end = row_end(s, len, r->at, (size_t)ui_screen_cols(v->scr));
     if (end < len) {
         r->at = end;
     } else if (r->line + len + 1 < irc_log_end(l)) {
@@ -59,7 +57,7 @@ static bool row_next(const irc_view_t *v, irc_row_t *r) {
 static size_t last_row(const irc_view_t *v, size_t line, size_t before) {
     const char *s = irc_log_line(&v->c->log, line);
     size_t len = strlen(s), at = 0, end;
-    while ((end = row_end(s, len, at, (size_t)v->scr.cols)) < len && end < before)
+    while ((end = row_end(s, len, at, (size_t)ui_screen_cols(v->scr))) < len && end < before)
         at = end;
     return at;
 }
@@ -87,7 +85,15 @@ static irc_row_t bottom(const irc_view_t *v) {
     return r;
 }
 
+// Another width has other rows.
+static void fit(irc_view_t *v) {
+    if (v->cols != ui_screen_cols(v->scr))
+        v->top.at = 0;
+    v->cols = ui_screen_cols(v->scr);
+}
+
 static void scroll(irc_view_t *v, int rows) {
+    fit(v);
     if (v->top.line < v->c->log.first)              // its line is gone
         v->top = (irc_row_t){.line = v->c->log.first};
     for (; rows < 0 && row_prev(v, &v->top); rows++)
@@ -96,26 +102,26 @@ static void scroll(irc_view_t *v, int rows) {
         ;
     irc_row_t b = bottom(v);
     v->follow = v->top.line > b.line || (v->top.line == b.line && v->top.at >= b.at);
-    screen_changed(&v->scr);
+    ui_screen_changed(v->scr);
 }
 
 // --- drawing -----------------------------------------------------------------------------------------
 
 static void begin(void *ctx) {
     irc_view_t *v = ctx;
+    fit(v);
     if (v->follow)
         v->top = bottom(v);
     else if (v->top.line < v->c->log.first)
         v->top = (irc_row_t){.line = v->c->log.first};
     v->next = v->top;
     v->seen = irc_log_end(&v->c->log);
-    ui_line_cursor(&v->typed, PROMPT, (size_t)v->scr.cols);
+    ui_line_cursor(v->typed, PROMPT, (size_t)ui_screen_cols(v->scr));
 }
 
-static size_t status_row(const irc_view_t *v, char *out, size_t n) {
-    size_t cols = (size_t)v->scr.cols;
-    if (prompt_shown(&v->prompt))
-        return prompt_row(&v->prompt, out, n, cols);
+static size_t status_row(const irc_view_t *v, char *out, size_t n, size_t cols) {
+    if (v->message)
+        return ui_put_text(out, n, v->message, cols, NULL);
     const irc_client_t *c = v->c;
     char name[IRC_NAME_MAX], nick[IRC_NAME_MAX], left[3 * IRC_NAME_MAX + 32], right[80];
     if (c->current >= 0)
@@ -137,13 +143,13 @@ static size_t status_row(const irc_view_t *v, char *out, size_t n) {
     return ui_status_row(out, n, cols, left, right);
 }
 
-static size_t render(void *ctx, int row, char *out) {
+static size_t render(void *ctx, int row, char *out, size_t n, size_t cols) {
     irc_view_t *v = ctx;
-    size_t n = screen_row_start(row, out), cols = (size_t)v->scr.cols;
-    if (row == v->scr.rows - 1)
-        return ui_line_row(&v->typed, PROMPT, out, n, cols);
-    if (row == v->scr.rows - 2)
-        return status_row(v, out, n);
+    int rows = ui_screen_rows(v->scr);
+    if (row == rows - 1)
+        return ui_line_row(v->typed, PROMPT, out, n, cols);
+    if (row == rows - 2)
+        return status_row(v, out, n, cols);
     const irc_log_t *l = &v->c->log;
     // The log may have moved on since the frame began: what is gone is an empty row.
     if (v->next.line >= irc_log_end(l))
@@ -152,39 +158,32 @@ static size_t render(void *ctx, int row, char *out) {
         const char *s = irc_log_line(l, v->next.line);
         size_t len = strlen(s), at = v->next.at, end = row_end(s, len, at, cols);
         if (at)
-            n = screen_put(out, n, "  ", INDENT);
-        n = screen_text(out, n, (const unsigned char *)s + at, end - at, 0,
-                        at ? cols - INDENT : cols);
+            n = ui_put(out, n, "  ", INDENT);
+        n = ui_put_line(out, n, s + at, end - at, 0, at ? cols - INDENT : cols);
         if (!row_next(v, &v->next))
             v->next.line = SIZE_MAX;
     }
     return n;
 }
 
-static void cursor(void *ctx, int *row, int *col, bool *shown) {
+static bool cursor(void *ctx, int *row, int *col) {
     irc_view_t *v = ctx;
-    *row = v->scr.rows;
-    *col = ui_line_cursor(&v->typed, PROMPT, (size_t)v->scr.cols);
-    *shown = true;
+    *row = ui_screen_rows(v->scr);
+    *col = ui_line_cursor(v->typed, PROMPT, (size_t)ui_screen_cols(v->scr));
+    return true;
 }
 
 // --- the view ----------------------------------------------------------------------------------------
 
-void irc_view_init(irc_view_t *v, const irc_client_t *c, const char *where) {
+bool irc_view_init(irc_view_t *v, const irc_client_t *c, const char *where) {
     memset(v, 0, sizeof(*v));
     v->c = c;
     v->where = where;
     v->follow = true;
-    ui_line_init(&v->typed, IRC_VIEW_LINE);
-    prompt_init(&v->prompt);
-    screen_init(&v->scr, begin, render, cursor, v);
-}
-
-void irc_view_resize(irc_view_t *v, int rows, int cols) {
-    int was = v->scr.cols;
-    screen_resize(&v->scr, rows, cols);
-    if (v->scr.cols != was)
-        v->top.at = 0;                  // another width has other rows
+    ui_drawing d = { .size = sizeof(d), .begin = begin, .row = render, .cursor = cursor, .ctx = v };
+    v->typed = ui_line_new(IRC_VIEW_LINE);
+    v->scr = ui_screen_new(&d);
+    return v->typed && v->scr;
 }
 
 void irc_view_state(irc_view_t *v, const char *state) {
@@ -196,36 +195,41 @@ void irc_view_log_changed(irc_view_t *v) {
     v->behind = true;
 }
 
+void irc_view_message(irc_view_t *v, const char *text) {
+    v->message = text;
+    ui_screen_changed(v->scr);
+}
+
 bool irc_view_line(const irc_view_t *v, char *out) {
-    return ui_line_text(&v->typed, out);
+    return ui_line_text(v->typed, out);
 }
 
 void irc_view_clear_line(irc_view_t *v) {
-    ui_line_clear(&v->typed);
-    screen_changed(&v->scr);
+    ui_line_clear(v->typed);
+    ui_screen_changed(v->scr);
 }
 
 irc_view_did_t irc_view_key(irc_view_t *v, int key) {
-    (void)prompt_key(&v->prompt, key);      // a message goes with the next key
+    v->message = NULL;
     int page = (int)log_rows(v) - 1;
-    screen_changed(&v->scr);
-    switch (keys_unshift(key)) {
+    ui_screen_changed(v->scr);
+    switch (ui_unshift(key)) {
     case '\r':
     case '\n':
         return IRC_VIEW_ENTER;
-    case KEY_PGUP:
+    case UI_KEY_PGUP:
         scroll(v, page > 0 ? -page : -1);
         break;
-    case KEY_PGDN:
+    case UI_KEY_PGDN:
         scroll(v, page > 0 ? page : 1);
         break;
-    case KEY_UP:
+    case UI_KEY_UP:
         scroll(v, -1);
         break;
-    case KEY_DOWN:
+    case UI_KEY_DOWN:
         scroll(v, 1);
         break;
-    case KEY_CTRL_END:
+    case UI_KEY_CTRL_END:
         v->follow = true;
         break;
     case CTRL('N'):
@@ -238,7 +242,7 @@ irc_view_did_t irc_view_key(irc_view_t *v, int key) {
     case CTRL('X'):
         return IRC_VIEW_LEAVE;
     default:
-        ui_line_key(&v->typed, key);
+        ui_line_key(v->typed, key);
         break;
     }
     return IRC_VIEW_NONE;

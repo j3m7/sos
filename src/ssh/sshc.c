@@ -197,8 +197,8 @@ static bool load_key(sshc_t *c) {
     return ok;
 }
 
-// wolfSSH asks for a password first, whenever the server takes one, and for a key if there is
-// none: so the password's turn is declined until the key has been tried.
+// wolfSSH asks for the key first, once, if the server takes one, and for a password when there is no
+// key or it was refused (the order since 1.7.0).
 static int auth_cb(byte type, WS_UserAuthData *data, void *arg) {
     sshc_t *c = arg;
     if (c->have_pub && !c->key_tried && !c->der_len && (data->type & WOLFSSH_USERAUTH_PUBLICKEY) &&
@@ -224,6 +224,7 @@ static int auth_cb(byte type, WS_UserAuthData *data, void *arg) {
         return WOLFSSH_USERAUTH_FAILURE;
     if (c->pw_len) {
         c->tries++;
+        c->no_way = false;                  // the key's turn said so, if there was none
         c->login = "password";
         data->sf.password.password = (const byte *)c->pw;
         data->sf.password.passwordSz = (word32)c->pw_len;
@@ -234,6 +235,7 @@ static int auth_cb(byte type, WS_UserAuthData *data, void *arg) {
         return WOLFSSH_USERAUTH_FAILURE;
     }
     c->want_password = true;
+    c->no_way = false;                      // handshake() wipes the password while it is set
     return WOLFSSH_USERAUTH_WOULD_BLOCK;
 }
 
@@ -362,6 +364,7 @@ static void fail_wolf(sshc_t *c, int err) {
         why = "the encryption failed, maybe for lack of memory ('mem' shows what holds it)";
         break;
     case WS_CHANOPEN_FAILED:
+    case WS_CHANREQ_FAILED:                         // the channel, or the shell or command in it
         why = "the host refused to open a session";
         break;
     case WS_OVERFLOW_E:
@@ -417,7 +420,9 @@ static void handshake(sshc_t *c) {
             c->state = SSHC_HOSTKEY;
             c->deadline_us = 0;
         }
-    } else if (c->no_way)
+    } else if (c->no_way || (err == WS_USER_AUTH_E && (c->tries || c->key_tried)))
+        // The second: wolfSSH doesn't ask again for what the server refused (the key once, a
+        // password three times).
         fail(c, c->tries ? "login refused: wrong password"
                 : c->key_tried && c->no_password
                     ? "login refused: the host doesn't take this user's key, and there is nobody "
