@@ -8,6 +8,7 @@
 # artifact either: on this public repository any signed-in user can download those.
 #
 #   tools/release/no-image-check.py [--release] FILE|DIR...
+#   tools/release/no-image-check.py --tree
 #
 # Checks every file given, and every file under a directory given (at any depth), and refuses,
 # exit 1 naming each file and why, when:
@@ -28,8 +29,11 @@
 # The content rules apply to what isn't an archive: an archive is judged by its members, and a zip
 # by its own bytes too (comments and extra fields are no member's).
 # ALLOWED below lists, by exact path inside the source archive, the members that are refused by
-# the rules above and aren't images, each for one reason and up to a size; nothing else is let
-# through.
+# the rules above and aren't images, each for one reason and up to a size, and TEST_PROGRAMS the
+# small ELF programs that tests read, each with its SHA-256; nothing else is let through.
+#
+# --tree: this checkout's files as the source archive would hold them, the submodules left out. `just
+# lint` runs it, so that a pull request that adds such a file fails, not the next release.
 #
 # With --release, the files must also be the ones tools/release/package.sh makes (PUBLISHED
 # below), all of one tag. Without it (the workflow's logs and the deps job's files), any name
@@ -39,10 +43,12 @@
 # uploads as an artifact, before uploading. Exits 2 on bad usage.
 
 import gzip
+import hashlib
 import io
 import os
 import re
 import struct
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -78,6 +84,51 @@ ALLOWED = {
         # An entry whose date field isn't a number (#1330): SOS's tar reads it, tarfile doesn't.
         "tar/nodate.tar")},
 }
+# Programs and shared libraries for SOS's native runner, which the tests and the fuzzers of its loader read: they are
+# ELF files, and hold no firmware. Only the very bytes: one that is made anew needs its new sum here
+# (sha256sum), and a look at what it is.
+TEST_PROGRAMS = {
+    "tests/data/native/args.elf":
+        "72e7a344637e67d54c13d430b9e1097374413b797af289623cc96d9a9ed3f654",
+    "tests/data/native/gcc-two.elf":
+        "49ce7ecadc8fe8181e481b95296ac7b8560f03b51daa535d40778ae66119f2e2",
+    "tests/data/native/hello.elf":
+        "72184475f3848ef988ca6419ad109e55253bb630737542091f3d565222c74f39",
+    "tests/data/native/libs/lib_calls":
+        "290959c057113e6611d79fa869cf1f939fb67cb94d700b430395214e05a46363",
+    "tests/data/native/libs/lib_run_data":
+        "3e52105317dff37a27ada23296624cfa258f2bf46785bd49cbf5689dd6c44044",
+    "tests/data/native/libs/lib_write_code":
+        "62720acf5d1a6ce0f1e01b8317d46f070760ed29fbfd295c2c504db417289e46",
+    "tests/data/native/libs/lib_write_constant":
+        "25e5c9b4dc9663575b0a38ec6ba157f6ed1e5cfa46ea02617df86b6d7fccc1c0",
+    "tests/data/native/libs/libone.so.1":
+        "fdc52816988ed9ca154fd4a774e3039dc014982adf72fd1c76225f28fd1717f6",
+    "tests/data/native/libs/libtwo.so.1":
+        "1dac310d41e22b8a674317d9f2fb1f69f49addbc88d389c46a961d82ea32c872",
+    "tests/data/native/libs/use":
+        "c30f74cdeb45957dbfb61567f91480595338ae79658e0269a5be2ddf84a3273b",
+    "tests/data/native/tables-two.elf":
+        "964e34d694d57f1582b1969315f112ea6fd6e0b69dcbed2fd14720213715a38e",
+    "tests/data/native/tables.elf":
+        "49029d90a5984d493ce2f811727ae11c2e5d7176295b0ffc21980f5cb5dc6609",
+    "tests/fuzz/corpus/native_elf/args.elf":
+        "72e7a344637e67d54c13d430b9e1097374413b797af289623cc96d9a9ed3f654",
+    "tests/fuzz/corpus/native_elf/gcc-two":
+        "49ce7ecadc8fe8181e481b95296ac7b8560f03b51daa535d40778ae66119f2e2",
+    "tests/fuzz/corpus/native_elf/hello-two":
+        "38193751c4b7a9a325c0a0f0f43205759128cec6bcad5373a3ac8a1f71b771d1",
+    "tests/fuzz/corpus/native_elf/hello.elf":
+        "72184475f3848ef988ca6419ad109e55253bb630737542091f3d565222c74f39",
+    "tests/fuzz/corpus/native_elf/tables-two":
+        "964e34d694d57f1582b1969315f112ea6fd6e0b69dcbed2fd14720213715a38e",
+    "tests/fuzz/corpus/native_elf/tables.elf":
+        "49029d90a5984d493ce2f811727ae11c2e5d7176295b0ffc21980f5cb5dc6609",
+    "tests/fuzz/corpus/native_elf/two-with-23":
+        "fd2f6bcca6be0565d4847ef39a8eca1092297d235276cdb9b6af4410380219d2",
+    "tests/fuzz/corpus/native_lib/use":
+        "01878db6a303efae0554bf3226a7a1d94506a31424ca903a3a22e91c0300f102",
+}
 SOURCE_ROOT = re.compile(r"sos-" + TAG + r"-source/")
 UNREADABLE = (".xz", ".bz2", ".zst", ".7z", ".lz", ".lzma", ".z", ".lz4", ".rar",
               ".txz", ".tbz", ".tbz2", ".tzst", ".jar", ".cpio")
@@ -96,14 +147,17 @@ HEX_RECORD = re.compile(rb"^:[0-9A-Fa-f]{10,}\r?$")
 MAX_DEPTH = 4
 
 
-def allowed(member, why, size):
-    """Whether an archive member is in ALLOWED for this reason and size. member: its path in the
-    archive (sos-<tag>-source/...)."""
+def allowed(member, why, data):
+    """Whether an archive member is in ALLOWED for this reason and size, or one of TEST_PROGRAMS,
+    which may be ELF files. member: its path in the archive (sos-<tag>-source/...)."""
     m = SOURCE_ROOT.match(member or "")
-    if not m or member[m.end():] not in ALLOWED:
+    path = member[m.end():] if m else None
+    if path in TEST_PROGRAMS:
+        return why in ("image name", "elf") and hashlib.sha256(data).hexdigest() == TEST_PROGRAMS[path]
+    if path not in ALLOWED:
         return False
-    reason, most = ALLOWED[member[m.end():]]
-    return reason == why and size <= most
+    reason, most = ALLOWED[path]
+    return reason == why and len(data) <= most
 
 
 def is_tar(data, low):
@@ -204,7 +258,7 @@ def problems(name, member, data, depth=0, own=None):
     base = low[:-3] if low.endswith(".gz") else low
 
     def refuse(reason, kind):
-        if member is None or not allowed(member, kind, len(data)):
+        if member is None or not allowed(member, kind, data):
             why.append(reason)
 
     if low in SECRETS:
@@ -287,12 +341,42 @@ def problems(name, member, data, depth=0, own=None):
     return why
 
 
+def check_tree():
+    """This checkout's tracked files, by the rules for members of the source archive."""
+    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True,
+                         text=True).stdout.rstrip("\n")
+    names = subprocess.run(["git", "-C", top, "ls-files", "-z"], check=True,
+                           capture_output=True).stdout.split(b"\0")
+    files = bad = 0
+    for name in (os.fsdecode(n) for n in names if n):
+        path = os.path.join(top, name)
+        if os.path.islink(path) or not os.path.isfile(path):    # a submodule, or deleted here
+            continue
+        files += 1
+        with open(path, "rb") as f:
+            data = f.read()
+        for w in problems(name, f"sos-v0.0.0-source/{name}", data, 1, name):
+            print(f"no-image-check: REFUSED {name}: {w}")
+            bad += 1
+    if bad:
+        print(f"no-image-check: {bad} problem(s): a release would be refused over these. Test data that isn't "
+              "firmware: tools/release/no-image-check.py, ALLOWED and TEST_PROGRAMS")
+        return 1
+    if not files:
+        print("no-image-check: no tracked files")
+        return 1
+    print(f"no-image-check: ok: {files} files of this checkout, no image")
+    return 0
+
+
 def main(args):
+    if args == ["--tree"]:
+        return check_tree()
     release = False
     if args and args[0] == "--release":
         release, args = True, args[1:]
     if not args:
-        sys.stderr.write("usage: tools/release/no-image-check.py [--release] FILE|DIR...\n")
+        sys.stderr.write("usage: tools/release/no-image-check.py [--release] FILE|DIR... | --tree\n")
         return 2
     files = []
     for a in args:

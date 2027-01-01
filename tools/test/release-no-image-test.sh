@@ -132,6 +132,34 @@ inside 1 "the same seed elsewhere is refused" tests/fuzz/corpus/bootkey/seed-oth
 inside 1 "an allowed path with another reason is refused (ELF as a seed)" \
     tests/fuzz/corpus/bootkey/seed-sealed "$tmp/elf"
 inside 1 "a .hex elsewhere is refused" lib/wolfssl/certs/test/other.hex "$tmp/plain"
+# The test programs: ELF files, by their very bytes at their exact paths.
+hello=tests/data/native/hello.elf
+inside 0 "a test program passes at its exact path" $hello "$root/$hello"
+inside 0 "one without an ending passes too" tests/fuzz/corpus/native_lib/use "$root/tests/fuzz/corpus/native_lib/use"
+inside 1 "the same program elsewhere is refused" tests/data/native/other.elf "$root/$hello"
+inside 1 "another ELF file under a test program's name is refused" $hello "$tmp/elf"
+inside 1 "a UF2 image under a test program's name is refused" $hello "$tmp/img.uf2"
+inside 1 "a raw image under a test program's name is refused" $hello "$tmp/raw"
+{ cat "$root/$hello"; cat "$tmp/raw"; } > "$tmp/longer"
+inside 1 "a test program with an image behind it is refused" $hello "$tmp/longer"
+# --tree: the files of a checkout, by the same rules.
+git init -q "$tmp/tree"
+mkdir -p "$tmp/tree/tests/data/native"
+cp "$root/$hello" "$tmp/tree/$hello"; echo text > "$tmp/tree/README"
+git -C "$tmp/tree" add -A
+tree() {                                # tree <want> <description>
+    local out got
+    out=$(cd "$tmp/tree" && python3 "$check" --tree 2>&1); got=$?
+    if [[ $got == "$1" ]]; then echo "ok: $2"
+    else echo "FAIL: $2: exit $got, want $1"; echo "$out" | sed 's/^/  /'; failed=$((failed + 1)); fi
+}
+tree 0 "--tree: a checkout with a test program passes"
+cp "$tmp/elf" "$tmp/tree/new-test"
+tree 0 "--tree: a file git doesn't track isn't looked at"
+git -C "$tmp/tree" add new-test
+tree 1 "--tree: an ELF file that is added is refused"
+git -C "$tmp/tree" rm -q -f new-test; cp "$tmp/elf" "$tmp/tree/$hello"
+tree 1 "--tree: a changed test program is refused"
 printf 'nope' > "$tmp/bad.gz"
 inside 0 "a broken .gz test input passes at its exact path" tests/data/archives/badcrc.gz "$tmp/bad.gz"
 inside 1 "a broken .gz elsewhere is refused" tests/data/other.gz "$tmp/bad.gz"
