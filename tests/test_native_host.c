@@ -4746,6 +4746,24 @@ static void longer(int i, uint32_t more) {
     hash_again(f, lib_len[i]);
     put_lib(i, f, lib_len[i]);
 }
+// ... and its code, so that its data begins that much later. What it refers to is wrong then: nothing here is linked or run.
+static void longer_code(int i, uint32_t more) {
+    uint8_t *f = of_lib_file[i];
+    uint32_t code[8], data[8], a = 52, b = 52 + 32;
+    memcpy(code, f + a, sizeof code);
+    memcpy(data, f + b, sizeof data);
+    CHECK(more % 32 == 0 && code[0] == 1 && data[0] == 1 && !code[1] && code[4] == data[1] && lib_len[i] + more <= LIB_MAX);
+    memmove(f + data[1] + more, f + data[1], lib_len[i] - data[1]);
+    for (uint32_t k = 0; k < more; k++)
+        f[data[1] + k] = (uint8_t)(k * 5 + k / 241 + (uint32_t)i);
+    code[4] += more, code[5] += more;
+    data[1] += more, data[2] += more, data[3] += more;
+    memcpy(f + a, code, sizeof code);
+    memcpy(f + b, data, sizeof data);
+    lib_len[i] += more;
+    hash_again(f, lib_len[i]);
+    put_lib(i, f, lib_len[i]);
+}
 static void large_libs(void) {
     libs_fresh();
     longer(L_USE, 19000);
@@ -4827,6 +4845,26 @@ TEST(large_files_in_any_pieces) {
     CHECK(later_large > 100);
 }
 
+// Data that begins after the first 4 KB of a piece waits for core 1's clearing too.
+TEST(data_late_in_a_piece) {
+    for (uint32_t more = 0; more <= 12288; more += 1024) {
+        libs_fresh();
+        for (int i = 0; i < 3; i++)
+            longer_code(i, more);
+        native("native /var/bin/use");
+        CHECK(!failed);
+        for (unsigned k = 0; k < 50; k++)
+            native_poll();
+        CHECK(!is_loaded(0));
+        core1_span_t d = tasks[0]->at.mem.data;
+        memset((void *)(uintptr_t)d.start, 0, d.end - d.start);
+        load_all();
+        CHECK(libs_right(0, of_lib_file));
+        ends_at(0);
+        nothing_held();
+    }
+}
+
 // The larger piece is taken only if so much stays free that a login and a connection have room besides, also one that is opening.
 TEST(a_larger_read_leaves_room) {
     for (unsigned opening = 0; opening < 3; opening++) {
@@ -4846,6 +4884,7 @@ TEST(a_larger_read_leaves_room) {
 
 static void with_libraries(void) {
     RUN(large_files_in_any_pieces);
+    RUN(data_late_in_a_piece);
     RUN(a_larger_read_leaves_room);
     RUN(a_program_with_libraries);
     RUN(a_library_is_read_once);
