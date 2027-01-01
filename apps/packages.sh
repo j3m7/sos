@@ -42,6 +42,7 @@ apps/base/build.sh "$tcc" -O2 sdk/out/base
 sdk/tools/build-self.sh "$tcc"
 apps/tar/build.sh "$tcc" -O2 sdk/out       # with the library that build-self.sh makes
 apps/http/build.sh "$tcc" -O2 sdk/out
+apps/lua/build.sh "$tcc" -O2 sdk/out
 # Code and data at a bad place in the cache: said, no reason to stop.
 if "${PYTHON:-python3}" -c 'import unicorn' 2> /dev/null; then
     echo "where mail, irc and cc lie in the cache, one to two minutes:"

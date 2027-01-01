@@ -1,0 +1,70 @@
+NAME
+    lua - run Lua scripts (Pico Plus 2 W; the package lua)
+
+SYNOPSIS
+    lua [-i] [-l <module>] [-W] [-E] <file> [<arg>...]
+    lua [-i] [-l <module>] -e <code>
+    lua
+    <command> | lua [- [<arg>...]]
+
+DESCRIPTION
+    Lua 5.5 as it comes from lua.org, with all its libraries. The language
+    and the options are in its manual: https://www.lua.org/manual/5.5/
+
+        alice$ lua plot.lua data.txt
+        alice$ lua -e 'print(2^0.5)'
+        alice$ echo 'print("hello")' | lua
+
+    'lua' alone opens a prompt: each line runs as entered, and the value of
+    an expression is printed. Ctrl-D on an empty line leaves.
+
+    A firmware with Lua built in runs its own by this name ('man lua'). This
+    one is then /var/bin/lua.
+
+    Arguments of the script are in the table arg, and in '...'. A script
+    works with the files of the user who starts it. ONE THAT ROOT STARTS HAS
+    ROOT'S RIGHTS, and so have the modules it loads.
+
+    Ctrl-C ends it. A script can't catch that.
+
+  Modules
+    require "name" looks for name.lua and name/init.lua in /var/lua/lib and
+    then in the working directory. For modules of your own elsewhere:
+
+        package.path = "/home/alice/lib/?.lua;" .. package.path
+
+    There are no modules in C.
+
+  Memory
+    A script has 2 MB. More, up to 8 MB in all, for who may use 'native'
+    ('man native'):
+
+        native -m 4M /var/bin/lua big.lua
+
+    Beyond it the error is "not enough memory"; pcall() catches it. It can
+    come while there is still garbage to collect, when long strings are
+    made. This at the start of the script has Lua collect sooner:
+
+        collectgarbage("incremental") collectgarbage("param", "pause", 120)
+
+  Limits
+    Functions that Lua calls through C (from string.gsub, table.sort, pcall,
+    a metamethod, a coroutine in a coroutine) nest about 57 deep. Then there
+    is the error "C stack overflow". Calls from Lua to Lua don't count. In a
+    source text about 55 brackets and 56 operands of '..' in a row are the
+    most.
+
+    os.execute() and io.popen() run nothing: a program can't start commands.
+    A file that is open for writing can't be opened a second time.
+
+  Scripts for SOS
+    The library sos isn't here yet, nor lfs. A script that needs them runs
+    only in a firmware with Lua built in. So does one that is started by its
+    name through a first line '#!/sys/bin/lua': start it with 'lua <file>'.
+
+EXIT STATUS
+    0, or what the script gives to os.exit(). 1 after an error that nothing
+    caught: the message and where it happened are printed.
+
+SEE ALSO
+    native, ps, progmem, pkg

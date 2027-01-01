@@ -32,6 +32,11 @@ compiler's licence. The compiler's runtime library, parts of which are in such p
 
 `libcompress.so.1` and `cc`'s `libz.a` have zlib, the one the firmware has (below), with more of its functions.
 
+### Lua, as a program
+
+Not in the firmware: the package `lua` (`apps/lua`) is Lua, compiled unchanged from the commit in `lib/lua`. Its licence, the one [below](#lua), is in
+the package as `LICENCE.lua`, and its source in `lua-<version>-source.tgz`.
+
 ### XFOIL and AVL, for the apps
 
 Not in the firmware: `apps/foil` is ported from XFOIL 6.99 and `apps/vlm` from AVL 3.52, both GPL-2.0-or-later:
