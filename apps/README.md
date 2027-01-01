@@ -12,6 +12,7 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`mail/`](mail/README.md) | mail as a program, `mail` ([design](../docs/design/mail-program.md)). In C, for a Pico Plus 2 W |
 | [`irc/`](irc/README.md) | a small IRC client, `irc`. In C, for a Pico Plus 2 W |
 | [`libc/`](libc/README.md) | the C library that programs can share |
+| [`libcompress/`](libcompress/README.md) | compression that programs can share: zlib |
 | `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
 | [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
 

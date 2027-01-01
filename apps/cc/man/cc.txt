@@ -23,6 +23,15 @@ DESCRIPTION
 
         alice$ cc -static hello.c -o hello
 
+    For compression there is zlib: '#include <zlib.h>' and -lz. Such a program
+    needs /var/lib/libcompress.so.1, and so does making it:
+
+        root# pkg install libcompress
+        alice$ cc pack.c -o pack -lz
+
+    zlib's functions for files (gzopen() and so on) and inflateBack() aren't
+    there. With -static it needs no package.
+
     cc.static is the same compiler with the library in it, and so are all the
     programs it makes. It is there for repairs: it runs whatever happens to
     the library.
