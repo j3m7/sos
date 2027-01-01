@@ -27,17 +27,17 @@ compile() {             # <directory> <options...>: the files named on stdin, th
         [ "$c" != libc/musl/sqrt.c ] || set -- "$@" -Dsqrt=__sqrt_soft
         "$@" -c "$c" -o "$to/$(echo "${c%.*}" | tr / _ | tr -d .).o"' - {} "$to" "$tcc/thumb-tcc" "$@" "${cc[@]:1}"
 }
-small='/(strcmp|strlen|strcpy|stpcpy|strncmp|memcmp|strchr|strchrnul)\.c$'
+small='/(strlen|strcpy|stpcpy|strchr|strchrnul)\.c$'
 maths=$(printf '%s\n' libc/musl/*.c | grep -vx libc/musl/sqrtf.c)
-musl=$(printf '%s\n' libc/musl/*/*.c)
+musl=$(printf '%s\n' libc/musl/*/*.c | grep -vxE 'libc/musl/string/(mem(cpy|move|set|cmp)|strn?cmp)\.c')     # libc/*.S has them, as in libc.sh
 
 printf '%s\n' "$maths" "$musl" | compile out/so/library "${inside[@]}"
-printf '%s\n' libc/*.c libc/heap/*.c ../src/time/{tzrule,timeconv}.c libc/{setjmp,sqrt,sqrtf,aeabi}.S | grep -vxE 'libc/(start|screen)\.c' |
+printf '%s\n' libc/*.c libc/heap/*.c ../src/time/{tzrule,timeconv}.c libc/*.S | grep -vxE 'libc/(start|screen)\.c' |
     compile out/so/library "${zone[@]}"
 # strchr() and strcpy() need these two beside them: under another name, as the library has them for everybody else
 alone=(-Dstrchrnul=__strchrnul_here -Dstpcpy=__stpcpy_here)
 { echo "$maths"; grep -E "$small" <<< "$musl"; } | compile out/so/local -D__SOS_SHARED__ -fvisibility=hidden "${alone[@]}" "${inside[@]}"
-printf '%s\n' libc/{math_small,screen}.c libc/{setjmp,sqrt,sqrtf}.S | compile out/so/local -D__SOS_SHARED__ -fvisibility=hidden
+printf '%s\n' libc/{math_small,screen}.c libc/{setjmp,sqrt,sqrtf,strcmp,strncmp,memcmp}.S | compile out/so/local -D__SOS_SHARED__ -fvisibility=hidden
 "${cc[@]}" -D__SOS_SHARED__ -fvisibility=hidden -c libc/start.c -o out/start-so.o
 rm -f out/libc-local.a
 "$tcc/thumb-tcc" -ar rcs out/so/library.a out/so/library/*.o
