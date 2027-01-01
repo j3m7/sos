@@ -50,7 +50,7 @@ DESCRIPTION
     others see its name.
 
 COPIES IN FLASH
-    Only on a Pico Plus 2 W, and only in a build with -DSOS_CODE_IN_FLASH=ON;
+    Only on a Pico Plus 2 W, and not in a build with -DSOS_CODE_IN_FLASH=OFF;
     'lslib empty' too. There the board copies such code from memory to its
     flash in the background, one second for each 4 KB. The next start runs it
     from there. In memory it then takes a few hundred bytes, and a library also

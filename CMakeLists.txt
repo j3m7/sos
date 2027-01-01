@@ -712,13 +712,12 @@ set(SOS_SOURCES_NATIVE
     src/make/make.c
     src/make/make_fs.c
 )
-# Programs that run from copies of their code in flash (#2153). The Plus 2 W only, whose flash has the room. Off until a run on a
-# board has shown what it brings.
-option(SOS_CODE_IN_FLASH "Programs' code is copied to flash and run from there (Plus 2 W)" OFF)
+# Programs that run from copies of their code in flash (docs/design/program-file.md §8). The Plus 2 W only, whose flash has the room, and
+# with native programs: elsewhere it is off, whatever was asked.
+include(CMakeDependentOption)
+cmake_dependent_option(SOS_CODE_IN_FLASH "Programs' code is copied to flash and run from there (Plus 2 W)" ON
+    "SOS_BOARD_FAMILY STREQUAL plus2;SOS_FEATURE_NATIVE" OFF)
 if (SOS_CODE_IN_FLASH)
-    if (NOT SOS_BOARD_FAMILY STREQUAL "plus2" OR NOT SOS_FEATURE_NATIVE)
-        message(FATAL_ERROR "SOS_CODE_IN_FLASH needs the Plus 2 W and SOS_FEATURE_NATIVE=ON")
-    endif()
     list(APPEND SOS_SOURCES_NATIVE src/core/codearea.c src/core/codeflash.c src/native/codecopy.c src/shell/codecopy_cmd.c)
 endif()
 # PYTHON: MicroPython (docs/design/micropython.md). The interpreter and py_run.c are a library, below.

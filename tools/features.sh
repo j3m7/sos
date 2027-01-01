@@ -64,7 +64,7 @@ combos=(
     "plus2w-no-lua-test:--features-of plus2w -DSOS_FEATURE_LUA=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-no-libs-test:--features-of plus2w -DSOS_SHARED_LIBS=OFF -DSOS_TEST_COMMANDS=ON"     # without shared libraries (shared-code.md §11)
-    "plus2w-code-in-flash-test:--features-of plus2w -DSOS_SHARED_LIBS=ON -DSOS_CODE_IN_FLASH=ON -DSOS_TEST_COMMANDS=ON"      # programs run from flash (#2153), off so far
+    "plus2w-no-code-in-flash-test:--features-of plus2w -DSOS_CODE_IN_FLASH=OFF -DSOS_TEST_COMMANDS=ON"     # programs run from PSRAM alone (program-file.md §8)
     "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
     # The Pico 2 W with update slots (SOS_OTA, docs/design/ota.md §3.1) isn't built for now: too little room in them
     # (#2058 has what it needs to come back). The Plus 2 W's builds have the slots.
@@ -74,7 +74,7 @@ combos=(
     # the board tests of #1814 has both in an update slot, and nothing here checks that it still fits.
     "permanent-test:-DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
-    "permanent-plus2w-code-in-flash:--features-of plus2w -DSOS_PERMANENT_COMMANDS=ON -DSOS_SHARED_LIBS=ON -DSOS_CODE_IN_FLASH=ON"
+    "permanent-plus2w-no-code-in-flash:--features-of plus2w -DSOS_PERMANENT_COMMANDS=ON -DSOS_CODE_IN_FLASH=OFF"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
     # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card
