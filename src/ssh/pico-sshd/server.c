@@ -2014,8 +2014,8 @@ static void ssh_session_sftp(ssh_session_t *ss)
 	}
 
 	/* wolfSSH_SFTP_read() resets a WS_WANT_READ/WRITE left in ssh->error, but not a
-	   WS_CHAN_RXD from an earlier worker pass. A request it fails without a reply (an
-	   unknown handle in FSTAT or READ...) then sees the stale WS_CHAN_RXD as "try again":
+	   WS_CHAN_RXD from an earlier worker pass. A request it fails without a reply (until
+	   wolfSSH 1.7.0 an unknown handle in FSTAT or READ...) then sees the stale WS_CHAN_RXD as "try again":
 	   it keeps the request, and every retry fails the same way, so the session spins and
 	   never ends (#296). Clear it, so that failure ends the session as it does otherwise. */
 	if (ss->ssh->error == WS_CHAN_RXD)

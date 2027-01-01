@@ -260,10 +260,9 @@ reported failed removes and renames as successes.
   `WOLFSSH`. `sftp_wolf.c` sets it to 512 after wolfSSH's headers and before `wolfsftp.c`: the
   handlers' arrays grow (on the stack, while a request is served) and a session keeps its size.
   `patches/wolfsftp-long-paths.patch` makes the one place that fills an `SFTP_OFST` check
-  against the field, and makes every request answer a path that is too long with a FAILURE
-  status: upstream REALPATH, MKDIR, OPEN, OPENDIR and REMOVE returned an error with no reply,
-  which ends the session (a malformed request, its string longer than the request, still does:
-  that is upstream's and unchanged). A path is too long at 512 bytes as sent, or when a
+  against the field. Every request answers a path that is too long with a FAILURE status, and a
+  malformed one (its string longer than the request) with BAD_MESSAGE: wolfSSH's own since 1.7.0.
+  A path is too long at 512 bytes as sent, or when a
   relative name, joined to the start directory, passes 511 bytes at any step
   (`wolfSSH_RealPath()` takes the names one by one, so a detour through `..` counts:
   `e/f/../../f` is refused where `e/../f` is taken). `files/samepath.c`'s buffers, which
@@ -292,7 +291,8 @@ reported failed removes and renames as successes.
   1,972 under the stack's 8 KB. The same sum on the tree before this change is 5,780 (its OPEN;
   its RENAME 5,708). That branch was never run on a board: no stack measurement so far had a
   failed card write in it. The user accepted the change with that bound on 2026-12-25, for
-  this change only; the line stands for everything else.
+  this change only; the line stands for everything else. wolfSSH 1.7.0 adds 40 bytes to RENAME's
+  frame (1,184), and so to that sum; not measured on a board yet.
 - **`sftp_fs.c`** provides the file functions, through the file layer too:
   positioned reads and writes (so resumed transfers work), overwriting, and correct error codes.
   Uploads are synced about once a second while they run (`files_sync_if_due()`, as `tee` and
@@ -305,9 +305,9 @@ reported failed removes and renames as successes.
   mode and owner is the layer's `fs_set_mode()` and `fs_set_owner()`: the owner's, or root's.
 - **A refusal is "permission denied":** when the layer says `FS_ACCES` or `FS_NOEXEC`
   (`sftp_fs_refused()`), `open`, `opendir`, `stat`, `remove`, `rename`, `mkdir` and `rmdir` return
-  `WS_PERMISSIONS`, which `wolfsftp.c` (patched by `patches/wolfsftp-permission-denied.patch` for
-  OPEN, OPENDIR, STAT, LSTAT, REMOVE and RENAME; the others did already) answers with
-  SSH_FX_PERMISSION_DENIED. Without it a directory the user may not read was "No such file" and a
+  `WS_PERMISSIONS`, which `wolfsftp.c` answers with SSH_FX_PERMISSION_DENIED (for OPEN, OPENDIR,
+  STAT, LSTAT, REMOVE and RENAME through `told()` in `sftp_wolf.c` and
+  `patches/wolfsftp-permission-denied.patch`; the others by themselves). Without it a directory the user may not read was "No such file" and a
   file they may not open or stat was a plain "Failure". Any other failure is answered as before.
   Host tests: `tests/test_sftp_fs.c`.
 - **The session being served:** wolfSSH's file calls carry no session, so pico-sshd calls
@@ -325,10 +325,10 @@ How a session is driven is in `pico-sshd/server.c`'s `ssh_session_sftp()`: one r
 at most `WOLFSSH_MAX_SFTP_RW` bytes of file data. Its rules for when to come back, all from
 #296's fuzzing (`THIRD_PARTY.md`, wolfSSH issues 7 and 8):
 
-- **A failed request ends the session.** wolfSSH 1.6.0 keeps some requests that fail without a
-  reply for a retry when a stale `WS_CHAN_RXD` is left in `ssh->error`, so the session would spin
-  forever. It is cleared before each `wolfSSH_SFTP_read()`, and the failure then closes the
-  session (#311).
+- **A request that fails without a reply ends the session.** wolfSSH 1.6.0 kept some of those for a
+  retry when a stale `WS_CHAN_RXD` was left in `ssh->error`, so the session would spin forever (#311).
+  Since 1.7.0 every failed request gets a reply; the stale value is still cleared before each
+  `wolfSSH_SFTP_read()`.
 - **Waiting isn't retried every pass.** A call waiting on the client's window, the rest of a
   request (`WS_WANT_READ`, `WS_WINDOW_FULL`) or TCP room (`WS_WANT_WRITE`) is `sftp_waiting()`:
   a reply it holds or input it has taken in doesn't flag the session for the next pass. The recv

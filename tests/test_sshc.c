@@ -525,6 +525,7 @@ TEST(a_new_size_waits_for_the_new_keys) {
     CHECK(!strcmp(sizes, "100x30 "));
     // The server starts an exchange of keys, and the size changes before it is over.
     CHECK_EQ(wolfSSH_TriggerKeyExchange(s), WS_SUCCESS);
+    wolfSSH_worker(s, NULL);                            // this sends the request for it
     take_in(c);
     CHECK(wolfSSH_RekeyPending(s));
     sshc_resize(c, 90, 20, false);
