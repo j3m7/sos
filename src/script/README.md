@@ -16,9 +16,9 @@ script runs, and every request are the same code for all.
 | `script_core1.c` | core 1's side: every request, output, waiting, web requests, a job's result, the prompt's hand-over |
 | `script_runner.c` | what core 1's runner reads for a script, with privilege: never through the script's own pointer |
 | `script_info.c` | the records a table crosses in (`sos.mem` and others): the writer |
-| `script_rights.c` | who may start, stop and see a script, and the uid it runs as |
+| `script_rights.c` | who may stop a script and see what it runs, and the uid it runs as: its starter's, root's too |
 | `script_files.c` | the files a script opens itself and keeps open (`LR_FILES`), over `files/openfiles.c`; closed one a pass after its end |
-| `script_held.c` | the file or directory core 0 keeps open between a script's requests |
+| `script_held.c` | the file or directory core 0 keeps open between a script's requests. A module for a root script, and a script that runs as root with nobody there, must be root's alone: asked here, at each open |
 | `script_opts.c` | the options before a script (`-p`, `-s`, `-m <size>`, `-f`; cron's too), and its arguments packed |
 | `script_hash.c` | hashes and HMAC on core 0, in steps |
 | `script_codec.c` | base64 and hex, on core 1 |

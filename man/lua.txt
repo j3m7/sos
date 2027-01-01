@@ -86,12 +86,11 @@ DESCRIPTION
         local main = assert(load(io.lines("/var/apps/plot/main.lua", 4096),
             "@/var/apps/plot/main.lua", "t"))
         return main(...)
-    ('chmod +x' the launcher). Root's scripts run as "nobody", so a root app's
-    launcher is 0755 and its directory 0755 and files 0644, the default.
+    ('chmod +x' the launcher). For an app that everybody may run, root leaves
+    the launcher and its directory at 0755 and its files at 0644, the default.
     Your own modules go in /home/<you>/lib (make it): any script you start
     finds them after its own directory and before /var/lua/lib, when
-    /home/<you> is your own home. Root's scripts and the boot script don't
-    search a lib.
+    /home/<you> is your own home. Root's are in /root/lib.
 
     WHO MAY START LUA. Starting Lua at all (a file, -e, the prompt, 'lua
     -b', a scheduled entry, the boot script, and a script run by its name)
@@ -102,10 +101,9 @@ DESCRIPTION
     /sys/bin/lua' ('man group'), and only root and the members of dev may
     start Lua from then on. Anyone else is refused: 'lua: not allowed (ls -l
     /sys/bin/lua)'. A change of membership counts at the next start, and a
-    script that is running keeps running ('kill' ends it). A script root
-    starts runs as "nobody", but it is root who starts it and root passes
-    (while at least one execute bit is set: 'chmod 0600' on the gate keeps
-    root out too, the boot script and root's tasks with it). A user's
+    script that is running keeps running ('kill' ends it). Root passes
+    while at least one execute bit is set: 'chmod 0600' on the gate keeps
+    root out too, the boot script and root's tasks with it. A user's
     scheduled entry is tested as the user, at each run, and a refusal is
     logged for the entry as any failure to start is. Where the gate can't
     be read, Lua is root's alone, and the refusal says why: no card
@@ -116,17 +114,46 @@ DESCRIPTION
     back to root:root 0755. Root's 'chmod' or 'chown' of a gate is recorded
     in the log of changes.
 
-    A root shell that starts a script file that isn't root's, or that group
-    or others can write, prints one warning line first and runs it as
-    usual (see 'man sh').
-
     A script works on the card's files as the user who started it, in the
-    background too, and what it writes is that user's. One root starts, on
-    the console or over SSH, works as "nobody" (uid 65534), as the boot
-    script and cron's scripts do: a script never has root's rights. So one
-    kept in /root, which only root may enter, doesn't start ("permission
-    denied"), for root either: keep root's scripts where "nobody" can read
-    them, as in /var/bin.
+    background too, and what it writes is that user's.
+
+    A SCRIPT THAT ROOT STARTS HAS ROOT'S RIGHTS, as on Linux, also with
+    'sudo', in root's schedule, in root's 'sh' scripts and as the boot script.
+    It can read, change and delete every file on the card, and root's files
+    are the whole board: it can write root's schedule, /var/bin or the
+    settings files, and then has commands run as root. So start scripts you
+    don't know as an ordinary user, and don't give a root script data from the
+    network or another user's files to work on. The log says when such a
+    script changes something in /sys or /var/conf.
+
+    'lua' alone in a root shell, and 'sudo lua', open a prompt that is root's
+    for every line, until Ctrl-D or the end of the session, not only for the
+    time 'sudo' remembers the password. It shows '# ' where yours shows '> '.
+    The console's idle lock doesn't end it: it is there again behind the
+    lock.
+
+    What a root script loads must be root's alone. 'require' refuses a module
+    that isn't root's, that group or others can write, or that has such a
+    directory anywhere above it, wherever it lies:
+        cannot read './panel.lua': it isn't root's, or group or others can
+        write it: root's scripts don't load it
+    Put it right with 'chown root' and 'chmod go-w', or start the script as
+    the user whose module it is. A module that isn't there is just not found.
+    But 'require' also looks in the directory you stand in, last. If somebody
+    has put a file there with the name of a module the script looks for and
+    doesn't have elsewhere, the script stops with this error: start it from
+    another directory, as /root.
+
+    The script file itself is not refused when root types it. If it isn't
+    root's, or group or others can write it, one warning line comes first
+    ('man sh'). For a launcher, as above, that line is about the launcher
+    only: the main program it loads with 'load' runs as root without a word,
+    until its first 'require' of a module that isn't root's alone is refused.
+    So don't start another user's app by its path as root.
+
+    Root's schedule refuses a script that others can change ('man cron'), and
+    so does the boot, for /var/lua/autorun.lua. The log says why, and root's
+    'cron' shows it at the top, with what to do.
 
     After a '|', a script reads what the command before writes with
     sos.stdin.read([n]) (up to n bytes, 4096 at most, as soon as there
@@ -197,9 +224,7 @@ DESCRIPTION
     times vectors, vector loops and columns, on tables or in single
     precision on sos.la.floats(n) vectors); and sos.reboot([why]), refused
     until the board has been up 10 minutes. sos.reboot and sos.dmesg work only
-    in a script that root's schedule (cron) or the boot (/var/lua/autorun.lua)
-    started: any other script, root's by hand too, gets an error. There is
-    no debug.
+    in a script of root's: any other gets an error. There is no debug.
     Failures return nil and a message.
     On a board with no card, sos.features().FILES is false: io, lfs, sos.sd,
     os.remove, os.rename and os.tmpname aren't there. sos.copy and

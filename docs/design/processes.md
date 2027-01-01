@@ -42,7 +42,7 @@ SOS has no process, but it has seven things that run and are started, limited, l
 | A table of open files, for programs and scripts alike | `files/openfiles.c` | pipes and terminals: files 0 to 2 are special cases in `run_host.c` |
 | Connections, in test images | `net/progconn.c` | a place in the same table; listening |
 | Calls with permanent numbers | `openfiles_abi.h`, `native/abi.h` | `spawn`, `wait`, `pipe` |
-| A program's rights: its starter's, root's as "nobody" | `script_rights.c` | a rule for a shell that is a program itself (§3.2) |
+| A program's and a script's rights: its starter's, root's too | `script_rights.c` | a rule for a shell that is a program itself (§3.2) |
 | What a line used: time, card, network, memory | `core/meter.c` | it belongs to a shell's line, 4 at a time |
 
 **What stands in the way:**

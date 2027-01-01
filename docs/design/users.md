@@ -252,10 +252,8 @@ as the key's label. The console stays `console`.
   server sets "the session being served" around each SFTP step (it serves one at a time, from
   the main loop), and the SFTP calls take that session's credential. With none set they take
   the unprivileged one.
-- **A Lua script** has the credential of the shell that starts it, with root's turned into
-  "nobody" (permissions.md §8, decision 3): a script a user starts is that user's, one root or
-  the console starts is "nobody"'s, and so are the boot script and cron's (decision 8: Lua never
-  has root's rights). It is kept with the script, which may outlive its shell (`lua -b`).
+- **A Lua script** has the credential of the shell that starts it, root's too (permissions.md §8, decision 3; until
+  2026-12-31 root's scripts were "nobody"'s, by decision 8 here). It is kept with the script, which may outlive its shell (`lua -b`).
 - **Cron's runner** has its entry's user's credential (*permissions.md §8.1, step 8*; it was
   "nobody"'s). The table file is written with root's, where the console's is named today.
 - **The unprivileged credential gets a uid of its own** (65534, "nobody") where it has 0 today,

@@ -441,15 +441,15 @@ that writes anything at any moment.
 
 | Requests (`script_bridge.h`) | Done as | What core 0 checks | Limits |
 |---|---|---|---|
-| Files: `LR_READ`, `LR_WRITE`, `LR_REMOVE`, `LR_RENAME`, `LR_STAT`, `LR_SAME`, `LR_LIST`, `LR_DIR_CLOSE`, and the calls on open files (`LR_FILES`, `files/openfiles_abi.h`) | the starter's user; root's script as "nobody" | the file layer tests owner and mode at every call; a path is copied, terminated and resolved; lengths, offsets and file numbers are bounded | 4096 bytes a request; one file and one directory held, 6 files and 2 directories open; an ordinary user's writes stop at the card's reserve |
+| Files: `LR_READ`, `LR_WRITE`, `LR_REMOVE`, `LR_RENAME`, `LR_STAT`, `LR_SAME`, `LR_LIST`, `LR_DIR_CLOSE`, and the calls on open files (`LR_FILES`, `files/openfiles_abi.h`) | the starter's user, root's script as root | the file layer tests owner and mode at every call; a path is copied, terminated and resolved; lengths, offsets and file numbers are bounded | 4096 bytes a request; one file and one directory held, 6 files and 2 directories open; an ordinary user's writes stop at the card's reserve |
 | `LR_HASH` | a file: as above | length, algorithm, step | one at a time |
 | `LR_HTTP_REQUEST`, `_READ`, `_CLOSE` | nobody in particular: any script | HTTPS only; the request is copied, then unpacked; the body must lie in the script's own memory, and is copied; method and headers | one request a script; two such connections on the board; 4096 bytes a read; a timeout of 600 s |
 | `LR_SCAN`, `LR_RESOLVE`, `LR_PING` | any script | the name's length, the count | 5 s; 20 s; one ping a second |
 | `LR_MAIL_LIST`, `LR_MAIL_MOVE` | the starter's user, and only that user's accounts; root's script has none | account and folder; the folder's validity number; the list is copied once | a page of 4096 bytes; 500 messages a move |
 | `LR_STDIN`, `LR_INPUT`, `LR_SCREEN` | the terminal of the shell that started it; refused in the background or in a pipe | lengths, every row, the operation; a question's prompt is one line | 4096 bytes; 200 rows; 64 keys waiting |
-| `LR_TIME`, `LR_TIMESYNC`, `LR_RANDOM`, `LR_INFO` | any script; the system log only for a script root's schedule started | the table's number, lengths | a page of 4096 bytes; a sync once in 300 s for all scripts |
+| `LR_TIME`, `LR_TIMESYNC`, `LR_RANDOM`, `LR_INFO` | any script; the system log only for a script of root's | the table's number, lengths | a page of 4096 bytes; a sync once in 300 s for all scripts |
 | `LR_LOG`, `LR_WALL` | any script | the level; the text is copied | 10 lines a second, shared |
-| `LR_REBOOT` | only a script root's schedule or the boot started | the reason is copied | not in the first 600 s after a start |
+| `LR_REBOOT` | only a script of root's | the reason is copied | not in the first 600 s after a start |
 
 **A request that takes several passes** (mail, HTTP, a scan, a lookup, a ping) belongs to the script
 that waits for it. Core 0 lets go of what it holds, the mail lock or the connection, as soon as

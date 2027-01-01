@@ -103,22 +103,23 @@ WHAT RUNS
     rights: a line that needs more refuses the whole script then.
 
     Whoever can change a script an entry runs gets the entry's user's
-    rights at every run. So root's schedule doesn't run a program or an
-    'sh' script that someone else can change: one that isn't root's, that
-    group or others can write, or that has such a directory anywhere above
-    it. 'cron add' refuses it, a run refuses it too, also as a line of
-    another script. The log says which file and why, and 'cron' shows it at
-    the entry with what to do: for a file
+    rights at every run. So root's schedule doesn't run a program, an 'sh'
+    script or a Lua script that someone else can change: one that isn't
+    root's, that group or others can write, or that has such a directory
+    anywhere above it. 'cron add' refuses it, a run refuses it too, also as
+    a line of another script. The log says which file and why, and 'cron'
+    shows it at the entry with what to do: for a file
 
         chown root /srv/backup.sh
         chmod go-w /srv/backup.sh
 
     and if a directory above it is someone else's, move the script to one of
-    root's, such as /root. A Makefile is asked the same by 'make'. A Lua
-    script of root's runs as "nobody" and is only warned of, at 'cron add'
-    and in the log at each run. For a user's entry 'cron add' warns when
-    others than the user and root can change the file. Keep a scheduled
-    script private to its owner.
+    root's, such as /root. A Makefile is asked the same by 'make', and a
+    module by root's Lua script ('man lua'). The boot script,
+    /var/lua/autorun.lua, isn't started either when someone else can change
+    it: root's 'cron' says so at the top. For a user's entry 'cron add'
+    warns when others than the user and root can change the file. Keep a
+    scheduled script private to its owner.
 
     A command that asks a question stops the task ("it asks a question").
 
@@ -170,10 +171,8 @@ WHAT RUNS
         cron: entry 1 'sh /var/conf/refresh.sh' ended: ok after 41 s
         cron: entry 4 of alice 'native bin/mail sync work' ended: ok after 12 s
 
-    Its working directory is its user's home (/root for root's). A shell
-    script or a program of root's runs from there. A Lua script doesn't:
-    root's runs as "nobody", who can't enter /root, so keep them in /var/bin
-    and give the whole path.
+    Its working directory is its user's home (/root for root's). Scripts
+    and programs run from there.
 
     A change a task makes to the board is recorded as the task's: "by root
     (scheduled entry 1)".
