@@ -1,0 +1,295 @@
+NAME
+    mail - read, write and send mail, over IMAP (Pico Plus 2 W; package mail)
+
+SYNOPSIS
+    mail [read [<account>]]
+    mail add <account>
+    mail check <account>
+    mail accounts
+    mail remove <account>
+    mail sync <account> [<folder>]
+    mail drafts <account>
+    mail send <account> <draft>
+
+DESCRIPTION
+    Keeps a copy of your mail on the card, shows it full screen, and writes
+    and sends mail. A sync with the IMAP server brings the new mail and takes
+    your changes there. Reading and writing work without the network; a
+    sync, a check and a send need it.
+
+        mail add work
+        secret add work imap.example.org:993 smtp.example.org:465
+        mail check work
+        mail sync work
+        mail
+
+    The password is kept by SOS, which asks for it and sends it: mail never
+    has it ('man secret'). Use an app password if your provider has them.
+
+    Each user has their own accounts and mail. Root has none, as root has no
+    secrets. Root has to open /sys/bin/native for you ('man native').
+
+    Ctrl-C ends the program at any moment. What a sync has done until then
+    stays done, and the next one goes on from there.
+
+ACCOUNTS
+    An account's name is 1 to 16 of a-z, 0-9 and '-'.
+
+    'mail add' asks for the IMAP server, the user name, the server that
+    sends, your address if the user name isn't one, and how many messages to
+    keep of each folder (500; 2000 at most). A server is a name, or
+    name:port. Enter takes what is in the brackets: for imap.<domain> the
+    server that sends is offered as smtp.<domain>. '-' there is none, and
+    the account then only reads. A wrong answer is asked again, three times
+    at most. It logs in nowhere. At the end it says how to store the
+    password, with both servers and their ports:
+
+        secret add work imap.example.org:993 smtp.example.org:465
+
+    The secret has the account's name. SOS sends it to those servers only.
+
+    If mail of an account of that name is on the card, 'mail add' asks
+    whether this is the same mailbox. If it isn't, take another name or
+    remove that mail first, as it says: the changes waiting there would go
+    to the new mailbox's messages.
+
+    'mail check' logs in to the IMAP server, and to the one that sends if
+    there is one, and out again. It sends nothing and changes nothing, and
+    says how many folders the server has.
+
+    'mail accounts' lists yours: the IMAP server, the user name, the
+    secret's name, how many messages a folder keeps, and how it sends.
+
+    'mail remove' removes the account's settings. Its mail and its secret
+    stay, and it says how to remove them.
+
+    IMAP is over TLS from the start, on port 993 unless you give another.
+    Sending is over TLS from the start on port 465, or with TLS asked for on
+    a connection that begins in the clear (STARTTLS) on port 587. The
+    servers' certificates are checked, and the password goes only over TLS.
+
+THE READER
+    'mail' alone opens the reader on your account's INBOX, as the card has
+    it: nothing is fetched. With several accounts, name one: 'mail read
+    work'. It needs a terminal.
+
+    The list has the newest message first. Each row has its marks, the date
+    in your time zone (on a terminal of 64 columns or more), the sender and
+    the subject. The marks are N for unread, F flagged, A answered, D deleted
+    and M moved; '*' after them is a tag. Unread messages are bold, deleted
+    and moved ones dim. The bottom row says how many are unread.
+
+        Enter, Right    read the message; that marks it read
+        d               delete it. In Trash that is for good, and it asks
+        u               undelete it, or take a move back
+        s               move it to another folder, chosen from a list
+        N               mark it unread, or read
+        F               flag it, or take the flag off
+        Tab             the next unread message
+        t               tag it, or take the tag off, and go to the next
+        T               tag all that are shown; if all are, none
+        ; then d u s N F    that to every tagged message
+        l               show only some of the messages (below)
+        m               write a message, or go on with a draft
+        r, g, f         reply; reply to everyone; forward its text
+        c               open another folder
+        $               sync the open folder with the server; q stops it
+        /, n            search the rows; search again
+        j, k, Space, b, Home, End    move about; a number and Enter: that row
+        h, ?            the keys
+        q               leave
+
+    A message is shown with its Date, From, To, Cc and Subject, then its
+    text. One that is only HTML is shown as text, and says so. The other
+    parts (attachments) are listed below the text with their names, types
+    and sizes; mail can't open or save them. A message of more than 1 MB is
+    kept as its header only. If there isn't the memory for all of a long
+    text, its start is shown, and it says so.
+
+    In a message, Space and b page, j and k scroll, and / finds. J and K
+    read the next and the previous message of the list. d, s, N, F, m, r, g
+    and f do what they do in the list. Left or q goes back to the list.
+
+    CHANGES ARE MADE HERE AT ONCE, AND ON THE SERVER BY THE NEXT SYNC. A
+    deleted message stays in the list, dim, until then: the sync moves it to
+    the server's Trash and removes it here, and until it has, u brings it
+    back. A message that is moved stays too, marked M, until the sync has
+    moved it. On a server without a Trash folder nothing is deleted: the
+    sync leaves it, and says how many.
+
+    ; before d, u, s, N or F does that to every tagged message, also those a
+    limit hides. N marks them read, or unread if all are read; F likewise.
+    In Trash ';d' asks once for all. It says how many it did and how many it
+    passed over. Opening another folder drops the tags.
+
+    l asks which messages to show. A word finds those with it in the sender
+    or the subject; '~f word' looks at the sender only and '~s word' at the
+    subject only. ~N shows unread messages, ~F flagged, ~A answered, ~D
+    deleted and ~T tagged ones. With several, a message must match them all:
+    'ana ~N' is the unread mail from or about ana. Upper and lower case are
+    the same unless the word has a capital. Enter on nothing shows all
+    again, and so does another folder. A limit has 64 bytes at most.
+
+    c lists the folders the last sync found on the server, INBOX first,
+    then those with mail on the card, then the others. Each row says how
+    many of its messages here are unread and how many there are, or 'not
+    synced', then the name and what the server uses it for (sent, trash,
+    drafts, junk, archive). Enter or Right opens one, Left or q goes back. A
+    folder that was never synced opens empty: $ fills it. s shows the same
+    list to choose where a message goes.
+
+WRITING
+    m lists your drafts below 'a new message': Enter opens one in the
+    editor, d deletes it after a yes. With no drafts it starts a new one. r
+    answers the message's sender, g everyone it went to as well, without
+    your own address; the text is quoted, 96 KB of it at most. f passes the
+    text on, without the attachments.
+
+    A draft is a few lines, an empty line and the text:
+
+        To: Ana <ana@example.com>, bo@example.org
+        Cc:
+        Bcc:
+        Subject: Lunch on Friday?
+
+        Hi Ana, ...
+
+    Only To, Cc, Bcc and Subject, each once (a reply also has In-Reply-To
+    and References: leave them). An address is local@domain.tld, alone or as
+    Name <local@domain.tld>. At most 20 addresses, a subject of 200 bytes
+    and a text of 256 KB; the editor holds 128 KB. What isn't right is said,
+    with its line, when the draft is to be sent.
+
+    The editor's keys are those of 'edit' ('man edit'). The draft is saved
+    while you write: a second after the last key, and every ten seconds
+    while keys come. Ctrl-S saves it at once. Ctrl-Q leaves the editor, and
+    the bottom row asks what becomes of the draft:
+
+        Send? y yes, e edit, l later, d discard | ana@example.com +1: Lunch
+
+    Only y sends. e opens the editor again, l keeps the draft, and d throws
+    it away after one more yes. A draft that can't be sent says why, and
+    there is no y. A new draft in which nothing was written is removed.
+
+    When a reply has been sent, the message it answers is marked A, and the
+    next sync tells the server.
+
+SENDING
+    'mail drafts' lists an account's drafts: the name (draft-1, draft-2,
+    ...), the first address and how many more, and the subject. There may be
+    99. A draft's name is 1 to 32 of a-z, 0-9, '-' and '_'.
+
+    'mail send' makes the message and shows everything that goes out: your
+    address, every To, Cc and Bcc address (Bcc isn't shown to the others),
+    the subject, the size, the server, and the first lines of the text. It
+    sends only after you type 'yes'. What goes out is what was shown: if the
+    draft was changed meanwhile, it isn't sent. Then it says one of three
+    things:
+
+        Sent to <n>            the server has it; the draft is removed
+        not sent               the server refused an address or the message,
+                               or the connection failed before the end.
+                               Nobody got it, and the draft is kept
+        it may have been sent  it went, but the server's answer didn't come.
+                               Look into Sent before you send it again. The
+                               draft is kept and marked '(maybe sent)'
+
+    Ctrl-C while a message goes out can leave the draft marked so, too.
+
+    A copy goes into the folder the server marks as Sent: mail logs in to
+    the IMAP server and puts it there. Gmail keeps the copy itself, and mail
+    leaves that to it. If the copy can't be put there, the message is sent
+    all the same, and it says where the copy is on the card.
+
+    A send needs the clock: the message has its date from it. An account
+    sends one message at a time.
+
+SYNCING
+    'mail sync work' syncs INBOX and the folder the server marks as Sent;
+    'mail sync work Archive' syncs that folder only, named as the server has
+    it or as the reader shows it. First your changes go to the server
+    (marks, deletes, moves), then what changed there comes to the card.
+
+    A folder keeps its newest 500 messages, or as many as the account says.
+    Older ones, and those that are gone from the server, are removed here.
+    Reading a message here marks it read on the server at the next sync;
+    fetching it doesn't.
+
+    One sync fetches at most 50 MB and takes at most 15 minutes. It says
+    what it left, and the next one goes on from there. The first sync of a
+    large folder takes a while. For each folder it prints a line:
+
+        INBOX: 1204 on the server, 3 new, 1 removed here, 2 flags sent (4.2 s)
+
+    One sync of an account runs at a time. A second says that another is
+    running.
+
+    To sync every 15 minutes ('man cron'), with the program's own path:
+    bin/mail if you installed the package, /var/bin/mail if root did.
+
+        cron add every 15m -- native bin/mail sync work
+
+THE FILES
+    All of it is in /var/mail/<n>, where <n> is your user number ('id' shows
+    it), and is yours alone:
+
+        _accounts/<account>    the account's settings
+        <account>/             its mail, a file for each message
+        _state/<account>/      what the sync knows, and changes that wait
+        _drafts/<account>/     the drafts
+        _out/<account>/        sent messages whose copy isn't in Sent yet
+
+    The settings are a text you may change with 'edit', a 'key = value' on
+    each line; lines that begin with '#' don't count:
+
+        imap = imap.example.org:993
+        user = me@example.org
+        secret = work
+        cap = 500
+        smtp = smtp.example.org:465
+        smtp-security = tls
+        from = me@example.org
+        sent = append
+
+    imap and user have to be there. secret is the password's name; without
+    the line, the account's. cap is how many messages a folder keeps, 1 to
+    2000. Without smtp the account can't send. smtp-security is tls or
+    starttls; without the line, starttls on port 587 and tls on any other.
+    from is your address; without the line, the user name if it is one.
+    sent is append (mail puts the copy into Sent) or server (the server does
+    that itself); without the line, server for imap.gmail.com and append for
+    all others. A key it doesn't know is refused, with its line.
+
+    There is no password in the file, and the secret names the servers it
+    goes to. A file that names another server doesn't get it: remove the
+    secret and add it again for the new one.
+
+MEMORY
+    The program takes 1.4 MB. When that isn't enough it says so, and nothing
+    is lost. Of a message with more than about 0.6 MB of text it shows the
+    start. A draft of more than about 190 KB in a script that isn't Latin
+    isn't sent ("not enough memory") and stays; whatever the editor holds
+    goes. 'native -m 2M' gives the program more:
+
+        native -m 2M /var/bin/mail send work draft-3
+
+NOTES
+    'the secret "work": there is none of that name' means that 'secret add'
+    wasn't done yet; 'it isn't for this server', that it was added for other
+    servers or ports than the settings name.
+
+    'a root this firmware trusts': the server's certificate comes from an
+    authority the board doesn't know. The message says how root can add it
+    ('man tls').
+
+    A folder 'synced by another version of SOS' is left alone: mail neither
+    shows nor changes it.
+
+    Names, subjects and texts are other people's: they are shown without
+    anything that could act on your terminal.
+
+    Before version 1.1.0 the program was called pmail. A schedule's entry or
+    a script that starts it by that name has to be changed.
+
+SEE ALSO
+    secret, native, cron, edit, more, tls, pkg

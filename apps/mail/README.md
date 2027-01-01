@@ -3,7 +3,8 @@
 Reads, writes and sends mail, and syncs it with an IMAP server, on a Pico Plus 2 W. It runs without privilege on the
 second core and never has the password: SOS keeps that and sends it (`man secret`). The design is
 `docs/design/mail-program.md` in the repository. An account set up in the firmware's `mail`, which
-is gone, is added again here.
+is gone, is added again here. The manual page is [man/mail.txt](man/mail.txt): `man mail` has it where root installed the
+package.
 
 It needs a firmware with the command `secret` and without a built-in `mail` (with one, `pkg` refuses the package), and root
 has to open `/sys/bin/native` for the user (`man native`). Root has no mail, as root has no secrets.
