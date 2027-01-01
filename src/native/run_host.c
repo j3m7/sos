@@ -1187,18 +1187,64 @@ static void poll_task(prog_t *p) {
     }
 }
 
-// One request of each in a pass, and each time another one is first.
+// A program often asks for the next piece of a file as soon as it has this one. Without waiting for the next pass it gets it
+// in this one, while nothing else wants the loop: a pass costs about 1 ms, which was up to a third of such a call's time.
+#define FOLLOW_US      10000u           // from the poll's start: then the other polls have their turn. One more call may be under way
+#define FOLLOW_QUIET_US 50000u          // not so long after a wake from outside: a transfer or an echo needs several passes, and they
+                                        // would be longer, though each wake ends this (measured: uploads about 5 % slower)
+#define FOLLOW_WAIT_US 300u             // for the next request: a program takes its 4 KB and asks again in less
+
+static bool asks_file(const prog_t *p) {
+    return p->task && !p->serving && p->task->mail == NATIVE_ASKED && runs(p) && !stopping(p) &&
+           p->task->stage == NATIVE_LOADED && native_file_call(&p->task->req);
+}
+
+// The programs in turns, one call each, from `at` on. The wait is for a program on the other core; one on this core can't ask
+// meanwhile, and would only lose FOLLOW_WAIT_US here.
+static void serve_following(unsigned at, uint64_t from) {
+    uint64_t now = time_us_64(), answer = now;
+    while (now - from < FOLLOW_US && now - answer < FOLLOW_WAIT_US && !loop_wanted(WAKE_FILE_CALL, now)) {
+        loop_take(WAKE_FILE_CALL);      // before the look: a request after it sets the bit again
+        unsigned i = 0;
+        while (i < PROGS && !asks_file(&progs[(at + i) % PROGS]))
+            i++;
+        if (i < PROGS) {
+            at = (at + i) % PROGS;
+            prog_t *p = &progs[at++];
+            meter_id_t was = meter_enter(p->meter, now);
+            serve(p);
+            answer = time_us_64();
+            meter_leave(was, answer);
+        }
+        now = time_us_64();
+    }
+    for (const prog_t *p = progs; p < progs + PROGS; p++)
+        if (asks_file(p))
+            loop_wake(WAKE_FILE_CALL);  // its bit may be taken already
+}
+
+// One request of each, and each time another one is first; then the files' that follow.
 void native_poll(void) {
     static unsigned first;
+    static uint64_t quiet_from;
+    const uint64_t from = time_us_64();
+    if (loop_woken_by(WAKE_OUTSIDE))
+        quiet_from = from + FOLLOW_QUIET_US;
+    bool served = false;
     first = (first + 1) % PROGS;
     for (unsigned i = 0; i < PROGS; i++) {
         prog_t *p = &progs[(first + i) % PROGS];
         if (!p->task)
             continue;
+        const bool asks = asks_file(p);
         meter_id_t was = meter_enter(p->meter, time_us_64());
         poll_task(p);
         meter_leave(was, time_us_64());
+        served |= asks && !p->serving;
     }
+    if (served && from >= quiet_from)
+        serve_following(first, from);
+    loop_rest_follows();                // the copy below counts as what comes after
     codecopy_poll();
 }
 
