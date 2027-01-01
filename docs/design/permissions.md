@@ -424,8 +424,9 @@ recovery key.
 - **Nothing runs from a card that isn't adopted**: no scheduled entry, root's or anyone's,
   and no boot script, which would start three seconds after the board does. A card from a
   computer or from another board can carry files marked to run, and entries that would run
-  as root. "Nobody" is an ordinary credential and is refused like the rest, so a Lua script
-  reads nothing from such a card either.
+  as root. An ordinary user's script
+  reads nothing from such a card. Root's may read its files, but loads no module from it, also when the card was changed
+  while it runs (§8).
 - The first mount after the upgrade therefore finds a card without the file, which waits for
   root to copy it off and format it (§2.2).
 

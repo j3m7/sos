@@ -134,7 +134,8 @@ DESCRIPTION
 
     What a root script loads must be root's alone. 'require' refuses a module
     that isn't root's, that group or others can write, or that has such a
-    directory anywhere above it, wherever it lies:
+    directory anywhere above it, wherever it lies, and every module on a card
+    that isn't adopted ('man sd'):
         cannot read './panel.lua': it isn't root's, or group or others can
         write it: root's scripts don't load it
     Put it right with 'chown root' and 'chmod go-w', or start the script as

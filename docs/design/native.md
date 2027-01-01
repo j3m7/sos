@@ -390,8 +390,7 @@ host like the rest of SOS.
    it may make one, and `chmod` one that is there, as the user it runs as may from the shell. That
    is what a compiler is for. It means any program can, as a Lua script can't today, so one can
    leave a runnable file among its user's own. Run later, its rights come from who runs it, as for
-   any script: a shell script or a program root runs has root's, a Lua script root starts runs as
-   "nobody".
+   any script: a script or a program root runs has root's.
 
 ## 11. Not verified
 

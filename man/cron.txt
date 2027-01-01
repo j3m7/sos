@@ -121,6 +121,11 @@ WHAT RUNS
     warns when others than the user and root can change the file. Keep a
     scheduled script private to its owner.
 
+    What a script opens itself isn't looked at. An app's launcher in
+    /var/bin loads its main program from /var/apps that way: before root's
+    schedule runs an app, see that all of it is root's ('ls -l'), as it is
+    when 'pkg install' put it there.
+
     A command that asks a question stops the task ("it asks a question").
 
     'lua [-p | -s] [-m <size>] [-f] <file>' runs a Lua script as 'lua -b'

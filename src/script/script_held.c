@@ -112,6 +112,9 @@ static __attribute__((noinline)) fs_err_t mark_stat(const script_held_t *h, cons
 static const char *untrusted(const script_held_t *h, const char *path) {
     if (h->what_for == SCRIPT_READ_TO_RUN ? !h->alone : h->what_for != SCRIPT_READ_MODULE || !fs_cred_is_root(held_who(h)))
         return NULL;
+    // There "root's" says nothing about who wrote it (permissions.md §6): the card may have been changed under the script.
+    if (fs_card_not_adopted())
+        return "is on a card that isn't adopted";
     return files_untrusted_why(held_who(h), 0, path, NULL, 0);
 }
 

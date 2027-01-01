@@ -15,6 +15,7 @@
 
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
+#include "fs/fs_vol.h"
 #include "layer_files.h"
 #include "script/script_held.h"
 #include "test.h"
@@ -1001,6 +1002,27 @@ TEST(roots_script_reads_no_module_that_others_can_change) {
     }
 }
 
+// Root's alone on a card that isn't adopted says nothing: it may have been put in while the script runs.
+TEST(roots_script_loads_no_code_from_a_card_not_adopted) {
+    static const fs_owners_t t[] = {FS_OWNERS_NONE, FS_OWNERS_OTHER, FS_OWNERS_OURS};
+    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        const bool ours = t[i] == FS_OWNERS_OURS;
+        roots_card();
+        CHECK(layer_put_file("/m.lua", 40, 5, 0));
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/m.lua", 0, 0), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/m.lua", 0755), FS_OK);
+        fs_set_card_owners(t[i]);
+        CHECK_EQ(fs_card_not_adopted(), !ours);
+        CHECK_EQ(module_read(&FS_ROOT, "/m.lua", SCRIPT_READ_MODULE), ours ? FS_OK : SCRIPT_HELD_UNTRUSTED);
+        CHECK_EQ(module_read(&FS_ROOT, "/m.lua", SCRIPT_READ_TO_RUN), FS_OK);       // what root types
+        h.alone = true;
+        CHECK_EQ(module_read(&FS_ROOT, "/m.lua", SCRIPT_READ_TO_RUN), ours ? FS_OK : SCRIPT_HELD_UNTRUSTED);
+        CHECK_EQ(module_read(&FS_ROOT, "/m.lua", SCRIPT_READ_DATA), FS_OK);
+        script_held_release(&h);
+        card_end();
+    }
+}
+
 // The script's own file is asked the same only with `alone`: the boot script's and root's schedule's.
 TEST(a_script_nobody_looks_at_must_be_roots_alone) {
     roots_card();
@@ -1053,6 +1075,7 @@ TEST(a_module_is_asked_again_at_each_open) {
 
 TEST_MAIN(
     RUN(roots_script_reads_no_module_that_others_can_change);
+    RUN(roots_script_loads_no_code_from_a_card_not_adopted);
     RUN(a_script_nobody_looks_at_must_be_roots_alone);
     RUN(a_module_is_asked_again_at_each_open);
     RUN(a_read_to_run_needs_the_file_marked_and_sees_it_change);

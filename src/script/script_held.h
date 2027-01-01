@@ -79,8 +79,8 @@ typedef struct {
 // The file isn't the one an earlier chunk came from (script_held_read_id()): replaced, cut below
 // the place reached, or rewritten in place.
 #define SCRIPT_HELD_FILE_CHANGED (-2)
-// Code for a script of root's that someone else can change (`why`): a module, or with `alone` the script itself. Asked at
-// each open, in the same pass: nothing else of core 0 runs between the two.
+// Code for a script of root's that someone else can change (`why`): a module, or with `alone` the script itself. On
+// a card that isn't adopted that is any. Asked at each open, in the same pass: nothing else of core 0 runs between the two.
 #define SCRIPT_HELD_UNTRUSTED (-3)
 
 // Close whatever is held (no-op if nothing).

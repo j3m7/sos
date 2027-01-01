@@ -15,8 +15,6 @@
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "files/stage.h"
-#if SOS_HAVE_LUA || SOS_HAVE_NATIVE
-#endif
 #include "fs/fs.h"
 #include "shell/byname.h"
 #include "shell/shell.h"

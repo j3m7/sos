@@ -42,9 +42,9 @@ typedef struct {
     char path[OPENFILES_PATH], path2[OPENFILES_PATH];     // work, too large for the stack
 } openfiles_paths_t;
 
-// One program's. It must not move while anything is open (fs_file_t).
-typedef void openfiles_told_t(void *of, const char *path);
+typedef void openfiles_told_t(void *of, const char *path);     // openfiles_t's `changes`
 
+// One program's. It must not move while anything is open (fs_file_t).
 typedef struct {
     const fs_cred_t *who;
     openfiles_paths_t *paths;           // the caller's, as long as this is used
