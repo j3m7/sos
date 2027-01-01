@@ -46,7 +46,29 @@ static void find_base(const char *self) {
         is_base(self, n - b, "apps/cc");        // "apps/cc" for `native bin/cc`
 }
 
+#ifdef __FDPIC__                        // made as its programs are, and so is the library beside it
+// Would this link a program in one part? The last -m option counts; with these others nothing is linked with the library.
+static int is_one_part(int argc, char **argv) {
+    static const char *const others[] = { "-c", "-E", "-S", "-r", "-ar", "-nostdlib" };
+    int one = 0;
+    for (int i = 1; i < argc; i++) {
+        for (size_t k = 0; k < sizeof others / sizeof *others; k++)
+            if (!strcmp(argv[i], others[k]))
+                return 0;
+        if (!strcmp(argv[i], "-mno-fdpic") || !strcmp(argv[i], "-mfdpic"))
+            one = argv[i][2] == 'n';
+    }
+    return one;
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef __FDPIC__
+    if (is_one_part(argc, argv)) {
+        fputs("cc: -mno-fdpic: the C library here is only for programs that can share their code; leave the option out\n", stderr);
+        return 1;
+    }
+#endif
     char **all = malloc(((size_t)argc + 2) * sizeof *all);
     if (!all) {
         fputs("cc: out of memory\n", stderr);
