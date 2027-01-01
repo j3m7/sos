@@ -2918,7 +2918,11 @@ TEST(a_screen_and_a_pipe) {
     CHECK(view() && view());
     CHECK_EQ(pipe_got(), -1);
     piped_in = "x";
+    in_loop = true;                             // what comes wakes it at once, not when something else does
+    due_at = UINT64_MAX;
     CHECK(view());
+    CHECK_EQ(due_at, 0);
+    in_loop = false;
     native_poll();
     CHECK_EQ(pipe_got(), 1);
     reads(9);
