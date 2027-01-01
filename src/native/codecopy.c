@@ -59,8 +59,11 @@ void codecopy_forget(void) {
 static uint32_t uptime_s(void) { return (uint32_t)(time_us_64() / 1000000); }
 
 bool codecopy_counts(void) {
-    if (!use && (use = heap_alloc_from(HEAP_NATIVE, HEAP_POOL_PSRAM, sizeof *use)))
-        memset(use, 0, sizeof *use);
+    if (!use) {
+        use = heap_alloc_from(HEAP_NATIVE, HEAP_POOL_PSRAM, sizeof *use);
+        if (use)
+            memset(use, 0, sizeof *use);
+    }
     return use;
 }
 
