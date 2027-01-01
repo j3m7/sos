@@ -49,6 +49,7 @@ typedef enum {
 // `#!/sys/bin/lua` runs `lua <file>` and the gate is tested where every Lua start is tested
 // (script_host.c, docs/design/groups.md §5).
 #define BYNAME_LUA_PATH CARD_GATE_LUA
+#define NO_LUA "this image has no Lua"      // what everything that would start a script says in a build without it
 
 // What a native program's file starts with (native/load.c reads the rest). In a build without them too: such a file is
 // never taken for a shell script. Nor is one in the format before ELF, which the loader refuses in plain words.

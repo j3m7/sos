@@ -1195,6 +1195,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strncmp(argv[0], "bn-", 3) || !strncmp(argv[0], "pn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
+    if (!SOS_HAVE_LUA && !strcmp(argv[0], "lua"))
+        return false;
     if (strcmp(argv[0], "nosuch") && !shell_redirect_open(sh))     // as shell_dispatch()
         return true;
     int file = 1;                           // past `lua`'s options, as lua_command() goes
@@ -1599,7 +1601,11 @@ static const shell_cmd_t t_commands[] = {
     {"key", NULL, NULL, t_key, 0}, {0}};
 static const shell_word_t t_lua[] = {{"-b", NULL, SHELL_PATH}, W("ps"), {0}};
 static const shell_cmd_t t_files[] = {
-    C("ls"), {"lua", NULL, NULL, t_lua, SHELL_PATH}, {"log", NULL, NULL, t_log, 0},
+    C("ls"),
+#if SOS_HAVE_LUA
+    {"lua", NULL, NULL, t_lua, SHELL_PATH},
+#endif
+    {"log", NULL, NULL, t_log, 0},
     {"cat", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB},
     {FILEFORM_CAT, NULL, NULL, NULL, SHELL_HIDDEN},
     // The commands whose words are expanded (globbing.md §3.1), hidden from Tab's tests.
@@ -16552,6 +16558,26 @@ TEST(tty_gives_programs_the_screen) {
     CHECK(!strstr(fake.out, "terminal"));
 }
 
+#if !SOS_HAVE_LUA
+// A build without Lua (test_shell_line_no_lua): a script's start says so, by `lua` and by its name, and so does a
+// language that isn't there; any other unknown word is that.
+TEST(a_build_without_lua_says_so) {
+    bn_card = true;
+    start(&io_plain);
+    type("lua /x.lua\r");
+    CHECK_OUT("lua /x.lua\nlua: unknown command (this image has no Lua)\nsos> ");
+    type("bn-lua a b\r");
+    CHECK_HAS("bn-lua: a Lua script, and this image has no Lua\n");
+    type("nosuch\r");
+    CHECK_HAS("nosuch: unknown command (try 'help')\n");
+    char why[120];
+    const char *no = shell_sub_check(&sh, "lua /x.lua", true, why, sizeof(why));
+    CHECK(no && !strcmp(no, "lua: unknown command (this image has no Lua)"));
+    bn_card = false;
+}
+
+TEST_MAIN(RUN(a_build_without_lua_says_so);)
+#else
 TEST_MAIN(
     OVER_THE_POOL
     RUN(output_over_the_limit_ends_in_a_newline_and_is_logged);
@@ -17143,3 +17169,4 @@ TEST_MAIN(
     RUN(tty_gives_programs_the_screen);
     POOL_CASES
 )
+#endif

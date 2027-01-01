@@ -108,6 +108,9 @@ NO_CARD_STEPS = [
 LUA_STEPS = {"lua", "lua sha256", "lua https"}
 NO_CARD_LUA_REFUSED = ("lua: root's alone", "lua -e 'print(1 + 1)'",
                        [r"no adopted card to read /sys/bin/lua from: only root may start Lua"])
+# In an image without Lua (a Pico Plus 2 W's, docs/building.md): this in place of every `lua` step, and the modules
+# that start Lua are left out, whoever logs in.
+NO_LUA_STEP = ("lua: not in the image", "lua /x.lua", [r"^lua: unknown command \(this image has no Lua\)$"])
 
 # Instead, on an image built for no carrier (`version`: "..., no carrier)"; build-targets.md §3):
 # there is no card code at all. Its commands, log files and health rows aren't there, nor is Lua's
@@ -236,7 +239,17 @@ def ssh_steps_named(run, ssh, names):
     ssh_steps(run, ssh, names)
 
 
-def ssh_steps(run, ssh, only=None, no_card=False, no_carrier=False):
+def has_lua(version):
+    """Whether `version`'s features line has LUA among what is in the image."""
+    m = re.search(r"^features: +(.*)$", version, re.M)
+    return not m or "LUA" in m[1].split("(off:")[0].split()
+
+
+def starts_lua(step):
+    return isinstance(step[1], str) and step[1].split()[:1] == ["lua"]
+
+
+def ssh_steps(run, ssh, only=None, no_card=False, no_carrier=False, no_lua=False):
     steps = SSH_STEPS
     if no_card:
         left_out = CARD_STEPS | ({"tls roots"} if no_carrier else set())
@@ -244,6 +257,8 @@ def ssh_steps(run, ssh, only=None, no_card=False, no_carrier=False):
             (NO_CARRIER_STEPS if no_carrier else NO_CARD_STEPS)
         if not no_carrier and not is_root(ssh):     # an image with no card code has no gate
             steps = [s for s in steps if s[0] not in LUA_STEPS] + [NO_CARD_LUA_REFUSED]
+    if no_lua:
+        steps = [s for s in steps if not starts_lua(s)] + [NO_LUA_STEP]
     for name, cmd, patterns in steps:
         if only and name not in only:
             continue
@@ -450,7 +465,7 @@ def needs_card(mod):
     return getattr(mod, "NEEDS_CARD", True) is not False
 
 
-def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False):
+def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False, no_lua=False):
     """A module's steps in its scratch directory, which is made first and removed after. On a
     board without a card (a module with NEEDS_CARD = False), there is no scratch directory. A
     step with the option card_code (a command an image built for no carrier leaves out) is left
@@ -462,7 +477,7 @@ def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False):
             else:
                 cmd, patterns, *rest = spec
                 opts = rest[0] if rest else {}
-                if no_carrier and opts.get("card_code"):
+                if no_carrier and opts.get("card_code") or no_lua and starts_lua((step_name, cmd)):
                     continue
 
                 def fn(ssh, cmd=cmd, patterns=patterns, opts=opts):
@@ -470,6 +485,9 @@ def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False):
                                           keys=opts.get("keys")), patterns)
             run.step(f"{name}: {step_name}", lambda fn=fn: fn(ssh))
 
+    if no_lua and getattr(mod, "USES_LUA", False):
+        run.step(f"{name}: left out (the image has no Lua)", lambda: (True, ""))
+        return
     if no_card:
         if getattr(mod, "USES_LUA", False) and not no_carrier and not is_root(ssh):
             run.step(f"{name}: left out (Lua is root's without a card)", lambda: (True, ""))
@@ -601,13 +619,14 @@ def main():
     try:
         if not run.step("ssh login", lambda: (ssh.login(), (True, ""))[1]):
             return 1
-        no_carrier = ", no carrier)" in ssh.run("version", timeout=30)
+        version = ssh.run("version", timeout=30)
+        no_carrier, no_lua = ", no carrier)" in version, not has_lua(version)
         if no_carrier and not args.no_card:
             print("smoke: the image is built for no carrier (no card code): run with --no-card",
                   file=sys.stderr)
             return 2
         if "core" in wanted:
-            ssh_steps(run, ssh, no_card=args.no_card, no_carrier=no_carrier)
+            ssh_steps(run, ssh, no_card=args.no_card, no_carrier=no_carrier, no_lua=no_lua)
             if not args.no_card:
                 file_steps(run, ssh, args.host, args.user)
         else:
@@ -615,7 +634,8 @@ def main():
             ssh_steps_named(run, ssh, ("version", "glitch"))
         for name, mod in mods.items():
             if name in wanted:
-                module_steps(run, ssh, name, mod, no_card=args.no_card, no_carrier=no_carrier)
+                module_steps(run, ssh, name, mod, no_card=args.no_card, no_carrier=no_carrier,
+                             no_lua=no_lua)
         if "core" in wanted and not args.no_console:
             console_steps(run, args.port, password, ssh)
     finally:

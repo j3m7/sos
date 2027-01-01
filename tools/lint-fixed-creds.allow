@@ -15,6 +15,7 @@ src/script/script_host.c:cred_of | no script has set one: "nobody", never the NU
 src/script/script_held.c:held_who | a handle no script set (the host tests): "nobody"
 src/script/script_host.c:autorun_check | CARD_AUTORUN, the boot script's fixed path: is it there
 src/script/script_host.c:script_host_boot_refused | CARD_AUTORUN, the same: can someone other than root change it (§8.1)
+src/cron/cron_board.c:cron_port_boot_refused | CARD_AUTORUN, in a build without Lua: is it there, so that root hears why it does not start
 
 # The log files: LOGFILE_DIR and its fixed names, written by the firmware.
 src/core/logfile_fat.c:make_dirs | the log's directory, LOGFILE_DIR
