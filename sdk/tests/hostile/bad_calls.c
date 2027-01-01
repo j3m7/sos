@@ -39,7 +39,7 @@ here:
     bad |= sos_call(SOS_CALL_READ, f, (int)((unsigned)code & ~3u), 8, 0) != -SOS_EFAULT;  // its code: not to be written
     bad |= sos_call(SOS_CALL_READ, f, (int)fixed, 8, 0) != -SOS_EFAULT;         // nor its constants, which it may give to be read
     bad |= sos_call(SOS_CALL_WRITE, f, (int)fixed, 8, 0) != 8;
-    bad |= sos_call(SOS_CALL_OPEN, (int)own, 256, 0, 0) != -SOS_ENAMETOOLONG;
+    bad |= sos_call(SOS_CALL_OPEN, (int)own, SOS_PATH_LONG + 1, 0, 0) != -SOS_ENAMETOOLONG;
     bad |= sos_call(SOS_CALL_CLOSE, 0x7fffffff, 0, 0, 0) != -SOS_EBADF;
     bad |= sos_call(SOS_CALL_CLOSE, -1, 0, 0, 0) != -SOS_EBADF;
     bad |= close(f) || unlink("bad_calls.tmp");
