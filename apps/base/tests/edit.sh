@@ -315,6 +315,19 @@ fresh
 DO='if [ -e x ]; then mv x mine; else mv mine x; fi' FAIL="1:2:do 7:18:do" keys 0 "N $S show $S ctrl-q" x
 has "only saved as x.~edit: File exists"; has "saved, 5 bytes"
 is x Nold 640; files x
+# Root on another user's file: it stays that user's, also when it is busy for a moment. Gone, it comes back as root's, for no more people
+# than before. What somebody puts at its name doesn't get the text, nor does its owner.
+root() { fresh; chmod 664 "$r/x"; THEIRS=x keys 0 "$@" x; }
+root "N $S ctrl-q"
+has "saved, 5 bytes"; has "theirs: x"; is x Nold 664; files x
+FAIL=1:2:16 root "N $S ctrl-q ctrl-q"
+has "only saved as x.~edit"; has "theirs: x"; is x old 664; is x.~edit Nold 644
+FAIL=1:2:16 root "N $S $S ctrl-q"
+has "saved, 5 bytes"; has "theirs: x"; is x Nold 664; files x
+DO="rm x" root "N do $S ctrl-q"
+has "saved, 5 bytes"; is x Nold 644; grep -qx "theirs:" "$work/out" || fail "x isn't root's"
+DO="mv x mine; echo bad > x; chmod 666 x" root "N do $S $S ctrl-q"
+has "another file has that name now"; has "the file is yours now, it was another user's"; has "theirs: mine"; is x Nold 644; files mine x
 # A directory that comes to the name.
 for at in 1:2:do 6:2:do; do
     fresh
