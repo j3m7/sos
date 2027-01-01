@@ -28,6 +28,7 @@ static bool over;
 static bool torn;
 static uint32_t bad = UINT32_MAX;           // this sector doesn't take what is programmed,
 static uint32_t stuck = UINT32_MAX;         // this one isn't erased
+static bool last_byte;
 static codearea_t a;
 static uint8_t buf[S];
 static uint64_t now = 1000000;
@@ -58,6 +59,8 @@ static bool f_program(void *c, uint32_t at, const uint8_t *from, uint32_t n) {
     if (dies)
         longjmp(power, 1);
     ops++;
+    if (last_byte)
+        flash[at + n - 1] ^= 1;
     if (at / S == bad)
         flash[at + n / 2] ^= 1;
     return true;
@@ -131,6 +134,16 @@ static bool whole(const codearea_copy_t *c) {
         if (flash[at + i])
             return false;
     return !memcmp(flash + at, code_of(id), c->code);
+}
+
+static bool is_blank(uint32_t from, uint32_t to) {
+    return flash[from] == 0xff && !memcmp(flash + from, flash + from + 1, to - from - 1);
+}
+static unsigned listed(void) {
+    unsigned n = 0;
+    while (codearea_list(&a, n))
+        n++;
+    return n;
 }
 
 // The list is right in itself, and everything in it is whole.
@@ -308,8 +321,7 @@ TEST(power_cut_while_emptying) {
             CHECK(n <= 5 && (step < 5 || !n));                        // the headers first
             codearea_empty(&a);
             run(1000000);
-            for (uint32_t i = 0; i < CODEAREA_BYTES; i += 4096)
-                CHECK(flash[i] == 0xff && !memcmp(flash + i, flash + i + 1, 4095));
+            CHECK(is_blank(0, CODEAREA_BYTES));
         }
     }
 }
@@ -385,7 +397,7 @@ TEST(wear_is_even) {
     uint32_t most = 0;
     for (uint32_t s = 0; s < CODEAREA_SECTORS; s++)
         most = wear[s] > most ? wear[s] : most;
-    CHECK(most <= 7);                                               // 3 if every sector had its turn
+    CHECK(most <= CODEAREA_TURN);                                   // 3 if every sector had its turn
     CHECK(sound() <= 1);
     // And so with copies that are finished, one after the other.
     fresh();
@@ -399,6 +411,66 @@ TEST(wear_is_even) {
             least = wear[s];
     }
     CHECK(most <= 8 && least >= 3);
+}
+
+// The same while the area is full: the hole that the first try leaves isn't taken for ever.
+TEST(wear_is_even_when_full) {
+    for (uint32_t units = 1; units <= 41; units += 20) {
+        fresh();
+        for (uint32_t id = 100, u = 0; u + 16 <= CODEAREA_UNITS; id++, u += 16)
+            CHECK(put(id, in_units(16)));
+        codearea_copy_t *keep = a.copy;
+        codearea_use(&a, keep);
+        memset(wear, 0, sizeof(wear));
+        codearea_new_t w = prog(2, in_units(units));
+        uint32_t from = a.erases;
+        while (a.erases - from < 6 * CODEAREA_SECTORS) {
+            CHECK(codearea_write(&a, &w));
+            run(1);
+            codearea_give_up(&a);
+        }
+        uint32_t most = 0;
+        for (uint32_t s = 0; s < CODEAREA_SECTORS; s++)
+            most = wear[s] > most ? wear[s] : most;
+        CHECK(whole(keep) && found(&w) == NULL);
+        // Only the first sector of each place is erased by this, so a fair share is 12 for those of small ones.
+        CHECK(units > 1 || most <= 12 + CODEAREA_TURN);
+        CHECK(most <= 6 * 2 * units + 2 * CODEAREA_TURN);
+        boot();
+        sound();
+    }
+}
+
+// Which place is next, and which number, goes on over a boot; and what is used counts.
+TEST(goes_on_after_a_boot) {
+    fresh();
+    put(1, in_units(3));
+    put(2, in_units(4));
+    uint32_t serial = a.serial;
+    boot();
+    CHECK(a.behind == 7 && a.serial == serial && serial == 3);
+    codearea_copy_t *c = put(3, in_units(2));
+    CHECK(c && c->unit == 7 && c->last);                            // just launched
+    uint32_t was = c->last;
+    codearea_use(&a, c);
+    CHECK(c->last > was);
+    was = c->last;
+    codearea_unuse(&a, c);
+    CHECK(c->last > was && !c->users);
+    // One that is damaged goes before all others.
+    fill_up();
+    c = &a.copy[40];
+    a.behind = 0;
+    codearea_use(&a, c);
+    codearea_damaged(&a, c);
+    codearea_unuse(&a, c);
+    uint32_t unit = c->unit;
+    codearea_new_t w = prog(1, c->code);
+    CHECK(codearea_write(&a, &w));
+    uint64_t due;
+    codearea_step(&a, now, buf, &due);                              // the job's place, or the damaged one's erase
+    run(1000000);
+    CHECK(found(&w) && found(&w)->unit == unit);
 }
 
 TEST(the_budget) {
@@ -451,6 +523,16 @@ TEST(sectors_that_do_not_take) {
     bad = 0;                                                        // the code there or the header
     c = put(1, in_units(1));
     CHECK(c && whole(c) && c->unit == 1);
+    fresh();                                                        // the last byte of a sector
+    codearea_new_t z = prog(1, in_units(1));
+    CHECK(codearea_write(&a, &z));
+    uint64_t at;
+    while (a.job != CODEAREA_HEADER && codearea_step(&a, now, buf, &at)) {
+        now = at;
+        last_byte = a.sector == 1;
+    }
+    last_byte = false;
+    CHECK(a.failures == 3 && codearea_off(&a) && !found(&z));
     // Everywhere: three times, and no more until the boot.
     fresh();
     codearea_new_t w = prog(1, in_units(2));
@@ -473,6 +555,16 @@ TEST(sectors_that_do_not_take) {
     CHECK(!put(3, in_units(500)) && !found(&w) && a.failures);      // there is no other place
     CHECK(put(4, in_units(168)));
     sound();
+    char name[CODEAREA_NAME + 1];
+    codearea_empty(&a);
+    run(1000000);
+    CHECK(listed() == 1 && codearea_list(&a, 0)->state == CODEAREA_STUCK);      // it is there still
+    codearea_name(&a, codearea_list(&a, 0), name);
+    CHECK(!strcmp(name, "prog"));
+    stuck = UINT32_MAX;
+    codearea_empty(&a);
+    run(1000000);
+    CHECK_EQ(listed(), 0);
 }
 
 static void by_hand(uint32_t unit, uint32_t serial, uint32_t code, uint32_t at, uint64_t file_len, uint8_t hash,
@@ -486,12 +578,6 @@ static void by_hand(uint32_t unit, uint32_t serial, uint32_t code, uint32_t at, 
     uint32_t sum = config_crc32(h, 252) ^ !right_sum;
     memcpy(h + 252, &sum, 4);
     memcpy(flash + unit * U, h, 256);
-}
-static unsigned listed(void) {
-    unsigned n = 0;
-    while (codearea_list(&a, n))
-        n++;
-    return n;
 }
 
 TEST(headers_made_by_hand) {
@@ -526,6 +612,15 @@ TEST(headers_made_by_hand) {
         CHECK(found(&w) && whole(found(&w)));
     }
     // A name without an end.
+    for (int i = 0; i < 2; i++) {                                   // another mark, another format
+        fresh();
+        by_hand(0, 1, 100, AT, 200, 7, "x", true);
+        flash[i * 4] ^= 2;
+        uint32_t right = config_crc32(flash, 252);
+        memcpy(flash + 252, &right, 4);
+        boot();
+        CHECK_EQ(listed(), 0);
+    }
     fresh();
     by_hand(0, 1, 100, AT, 200, 7, "x", true);
     memset(flash + 64, 'y', 188);
@@ -554,6 +649,12 @@ TEST(more_than_the_list_holds) {
             by_hand(u, 1 + u, in_units(units), AT, 1000000, (uint8_t)u, "x", true);
         boot();
         CHECK(listed() == CODEAREA_COPIES && a.known == CODEAREA_COPIES * units);
+        memcpy(saved, flash, sizeof(flash));
+        codearea_empty(&a);                                         // what isn't in the list goes too
+        run(1000000);
+        CHECK(a.known == CODEAREA_UNITS && !listed() && is_blank(0, CODEAREA_BYTES));
+        memcpy(flash, saved, sizeof(flash));
+        boot();
         // Not behind the start of that part: a copy that nobody knows of could begin before the place. And no
         // header is left where the new one goes, before its first byte is written.
         codearea_new_t n = prog(9, in_units(7));
@@ -562,7 +663,7 @@ TEST(more_than_the_list_holds) {
         CHECK(codearea_write(&a, &n));
         while (a.job != CODEAREA_ERASE && codearea_step(&a, now, buf, &due))
             now = due;
-        CHECK_EQ(a.start, CODEAREA_COPIES * units);
+        CHECK(a.start == CODEAREA_COPIES * units && a.known == a.start + a.units);
         for (uint32_t u = a.start; u < a.start + a.units; u++)
             CHECK(flash[u * U] == 0xff);
         run(1000000);
@@ -580,6 +681,7 @@ TEST(more_than_the_list_holds) {
         }
         codearea_empty(&a);
         run(1000000);
+        CHECK_EQ(a.known, CODEAREA_UNITS);
         boot();
         CHECK_EQ(listed(), 0);
     }
@@ -593,6 +695,16 @@ TEST(more_than_the_list_holds) {
     CHECK(!put(1, 100) && !codearea_writing(&a));
     codearea_unuse(&a, &a.copy[77]);
     CHECK(put(1, 100) && listed() == CODEAREA_COPIES);
+}
+
+// No copy whose header a boot would find is there in part.
+static void header_is_right(void) {
+    for (unsigned i = 0; i < listed(); i++) {
+        const codearea_copy_t *c = codearea_list(&a, i);
+        char name[CODEAREA_NAME + 1];
+        codearea_name(&a, c, name);
+        CHECK(!name[0] || (whole(c) && !strcmp(name, "prog")));
+    }
 }
 
 TEST(emptying) {
@@ -612,11 +724,7 @@ TEST(emptying) {
     run(1000000);
     CHECK(!codearea_emptying(&a) && now == from);
     CHECK(listed() == 1 && whole(c) && c->state == CODEAREA_LEAVING && d->state == CODEAREA_FREE);
-    for (uint32_t i = 4 * U; i < CODEAREA_BYTES; i++)
-        if (flash[i] != 0xff) {
-            CHECK(flash[i] == 0xff);
-            break;
-        }
+    CHECK(is_blank(4 * U, CODEAREA_BYTES));
     codearea_rest(&a, false);
     codearea_unuse(&a, c);
     run(1000000);
@@ -627,13 +735,72 @@ TEST(emptying) {
     run(1);
     CHECK(flash[0] == 0xff);                                        // the header first
     run(1000000);
-    CHECK(c->state == CODEAREA_FREE && now - from <= 8000 && listed() == 1);
-    for (uint32_t i = 0; i < 4 * U; i++)
-        if (flash[i] != 0xff) {
-            CHECK(flash[i] == 0xff);
-            break;
-        }
+    CHECK(c->state == CODEAREA_FREE && now - from <= 8000 && now - from >= 7000 && listed() == 1);
+    CHECK(is_blank(0, 4 * U));
     sound();
+}
+
+// The program ends at any moment while the area is emptied, and the power goes at any moment after that.
+TEST(it_ends_while_emptying) {
+    fresh();
+    put(1, in_units(3));
+    put(2, in_units(10));
+    put(3, in_units(2));
+    memcpy(saved, flash, sizeof(flash));
+    for (unsigned k = 0; k < 130; k++) {
+        memcpy(flash, saved, sizeof(flash));
+        boot();
+        codearea_new_t w = prog(2, in_units(10));
+        codearea_copy_t *c = found(&w);
+        uint64_t due;
+        codearea_use(&a, c);
+        codearea_rest(&a, true);
+        codearea_empty(&a);
+        for (unsigned i = 0; i < k; i++)
+            codearea_step(&a, now, buf, &due);
+        CHECK(whole(c));
+        bool was = codearea_emptying(&a);
+        codearea_unuse(&a, c);
+        while (codearea_step(&a, now, buf, &due)) {
+            header_is_right();
+            now = due;
+        }
+        CHECK(!was || (!listed() && is_blank(0, CODEAREA_BYTES)));  // all in one go
+        boot();
+        CHECK(sound() == !was);
+    }
+}
+
+// A damaged copy waits for the budget. What root wants gone doesn't wait for that one, and neither does a program of flash.
+TEST(who_waits) {
+    fresh();
+    codearea_copy_t *c = put(1, in_units(2)), *d = put(2, in_units(2));
+    codearea_use(&a, d);
+    codearea_empty(&a);
+    run(1000000);
+    c = put(3, in_units(2));
+    codearea_new_t w = prog(4, in_units(2));
+    CHECK(codearea_write(&a, &w));
+    run(1);
+    CHECK_EQ(a.job, CODEAREA_PROGRAM);
+    codearea_use(&a, c);
+    codearea_damaged(&a, c);
+    codearea_unuse(&a, c);
+    a.credit = 0;
+    uint64_t due;
+    CHECK(codearea_step(&a, now, buf, &due) && a.job == CODEAREA_ERASE && c->state == CODEAREA_DAMAGED);
+    codearea_unuse(&a, d);
+    a.credit = 0;
+    uint64_t from = now;
+    while (d->state != CODEAREA_FREE && codearea_step(&a, now, buf, &due))
+        now = due;
+    CHECK(now - from <= 4000 && c->state == CODEAREA_DAMAGED);
+    codearea_rest(&a, true);
+    now += CODEAREA_DAY_MS;
+    CHECK(!codearea_step(&a, now, buf, &due) && c->state == CODEAREA_DAMAGED);
+    codearea_rest(&a, false);
+    run(1000000);
+    CHECK(c->state != CODEAREA_DAMAGED && found(&w));
 }
 
 TEST(it_rests) {
@@ -697,6 +864,8 @@ TEST(anything) {
 }
 
 TEST_MAIN(RUN(one_copy); RUN(sizes_and_places); RUN(names); RUN(power_cut_while_writing); RUN(power_cut_while_emptying);
-          RUN(the_least_used_goes); RUN(none_is_taken_that_goes); RUN(wear_is_even); RUN(the_budget);
+          RUN(the_least_used_goes); RUN(none_is_taken_that_goes); RUN(wear_is_even); RUN(wear_is_even_when_full);
+          RUN(goes_on_after_a_boot); RUN(the_budget);
           RUN(sectors_that_do_not_take); RUN(headers_made_by_hand); RUN(more_than_the_list_holds); RUN(emptying);
+          RUN(it_ends_while_emptying); RUN(who_waits);
           RUN(it_rests); RUN(anything);)

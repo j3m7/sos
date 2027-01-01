@@ -39,7 +39,10 @@ static bool erase(codearea_t *a, uint32_t at) {
     if (at % CODEAREA_SECTOR || at >= CODEAREA_BYTES)
         return false;
     spend(a);
-    a->behind = (at / CODEAREA_UNIT + 1) % CODEAREA_UNITS;
+    uint32_t unit = at / CODEAREA_UNIT;
+    a->behind = (unit + 1) % CODEAREA_UNITS;
+    if (a->worn[unit] < UINT16_MAX)
+        a->worn[unit]++;
     return a->flash->erase(a->flash->ctx, at);
 }
 
@@ -183,8 +186,10 @@ const codearea_copy_t *codearea_list(const codearea_t *a, unsigned i) {
 }
 
 void codearea_name(const codearea_t *a, const codearea_copy_t *c, char name[CODEAREA_NAME + 1]) {
-    get(a, c->unit * CODEAREA_UNIT + (uint32_t)offsetof(header_t, name), name, CODEAREA_NAME + 1);
-    name[CODEAREA_NAME] = '\0';
+    header_t h;
+    bool is = header(a, c->unit, &h);
+    memcpy(name, h.name, sizeof(h.name));
+    name[is ? CODEAREA_NAME : 0] = '\0';
 }
 
 // --- places ---------------------------------------------------------------------------------------
@@ -198,18 +203,24 @@ static uint64_t worth(const codearea_copy_t *c) {
     return c->state == CODEAREA_DAMAGED ? 0 : (uint64_t)c->last << 32 | c->serial;
 }
 
-// A place for the job: free, the next one behind the last erase; else where the copy worth most of those that
-// have to go is worth least. In the part that wasn't looked at only its very start will do, as a copy that
+// A place for the job: one that hasn't had more than its turns of erases; of these a free one, the next behind
+// the last erase; else where the copy worth most of those that have to go is worth least. In the part that wasn't looked at only its very start will do, as a copy that
 // begins before the place and that nobody knows of would hide the new one.
 static bool place(codearea_t *a) {
     uint32_t n = a->units, best = CODEAREA_UNITS;
     uint64_t least = UINT64_MAX;
+    uint32_t turns = UINT32_MAX;
     for (uint32_t k = 0; k < CODEAREA_UNITS; k++) {
         uint32_t s = (a->behind + k) % CODEAREA_UNITS;
         if (s > a->known || s + n > CODEAREA_UNITS || (k && s && a->owner[s] && a->owner[s] == a->owner[s - 1]))
             continue;
         uint64_t most = 0;
+        uint32_t worn = 0;
         bool can = true;
+        for (uint32_t u = s; u < s + n; u++)
+            worn = a->worn[u] / CODEAREA_TURN > worn ? a->worn[u] / CODEAREA_TURN : worn;
+        if (worn > turns)
+            continue;
         for (uint32_t u = s; can && u < s + n; u++) {
             if (!a->owner[u])
                 continue;
@@ -219,10 +230,11 @@ static bool place(codearea_t *a) {
             most = w > most ? w : most;
             u = (uint32_t)c->unit + c->units - 1;
         }
-        if (can && most < least) {
+        if (can && (worn < turns || most < least)) {
+            turns = worn;
             least = most;
             best = s;
-            if (!most)
+            if (!most && !worn)
                 break;
         }
     }
@@ -247,7 +259,7 @@ static void evict(codearea_t *a, codearea_copy_t *c) {
 // --- writing --------------------------------------------------------------------------------------
 
 bool codearea_write(codearea_t *a, const codearea_new_t *what) {
-    if (a->job != CODEAREA_NO_JOB || a->emptying != CODEAREA_NOT_EMPTYING || a->failures >= CODEAREA_FAILURES ||
+    if (a->job != CODEAREA_NO_JOB || a->emptying || codearea_off(a) ||
         !what->name[0] || !possible(what->file_len, what->at, what->code) ||
         codearea_find(a, what->file_len, what->at, what->code, what->hash))
         return false;
@@ -263,7 +275,8 @@ void codearea_give_up(codearea_t *a) {
 
 // A sector didn't take what was written: again from the start, behind it.
 static void failed(codearea_t *a) {
-    a->job = ++a->failures < CODEAREA_FAILURES ? CODEAREA_PLACE : CODEAREA_NO_JOB;
+    a->failures++;
+    a->job = codearea_off(a) ? CODEAREA_NO_JOB : CODEAREA_PLACE;
 }
 
 // One header that the new copy's place touches, or that is one too many for the list. False: there is none left.
@@ -288,10 +301,8 @@ static bool clear_header(codearea_t *a) {
     for (uint32_t u = a->start; u < a->start + a->units; u++) {
         header_t h;
         if (header(a, u, &h)) {             // not in the list
-            if (!erase_header(a, u)) {
-                a->behind = (u + 1) % CODEAREA_UNITS;
+            if (!erase_header(a, u))
                 failed(a);
-            }
             return true;
         }
     }
@@ -386,7 +397,7 @@ void codearea_empty(codearea_t *a) {
     for (unsigned i = 0; i < CODEAREA_COPIES; i++)
         if (a->copy[i].state == CODEAREA_GOOD || a->copy[i].state == CODEAREA_DAMAGED)
             a->copy[i].state = CODEAREA_LEAVING;
-    a->emptying = CODEAREA_EMPTY_HEADERS;
+    a->emptying = true;
     a->swept = 0;
 }
 
@@ -403,44 +414,52 @@ static void wipe(codearea_t *a, codearea_copy_t *c) {
     c->wiped++;
 }
 
+static codearea_copy_t *leaving(codearea_t *a, bool whole) {
+    for (unsigned i = 0; i < CODEAREA_COPIES; i++) {
+        codearea_copy_t *c = &a->copy[i];
+        if (c->state == CODEAREA_LEAVING && !c->users && (!whole || !c->wiped))
+            return c;
+    }
+    return NULL;
+}
+
 static void empty_step(codearea_t *a) {
-    if (a->emptying == CODEAREA_EMPTY_HEADERS) {
-        for (unsigned i = 0; i < CODEAREA_COPIES; i++) {
-            codearea_copy_t *c = &a->copy[i];
-            if (c->state == CODEAREA_LEAVING && !c->users && !c->wiped) {
-                wipe(a, c);
-                return;
-            }
-        }
-        a->emptying = CODEAREA_EMPTY_ALL;
+    // The headers first, also of a copy whose last program has just ended.
+    codearea_copy_t *c = leaving(a, true);
+    if (c) {
+        uint32_t from = c->unit * (CODEAREA_UNIT / CODEAREA_SECTOR);
+        if (a->swept > from)
+            a->swept = from;
+        wipe(a, c);
         return;
     }
-    // By what is in the flash and not by the list: also what never got its header.
+    // Then by what is in the flash and not by the list: also what never got its header. A copy in use stays whole.
     for (unsigned looks = 0; looks < LOOKS && a->swept < CODEAREA_SECTORS; looks++) {
         uint32_t s = a->swept++;
         uint8_t o = a->owner[s * CODEAREA_SECTOR / CODEAREA_UNIT];
-        if ((o && a->copy[o - 1].users) || blank(a, s * CODEAREA_SECTOR))
+        if ((o && a->copy[o - 1].state == CODEAREA_LEAVING && !a->copy[o - 1].wiped) || blank(a, s * CODEAREA_SECTOR))
             continue;
         erase(a, s * CODEAREA_SECTOR);
         return;
     }
     if (a->swept < CODEAREA_SECTORS)
         return;
-    for (unsigned i = 0; i < CODEAREA_COPIES; i++)
-        if (a->copy[i].state == CODEAREA_LEAVING && a->copy[i].wiped)
-            drop(a, &a->copy[i]);
+    for (unsigned i = 0; i < CODEAREA_COPIES; i++) {
+        header_t h;
+        c = &a->copy[i];
+        if ((c->state == CODEAREA_LEAVING && c->wiped) || (c->state == CODEAREA_STUCK && !header(a, c->unit, &h)))
+            drop(a, c);
+    }
     a->known = CODEAREA_UNITS;
-    a->emptying = CODEAREA_NOT_EMPTYING;
+    a->emptying = false;
 }
 
 // --- a step ---------------------------------------------------------------------------------------
 
-static codearea_copy_t *to_erase(codearea_t *a) {
-    for (unsigned i = 0; i < CODEAREA_COPIES; i++) {
-        codearea_copy_t *c = &a->copy[i];
-        if (!c->users && (c->state == CODEAREA_LEAVING || c->state == CODEAREA_DAMAGED))
-            return c;
-    }
+static codearea_copy_t *damaged(codearea_t *a) {
+    for (unsigned i = 0; i < CODEAREA_COPIES; i++)
+        if (!a->copy[i].users && a->copy[i].state == CODEAREA_DAMAGED)
+            return &a->copy[i];
     return NULL;
 }
 
@@ -454,34 +473,36 @@ bool codearea_step(codearea_t *a, uint64_t now_ms, uint8_t buf[CODEAREA_SECTOR],
         a->now = now_ms;
     }
     *due_ms = a->now;
-    if (a->emptying != CODEAREA_NOT_EMPTYING) {
+    if (a->emptying) {
         empty_step(a);
         return true;
     }
     if (a->resting)
         return false;
-    codearea_copy_t *c = to_erase(a);
-    bool leaving = c && c->state == CODEAREA_LEAVING;
-    if (!c && a->job == CODEAREA_NO_JOB)
+    // What root wants gone, without waiting for the budget; then the job; what is damaged goes before its erases.
+    codearea_copy_t *gone = leaving(a, false), *bad = damaged(a);
+    bool erases = a->job == CODEAREA_HEADERS || a->job == CODEAREA_ERASE;
+    if (!gone && !bad && a->job == CODEAREA_NO_JOB)
         return false;
-    if (c || a->job == CODEAREA_HEADERS || a->job == CODEAREA_ERASE) {
-        // The next one may erase: not before its time, and not without the budget, but for what root wants gone.
+    if (gone || erases || a->job == CODEAREA_NO_JOB) {
         uint64_t due = a->erased + CODEAREA_PACE_MS;
-        if (!leaving && a->credit < ERASE_COST && a->now + (ERASE_COST - a->credit) > due)
+        if (!gone && a->credit < ERASE_COST && a->now + (ERASE_COST - a->credit) > due)
             due = a->now + (ERASE_COST - a->credit);
         if (a->now < due) {
             *due_ms = due;
             return true;
         }
+        if (gone) {
+            wipe(a, gone);
+            if (gone->wiped >= gone->units * (CODEAREA_UNIT / CODEAREA_SECTOR))
+                drop(a, gone);
+            return true;
+        }
+        if (bad) {
+            evict(a, bad);
+            return true;
+        }
     }
-    if (leaving) {
-        wipe(a, c);
-        if (c->wiped >= c->units * (CODEAREA_UNIT / CODEAREA_SECTOR))
-            drop(a, c);
-    } else if (c) {
-        evict(a, c);
-    } else {
-        job_step(a, buf);
-    }
+    job_step(a, buf);
     return true;
 }

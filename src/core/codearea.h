@@ -10,8 +10,11 @@
 //   not here.
 // - There is no list in the flash. codearea_scan() goes from header to header and makes the one in RAM, by
 //   which everything else is decided.
-// - Every erase counts against a budget, on average the whole area once a day, and the places go round, so no
-//   sector wears faster than the rest.
+// - Every erase counts against a budget, on average the whole area once a day, and the places go round. One that
+//   has had CODEAREA_TURN erases more than others since the boot isn't used before them, free or not. So no
+//   sector wears much faster than the rest, whoever makes memory short again and again.
+// - A cut in the middle of an erase can leave a header beside code that is half gone. That is a damaged copy
+//   like any other, for the comparison at the next launch to find.
 //
 // Pure C: the flash is the caller's (codearea_flash_t), and so is the clock. Host tested
 // (tests/test_codearea.c). Core 0's main loop only, as with the list of shared code (core/parts.h): flash is
@@ -40,9 +43,13 @@
 
 #define CODEAREA_PACE_MS    1000u           // between two erases
 #define CODEAREA_DAY_MS     86400000u       // the whole area once in this time, on average
+#define CODEAREA_TURN       16u             // erases of a unit, which has two sectors
 #define CODEAREA_FAILURES   3u              // sectors that don't read back right, then no more until the next boot
 
 // `at` is from the area's start. The callers of these check nothing: codearea.c asks that it is in the area.
+// Erase and program say false if it wasn't done: that sector then counts as one that doesn't take. So where
+// flash may not be written for a while (new firmware on trial), codearea_rest() and no codearea_empty().
+// `read` goes past the cache and the mapping: with that lost, a header that is still there would seem erased.
 typedef struct {
     bool (*erase)(void *ctx, uint32_t at);                                      // a sector
     bool (*program)(void *ctx, uint32_t at, const uint8_t *from, uint32_t n);   // whole pages, from RAM
@@ -87,6 +94,7 @@ typedef struct {
     uint8_t owner[CODEAREA_UNITS];          // of each unit: 1 + the copy's place in the list, 0: free
     uint32_t serial, uses;                  // the next ones
     uint32_t known;                         // units from here on weren't looked at: the list was full
+    uint16_t worn[CODEAREA_UNITS];          // erases in each unit since the boot
     uint32_t behind;                        // the unit behind the last sector erased: the next place to try
     uint64_t now, credit, erased;           // ms: the clock, the budget, the last erase
     uint32_t erases, failures;              // since the boot
@@ -94,8 +102,8 @@ typedef struct {
     enum { CODEAREA_NO_JOB, CODEAREA_PLACE, CODEAREA_HEADERS, CODEAREA_ERASE, CODEAREA_PROGRAM, CODEAREA_HEADER } job;
     codearea_new_t what;
     uint32_t start, units, sector;          // of the job: its place, and the sector it is at
-    enum { CODEAREA_NOT_EMPTYING, CODEAREA_EMPTY_HEADERS, CODEAREA_EMPTY_ALL } emptying;
-    uint32_t swept;
+    bool emptying;
+    uint32_t swept;                         // the sectors before this one are done
 } codearea_t;
 
 // What the flash holds. Nobody may be using a copy, and nothing be written. The budget is full.
@@ -109,12 +117,13 @@ static inline uint32_t codearea_code(const codearea_copy_t *c) { return c->unit 
 
 // Before the first byte of it is compared, until the program is over: it stays as it is meanwhile.
 void codearea_use(codearea_t *a, codearea_copy_t *c);
+// After that there may be something for codearea_step() to do.
 void codearea_unuse(codearea_t *a, codearea_copy_t *c);
 // Its bytes aren't its file's, though the hash is. To be told while it is in use by whoever found out.
 void codearea_damaged(codearea_t *a, codearea_copy_t *c);
 
 // For `lslib`: one after the other from i = 0, NULL past the last; and its name, as it is in the flash, which
-// is anybody's text: termtext_line() before it is printed.
+// is anybody's text: termtext_line() before it is printed. "" while it is being erased.
 const codearea_copy_t *codearea_list(const codearea_t *a, unsigned i);
 void codearea_name(const codearea_t *a, const codearea_copy_t *c, char name[CODEAREA_NAME + 1]);
 
@@ -122,12 +131,15 @@ void codearea_name(const codearea_t *a, const codearea_copy_t *c, char name[CODE
 // is written any more until the next boot.
 bool codearea_write(codearea_t *a, const codearea_new_t *what);
 static inline bool codearea_writing(const codearea_t *a) { return a->job != CODEAREA_NO_JOB; }
+// Too many sectors didn't take: nothing is written until the next boot.
+static inline bool codearea_off(const codearea_t *a) { return a->failures >= CODEAREA_FAILURES; }
 // The one that is being written is given up. What is there of it counts as free.
 void codearea_give_up(codearea_t *a);
 
-// Root empties the area: every copy but those in use, which follow when they aren't any more.
+// Root empties the area: every copy but those in use, which follow when they aren't any more. Never `shred`'s
+// way: that one erases everything, and then there is no list any more.
 void codearea_empty(codearea_t *a);
-static inline bool codearea_emptying(const codearea_t *a) { return a->emptying != CODEAREA_NOT_EMPTYING; }
+static inline bool codearea_emptying(const codearea_t *a) { return a->emptying; }
 
 // Nothing is written or erased until it is told otherwise, but for codearea_empty().
 void codearea_rest(codearea_t *a, bool resting);
