@@ -652,6 +652,14 @@ TEST(sudo_looks_where_root_does) {
     sh.job.elevated = 0;
 }
 
+// The format before ELF: `native` says what is wrong with such a file, and `sh` never gets it.
+TEST(a_program_in_the_old_format_is_no_script) {
+    bins();
+    put("/var/bin/old", 0755, 0, "YAFF\x06");
+    CHECK_EQ(look("old", 1), BYNAME_NATIVE);
+    CHECK(!strcmp(path, "/var/bin/old"));
+}
+
 TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     bins();
     put("/var/bin/cc", 0755, 0, "\177ELF\x01");
@@ -749,6 +757,7 @@ TEST_MAIN(
     RUN(a_big_directory_gives_64_names_and_says_more);
     RUN(only_the_entries_with_the_prefix_cost_a_read);
     RUN(a_lua_app_runs_as_nobody_for_root_so_which_and_tab_ask_for_nobody);
+    RUN(a_program_in_the_old_format_is_no_script);
     RUN(sudo_looks_where_root_does); RUN(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate);
     RUN(which_gives_the_gate_before_the_mark_as_a_run_does);
     RUN(which_shows_a_long_path_whole);

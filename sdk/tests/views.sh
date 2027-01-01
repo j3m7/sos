@@ -6,7 +6,7 @@
 # in the emulator ($PYTHON has the `unicorn` package). What each of them does is tested in tests/ of SOS; here it
 # is what they show and the keys they get.
 set -euo pipefail
-levels=(-O2)            # our compiler has no other: -O0 only leaves out what it does for speed
+levels=(-O2)            # -O0 only leaves out what our compiler does for speed
 trap 'echo "views.sh: line $LINENO"' ERR
 export LC_ALL=C.UTF-8
 tcc=$(cd "${1:?usage: views.sh <compiler\'s directory>}" && pwd)

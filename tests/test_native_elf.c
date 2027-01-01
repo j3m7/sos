@@ -153,6 +153,10 @@ TEST(files) {
         CHECK_EQ(load(), 0);
         CHECK_EQ(relocations_right(), F[i].relocations);
         CHECK(!memcmp(place(l.elf.base), file, get(seg(LOAD, 0) + S_FILE)));       // the code as it was
+        uint32_t data = seg(LOAD, 1), zero = 0;
+        for (uint32_t a = get(data + S_AT) + get(data + S_FILE); a < get(data + S_AT) + get(data + S_MEMORY); a++)
+            zero += *place(l.elf.data_base + a) != 0;
+        CHECK_EQ(zero, 0u);                                                        // and .bss, which isn't in the file
     }
 }
 
@@ -196,6 +200,24 @@ TEST(headers) {
     read_file("hello.elf");
     CHECK_EQ(load_more_at(file, 1ull << 32, &len, &why), 0);
     CHECK(!strcmp(why, "the program file is too large"));
+}
+
+// Memory that can't be a program's, and a wish of a file that is none.
+TEST(no_arena_no_program) {
+    read_file("hello.elf");
+    put(get(seg(NOTE, 0) + S_FROM) + 20, 10000);
+    CHECK(says(NULL));
+    const uint32_t end = BASE + sizeof arena - 32;
+    CHECK(!load_layout(&l, file, more, file_len, (core1_span_t){ BASE, end }, ARGS));
+    CHECK(load_layout(&l, file, more, file_len, (core1_span_t){ BASE + 8, end }, ARGS) != NULL);
+    CHECK(load_layout(&l, file, more, file_len, (core1_span_t){ BASE, end - 8 }, ARGS) != NULL);
+    CHECK(load_layout(&l, file, more, file_len, (core1_span_t){ BASE, BASE }, ARGS) != NULL);
+    CHECK(load_layout(&l, file, more, file_len, (core1_span_t){ BASE, BASE - 4096 }, ARGS) != NULL);
+    CHECK(load_wish(file, more, file_len, ARGS, 8u << 20) != 0);
+    memcpy(file, "YAFF", 4);
+    CHECK_EQ(load_wish(file, more, file_len, ARGS, 8u << 20), 0);
+    uint32_t align;
+    CHECK_EQ(load_code(file, more, file_len, &align), 0);
 }
 
 TEST(notes) {
@@ -699,6 +721,7 @@ TEST_MAIN(
     RUN(code_apart);
     RUN(edges_of_two_parts);
     RUN(headers);
+    RUN(no_arena_no_program);
     RUN(notes);
     RUN(segments);
     RUN(stacks_and_heaps);

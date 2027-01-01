@@ -255,7 +255,7 @@ Our compiler makes one unless `-mno-fdpic` is given. The file has OS/ABI 65 and 
 
 ### 9.1 What they save
 
-Code and constants in bytes, -O2, of the programs as built today with the YAFF compiler. The linker takes a library's files whole, and
+Code and constants in bytes, -O2, of the programs as the compiler before ours built them. The linker takes a library's files whole, and
 the compiler's runtime (`rt_builtin`) is one large file: a runtime cut finer would save part of this without any sharing.
 
 | | its own | SOS's code | C library, start and calls | compiler's runtime | all |

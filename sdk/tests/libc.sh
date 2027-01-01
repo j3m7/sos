@@ -7,7 +7,7 @@
 # edges.c, ours alone, must print edges.txt; heap.c looks into the heap; connect.c has a connection. starts.c: constructors and destructors.
 # maths.c and sqrt.c run once more there, with a model of the double-precision coprocessor (tools/dcp.py).
 set -euo pipefail
-levels=(-O2)            # our compiler has no other: -O0 only leaves out what it does for speed
+levels=(-O2)            # -O0 only leaves out what our compiler does for speed
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

@@ -5,7 +5,7 @@
 # screen.sh <compiler's directory>: every wrong call for the screen (tests/screen.c), in the emulator
 # ($PYTHON has the `unicorn` package).
 set -euo pipefail
-levels=(-O2)            # our compiler has no other: -O0 only leaves out what it does for speed
+levels=(-O2)            # -O0 only leaves out what our compiler does for speed
 tcc=$(cd "${1:?usage: screen.sh <compiler\'s directory>}" && pwd)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tools/libc.sh "$tcc" > /dev/null

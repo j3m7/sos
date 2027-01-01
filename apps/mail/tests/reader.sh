@@ -6,7 +6,7 @@
 # that server.py gave: what each key shows, and what it makes of the files. A folder and its changes in every case are
 # tests/test_mail_app_box.c's.
 set -euo pipefail
-levels=(-O2)            # our compiler has no other: -O0 only leaves out what it does for speed
+levels=(-O2)            # -O0 only leaves out what our compiler does for speed
 export LC_ALL=C.UTF-8
 tcc=$(cd "${1:?usage: reader.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
