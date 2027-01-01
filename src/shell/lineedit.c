@@ -161,10 +161,18 @@ size_t lineedit_lead_skip(const char *text, size_t n) {
     return skip;
 }
 
+void lineedit_limit(lineedit_t *le, size_t max) {
+    le->limit = max < LINEEDIT_MAX ? max : LINEEDIT_MAX;
+}
+
+static size_t limit(const lineedit_t *le) {
+    return le->limit ? le->limit : LINEEDIT_MAX;
+}
+
 size_t lineedit_set(lineedit_t *le, const char *text, size_t n) {
     lineedit_clear(le);
-    if (n > LINEEDIT_MAX) {
-        n = LINEEDIT_MAX;
+    if (n > limit(le)) {
+        n = limit(le);
         while (n > 0 && is_cont((unsigned char)text[n]))
             n--;                            // don't cut a character
         le->lost = true;
@@ -208,7 +216,7 @@ static bool insert(lineedit_t *le, const char *s, size_t n, bool typed) {
     }
     if (n == 0)
         return true;
-    if (n > LINEEDIT_MAX - le->len) {
+    if (le->len > limit(le) || n > limit(le) - le->len) {
         if (typed)
             le->lost = true;
         return false;
@@ -333,7 +341,9 @@ void lineedit_wipe_kill(lineedit_t *le) {
 }
 
 void lineedit_wipe(lineedit_t *le) {
+    size_t max = le->limit;
     wipe(le, sizeof(*le));
+    le->limit = max;
 }
 
 size_t lineedit_columns(const lineedit_t *le, size_t from, size_t to) {

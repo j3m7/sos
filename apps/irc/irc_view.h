@@ -24,6 +24,9 @@
 #include "irc_client.h"
 #include "shell/lineedit.h"
 
+#define IRC_VIEW_LINE 510       // the most bytes of a typed line
+_Static_assert(LINEEDIT_MAX >= IRC_VIEW_LINE, "irc is built with -DLINEEDIT_MAX=510 (build.sh, compile.opts)");
+
 typedef enum {
     IRC_VIEW_NONE,
     IRC_VIEW_ENTER,         // a line is typed: irc_view_line()
@@ -64,7 +67,7 @@ void irc_view_state(irc_view_t *v, const char *state);
 // once the one under way is out.
 void irc_view_log_changed(irc_view_t *v);
 
-// The typed line, a C string, after IRC_VIEW_ENTER; out holds LINEEDIT_MAX + 1 bytes. False if some
+// The typed line, a C string, after IRC_VIEW_ENTER; out holds IRC_VIEW_LINE + 1 bytes. False if some
 // of what was typed didn't fit: it isn't to be sent.
 bool irc_view_line(const irc_view_t *v, char *out);
 // Empty it: it was sent.

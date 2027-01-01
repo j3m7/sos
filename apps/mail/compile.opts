@@ -3,5 +3,5 @@
 -MP
 -I../../src
 -I../../sdk/view
--DPROMPT_STOP_KEY=\"Ctrl-G\"
+-DPROMPT_IN_PROGRAM
 -I.

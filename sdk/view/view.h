@@ -10,7 +10,7 @@
 //     list_init(&list, "fruit", source, "");
 //     if (view_open() < 0) { perror("screen"); return 1; }
 //     for (;;) {
-//         int key = view_key(&list.scr, list_busy(&list) ? 0 : -1);       // shows it, then waits for a key
+//         int key = view_key(list_screen(&list), list_busy(&list) ? 0 : -1);       // shows it, then waits for a key
 //         if (key == VIEW_FAILED) break;
 //         if (key == KEY_RESIZED) list_resize(&list, view_rows(), view_cols());
 //         else if (key == KEYS_NONE) list_step(&list, view_now_us());     // the time is over
@@ -43,7 +43,8 @@ uint64_t view_now_us(void);
 int view_key(screen_t *s, int ms);
 
 // From now on Ctrl-C makes view_key() fail, at once and every time after, whatever keys came with it (64): each loop leaves
-// as for a screen that is gone. view_interrupted() then says that it was that.
+// as for a screen that is gone. view_interrupted() then says that it was that. The list, the pager and the editor then name
+// Ctrl-G as the key that stops a search, and Ctrl-C otherwise.
 void view_ctrl_c_ends(void);
 bool view_interrupted(void);
 // While text is typed: the keys before a Ctrl-C are given first, so that a last save has them.

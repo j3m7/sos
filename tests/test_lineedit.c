@@ -274,6 +274,40 @@ TEST(yank_inserts_the_kill_buffer) {
     CHECK(!lineedit_yank(&le));                 // empty
 }
 
+TEST(a_limit_of_its_own) {
+    lineedit_t le = at("");
+    lineedit_limit(&le, 8);
+    CHECK(lineedit_insert(&le, "1234567", 7));
+    CHECK(!lineedit_insert(&le, KAN, 3));
+    CHECK(le.lost);
+    CHECK(lineedit_insert(&le, "8", 1));
+    CHECK(!lineedit_insert(&le, "9", 1));
+    lineedit_clear(&le);                            // it stays with the line
+    lineedit_set(&le, "1234567" KAN, 10);
+    CHECK(is(&le, "1234567|"));
+    CHECK(le.lost);
+    lineedit_wipe(&le);
+    CHECK(!lineedit_insert(&le, "123456789", 9));
+    CHECK(lineedit_insert(&le, "12345678", 8));
+    // Lowered below what is there: that stays, and nothing more goes in.
+    lineedit_limit(&le, 4);
+    CHECK_EQ(le.len, 8);
+    CHECK(!lineedit_insert(&le, "x", 1));
+    CHECK(lineedit_kill_to_start(&le));
+    CHECK(!lineedit_yank(&le));
+    CHECK(lineedit_insert(&le, "1234", 4));
+    // Never more than there is room for; 0 is all of it.
+    static const size_t all[] = { LINEEDIT_MAX + 1, (size_t)-1, 0 };
+    char big[LINEEDIT_MAX + 1];
+    memset(big, 'x', sizeof(big));
+    for (size_t i = 0; i < sizeof(all) / sizeof(*all); i++) {
+        lineedit_limit(&le, all[i]);
+        lineedit_clear(&le);
+        CHECK(!lineedit_insert(&le, big, LINEEDIT_MAX + 1));
+        CHECK(lineedit_insert(&le, big, LINEEDIT_MAX));
+    }
+}
+
 TEST(yank_refuses_what_does_not_fit) {
     lineedit_t le = at("");
     char big[LINEEDIT_MAX];
@@ -399,6 +433,7 @@ int main(void) {
     RUN(insert_at_cursor);
     RUN(insert_refuses_what_does_not_fit);
     RUN(lost_marks_a_line_that_lost_bytes);
+    RUN(a_limit_of_its_own);
     RUN(moves_stop_at_the_ends);
     RUN(moves_by_whole_characters);
     RUN(combining_marks_go_with_their_base);
