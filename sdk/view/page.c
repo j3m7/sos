@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The loop around a list, and the page of fixed text, of libscreen.h.
+// See page.h.
 
 #include <stdio.h>
 
-#include "libscreen.h"
+#include "page.h"
 #include "view.h"
 
-int ui_list_next(list_t *l, bool idle) {
-    int key = view_key(list_screen(l), idle || list_busy(l) ? 0 : -1);
+int list_next(list_t *l, int ms) {
+    int key = list_busy(l) ? view_key_stop(list_screen(l)) : view_key(list_screen(l), ms);
     if (key == VIEW_FAILED)
         return VIEW_FAILED;
     if (key == KEY_RESIZED) {
@@ -19,7 +19,7 @@ int ui_list_next(list_t *l, bool idle) {
     } else if (list_busy(l)) {
         list_step(l, view_now_us());
     } else {
-        return UI_IDLE;
+        return LIST_IDLE;
     }
     return LIST_NONE;
 }
@@ -41,7 +41,7 @@ int ui_page(const char *title, const char *const *row, size_t n) {
     list_init(&page, title, (list_source_t){ .count = count, .row = text }, "h?");
     list_bind(&page, back);
     for (;;) {
-        int did = ui_list_next(&page, false);
+        int did = list_next(&page, -1);
         if (did == VIEW_FAILED)
             return VIEW_FAILED;
         if (did == LIST_QUIT || did == LIST_KEY || did == LIST_OPEN)
