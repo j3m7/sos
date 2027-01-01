@@ -15,12 +15,13 @@
 #include <stdint.h>
 
 #define AP_REFUSED_KEY      53u             // the reason in the chip's event: it doesn't know the key
-#define AP_REFUSED_N        10u             // as many as the chip lets in; one more takes the oldest's place
+#define AP_REFUSED_N        10u             // as many as the chip lets in; one more takes the oldest's place,
+                                            // but never that of one that waits for its minute (DONE)
 #define AP_REFUSED_MS       30000u          // a login later than this after the last step is another matter
 // From the login until it is sent away. An SOS client's first login after the refusal is one without keys,
 // and it associates again within 2 s: that one must not count.
 #define AP_REFUSED_LOGIN_MS 3000u
-#define AP_REFUSED_ONCE_MS  60000u          // not again within this after it: no client goes round in circles
+#define AP_REFUSED_ONCE_MS  60000u          // not again within this after it, whoever else comes: no client goes round in circles
 
 typedef struct {
     uint8_t mac[6], step;
