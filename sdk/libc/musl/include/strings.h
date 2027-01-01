@@ -11,6 +11,10 @@ extern "C" {
 #define __NEED_locale_t
 #include <bits/alltypes.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #if defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_POSIX_SOURCE) \
  || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE+0 < 200809L) \
  || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE+0 < 700)
@@ -32,6 +36,10 @@ int strncasecmp (const char *, const char *, size_t);
 
 int strcasecmp_l (const char *, const char *, locale_t);
 int strncasecmp_l (const char *, const char *, size_t, locale_t);
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }

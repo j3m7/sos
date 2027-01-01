@@ -24,6 +24,10 @@ bool pkg_name_ok(const char *name) {
     return name_n_ok(name, strlen(name));
 }
 
+bool pkg_name_library(const char *name) {
+    return !strncmp(name, "lib", 3);
+}
+
 bool pkg_version_read(const char *s, size_t n, pkg_version_t *v) {
     pkg_version_t got = {{0}};
     size_t i = 0;
@@ -149,9 +153,23 @@ static bool plain_path(const char *path) {
     }
 }
 
+// "<name>.so.<number>", as the loader of programs takes it: a number without a 0 in front, 31 bytes at most.
+static bool library_ok(const char *s) {
+    size_t n = 0;
+    while ((s[n] >= 'a' && s[n] <= 'z') || (n && ((s[n] >= '0' && s[n] <= '9') || s[n] == '-' || s[n] == '_')))
+        n++;
+    if (!n || strncmp(s + n, ".so.", 4) != 0)
+        return false;
+    const char *number = s + n + 4;
+    size_t digits = strspn(number, "0123456789");
+    return digits && number[0] != '0' && !number[digits] && n + 4 + digits <= 31;
+}
+
 static const char *path_why(const char *path, const char *name) {
     if (!plain_path(path))
         return "unsafe path";
+    if (!strncmp(path, "lib/", 4))
+        return library_ok(path + 4) ? NULL : "not a shared library's name";
     if (!strncmp(path, "bin/", 4))
         return byname_name_ok(path + 4) ? NULL : "not a name that can be typed";
     if (!strncmp(path, "man/", 4)) {
@@ -257,6 +275,7 @@ static const char *read_line(pkg_t *p, span_t line, unsigned number, char last[P
         return why;
     strcpy(last, f.path);
     p->files++;
+    p->library |= f.path[0] == 'l';
     return NULL;
 }
 
@@ -279,7 +298,12 @@ const char *pkg_read_head(const char *text, size_t len, pkg_t *p, unsigned *line
 
 const char *pkg_read(const char *text, size_t len, pkg_t *p, unsigned *line) {
     const char *why = pkg_read_head(text, len, p, line);
-    return why || p->files ? why : "no files";
+    if (why || !p->files)
+        return why ? why : "no files";
+    if (p->library != pkg_name_library(p->name))
+        return p->library ? "a shared library in a package whose name doesn't begin with 'lib'" :
+                            "a name with 'lib' in front is for a package with a shared library";
+    return NULL;
 }
 
 // --- the index ---------------------------------------------------------------------------------

@@ -17,7 +17,7 @@ lists and removes apps that come as one signed tar file each, and checks what th
 | # | Question | Answer |
 |---|---|---|
 | 1 | Where packages come from | **Taken** (the user): downloaded from a repository (§6): a branch of `sos`, where the apps are to live (`apps/`, the user, 2026-12-25). An archive on the card works too |
-| 2 | May a user's package use a system one | **Taken:** no, each area is complete in itself (§4) |
+| 2 | May a user's package use a system one | **Taken:** no, each area is complete in itself, but for shared libraries (§4) |
 | 3 | Version rules | **Taken:** "at least this version" only; one version of a package per area (§3) |
 | 4 | Who installs system packages | **Taken:** root only (§4) |
 | 5 | Signatures | **Taken:** packages are signed, and the trusted keys are a file on the card (§7) |
@@ -38,6 +38,7 @@ apps/foil/PKG.sig      PKG's signature: the second
 apps/foil/foil.lua     the app and its modules
 bin/foil               its launchers
 man/foil.txt           its manual pages (system installs only: man reads /var/man)
+lib/libfoil.so.1       a shared library for native programs (§4; only root installs such a package)
 ```
 
 So `tar tf` shows what a package holds, and any tar makes one. `PKG` is text, a key a line:
@@ -57,7 +58,7 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 - **`needs`:** up to 8 names, each with `>= <version>` or without.
 - **`board: psram`:** refused on a board without PSRAM.
 - **`file`:** every other file but `PKG.sig`, with its SHA-256, sorted by path as bytes. A path is
-  `apps/<name>/...`, `bin/<name to type>` or `man/<topic>.txt`; nothing else can be listed.
+  `apps/<name>/...`, `bin/<name to type>`, `man/<topic>.txt` or `lib/<name>.so.<number>`; nothing else can be listed.
 - **The archive must match the list.** An entry that isn't listed, a link, a file whose hash differs or
   a listed file that is missing refuses the whole package.
 - An unknown key is refused, so an older SOS doesn't half understand a newer package.
@@ -65,16 +66,31 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 
 ## 4. Where it goes
 
-| Shell | Apps | Launchers | Pages |
-|---|---|---|---|
-| root | `/var/apps/<name>` | `/var/bin` | `/var/man` |
-| a user | `~/apps/<name>` | `~/bin` | none, said once |
+| Shell | Apps | Launchers | Pages | Shared libraries |
+|---|---|---|---|---|
+| root | `/var/apps/<name>` | `/var/bin` | `/var/man` | `/var/lib` |
+| a user | `~/apps/<name>` | `~/bin` | none, said once | refused: only root installs them |
 
 - **Only root installs, updates or removes a system package.** The file layer enforces it as well:
   those directories are root's, 0755.
 - **An area is complete in itself.** Apps find modules beside them (`../airfoils`), so what a
   package needs must be in the same area. A user may install a second copy of a system package. It
   costs card space, and root's removals can't break a user's app.
+- **Shared libraries are the exception** ([shared-code.md](shared-code.md)): a native program finds them in `/var/lib` only,
+  whoever starts it. So:
+  - **A package's name begins with `lib` exactly when it has one.** The name alone then says that root has to install it, in `needs` and in
+    the index too. Another package with such a name is refused, and a library in a package with another name.
+  - A need with such a name is looked for among the system's packages, also for a user's install. It is never downloaded for a user: `irc needs libc >= 1.2.0, which
+    only root can install: 'pkg install libc' as root`, before anything else is downloaded.
+  - **No version takes a library away** that the one before had, not with `-f` either. When old programs can't use a library any more, it gets
+    the next number and a package of its own: `libc2` with `libc.so.2`, beside `libc`.
+  - Two packages can't have the same one, as with launchers.
+  - `pkg remove` refuses while a package of the system needs it. Programs in homes don't hold it back, or any user could. It says that they won't start any more.
+  - It is put in place before the launchers. Programs that run keep the code they have. While one is starting, the file is being read:
+    `pkg` then tries again for 5 seconds. It asks before
+    the step after which an install or a removal has to be finished, for launchers and pages too: a file that stays in use costs this one run, and nothing is
+    changed. Only a file that is opened after that can leave something for the next run to finish. An ordinary user's reader never holds root up: it loses the file,
+    also when the run is then given up for another one.
 - **`apps/<name>/PKG` is the record.** The installed packages are the directories in `apps` that have
   one; there is no database to disagree with the card.
 - **Modes are `pkg`'s, not the archive's:** directories and launchers 0755, files 0644, owned by
@@ -110,8 +126,8 @@ pkg build [-f] [-s <key>] [<directory>]  the same, with `make` run there first f
 2. **Unpack** into `apps/.new`, private to whoever installs, checking each file against `PKG`. `pkg` writes the
    files itself, not `files/extract.h`: only names in the list are ever made. When it is whole and on the card,
    `.new` is renamed `.ready`: from then on the install is finished, not undone.
-3. **Put in place** by renames: the old `apps/<name>` to `apps/.old`, the new one in, then the pages,
-   then the launchers. What the old version had and the new one hasn't goes too. Delete `.old`.
+3. **Put in place** by renames: the old `apps/<name>` to `apps/.old`, the new one in, then shared libraries,
+   the pages and the launchers. What the old version had and the new one hasn't goes too. Delete `.old`.
 
 - An error or Ctrl-C before step 3 leaves what was installed as it was.
 - A power cut in step 3 can leave the app missing or the launchers old. The next `pkg` command that
@@ -122,7 +138,7 @@ pkg build [-f] [-s <key>] [<directory>]  the same, with `make` run there first f
   starts by name runs as root; a Lua app doesn't. So the kind matters to root.
 
 **Remove:** refused while an installed package needs it. The directory goes first, by one rename to `.old`, so a
-package in use stays whole; then its launchers and pages, by the `PKG` in `.old`, then `.old`. An `.old` without a
+package in use stays whole; then its launchers, pages and libraries, by the `PKG` in `.old`, then `.old`. An `.old` without a
 `.ready` is a removal, which the next run finishes. Of several, what needs another goes before it. What it needed
 stays.
 
@@ -197,7 +213,7 @@ stays.
   in both areas unchanged.
 - `airfoils` uses a module of `foil` for its quality report if it is there. It must not list it: that
   would be a circle.
-- A native program is a package too: the program in `bin`, its other files in `apps/<name>`.
+- A native program is a package too: the program in `bin` (two at most), its other files in `apps/<name>`.
 
 ## 10. Cost
 

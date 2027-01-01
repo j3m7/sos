@@ -21,6 +21,10 @@ extern "C" {
 
 #include <bits/fcntl.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 struct flock {
 	short l_type;
 	short l_whence;
@@ -214,6 +218,10 @@ ssize_t tee(int, int, size_t, unsigned);
 #if defined(_GNU_SOURCE)
 #define fallocate64 fallocate
 #endif
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

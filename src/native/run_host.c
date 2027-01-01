@@ -368,8 +368,10 @@ static const char *add_lib(prog_t *p, const fs_cred_t *who, const char *name, co
     snprintf(path, sizeof path, LIB_DIR "%s", name);
     fs_err_t err = fs_open(&lib->file, who, path, FS_O_READ);
     if (err == FS_NOENT) {
-        const char *end = strstr(name, ".so");
-        snprintf(said, sizeof said, "it needs %s, which isn't there ('pkg install %.*s')", path, (int)(end ? end - name : (long)strlen(name)), name);
+        // libfoo.so.1 is in the package libfoo, libfoo.so.2 in libfoo2 (docs/design/packages.md)
+        const char *end = strstr(name, ".so"), *number = end && !strncmp(end, ".so.", 4) && strcmp(end, ".so.1") != 0 ? end + 4 : "";
+        snprintf(said, sizeof said, "it needs %s, which isn't there ('pkg install %.*s%s')", path, (int)(end ? end - name : (long)strlen(name)), name,
+                 number);
         return said;
     }
     if (err != FS_OK)

@@ -5,7 +5,7 @@
 // lines have the format). Pure C, no allocation: tests/test_pkg.c, tests/fuzz/fuzz_pkg.c.
 //
 // Not as pack.py: a pattern has only '*' and '?'; `tree` is the C library's licences or refused, as any other tree is
-// made by a build on a computer; there is no git to say which files are the app's, so whatever matches is taken; the
+// made by a build on a computer, and so is `lib`; there is no git to say which files are the app's, so whatever matches is taken; the
 // name needn't be the directory's; tabs and '\r' are refused; and what is below has a most.
 
 #ifndef SOS_PKGRECIPE_H
@@ -19,6 +19,7 @@
 
 #define PKGRECIPE_MAX   4096        // a PKG.in at most
 #define PKGRECIPE_WORDS 64          // patterns in `files` and names in `not`, together
+#define PKGRECIPE_PROGRAMS 2        // in `bin` at most
 #define PKGRECIPE_HEAD  1024        // pkgrecipe_head()'s room: a longer PKG.in is refused
 
 typedef enum {                      // PKG's own first, in the order they have there
@@ -32,7 +33,8 @@ typedef struct {
     size_t len[RECIPE_KEYS];
     pkg_t pkg;                      // what PKG will say; files is 0
     char version[PKG_VERSION_TEXT]; // as it is written: the archive's name has it
-    char program[PKG_NAME_MAX + 1]; // `bin`: the name to type, and the built program beside PKG.in; "" for none
+    char program[PKGRECIPE_PROGRAMS][PKG_NAME_MAX + 1];     // `bin`: each a name to type, and the built program beside PKG.in
+    unsigned programs;
     bool licences;                  // `tree`: the licences of what cc puts into a program
     uint32_t met[(PKGRECIPE_WORDS + 31) / 32];  // pkgrecipe_takes(): the patterns that a file had
     char head[PKGRECIPE_HEAD];      // pkgrecipe_read()'s own: too long for the stack

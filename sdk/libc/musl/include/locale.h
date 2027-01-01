@@ -7,6 +7,10 @@ extern "C" {
 
 #include <features.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #if __cplusplus >= 201103L
 #define NULL nullptr
 #elif defined(__cplusplus)
@@ -80,6 +84,10 @@ locale_t uselocale(locale_t);
 
 #endif
 
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }

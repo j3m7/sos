@@ -12,6 +12,10 @@ extern "C" {
 
 #include <bits/alltypes.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #define ABDAY_1 0x20000
 #define ABDAY_2 0x20001
 #define ABDAY_3 0x20002
@@ -90,6 +94,10 @@ extern "C" {
 
 char *nl_langinfo(nl_item);
 char *nl_langinfo_l(nl_item, locale_t);
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }

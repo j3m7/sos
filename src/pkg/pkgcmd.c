@@ -53,13 +53,15 @@
 #define INDEX_MAX   (64 * 1024)
 #define URL_MAX     200             // the repository's; an archive's name goes behind it
 #define LINE_ROOM   SHELL_ROOM_MAX  // for a package's lines
+#define LIBS_MAX    8               // the system's libraries that packages in a home need
+#define BUSY_US     (5 * 1000000)   // for a file that is being read: a start takes well under a second
 #define FILES_MAX   512             // files in a package: a PKG of 32 KB can't list more
 _Static_assert(PKG_TEXT_MAX / (sizeof("file: ") - 1 + 64 + sizeof(" bin/a\n") - 1) < FILES_MAX, "seen[] holds them");
 
 typedef enum { DO_INSTALL, DO_UPDATE, DO_REMOVE, DO_LIST, DO_INFO, DO_AVAILABLE } what_t;
 
 typedef enum {
-    RECOVER, SCAN, CHOOSE, INDEX, CHECK, GET, READ_ARCHIVE, NEEDS, BESIDE, JUDGE, UNPACK, PLACE,
+    RECOVER, SCAN, CHOOSE, INDEX, CHECK, GET, READ_ARCHIVE, NEEDS, BESIDE, JUDGE, UNPACK, FREE, PLACE,
     PROGRAMS, TAKE_OUT, OFFERS, CLEAN,
 } state_t;
 
@@ -98,6 +100,8 @@ typedef struct {
     unsigned args, arg_at;
     there_t *there[PKG_PLAN_MAX];
     unsigned there_n;
+    there_t *libs[LIBS_MAX];        // for a home: packages of the system's with a library, as they were needed
+    unsigned libs_n;
     coming_t *coming[RUN_MAX];
     unsigned coming_n, at;          // at: the one being worked on
     size_t order[PKG_PLAN_MAX], order_n;
@@ -132,11 +136,13 @@ typedef struct {
     // JUDGE: the packages compared with (coming, then there), and seen[] for the files that are another's.
     unsigned other;
     bool judging;
-    // TAKE_OUT: the package being removed. JUDGE: the PKG compared with.
+    // FREE: the package replaced or removed. JUDGE: the PKG compared with.
     char *out_text;
     size_t out_len, out_at;
+    size_t free_at;                 // FREE: in the new PKG
     bool taking;                    // RECOVER is taking arg[at] out
     pkgput_t put;
+    uint64_t busy_since;            // 0: it isn't
     char path[PKGAREA_PATH];
     uint8_t buf[4096];                  // a download is written to the card a whole block at a time
     size_t gathered;                    // of a download, in buf: not yet written
@@ -145,6 +151,8 @@ typedef struct {
 // --- output --------------------------------------------------------------------------------------
 
 #define NOT_FINISHED "not finished: the next 'pkg install', 'update' or 'remove' goes on with it"
+
+#define ONLY_ROOT ": a shared library, which only root can install, for everybody"
 
 #define SAY(...) pkg_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
 
@@ -197,6 +205,8 @@ static bool job_end(job_t *j) {
         heap_release(HEAP_FILES, j->arg[i]);
     for (unsigned i = 0; i < j->there_n; i++)
         heap_release(HEAP_FILES, j->there[i]);
+    for (unsigned i = 0; i < j->libs_n; i++)
+        heap_release(HEAP_FILES, j->libs[i]);
     for (unsigned i = 0; i < j->coming_n; i++) {
         heap_release(HEAP_FILES, j->coming[i]->text);
         heap_release(HEAP_FILES, j->coming[i]);
@@ -243,6 +253,45 @@ static const pkg_t *installed(const job_t *j, const char *name) {
         if (!strcmp(j->there[i]->pkg.name, name))
             return &j->there[i]->pkg;
     return NULL;
+}
+
+// A home is complete in itself but for shared libraries: those are the system's, and a program needs the one that is there.
+static bool from_system(const job_t *j, const char *name) {
+    return !j->area.pages && pkg_name_library(name);
+}
+
+// What meets a need for `name`, of all that is installed: for a library in a home find_library() has looked before.
+static const pkg_t *there_for(const job_t *j, const char *name) {
+    for (unsigned i = 0; from_system(j, name) && i < j->libs_n; i++)
+        if (!strcmp(j->libs[i]->pkg.name, name))
+            return &j->libs[i]->pkg;
+    return installed(j, name);
+}
+
+// The system's package `name`, into libs[]. Not there, or not to be read: none, the latter said.
+static __attribute__((noinline)) void find_library(shell_t *sh, job_t *j, const char *name) {
+    if (!from_system(j, name) || there_for(j, name))
+        return;
+    there_t *t = j->libs_n < LIBS_MAX ? heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*t)) : NULL;
+    if (!t) {
+        FAULT(j->libs_n < LIBS_MAX ? "out of memory" : "too many shared libraries");
+        return;
+    }
+    pkgarea_t system;
+    size_t len;
+    const char *why;
+    bool may_pass;
+    pkgarea_system(&system, j->who);
+    char *text = pkgarea_pkg(&system, name, &len, &t->pkg, &why, &may_pass);
+    bool found = text != NULL;
+    heap_release(HEAP_FILES, text);
+    if (found) {
+        j->libs[j->libs_n++] = t;
+        return;
+    }
+    heap_release(HEAP_FILES, t);
+    if (why)
+        SAY(system.top, "/apps/", name, "/PKG: ", why);
 }
 
 static coming_t *to_come(const job_t *j, const char *name) {
@@ -665,6 +714,11 @@ static bool choose(shell_t *sh, job_t *j) {
                 j->state = CHECK;
             return true;
         }
+        if (from_system(j, arg)) {
+            FAULT(arg, ONLY_ROOT);
+            j->arg_at++;
+            return true;
+        }
         if (need_index(j))
             return true;
         const pkg_t *have = installed(j, arg);
@@ -694,7 +748,7 @@ static bool choose(shell_t *sh, job_t *j) {
 
 // Whether `need` is met by what will be there; a package whose archive isn't read yet may have it still.
 static bool met(const job_t *j, const pkg_need_t *need) {
-    const pkg_t *have = installed(j, need->name);
+    const pkg_t *have = there_for(j, need->name);
     return to_come(j, need->name) || (have && pkg_version_cmp(&have->version, &need->least) >= 0);
 }
 
@@ -707,7 +761,7 @@ static bool needs_it(const pkg_t *p, const char *name) {
 
 // Whether `p` needs `name` and what is installed won't do.
 static bool wants(const job_t *j, const pkg_t *p, const char *name) {
-    const pkg_t *have = installed(j, name);
+    const pkg_t *have = there_for(j, name);
     for (unsigned i = 0; i < p->needs_n; i++)
         if (!strcmp(p->needs[i].name, name) && (!have || pkg_version_cmp(&have->version, &p->needs[i].least) < 0))
             return true;
@@ -739,6 +793,16 @@ static void leave_out(shell_t *sh, job_t *j) {
     j->coming_n = n;
 }
 
+// "irc needs libc >= 1.2.0, the system has 1.1.0: 'pkg update libc' as root"
+static void say_library(shell_t *sh, job_t *j, const char *who, const pkg_need_t *need) {
+    const pkg_t *have = there_for(j, need->name);
+    char least[PKG_VERSION_TEXT];
+    pkg_version_text(&need->least, least);
+    bool any = !strcmp(least, "0.0.0");
+    FAULT(who, " needs ", need->name, any ? "" : " >= ", any ? "" : least, have ? ", the system has " : ", which only root can install",
+          have ? version(have) : "", have ? ": 'pkg update " : ": 'pkg install ", need->name, "' as root");
+}
+
 // The needs of j->coming[j->at], then the next one's. New ones go behind, so they are looked at too.
 static bool needs(shell_t *sh, job_t *j) {
     if (j->at == j->coming_n) {
@@ -760,9 +824,12 @@ static bool needs(shell_t *sh, job_t *j) {
         return true;
     }
     j->need = &c->pkg.needs[j->need_at++];
+    find_library(sh, j, j->need->name);
     if (met(j, j->need))
         return true;
-    if (c->archive[0])
+    if (from_system(j, j->need->name))
+        say_library(sh, j, c->pkg.name, j->need);
+    else if (c->archive[0])
         (void)take_offer(sh, j, j->need->name, &j->need->least, NULL);      // none: JUDGE says it
     else
         j->state = BESIDE;
@@ -865,14 +932,19 @@ static bool read_whole(shell_t *sh, job_t *j) {
     pkgkeys_judge(&j->keys, c->sig, c->sig_len, c->text, c->len, &c->verdict);
     if (j->what == DO_INFO) {
         show(sh, &c->pkg, &c->verdict);
-        for (unsigned i = 0; i < c->pkg.needs_n; i++)
-            if (!met(j, &c->pkg.needs[i]))
-                pkg_say(sh, 0, "missing:  ", c->pkg.needs[i].name, NULL);
+        for (unsigned i = 0; i < c->pkg.needs_n; i++) {
+            const pkg_need_t *need = &c->pkg.needs[i];
+            find_library(sh, j, need->name);
+            if (!met(j, need))
+                pkg_say(sh, 0, "missing:  ", need->name, from_system(j, need->name) ? " (only root can install it)" : "", NULL);
+        }
         return finish(j);
     }
     const pkgsig_verdict_t *v = &c->verdict;
     if (v->is == PKGSIG_BAD)
         return refuse_archive(sh, j, v->why);
+    if (from_system(j, c->pkg.name))
+        return refuse_archive(sh, j, &ONLY_ROOT[2]);
     if (v->is != PKGSIG_GOOD) {
         // Not what was found beside it: whoever can write there would choose what is installed.
         bool may = j->take_unsigned && c->named && !c->archive[0];
@@ -1117,6 +1189,14 @@ static bool judge_files(shell_t *sh, job_t *j, const coming_t *c) {
     return true;
 }
 
+// A library never goes away by an update: programs of others may need it, in homes too. A new number in its name is a new package's.
+static void judge_libraries(shell_t *sh, job_t *j, const coming_t *c) {
+    pkg_file_t f;
+    for (size_t at = 0; j->out_text && pkg_next_file(j->out_text, j->out_len, &at, &f);)
+        if (!strncmp(f.path, "lib/", 4) && !lists(c->text, c->len, f.path))
+            FAULT(c->pkg.name, ": ", f.path, " would go away, and programs may need it");
+}
+
 // Weak, for the host test of the packages as they are made, which has no PSRAM.
 __attribute__((weak)) bool pkg_board_has_psram(void);
 __attribute__((weak)) bool pkg_board_has_psram(void) {
@@ -1135,6 +1215,7 @@ static bool judge_one(shell_t *sh, job_t *j, const coming_t *c) {
         }
         if (judge_files(sh, j, c))
             return true;
+        judge_libraries(sh, j, c);
         drop_text(j);
         j->judging = false;
         return false;
@@ -1181,6 +1262,8 @@ static void plan(shell_t *sh, job_t *j) {
         }
         items[n++] = (pkg_item_t){p, going ? PKG_GOING : PKG_THERE};
     }
+    for (unsigned i = 0; i < j->libs_n && n < PKG_PLAN_MAX; i++)
+        items[n++] = (pkg_item_t){&j->libs[i]->pkg, PKG_THERE};
     pkg_plan(items, n, j->order, &j->order_n, say_fault, &(saying_t){sh, j});
 }
 
@@ -1230,6 +1313,9 @@ static bool judge(shell_t *sh, job_t *j) {
         shell_eprintf(sh, "nothing %s\n", j->what == DO_REMOVE ? "removed" : "installed");
         return finish(j);
     }
+    for (unsigned a = 0; j->what == DO_REMOVE && a < j->args; a++)
+        if (pkg_name_library(j->arg[a]))
+            SAY("programs in homes, and those that somebody compiled, don't start any more if they need ", j->arg[a]);
     if (j->what == DO_REMOVE)
         order_removal(j);
     j->at = 0;
@@ -1282,6 +1368,8 @@ static bool begin_unpack(shell_t *sh, job_t *j) {
         err = files_make_dirs(j->who, pkgarea_path(&j->area, j->path, "bin", ""), true);
     if (err == FS_OK && j->area.pages)
         err = files_make_dirs(j->who, pkgarea_path(&j->area, j->path, "man", ""), true);
+    if (err == FS_OK && j->area.pages)
+        err = files_make_dirs(j->who, pkgarea_path(&j->area, j->path, "lib", ""), true);
     if (err == FS_OK)
         err = fs_mkdir_flags(j->who, pkgarea_path(&j->area, j->path, "apps/", ".new"), FS_O_PRIVATE);
     if (err == FS_OK)
@@ -1358,6 +1446,71 @@ static const char *begin_file(job_t *j, const char **name) {
     return err == FS_OK ? NULL : fs_strerror(err);
 }
 
+// Before the step after which a run has to be finished: whether a launcher, page or library that goes or is replaced is in
+// use. Whoever may read one could hold up every later run with it else. A file opened after this is waited for, or left to
+// the next run (pkgput_step()).
+static bool ask_if_free(job_t *j, const char *name) {
+    pkg_t *p = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*p));
+    const char *why;
+    bool may_pass;
+    drop_text(j);
+    if (p)                          // without it there is less to ask, no more
+        j->out_text = pkgarea_pkg(&j->area, name, &j->out_len, p, &why, &may_pass);
+    heap_release(HEAP_FILES, p);
+    j->busy_since = 0;
+    j->state = FREE;
+    return true;
+}
+
+// The time for a file in use is over; said when it begins.
+static bool waited(shell_t *sh, job_t *j, const char *path, uint32_t *wait) {
+    uint64_t now = time_us_64();
+    if (!j->busy_since) {
+        j->busy_since = now ? now : 1;
+        SAY(path, ": in use, waiting");
+    }
+    *wait = WAKE_CORE1;
+    return now - j->busy_since > BUSY_US;
+}
+
+static bool ready(shell_t *sh, job_t *j);
+static bool take_out(shell_t *sh, job_t *j);
+
+// A file a call.
+static bool ask_free(shell_t *sh, job_t *j, uint32_t *wait) {
+    const coming_t *c = j->what == DO_REMOVE ? NULL : current(j);
+    pkg_file_t f;
+    size_t *at = &j->free_at;
+    size_t before = *at;
+    bool more = c && pkg_next_file(c->text, c->len, at, &f);
+    if (!more) {
+        at = &j->out_at;
+        before = *at;
+        more = j->out_text && pkg_next_file(j->out_text, j->out_len, at, &f);
+    }
+    if (!more) {
+        drop_text(j);
+        return c ? ready(sh, j) : take_out(sh, j);
+    }
+    if (!outside(j, &f))
+        return true;
+    fs_file_t file;
+    fs_err_t err = fs_open(&file, j->who, pkgarea_path(&j->area, j->path, f.path, ""), FS_O_WRITE);
+    if (err == FS_OK)
+        (void)fs_close(&file);      // as it was
+    if (err != FS_BUSY) {           // any other error is for the step that changes something
+        j->busy_since = 0;
+        return true;
+    }
+    *at = before;
+    if (!waited(sh, j, j->path, wait))
+        return true;
+    j->busy_since = 0;
+    drop_text(j);
+    SAY(c ? c->pkg.name : j->arg[j->at], c ? ": not installed: a file that it replaces is in use" : ": not removed: a file of it is in use");
+    return give_up(sh, j, j->path, fs_strerror(err));
+}
+
 static bool all_there(shell_t *sh, job_t *j) {
     const coming_t *c = current(j);
     pkg_file_t f;
@@ -1366,6 +1519,13 @@ static bool all_there(shell_t *sh, job_t *j) {
         if (!(j->seen[i / 32] >> (i % 32) & 1))
             return not_unpacked(sh, j, f.path, "missing from the archive");
     close_archive(j);
+    j->free_at = 0;
+    return ask_if_free(j, c->pkg.name);
+}
+
+// All of it is unpacked, and nothing it replaces is in use: from here on it is finished, not undone.
+static bool ready(shell_t *sh, job_t *j) {
+    const coming_t *c = current(j);
     // On the card before .new gets the name that says so.
     fs_err_t err = fs_sync_all();
     char from[PKGAREA_PATH];
@@ -1454,9 +1614,22 @@ static bool put_failed(shell_t *sh, job_t *j, const char *name) {
     return j->put.undone ? finish(j) : job_end(j);
 }
 
-static bool place(shell_t *sh, job_t *j) {
+// A piece of it. A library that is being read, as a program starts, is tried again for a while.
+static pkgput_result_t put_step(shell_t *sh, job_t *j, uint32_t *wait) {
+    pkgput_result_t r = pkgput_step(&j->put);
+    if (r != PKGPUT_BUSY) {
+        j->busy_since = 0;
+        return r;
+    }
+    if (!waited(sh, j, j->put.at, wait))
+        return PKGPUT_MORE;
+    j->busy_since = 0;
+    return pkgput_give_up(&j->put);
+}
+
+static bool place(shell_t *sh, job_t *j, uint32_t *wait) {
     const coming_t *c = current(j);
-    switch (pkgput_step(&j->put)) {
+    switch (put_step(sh, j, wait)) {
     case PKGPUT_MORE:
         return true;
     case PKGPUT_FAILED:
@@ -1480,9 +1653,11 @@ static bool place(shell_t *sh, job_t *j) {
 
 // The directory goes first, by one rename: a package in use stays whole, and from then on the removal is finished,
 // by this run or the next. pkgput takes its launchers and pages out by the PKG in .old, then .old.
+static bool begin_taking_out(job_t *j) {
+    return j->at == j->args ? finish(j) : ask_if_free(j, j->arg[j->at]);
+}
+
 static bool take_out(shell_t *sh, job_t *j) {
-    if (j->at == j->args)
-        return finish(j);
     char from[PKGAREA_PATH];
     fs_err_t err = fs_rename(j->who, pkgarea_path(&j->area, from, "apps/", j->arg[j->at]),
                              pkgarea_path(&j->area, j->path, "apps/", ".old"), 0);
@@ -1506,8 +1681,8 @@ static bool taken_out(shell_t *sh, job_t *j) {
 
 // --- the job -------------------------------------------------------------------------------------
 
-static bool recover(shell_t *sh, job_t *j) {
-    switch (pkgput_step(&j->put)) {
+static bool recover(shell_t *sh, job_t *j, uint32_t *wait) {
+    switch (put_step(sh, j, wait)) {
     case PKGPUT_MORE:
         return true;
     case PKGPUT_FAILED:
@@ -1566,7 +1741,7 @@ static bool advance(shell_t *sh, job_t *j, uint32_t *wait) {
     switch (j->state) {
     case RECOVER:
     case CLEAN:
-        return recover(sh, j);
+        return recover(sh, j, wait);
     case SCAN:
         return scan(sh, j);
     case CHOOSE:
@@ -1588,11 +1763,13 @@ static bool advance(shell_t *sh, job_t *j, uint32_t *wait) {
     case UNPACK:
         return unpack(sh, j, wait);
     case PLACE:
-        return place(sh, j);
+        return place(sh, j, wait);
     case PROGRAMS:
         return show_programs(sh, j);
     case TAKE_OUT:
-        return take_out(sh, j);
+        return begin_taking_out(j);
+    case FREE:
+        return ask_free(sh, j, wait);
     case OFFERS:
         return offers(sh, j);
     }

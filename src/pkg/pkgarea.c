@@ -27,7 +27,7 @@ const char *pkgarea_path(const pkgarea_t *a, char out[PKGAREA_PATH], const char 
 }
 
 bool pkgarea_takes(const pkgarea_t *a, const char *path) {
-    return a->pages || path[0] != 'm';
+    return a->pages || (path[0] != 'm' && path[0] != 'l');
 }
 
 static bool missing(fs_err_t err) {
@@ -87,7 +87,7 @@ char *pkgarea_pkg(const pkgarea_t *a, const char *name, size_t *len, pkg_t *p, c
 
 // --- putting in place ----------------------------------------------------------------------------
 
-enum { LOOK, OLD_OUT, NEW_IN, UNDO, READ, STALE, PAGES, PROGRAMS, WIPE, IDLE };
+enum { LOOK, OLD_OUT, NEW_IN, UNDO, READ, STALE, LIBRARIES, PAGES, PROGRAMS, WIPE, IDLE };
 
 static const char *const working[] = {".old", ".ready", ".new", ".get"};
 #define WIPE_NEW 2u
@@ -265,7 +265,7 @@ static pkgput_result_t read_both(pkgput_t *p) {
     if (err != FS_OK)
         return failed(p, err);
     p->file_at = 0;
-    p->state = p->before && (p->after || p->removing) ? STALE : p->removing ? WIPE : PAGES;
+    p->state = p->before && (p->after || p->removing) ? STALE : p->removing ? WIPE : LIBRARIES;
     return PKGPUT_MORE;
 }
 
@@ -277,23 +277,29 @@ static bool lists(const char *text, size_t len, const char *path) {
     return false;
 }
 
-// A launcher or page of the old version that the new one hasn't; of a package removed, each.
+// A launcher, page or library of the old version that the new one hasn't; of a package removed, each.
 static pkgput_result_t stale(pkgput_t *p) {
     pkg_file_t f;
+    const size_t at = p->file_at;
     if (!pkg_next_file(p->before, p->before_len, &p->file_at, &f)) {
         free_texts(p);
-        p->state = p->removing ? WIPE : PAGES;
+        p->state = p->removing ? WIPE : LIBRARIES;
         return PKGPUT_MORE;
     }
     if (!pkg_path_outside(f.path) || !pkgarea_takes(p->area, f.path) ||
         (p->after && lists(p->after, p->after_len, f.path)))
         return PKGPUT_MORE;
     fs_err_t err = fs_remove(p->area->who, pkgarea_path(p->area, p->at, f.path, ""));
+    if (err == FS_BUSY && f.path[0] == 'l') {
+        p->file_at = at;
+        p->err = err;
+        return PKGPUT_BUSY;
+    }
     // A directory somebody put in its place isn't the package's, and would stop every run after this one.
     return err == FS_OK || missing(err) || err == FS_NOTEMPTY || err == FS_ISDIR ? PKGPUT_MORE : failed(p, err);
 }
 
-// The next file of .ready/man or .ready/bin over its namesake.
+// The next file of .ready/lib, .ready/man or .ready/bin over its namesake: libraries before the programs that need them.
 static pkgput_result_t place(pkgput_t *p, const char *kind) {
     char from[PKGAREA_PATH], name[PKG_PATH_MAX + 1], rest[PKG_PATH_MAX + 16];
     snprintf(rest, sizeof(rest), ".ready/%s", kind);
@@ -301,12 +307,16 @@ static pkgput_result_t place(pkgput_t *p, const char *kind) {
     if (err != FS_OK)
         return failed(p, err);
     if (!name[0]) {
-        p->state = p->state == PAGES ? PROGRAMS : WIPE;
+        p->state = p->state == LIBRARIES ? PAGES : p->state == PAGES ? PROGRAMS : WIPE;
         return PKGPUT_MORE;
     }
     snprintf(rest, sizeof(rest), ".ready/%s%s", kind, name);
     err = fs_rename(p->area->who, pkgarea_path(p->area, from, "apps/", rest),
                     pkgarea_path(p->area, p->at, kind, name), FS_RENAME_REPLACE);
+    if (err == FS_BUSY && p->state == LIBRARIES) {
+        p->err = err;
+        return PKGPUT_BUSY;
+    }
     return err == FS_OK ? PKGPUT_MORE : failed(p, err);
 }
 
@@ -331,6 +341,10 @@ static pkgput_result_t wipe(pkgput_t *p) {
     return failed(p, err);
 }
 
+pkgput_result_t pkgput_give_up(pkgput_t *p) {
+    return failed(p, p->err);
+}
+
 pkgput_result_t pkgput_step(pkgput_t *p) {
     switch (p->state) {
     case LOOK:
@@ -345,6 +359,8 @@ pkgput_result_t pkgput_step(pkgput_t *p) {
         return read_both(p);
     case STALE:
         return stale(p);
+    case LIBRARIES:
+        return place(p, "lib/");
     case PAGES:
         return place(p, "man/");
     case PROGRAMS:

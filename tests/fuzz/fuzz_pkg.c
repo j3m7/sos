@@ -38,10 +38,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         unsigned n = 0;
         for (; pkg_next_file(text, size, &at, &f); n++) {
             MUST(strcmp(last, f.path) < 0 && f.path[0] != '/' && !strstr(f.path, "/../"));
-            MUST(!strncmp(f.path, "apps/", 5) || !strncmp(f.path, "bin/", 4) || !strncmp(f.path, "man/", 4));
+            bool library = !strncmp(f.path, "lib/", 4);
+            MUST(!strncmp(f.path, "apps/", 5) || !strncmp(f.path, "bin/", 4) || !strncmp(f.path, "man/", 4) || library);
+            MUST(!library || (p.library && !strchr(f.path + 4, '/') && strlen(f.path + 4) <= 31));
             strcpy(last, f.path);
         }
-        MUST(n == p.files);
+        MUST(n == p.files && p.library == pkg_name_library(p.name));
     }
     static pkg_offer_t o;
     const char *why = NULL;

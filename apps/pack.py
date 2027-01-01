@@ -8,7 +8,9 @@
 Each app's PKG.in says what its package is. The first lines are PKG's own (name, version, about, needs, board); then
     files: <pattern>...       of the app's directory, into apps/<name>/; its bin/ and man/ go to bin/ and man/
     not: <pattern>...         left out: what is for a workstation only
-    bin: <name> <file>        a program built before (sdk/README.md), from the repository's top
+    bin: <name> <file>        a program built before (sdk/README.md), from the repository's top; or two: bin: <name> <file> <name> <file>
+    lib: <name> <file>        a shared library built before, for /var/lib (shared-code.md §11). A package has one exactly when its
+                              name begins with "lib": so a need says that root has to install it
     tree: <directory>         all of it, built too, into apps/<name>/
     source: <path>...         packed beside the package as <name>-<version>-source.tgz, to build the program from;
                               <path>=<place>: at another place there (. is its top); a path that ends in / is made
@@ -39,7 +41,7 @@ import tempfile
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWN = ("name", "version", "about", "needs", "board")
-ALL = OWN + ("files", "not", "bin", "tree", "source", "source-with")
+ALL = OWN + ("files", "not", "bin", "lib", "tree", "source", "source-with")
 NAMESPACE = "sos-package"
 DATE = 1766620800           # every entry's: the same contents give the same archive
 
@@ -83,6 +85,11 @@ def recipe(app):
         raise Bad(f"{path}: bad needs")
     if "source-with" in r and ("source" not in r or r["source-with"] == app):
         raise Bad(f"{path}: bad source-with")
+    for kind, most in (("bin", 2), ("lib", 1)):
+        words = r.get(kind, "").split()
+        names = words[::2]
+        if len(words) % 2 or len(names) > most or len(set(names)) < len(names):
+            raise Bad(f"{path}: bad {kind}")
     if r.get("board", "psram") != "psram":
         raise Bad(f"{path}: unknown board")
     return r
@@ -205,19 +212,42 @@ def own_files(app, r):
     return got
 
 
+def numbers(version):
+    return tuple(map(int, version.split("."))) if version else (0,)
+
+
+def offered_since(program):
+    """The newest version in sdk/libc/offers.txt of the names in this program."""
+    lines = [line.split() for line in read(os.path.join(TOP, "sdk/libc/offers.txt")).decode().splitlines() if line[:1] != "#"]
+    return max(numbers(since) for name, since in lines if b"\0" + name.encode() + b"\0" in program)
+
+
 def contents(app, r):
     """Every file of the package but PKG and PKG.sig: its path there, and its bytes."""
     got = own_files(app, r)
-    if "bin" in r:
-        name, path = r["bin"].split()
-        if not os.path.exists(os.path.join(TOP, path)):
-            raise NotBuilt(f"{path} isn't built")
-        built = os.path.getmtime(os.path.join(TOP, path))
-        for what in committed_paths(r):
-            for n in tracked(what):
-                if n.endswith((".c", ".h", ".S", ".sh", ".patch")) and os.path.getmtime(os.path.join(TOP, n)) > built:
-                    raise NotBuilt(f"{path} is older than {n}: build it again")
-        got[f"bin/{name}"] = read(os.path.join(TOP, path))
+    if ("lib" in r) != r["name"].startswith("lib"):
+        raise Bad(f"{app}: a package's name begins with 'lib' exactly when it has a shared library")
+    for kind in ("bin", "lib"):
+        if kind not in r:
+            continue
+        words = r[kind].split()
+        for name, path in zip(words[::2], words[1::2]):
+            if not os.path.exists(os.path.join(TOP, path)):
+                raise NotBuilt(f"{path} isn't built")
+            built = os.path.getmtime(os.path.join(TOP, path))
+            for what in committed_paths(r):
+                for n in tracked(what):
+                    if n.endswith((".c", ".h", ".S", ".sh", ".patch")) and os.path.getmtime(os.path.join(TOP, n)) > built:
+                        raise NotBuilt(f"{path} is older than {n}: build it again")
+            got[f"{kind}/{name}"] = read(os.path.join(TOP, path))
+            # a shared library that the program names, libfoo.so.1 or libfoo.so.2, is in the package libfoo or libfoo2
+            needs = {n.split(" ")[0]: numbers(n.partition(" >= ")[2]) for n in r.get("needs", "").split(", ")}
+            for lib, number in re.findall(rb"\0(lib[a-z0-9_-]*)\.so\.([1-9][0-9]*)(?=\0)", got[f"{kind}/{name}"]):
+                package = lib.decode() + ("" if number == b"1" else number.decode())
+                if package not in {*needs, app}:
+                    raise Bad(f"{app}: {path} uses {lib.decode()}.so.{number.decode()}: the package needs {package}")
+                if package == "libc" != app and (least := offered_since(got[f"{kind}/{name}"])) > needs["libc"]:
+                    raise Bad(f"{app}: {path} uses a function that came with libc {'.'.join(map(str, least))}: the package needs libc >= that")
     if "tree" in r:
         tree = os.path.join(TOP, r["tree"])
         if not os.path.isdir(tree):
@@ -228,6 +258,8 @@ def contents(app, r):
     for path in got:
         if len(path.encode()) > 200 or path.startswith("bin/") and not re.fullmatch(r"bin/[A-Za-z0-9_][\w.-]{0,31}", path, re.A):
             raise Bad(f"{app}: {path}: too long, or not a name that can be typed")
+        if path.startswith("lib/") and not (re.fullmatch(r"lib/[a-z][a-z0-9_-]*\.so\.[1-9][0-9]*", path, re.A) and len(path) <= 4 + 31):
+            raise Bad(f"{app}: {path}: not a shared library's name")
     return got
 
 

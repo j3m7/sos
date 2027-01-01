@@ -51,10 +51,13 @@ void shell_log_change(const shell_t *s, const char *fmt, ...) {
     va_end(ap);
 }
 
+static void (*on_wait)(void);
 static unsigned net_waits;          // steps that ended to wait for the network
 void shell_job_wait_event(shell_t *s, uint32_t classes, uint64_t until_us) {
     (void)s, (void)until_us;
     net_waits += (classes & WAKE_NET) != 0;
+    if (on_wait)
+        on_wait();
     if (unz_late_waits)
         unz_late_waits(classes);
 }
@@ -69,7 +72,7 @@ static char make_cwd[SHELL_PATH_MAX];
 
 const char *shell_sub_check(shell_t *s, const char *line, bool cwd_unsure, char *why, size_t size) {
     (void)s, (void)cwd_unsure;
-    CHECK(!strcmp(line, "make foil"));
+    CHECK(!strcmp(line, "make foil") || !strcmp(line, "make foil foil.static"));
     snprintf(why, size, "make: unknown command");
     return make_steps < 0 ? why : NULL;
 }
@@ -961,7 +964,7 @@ TEST(thrown_away_and_stopped) {
 TEST(thrown_away_by_the_next_run) {
     unsigned stops = 0;
     bool found = false;
-    for (int cut = 2; cut < 60 && !found; cut++)
+    for (int cut = 2; cut < 120 && !found; cut++)     // a late decoder needs more steps, by its random numbers
         for (int n = 1;; n++) {
             setup();
             pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
@@ -1212,6 +1215,239 @@ static void setup_repository(void) {
 
 static void serve_index(void) {
     serve("index", index_text, strlen(index_text));
+}
+
+// --- shared libraries ------------------------------------------------------------------------------
+
+static const entry_t libc1[] = {{"apps/libc/LICENSE", "free\n"}, {"lib/libc.so.1", "code 1\n"}, {0}};
+static const entry_t libc2[] = {{"apps/libc/LICENSE", "free\n"}, {"lib/libc.so.1", "code 2\n"}, {0}};
+static const entry_t libc_next[] = {{"lib/libc.so.2", "code 3\n"}, {0}};
+static const entry_t libc_too[] = {{"lib/libc.so.1", "mine\n"}, {0}};
+static const entry_t irc[] = {{"bin/irc", "#!/sys/bin/lua\n"}, {0}};
+#define NEEDS_LIBC "needs: libc >= 1.1\n"
+
+TEST(a_library_is_roots) {
+    setup();
+    pack_to("/p/libc-1.0.tgz", "libc", "1.0", "", libc1, &key_mine);
+    pack_to("/p/libc-1.1.tgz", "libc", "1.1", "", libc2, &key_mine);
+    pack_to("/p/libc-2.0.tgz", "libc", "2.0", "", libc_next, &key_mine);
+    pack_to("/p/libc2-1.0.tgz", "libc2", "1.0", "", libc_next, &key_mine);
+    pack_to("/p/libmine-1.0.tgz", "libmine", "1.0", "", libc_too, &key_mine);
+    as_alice();
+    run("pkg install /p/libc-1.0.tgz");
+    HAS("/p/libc-1.0.tgz: a shared library, which only root can install, for everybody\n");
+    run("pkg install libc");
+    HAS("libc: a shared library, which only root can install, for everybody\n");
+    CHECK_EQ(requests, 0);
+    CHECK(!there("/home/alice/lib") && !there("/home/alice/apps/libc") && !there("/var/lib"));
+    sh.login_uid = SHELL_UID_ROOT;
+    run("pkg install /p/libc-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/lib/libc.so.1", "code 1\n") && holds("/var/apps/libc/LICENSE", "free\n"));
+    CHECK_EQ(mode_of("/var/lib/libc.so.1", 0), 0644);
+    CHECK_EQ(mode_of("/var/lib", 0), 0755);
+    clean("/var");
+    run("pkg install /p/libc-1.1.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/lib/libc.so.1", "code 2\n"));
+    // No version takes a library away, not with -f either; the next number is another package's, beside it.
+    run("pkg install -f /p/libc-2.0.tgz");
+    HAS("libc: lib/libc.so.1 would go away, and programs may need it\n");
+    run("pkg install -f /p/libmine-1.0.tgz");
+    HAS("libmine: lib/libc.so.1 is libc's\n");
+    CHECK(holds("/var/lib/libc.so.1", "code 2\n") && !there("/var/lib/libc.so.2"));
+    run("pkg install /p/libc2-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(there("/var/lib/libc.so.1") && there("/var/lib/libc.so.2"));
+    clean("/var");
+    run("pkg remove libc");
+    CHECK_EQ(failed_calls, 0);
+    HAS("don't start any more if they need libc\n");
+    CHECK(!there("/var/lib/libc.so.1") && there("/var/lib/libc.so.2"));
+    clean("/var");
+}
+
+// Without a signature, as `just packages` makes them: root names the library, with or before what needs it, and says --unsigned.
+TEST(a_library_without_a_signature) {
+    for (int together = 0; together < 2; together++) {
+        setup();
+        pack_to("/p/libc-1.1.tgz", "libc", "1.1", "", libc1, NULL);
+        pack_to("/p/irc-1.0.tgz", "irc", "1.0", NEEDS_LIBC, irc, NULL);
+        sh.login_uid = SHELL_UID_ROOT;
+        run("pkg install /p/libc-1.1.tgz");
+        CHECK(failed_calls && strstr(out, "--unsigned"));
+        CHECK(!there("/var/lib/libc.so.1") && !there("/var/apps/libc"));
+        run(together ? "pkg install --unsigned /p/libc-1.1.tgz /p/irc-1.0.tgz" : "pkg install --unsigned /p/libc-1.1.tgz");
+        CHECK_EQ(failed_calls, 0);
+        CHECK(holds("/var/lib/libc.so.1", "code 1\n"));
+        CHECK_EQ(mode_of("/var/lib/libc.so.1", 0), 0644);
+        if (!together) {
+            run("pkg install --unsigned /p/irc-1.0.tgz");
+            CHECK_EQ(failed_calls, 0);
+        }
+        CHECK(there("/var/apps/irc"));
+        clean("/var");
+        CHECK_EQ(requests, 0);
+    }
+}
+
+// A home's package needs the library that the system has: never fetched for it, and said before anything is fetched.
+TEST(a_library_for_a_home) {
+    setup();
+    index_text[0] = '\0';
+    offer("irc", "1.0", NEEDS_LIBC, irc, &key_mine);
+    offer("libc", "1.1", "", libc2, &key_mine);
+    serve("index", index_text, strlen(index_text));
+    pack_to("/p/irc-1.0.tgz", "irc", "1.0", NEEDS_LIBC, irc, &key_mine);
+    pack_to("/p/libc-1.0.tgz", "libc", "1.0", "", libc1, &key_mine);
+    pack_to("/p/libc-1.1.tgz", "libc", "1.1", "", libc2, &key_mine);
+    as_alice();
+    run("pkg info /p/irc-1.0.tgz");
+    HAS("missing:  libc (only root can install it)\n");
+    for (unsigned from = 0; from < 2; from++) {
+        requests = 0;
+        run(from ? "pkg install irc" : "pkg install /p/irc-1.0.tgz");
+        HAS("irc needs libc >= 1.1.0, which only root can install: 'pkg install libc' as root\n");
+        CHECK_EQ(requests, from);                   // the index
+        CHECK(!there("/home/alice/apps/irc") && !there("/home/alice/bin/irc"));
+        clean("/home/alice");
+    }
+    sh.login_uid = SHELL_UID_ROOT;
+    run("pkg install /p/libc-1.0.tgz");
+    as_alice();
+    run("pkg install irc");
+    HAS("irc needs libc >= 1.1.0, the system has 1.0.0: 'pkg update libc' as root\n");
+    CHECK(!there("/home/alice/bin/irc"));
+    sh.login_uid = SHELL_UID_ROOT;
+    run("pkg install /p/libc-1.1.tgz");
+    as_alice();
+    run("pkg info /p/irc-1.0.tgz");
+    CHECK(!strstr(out, "missing"));
+    run("pkg install irc");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(there("/home/alice/bin/irc") && !there("/home/alice/lib") && !there("/home/alice/apps/libc"));
+    clean("/home/alice");
+    run("pkg remove irc");
+    CHECK_EQ(failed_calls, 0);
+    // For root it comes along as any need does, and stays while a package of the system needs it.
+    sh.login_uid = SHELL_UID_ROOT;
+    run("pkg remove libc");
+    CHECK_EQ(failed_calls, 0);
+    run("pkg install irc");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(there("/var/bin/irc") && holds("/var/lib/libc.so.1", "code 2\n"));
+    run("pkg remove libc");
+    HAS("irc needs libc >= 1.1.0\n");
+    CHECK(there("/var/lib/libc.so.1"));
+    clean("/var");
+}
+
+// A start reads the library while it is replaced or removed: pkg waits for it, a while.
+static fs_file_t reader;
+static unsigned reads_for;
+static void reading(void) {
+    if (!strstr(out, "in use, waiting"))        // the twin whose decoder is late waits for that too
+        return;
+    now_us += 500000;
+    if (reads_for && !--reads_for)
+        CHECK_EQ(fs_close(&reader), FS_OK);
+}
+
+TEST(a_library_that_is_being_read) {
+    for (unsigned removal = 0; removal < 2; removal++)
+        for (unsigned waits = 3; waits < 100; waits += 50) {
+            setup();
+            pack_to("/p/libc-1.0.tgz", "libc", "1.0", "", libc1, &key_mine);
+            pack_to("/p/libc-1.1.tgz", "libc", "1.1", "", libc2, &key_mine);
+            pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+            run("pkg install /p/libc-1.0.tgz");
+            CHECK_EQ(fs_open(&reader, &FS_SYSTEM, "/var/lib/libc.so.1", FS_O_READ), FS_OK);
+            reads_for = waits;
+            on_wait = reading;
+            run(removal ? "pkg remove libc" : "pkg install /p/libc-1.1.tgz");
+            on_wait = NULL;
+            HAS("/var/lib/libc.so.1: in use, waiting\n");
+            CHECK_EQ(failed_calls, waits > 50);
+            if (waits > 50) {
+                HAS(removal ? "libc: not removed: " : "libc: not installed: ");
+                HAS("/var/lib/libc.so.1: in use by another command\n");
+                CHECK(!there("/var/apps/.ready") && !there("/var/apps/.old"));      // nothing that a later run has to finish
+                run("pkg list");
+                HAS("1.0.0");
+                CHECK(holds("/var/lib/libc.so.1", "code 1\n"));
+                reads_for = 0;
+                CHECK_EQ(fs_close(&reader), FS_OK);
+                run("pkg install /p/tui-1.tgz");
+                CHECK_EQ(failed_calls, 0);
+                CHECK(holds("/var/lib/libc.so.1", "code 1\n"));
+                run(removal ? "pkg remove libc" : "pkg install /p/libc-1.1.tgz");
+                CHECK_EQ(failed_calls, 0);
+            }
+            CHECK(removal ? !there("/var/lib/libc.so.1") : holds("/var/lib/libc.so.1", "code 2\n"));
+            clean("/var");
+        }
+}
+
+// A launcher in use holds its package up in the same way. An ordinary user who reads one, or a library, doesn't: they lose it.
+TEST(a_launcher_that_is_being_read) {
+    for (unsigned user = 0; user < 2; user++) {
+        fs_cred_t alice = FS_USER;
+        alice.uid = ALICE;
+        setup();
+        pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+        pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+        pack_to("/p/libc-1.0.tgz", "libc", "1.0", "", libc1, &key_mine);
+        pack_to("/p/libc-1.1.tgz", "libc", "1.1", "", libc2, &key_mine);
+        run("pkg install /p/foil-1.0.tgz /p/libc-1.0.tgz");
+        fs_file_t library;
+        CHECK_EQ(fs_open(&reader, user ? &alice : &FS_SYSTEM, "/var/bin/foil", FS_O_READ), FS_OK);
+        CHECK_EQ(fs_open(&library, &alice, "/var/lib/libc.so.1", FS_O_READ), FS_OK);
+        reads_for = 0;
+        on_wait = reading;
+        run("pkg install /p/foil-2.0.tgz");
+        CHECK_EQ(failed_calls, !user);
+        CHECK_EQ(whole_foil(), user ? AS_NEW : AS_OLD);
+        run("pkg install /p/libc-1.1.tgz");
+        on_wait = NULL;
+        CHECK_EQ(failed_calls, 0);
+        CHECK(!strstr(out, "in use") && holds("/var/lib/libc.so.1", "code 2\n"));
+        char c;
+        size_t n;
+        CHECK_EQ(fs_read(&library, &c, 1, &n), FS_REVOKED);
+        (void)fs_close(&library);
+        (void)fs_close(&reader);
+        clean("/var");
+    }
+}
+
+// Opened after pkg has asked: waited for, and if that takes too long the next run finishes it, once the file is closed.
+TEST(a_library_opened_too_late_to_be_asked_for) {
+    for (unsigned stays = 0; stays < 2; stays++) {
+        setup();
+        pack_to("/p/libc-1.0.tgz", "libc", "1.0", "", libc1, &key_mine);
+        pack_to("/p/libc-1.1.tgz", "libc", "1.1", "", libc2, &key_mine);
+        pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+        run("pkg install /p/libc-1.0.tgz");
+        fs_mem_fail(FS_MEM_RENAME, 4, stays ? FS_IO : FS_BUSY);      // .ready, the old one out, the new one in, the library
+        run("pkg install /p/libc-1.1.tgz");
+        fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+        CHECK_EQ(failed_calls, stays);
+        HAS(stays ? "not finished: the next" : "/var/lib/libc.so.1: in use, waiting\n");
+        if (stays) {
+            CHECK_EQ(fs_open(&reader, &FS_SYSTEM, "/var/lib/libc.so.1", FS_O_READ), FS_OK);
+            reads_for = 0;
+            on_wait = reading;
+            run("pkg install /p/tui-1.tgz");
+            on_wait = NULL;
+            HAS("finishing an earlier run: /var/lib/libc.so.1: in use");
+            CHECK(failed_calls == 1 && holds("/var/lib/libc.so.1", "code 1\n"));
+            CHECK_EQ(fs_close(&reader), FS_OK);
+            run("pkg install /p/tui-1.tgz");
+            CHECK_EQ(failed_calls, 0);
+        }
+        CHECK(holds("/var/lib/libc.so.1", "code 2\n"));
+        clean("/var");
+    }
 }
 
 // What a package says of itself is text: letters of every language stay, what steers a terminal or turns the text goes.
@@ -1852,6 +2088,25 @@ TEST(built_and_packed) {
     make_does = NULL;                           // a Makefile that makes something else
     run("pkg build /p/foil");
     HAS("/p/foil/foil: not built yet");
+    setup_build();                              // two programs, made by one line; the second isn't there
+    app_file("PKG.in", "name: foil\nversion: 1.0\nbin: foil a foil.static b\n");
+    run("pkg build /p/foil");
+    HAS("pkg: make foil foil.static, in /p/foil\n");
+    HAS("/p/foil/foil.static: not built yet");
+    CHECK(!there("/home/alice/foil-1.0.tgz") && released());
+    setup_build();
+    app_file("PKG.in", "name: foil\nversion: 1.0\nbin: foil a foil.static b\n");
+    app_file("foil.static", "ELF static");
+    run("pkg build /p/foil");
+    CHECK_EQ(failed_calls, 0);
+    HAS("  bin/foil\n  bin/foil.static\npkg: made /home/alice/foil-1.0.tgz: ");
+    sh.login_uid = SHELL_UID_ROOT;
+    run("pkg install --unsigned /home/alice/foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/bin/foil", "\177ELF program") && holds("/var/bin/foil.static", "ELF static"));
+    CHECK(mode_of("/var/bin/foil.static", 0) == 0755);
+    run("pkg remove foil");
+    CHECK(failed_calls == 0 && !there("/var/bin/foil") && !there("/var/bin/foil.static"));
     setup_build();
     make_steps = -1;                            // a board without make
     run("pkg build /p/foil");
@@ -2345,7 +2600,8 @@ TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c
           RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
           RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_takes_the_old_files_away);
-          RUN(needs_are_found_beside_it); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
+          RUN(needs_are_found_beside_it);
+          RUN(a_library_is_roots); RUN(a_library_without_a_signature); RUN(a_library_for_a_home); RUN(a_library_that_is_being_read); RUN(a_launcher_that_is_being_read); RUN(a_library_opened_too_late_to_be_asked_for); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(what_cant_be_looked_at_is_not_replaced);
     RUN(a_removal_needs_no_room_for_archives);
     RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
