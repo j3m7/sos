@@ -11,8 +11,9 @@
 // - There is no list in the flash. codearea_scan() goes from header to header and makes the one in RAM, by
 //   which everything else is decided.
 // - Every erase counts against a budget, on average the whole area once a day, and the places go round. One that
-//   has had CODEAREA_TURN erases more than others since the boot isn't used before them, free or not. So no
-//   sector wears much faster than the rest, whoever makes memory short again and again.
+//   has had CODEAREA_TURN erases more than others since the boot isn't used before them, free or not. So the
+//   places that can be had wear evenly, whoever makes memory short again and again. Those of copies in use
+//   can't be had: the more of the area they hold, the more the rest gets of the budget.
 //
 // Pure C: the flash is the caller's (codearea_flash_t), and so is the clock. Host tested
 // (tests/test_codearea.c). Core 0's main loop only, as with the list of shared code (core/parts.h): flash is
@@ -45,7 +46,9 @@
 #define CODEAREA_FAILURES   3u              // sectors that don't read back right, then no more until the next boot
 
 // `at` is from the area's start. The callers of these check nothing: codearea.c asks that it is in the area.
-// Erase and program say false if it wasn't done: that sector then counts as one that doesn't take. So where
+// Erase and program say false if it wasn't done: for a copy that is being written, that sector then counts as
+// one that doesn't take. A header is gone by the zeros over its mark alone, and nobody counts that erase: who
+// promises that nothing is left (`shred`) looks at the flash itself. So where
 // flash may not be written for a while (new firmware on trial), codearea_rest() and no codearea_empty().
 // `read` goes past the cache and the mapping: with that lost, a header that is still there would seem erased.
 typedef struct {

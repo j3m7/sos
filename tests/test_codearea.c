@@ -445,6 +445,38 @@ TEST(wear_is_even_when_full) {
     }
 }
 
+// The place of a job for `units`, when the next one behind the last erase is `behind`.
+static uint32_t place_of(uint32_t behind, uint32_t units) {
+    codearea_new_t w = prog(9, in_units(units));
+    uint64_t due;
+    a.behind = behind;
+    CHECK(codearea_write(&a, &w));
+    codearea_step(&a, now, buf, &due);
+    uint32_t at = a.start;
+    codearea_give_up(&a);
+    return at;
+}
+
+TEST(turns_come_first) {
+    fresh();
+    CHECK_EQ(place_of(3, 4), 3);
+    a.worn[5] = CODEAREA_TURN - 1;
+    CHECK_EQ(place_of(3, 4), 3);
+    a.worn[5] = CODEAREA_TURN;                                      // any unit of the place counts
+    CHECK_EQ(place_of(3, 4), 6);
+    a.worn[6] = CODEAREA_TURN;
+    CHECK_EQ(place_of(6, 1), 7);
+    // A free place that has had its turn, or one where a copy has to go: that one, but never one in use.
+    fresh();
+    codearea_copy_t *c = put(1, in_units(300)), *d = put(2, in_units(300));
+    for (uint32_t u = 600; u < CODEAREA_UNITS; u++)
+        a.worn[u] = CODEAREA_TURN;
+    codearea_use(&a, d);
+    CHECK_EQ(place_of(600, 100), 0);
+    codearea_use(&a, c);
+    CHECK_EQ(place_of(600, 100), 600);
+}
+
 // Which place is next, and which number, goes on over a boot; and what is used counts.
 TEST(goes_on_after_a_boot) {
     fresh();
@@ -817,6 +849,18 @@ TEST(who_waits) {
     codearea_rest(&a, false);
     run(1000000);
     CHECK(c->state != CODEAREA_DAMAGED && found(&w));
+    // With a budget, what is damaged goes before the job's next erase.
+    fresh();
+    c = put(1, in_units(2));
+    w = prog(2, in_units(2));
+    CHECK(codearea_write(&a, &w));
+    for (int i = 0; i < 100 && a.job != CODEAREA_ERASE && codearea_step(&a, now, buf, &due); i++)
+        now = due;
+    codearea_damaged(&a, c);
+    now += 10000;
+    CHECK(codearea_step(&a, now, buf, &due) && c->state == CODEAREA_FREE && a.job == CODEAREA_ERASE);
+    run(1000000);
+    CHECK(found(&w));
 }
 
 TEST(it_rests) {
@@ -881,7 +925,7 @@ TEST(anything) {
 
 TEST_MAIN(RUN(one_copy); RUN(sizes_and_places); RUN(names); RUN(power_cut_while_writing); RUN(power_cut_while_emptying);
           RUN(the_least_used_goes); RUN(none_is_taken_that_goes); RUN(wear_is_even); RUN(wear_is_even_when_full);
-          RUN(goes_on_after_a_boot); RUN(the_budget);
+          RUN(turns_come_first); RUN(goes_on_after_a_boot); RUN(the_budget);
           RUN(sectors_that_do_not_take); RUN(headers_made_by_hand); RUN(more_than_the_list_holds); RUN(emptying);
           RUN(it_ends_while_emptying); RUN(who_waits);
           RUN(it_rests); RUN(anything);)
