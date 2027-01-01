@@ -268,7 +268,7 @@ import json, os, subprocess, sys
 kit, a = {str(kit)!r}, []
 for i in sys.argv[1:]:
     base = os.path.basename(i)
-    if i.endswith((".o", ".a")) and base in ("sos.o", "note.o", "libc.a", "thumb-libtcc1.a"): i = kit + "/lib/" + base
+    if i.endswith((".o", ".a")) and base in ("start.o", "note.o", "libc.a", "thumb-libtcc1.a"): i = kit + "/lib/" + base
     if i.startswith("-B"): i = "-B" + kit
     a.append(i)
 name = a[a.index("-o") + 1]
@@ -286,7 +286,7 @@ sys.exit(subprocess.call([kit + "/tcc", *a]))
         d = "-DONE_SOURCE=1 -DTCC_TARGET_ARM -DTCC_ARM_VFP -DTCC_ARM_EABI -DTCC_TARGET_THUMB -DCONFIG_TCC_STATIC " \
             "-DCONFIG_TCC_SEMLOCK=0 -DCONFIG_TCC_BACKTRACE=0 -DCONFIG_TCC_BCHECK=0".split() + ['-DCONFIG_TCCDIR="/b"']
         run(shim / "thumb-tcc", "-B", "-nostdlib", "-w", "-nostdinc", f"-I{kit}/headers", f"-I{kit}/include", *d, f"-I{cc[1]}",
-            f"-I{cc[0]}", "-stack-size=262144", kit / "lib/sos.o", kit / "lib/note.o", f"{cc[0]}/tcc.c", kit / "lib/libc.a",
+            f"-I{cc[0]}", "-stack-size=262144", kit / "lib/start.o", kit / "lib/note.o", f"{cc[0]}/tcc.c", kit / "lib/libc.a",
             kit / "lib/thumb-libtcc1.a", "-o", out / "cc")
     programs = {}
     for name in ("mail", "irc", "tetris", *(["cc"] if cc else [])):
@@ -358,7 +358,7 @@ def main():
         sys.exit(__doc__)
     kit, tree, out = (pathlib.Path(os.path.realpath(x)) for x in a)
     programs = build(kit, tree, out, cc)
-    start = Obj("sos.o", (kit / "lib/sos.o").read_bytes())
+    start = Obj("start.o", (kit / "lib/start.o").read_bytes())
     libc, runtime = archive(kit / "lib/libc.a"), archive(kit / "lib/thumb-libtcc1.a")
     maths = {f"musl_{p.stem}.o" for p in (tree / MATHS_DIR).glob("*.c")}
     result = {}

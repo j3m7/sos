@@ -10,7 +10,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | | |
 |---|---|
 | `start/` | the startup code every program begins with; `note.c`, what a program says about itself; `memory.c`, what the compiler calls, for programs without the C library |
-| `libc/` | the C library: musl's files in `musl/`, the layer over SOS's calls in `sos.c` and `musl/sos/`, the heap in `heap/` |
+| `libc/` | the C library: musl's files in `musl/`, the layer over SOS's calls in `sos.c` and `musl/sos/`, the beginning of a program in `start.c`, the heap in `heap/` |
 | `patches/` | changes to the compiler before ours |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
 | `view/` | SOS's own full-screen list, pager and editor for a program: `view.h` says how, `tests/views.c` is an example |

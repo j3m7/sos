@@ -5,7 +5,7 @@
 # many.sh <compiler's directory>: programs with more names than a load reaches in the address table, 512
 # (patches/many-names.patch). First ones that add up 600 to 9,000 variables of another file, which comes before or
 # after. Then registers.c, joined.c and setjmp.c with 600 such variables before them, so that the addresses that they
-# and the library load are far ones, but for those of the program's start (sos.o): they print what they print without,
+# and the library load are far ones, but for those of the program's start (start.o): they print what they print without,
 # and end in the same way. $PYTHON has the `unicorn` package.
 set -euo pipefail
 tcc=$(cd "${1:?usage: many.sh <compiler\'s directory>}" && pwd)

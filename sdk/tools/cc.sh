@@ -19,14 +19,14 @@ if [ -x "$tcc/thumb-tcc" ]; then
     own=("$tcc/thumb-tcc" "-B$tcc" -nostdlib -DSOS_ELF "${headers[@]}")
     if [ "${1:-}" = --libc ]; then
         shift
-        exec "${own[@]}" "$here/out/sos.o" "$here/out/note.o" "$@" "$here/out/libc.a" "$tcc/thumb-libtcc1.a"
+        exec "${own[@]}" "$here/out/start.o" "$here/out/note.o" "$@" "$here/out/libc.a" "$tcc/thumb-libtcc1.a"
     fi
     exec "${own[@]}" "-I$here/start" "-I$here/../src" "$here/start/start.c" "$here/start/note.c" "$@" "$tcc/thumb-libtcc1.a" "$tcc/memory.a"
 fi
 after=()
 if [ "${1:-}" = --libc ]; then
     shift
-    what=(-nostdlib "${headers[@]}" "$here/out/sos.o")
+    what=(-nostdlib "${headers[@]}" "$here/out/start.o")
     # The compiler searches its floating point library before its other one, which needs a part of it: both
     # once more, in the order that works.
     after=("$here/out/libc.a" "$here/out/libtcc1.a" "$tcc/lib/fp/libtcc1-fp-vfpv4-sp-armv8m.a")
