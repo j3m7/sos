@@ -81,8 +81,12 @@ _Static_assert(ABS_LEN - 2 <= TAR_NAME_MAX - 2, "and reads back");
 // still opening, whose handshake tls_admit() promised that room (#914, the user's decision D5).
 #define HEAP_KEEP   ((unsigned)heap_reserve())
 #define LEVELS      16              // directories deep the walk goes
+#ifdef SOS_PROGRAM
+#define DIRS_OPEN   2               // a program's most (files/openfiles.h)
+#else
 #define DIRS_OPEN   4               // and how many of them it keeps open at a time
-#define LINE_MAX    (TAR_NAME_MAX + 96)
+#endif
+#define SAID_MAX    (TAR_NAME_MAX + 96)
 #define PART        ".part"
 #define QUEUE       (4 * BUF)       // to the output: what one piece of work may make (the
                                     // archive's end is 10 KB of zeros), waiting for room
@@ -112,6 +116,8 @@ typedef struct {
     const char *stop;               // why the job stops (static text), or NULL
     fs_file_t in, out;              // the file being read, the archive's .part
     fs_id_t part_id;                // the .part made: only this one is installed or deleted
+    fs_id_t old;                    // the archive that is to be replaced, if `force` found one: it isn't packed
+    bool has_old;
     const char *arg;                // the archive as typed (a copy, in `paths`' block)
     char arc[PATH_LEN];
     char part[PATH_LEN + sizeof(PART)];
@@ -128,7 +134,7 @@ typedef struct {
     progline_t prog;                // on a terminal, without v (#679)
     level_t level[LEVELS];
     gzw_t gzw;
-    char line[LINE_MAX];
+    char line[SAID_MAX];
     uint8_t buf[BUF];
     uint8_t zbuf[BUF];
     size_t zlen;                    // to a file: zbuf[0..zlen) of the archive, not yet written.
@@ -267,6 +273,7 @@ typedef struct {
     int64_t mtime;
     bool dir, other;                // other: a link or a special file, which has nothing to read
     uint16_t mode, uid, gid;
+    fs_id_t id;
 } entry_t;
 
 // The header for j->rel, with e's date, mode and owner. False (j->stop set) on an error.
@@ -326,6 +333,16 @@ static bool add_dir(shell_t *sh, tarc_t *j, const entry_t *e) {
 
 // The file j->abs: checked, opened, its header; its data follows in later pieces. False if the
 // job must stop.
+// The open file's size and which one it is, or why that can't be said: a file that somebody took away since the open must not go in
+// as an empty one. In a frame of its own, as read_entry().
+static __attribute__((noinline)) fs_err_t open_size(const tarc_t *j, uint64_t *size, fs_id_t *id) {
+    fs_stat_t st;
+    fs_err_t err = fs_fstat(&j->in, &st);
+    *size = st.size;
+    *id = st.id;
+    return err;
+}
+
 static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
     if (!strcmp(j->abs, j->arc) || !strcmp(j->abs, j->part)) {
         pass(sh, j, j->rel, "the archive itself, skipped");
@@ -341,7 +358,20 @@ static bool add_file(shell_t *sh, tarc_t *j, const entry_t *e) {
         skip(sh, j, j->rel, err == FS_BUSY ? "being written, skipped" : fs_strerror(err));
         return true;
     }
-    uint64_t size = fs_size(&j->in);
+    uint64_t size;
+    fs_id_t is;
+    err = open_size(j, &size, &is);
+    if (err != FS_OK) {
+        fs_close(&j->in);
+        skip(sh, j, j->rel, fs_strerror(err));
+        return true;
+    }
+    // The archive that is replaced, if it came here by another name since (the .part is open to write: FS_BUSY).
+    if (j->has_old && is.ino == j->old.ino && is.gen == j->old.gen) {
+        fs_close(&j->in);
+        pass(sh, j, j->rel, "the archive itself, skipped");
+        return true;
+    }
     if (!header(j, e, size)) {
         fs_close(&j->in);
         return false;
@@ -396,6 +426,7 @@ static __attribute__((noinline)) fs_err_t stat_entry(const fs_cred_t *who, const
         e->mode = st.mode;
         e->uid = st.uid;
         e->gid = st.gid;
+        e->id = st.id;
     }
     return err;
 }
@@ -733,7 +764,7 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
     if (!sdcard_mount(sh))
         return;
     const fs_cred_t *who = files_cred(sh);
-    entry_t e;
+    entry_t e = { 0 };
     if (strcmp(target, "/") && (stat_entry(who, target, &e) != FS_OK || !e.dir)) {
         shell_eprintf(sh, "tar: %s: no such directory\n", dir ? dir : target);
         shell_job_failed(sh);
@@ -755,7 +786,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         files_note_change(sh, arc);
         files_note_change(sh, part);
     }
-    if (!to_out && stat_entry(who, arc, &e) == FS_OK) {     // checked again at the end (install)
+    bool has_old = !to_out && stat_entry(who, arc, &e) == FS_OK;     // checked again at the end (install)
+    if (has_old) {
         if (e.dir) {
             shell_eprintf(sh, "tar: %s: is a directory\n", archive);
             shell_job_failed(sh);
@@ -818,6 +850,8 @@ void tar_create(shell_t *sh, const char *archive, const char *dir, bool gz, bool
         return;
     }
     j->to_out = to_out;
+    j->has_old = has_old;
+    j->old = e.id;
     j->gz = gz;
     j->force = force;
     j->verbose = verbose;

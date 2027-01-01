@@ -735,6 +735,8 @@ class Program:
         if n == 47:                     # nobody watches
             return -25
         if n == 20:
+            if len(self.dirs) == 2:
+                return -24
             m = next(i for i in range(2) if i not in self.dirs)
             self.dirs[m] = sorted(os.scandir(path(a[0], a[1])), key=lambda e: e.name)
             return m

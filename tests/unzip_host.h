@@ -24,6 +24,9 @@
 #include "files/bigjob.h"
 #include "files/files.h"
 #include "files/sdcard.h"
+#ifdef SOS_TAR_PROGRAM                  // the program in the command's place
+#include "tar_program.h"
+#endif
 #ifndef HOST_COMMANDS
 #include "files/unzip.h"
 #define HOST_COMMANDS unzip_commands        // run() gives the line to its first entry
@@ -230,6 +233,23 @@ static void host_setup(void) {
     out_clear();
 }
 
+#ifdef SOS_TAR_PROGRAM
+// Before a call of the program: here a "step" is a call, and a stop ends the program as a Ctrl-C does.
+static bool before_call(int number, const char *path) {
+    (void)number;
+    (void)path;
+    fs_stat_t at;
+    if (before_step)
+        before_step();
+    if (swap_after && steps == swap_after)
+        fs_mem_card_change(true);
+    if ((cancel_after && steps == cancel_after) || (cancel_at && fs_stat(&FS_SYSTEM, cancel_at, &at) == FS_OK))
+        return true;
+    steps++;
+    return false;
+}
+#endif
+
 // Run a line: split at spaces, then the command's handler.
 static void run(const char *line) {
     char buf[1024];
@@ -240,7 +260,14 @@ static void run(const char *line) {
         argv[argc++] = w;
     argv[argc] = NULL;
     out_clear();
+#ifdef SOS_TAR_PROGRAM
+    steps = 0;
+    tar_program_before = before_call;
+    if (tar_program_run(SOS_TAR_PROGRAM, &sh, argc, argv))
+        shell_job_failed(&sh);              // stopped, too
+#else
     HOST_COMMANDS[0].runv(&sh, argc, argv);
+#endif
 }
 
 // Everything the command took is given back.
