@@ -4,14 +4,16 @@
 // Are the coprocessor's tables for 1/Y and 1/sqrt(X) the ones that the proofs go by (sqrt-proof.c, and thumb-ddiv-proof.c in the
 // compiler's tests)? They are an RP2350 A2's: run this once on the first board with a newer chip. Status 0: they are; 1: they
 // aren't, and the proofs have to be done again with what this prints; 2: this program may not use the coprocessor.
-// sdk/tools/cc.sh <compiler's directory> --libc sdk/tests/dcp-tables.c -o dcp-tables
+// On a board, with this file copied to it:
+//   cc dcp-tables.c -o dcp-tables && ./dcp-tables
+// On a PC: sdk/tools/cc.sh <compiler's directory> --libc sdk/tests/dcp-tables.c -o dcp-tables
 
 #include <math.h>
 #include <stdio.h>
 
 typedef unsigned long long u64;
 
-extern unsigned __thumb_dcp_open; // in our compiler's library
+extern unsigned __thumb_dcp_open __attribute__((weak)); // in our compiler's library; an older one has no such word
 
 // The word for a number, and then a sequence to its end, so that the coprocessor isn't left in the middle of one.
 static unsigned word(u64 number, int root) {
@@ -27,7 +29,7 @@ static unsigned word(u64 number, int root) {
 
 int main(void) {
     int wrong = 0;
-    if (!__thumb_dcp_open) {
+    if (&__thumb_dcp_open && !__thumb_dcp_open) {
         puts("this program may not use the coprocessor");
         return 2;
     }

@@ -52,6 +52,7 @@ features-fast:
 # `just test -R 'config|words'` (`just test -j1` runs them one at a time)
 [positional-arguments]
 test *ctest_args: test-build
+    tools/clean-tmp.sh
     ctest --test-dir build-tests --output-on-failure -j"$(nproc)" "$@"
 
 # The tests of the apps in Lua (apps/), side by side; needs Lua 5.5

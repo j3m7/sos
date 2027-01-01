@@ -189,7 +189,18 @@ uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint3
     return all < most ? (uint32_t)all : most;
 }
 
-const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint64_t file, core1_span_t arena,
+uint32_t elf_code(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t *align) {
+    elf_t h;
+    note_t n;
+    parts_t p;
+    if (header(&h, head, file) || h.abi != FDPIC || note(&n, more) || parts(&p, &h, head, file) ||
+        up(p.text, CORE1_REGION_STEP) > UINT32_MAX)
+        return 0;
+    *align = p.align;
+    return (uint32_t)up(p.text, CORE1_REGION_STEP);
+}
+
+const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t code, core1_span_t arena,
                        uint32_t args) {
     elf_t h;
     note_t n;
@@ -202,12 +213,19 @@ const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint
     if (why)
         return why;
 
+    if (code && (h.abi != FDPIC || code % p.align || code + up(p.text, CORE1_REGION_STEP) > UINT32_MAX))
+        return DAMAGED;                 // never: load_code() said what it needs
+
     // The arena: the program as it was linked, heap, stack, arguments. One in two parts: its second begins right behind
     // the first, whatever distance the file has, and as far into an alignment as there.
     uint64_t base = up(arena.start, p.align);
     uint32_t data_base = (uint32_t)base;
     uint64_t data_region = base + region_of(p.data);
-    if (h.abi == FDPIC) {
+    if (code) {
+        base = code;
+        data_base = (uint32_t)up((uint32_t)(arena.start - region_of(p.data)), p.align);
+        data_region = (uint64_t)arena.start + (uint32_t)(data_base + region_of(p.data) - arena.start);
+    } else if (h.abi == FDPIC) {
         uint64_t behind = base + p.text + LOAD_APART;
         data_base = (uint32_t)up(behind - region_of(p.data), p.align);
         data_region = behind + (uint32_t)(data_base + region_of(p.data) - (uint32_t)behind);    // less than an alignment more
@@ -222,8 +240,9 @@ const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint
         l->piece[i] = p.piece[i];
         l->piece[i].to += p.piece[i].to < p.data ? (uint32_t)base : data_base;
     }
-    l->mem.code = (core1_span_t){ arena.start, (uint32_t)data_region };
-    l->mem.data = (core1_span_t){ (uint32_t)data_region, arena.end };
+    l->mem.code = code ? (core1_span_t){ code, code + (uint32_t)up(p.text, CORE1_REGION_STEP) }
+                       : (core1_span_t){ arena.start, (uint32_t)data_region };
+    l->mem.data = (core1_span_t){ code ? arena.start : (uint32_t)data_region, arena.end };
     l->entry = (uint32_t)base + h.entry;
     l->heap = (uint32_t)heap;
     l->stack_low = (uint32_t)(top - stack);

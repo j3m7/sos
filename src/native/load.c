@@ -107,7 +107,7 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
     if (arena.start % CORE1_REGION_STEP || arena.end % CORE1_REGION_STEP)
         return "the program's memory isn't aligned";
     if (elf_is(head))
-        return elf_layout(l, head, more, file, arena, args);
+        return elf_layout(l, head, more, file, 0, arena, args);
     if (!arch_at(head, file, &why))
         return why;
     yaff_t h;
@@ -167,11 +167,28 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
     return NULL;
 }
 
+uint32_t load_code(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t *align) {
+    return elf_is(head) ? elf_code(head, more, file, align) : 0;
+}
+
+const char *load_layout_apart(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
+                              uint64_t file, uint32_t code, core1_span_t arena, uint32_t args) {
+    memset(l, 0, sizeof *l);
+    if (arena.start % CORE1_REGION_STEP || arena.end % CORE1_REGION_STEP || !code || !elf_is(head))
+        return "the program's memory isn't aligned";
+    l->apart = true;
+    return elf_layout(l, head, more, file, code, arena, args);
+}
+
+load_fix_t load_fixes_apart(const load_t *l, uint8_t *code, uint8_t *arena) {
+    return (load_fix_t){ .image = code + (l->elf.base - l->mem.code.start), .elf = l->elf,
+                         .data = arena + (l->elf.data_base + l->elf.data - l->mem.data.start) };
+}
+
 load_fix_t load_fixes(const load_t *l, uint8_t *arena) {
     uint32_t start = l->mem.code.start;
     if (l->elf.base)
-        return (load_fix_t){ .image = arena + (l->elf.base - start), .elf = l->elf,
-                             .data = arena + (l->elf.data_base + l->elf.data - start) };
+        return load_fixes_apart(l, arena, arena + (l->mem.data.start - start));
     return (load_fix_t){
         .r9 = l->table_at,
         .table = (uint32_t *)(void *)(arena + (l->table_at - start)),

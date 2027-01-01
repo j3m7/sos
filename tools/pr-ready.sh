@@ -145,6 +145,7 @@ tree_state() {
             fi
         done
 }
+tools/clean-tmp.sh
 started=$(tree_state | git hash-object --stdin)
 if ! git diff --quiet || ! git diff --cached --quiet; then
     note WARN "working tree" "uncommitted changes: the checks see them, the PR won't"

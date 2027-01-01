@@ -71,6 +71,7 @@ enum { LOAD_TEXT, LOAD_DATA, LOAD_TABLE, LOAD_RELOCS, LOAD_PIECES };
 // stack at stack_top.
 typedef struct {
     load_piece_t piece[LOAD_PIECES];    // any may be empty
+    bool apart;                         // its code isn't in the arena: load_layout_apart()
     box_mem_t mem;
     uint32_t entry;                     // with its Thumb bit
     uint32_t table_at;                  // r9; 0 for ELF (load_fixes() and load_fix() know it)
@@ -92,7 +93,20 @@ uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
 const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
                         uint64_t file, core1_span_t arena, uint32_t args);
 
-// What load_fix() gets for this layout; `arena` is where the arena's first byte is.
+// Of a file in two parts, its code and constants can lie in memory of their own, for several copies of the program
+// to read (docs/design/shared-code.md §5): how many bytes that is, and on what boundary, 32 at least. 0: it is in one part, or
+// isn't a program's.
+uint32_t load_code(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t *align);
+
+// The layout of such a file with its code at `code`; the arena has the rest, and load_wish() less load_code() is enough for it.
+// Only addresses of the code depend on `code`. NULL, or why not.
+const char *load_layout_apart(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
+                              uint64_t file, uint32_t code, core1_span_t arena, uint32_t args);
+
+// What load_fix() gets for this layout; `arena` is where the code region's first byte is. Its data is as far from there as the
+// layout says, also when the code lies apart.
 load_fix_t load_fixes(const load_t *l, uint8_t *arena);
+// ... and where the two regions are somewhere else, each by itself (a test on a PC).
+load_fix_t load_fixes_apart(const load_t *l, uint8_t *code, uint8_t *arena);
 
 #endif

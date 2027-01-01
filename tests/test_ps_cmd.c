@@ -6,12 +6,16 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "chat/chat.h"
 #include "core/core1.h"
+#include "core/parts.h"
 #include "cron/cron.h"
+#include "fs/fs.h"
 #include "script/script_rights.h"
+#include "shell/lslib_cmd.h"
 #include "shell/ps_cmd.h"
 #include "ssh/sshd.h"
 #include "test.h"
@@ -427,7 +431,87 @@ TEST(the_number_of_a_job) {
     CHECK(shell_job_runid(&console, 2) == 105 && !shell_job_runid(&console, 1) && !shell_job_runid(&second, 2));
 }
 
+// --- `lslib` over the real list (src/shell/lslib_cmd.c); how its lines look: test_parts.c ----------------------------
+
+_Noreturn void parts_broken(void) { abort(); }
+const fs_cred_t FS_SYSTEM;
+static fs_err_t stat_says;
+static fs_stat_t stat_is;
+fs_err_t fs_stat(const fs_cred_t *w, const char *path, fs_stat_t *st) {
+    CHECK(w == &FS_SYSTEM && (!strcmp(path, "/var/bin/mail") || !strcmp(path, "/root/x")));
+    *st = stat_is;
+    return stat_says;
+}
+
+static void lslib(int argc) {
+    static char name[] = "lslib", more[] = "-x", *argv[] = {name, more, NULL};
+    out[0] = err[0] = '\0';
+    failed = 0;
+    lslib_command(&me, argc, argv);
+}
+
+TEST(what_is_shared) {
+    static const uint8_t hash[PARTS_HASH] = {0xb8, 0x1e, 0x44, 0xd7};
+    static uint8_t mem[2];
+    part_file_t f = {.ino = 5, .gen = 2, .size = 900, .mtime = 77, .path = "/var/bin/mail"};
+    part_ref_t a = {0}, b = {0};
+    fresh(ALICE);
+    lslib(1);
+    CHECK(!strcmp(out, "nothing is shared\n") && !failed);
+    row(104, ALICE, "alice", "/var/bin/mail");
+    row(107, BOB, "bob", "/var/bin/mail");
+    CHECK(parts_next(&a, 900) == PARTS_LOAD && parts_new(&a, 104, 900, &mem[0], 2048, &f) && !parts_loaded(&a, hash));
+    CHECK(parts_next(&b, 900) == PARTS_COMPARE && parts_join(&b, 107, 900, 2048, hash));
+    stat_says = FS_OK;
+    stat_is = (fs_stat_t){.id = {.ino = 5, .gen = 2}, .size = 900, .mtime = {.sec = 77}};
+    lslib(1);
+    static const char right[] = "  SIZE  HASH      USED  FILE\n"
+                                "  2 KB  b81e44d7     2  /var/bin/mail\n"
+                                "                        107 bob\n"
+                                "                        104 alice\n"
+                                "1 shared, 2 KB\n";
+    CHECK(!strcmp(out, right) && !failed);
+    // Another file there now: by each thing that tells it.
+    for (int i = 0; i < 4; i++) {
+        fs_stat_t was = stat_is;
+        stat_is.id.ino += i == 0;
+        stat_is.id.gen += i == 1;
+        stat_is.size += i == 2;
+        stat_is.mtime.sec += i == 3;
+        lslib(1);
+        CHECK(strstr(out, "/var/bin/mail (old: the file was replaced)\n"));
+        stat_is = was;
+    }
+    static const fs_err_t gone[] = {FS_NOENT, FS_NOPATH, FS_NOTDIR};
+    for (unsigned i = 0; i < 3; i++) {
+        stat_says = gone[i];
+        lslib(1);
+        CHECK(strstr(out, "/var/bin/mail (old: the file is gone)\n"));
+    }
+    stat_says = FS_IO;                  // no card: nothing is known
+    lslib(1);
+    CHECK(!strcmp(out, right));
+    n_rows = 1;                         // a user that isn't in the list of what runs: said, not left out
+    lslib(1);
+    CHECK(strstr(out, "107 ?\n") && strstr(out, "     2  /var"));
+    lslib(2);
+    CHECK(failed == 1 && !out[0] && strstr(err, "lslib: -x: unknown option\nusage: lslib\n"));
+    CHECK(!parts_drop(&a) && parts_drop(&b) == &mem[0]);
+    // A path that is no business of others.
+    f.path = "/root/x";
+    a = (part_ref_t){0};
+    CHECK(parts_next(&a, 900) == PARTS_LOAD && parts_new(&a, 104, 900, &mem[0], 2048, &f) && !parts_loaded(&a, hash));
+    for (uint16_t uid = ALICE; uid <= BOB; uid++) {
+        fresh(uid);
+        row(104, ALICE, "alice", "/root/x");
+        lslib(1);
+        CHECK((strstr(out, "/root/") != NULL) == (uid == ALICE) && strstr(out, "x\n"));
+    }
+    CHECK(parts_drop(&a) == &mem[0]);
+}
+
 TEST_MAIN(
+    RUN(what_is_shared);
     RUN(end_signals_change_nothing);
     RUN(who_may_kill);
     RUN(a_number_is_never_a_job);

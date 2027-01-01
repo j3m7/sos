@@ -473,6 +473,28 @@ TEST(one_of_two) {
     CHECK_EQ(resets, 0);
 }
 
+// What a program has beside its memory goes back after that, once, and not with the next one's.
+static unsigned besides;
+static void beside(void *of) {
+    CHECK_EQ(gives, 1);
+    *(core1_place_t **)of = NULL;
+    besides++;
+}
+
+TEST(memory_beside_a_place) {
+    besides = 0;
+    core1_place_t *p = begin_place("/prog", cut_text), *of = p;
+    core1_place_beside(p, beside, &of);
+    core1_done_with(p);
+    CHECK(!besides && of);
+    core1_place_give(p);
+    CHECK(besides == 1 && !of && gives == 1);
+    p = begin_place("/prog", cut_text);
+    core1_done_with(p);
+    core1_place_give(p);
+    CHECK(besides == 1 && gives == 1);        // begin_place() counts anew
+}
+
 // All places taken: no more, a stop is one's own, and the one that ended leaves room for another.
 TEST(one_of_all) {
     core1_place_t *p[CORE1_PLACES];
@@ -1035,6 +1057,7 @@ TEST_MAIN(
     RUN(a_ring_not_answered_ends_in_a_reset);
     RUN(a_long_pause_after_a_ring_is_no_reason);
     RUN(one_of_two);
+    RUN(memory_beside_a_place);
     RUN(one_of_all);
     RUN(a_service_is_watched);
     RUN(services_bring_their_places);
