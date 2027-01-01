@@ -3643,14 +3643,16 @@ TEST(file_calls_follow_in_one_pass) {
     CHECK(tasks[0]->mail == NATIVE_NO_MAIL && !(woken & WAKE_FILE_CALL));
     CHECK(now - from <= 10 * 50 + 300 + 50);
 
-    // Two: in turns, whoever was first.
-    follow_begins(6, 6);
-    ask_size(0);
-    ask_size(1);
-    native_poll();
-    CHECK(answers[0] == 7 && answers[1] == 7);
-    for (unsigned i = 2; i < 14; i++)
-        CHECK(order[i] != order[i - 1]);
+    // Two: in turns, whoever was first. (The first two answers of a pass are seen together, in no order.)
+    for (unsigned first = 0; first < CORE1_PLACES; first++) {       // each pass begins one further
+        follow_begins(6, 6);
+        ask_size(0);
+        ask_size(1);
+        native_poll();
+        CHECK(answers[0] == 7 && answers[1] == 7);
+        for (unsigned i = 3; i < 14; i++)
+            CHECK(order[i] != order[i - 1]);
+    }
 
     // Without end: over after 10 ms, and who waits has the next pass at once.
     follow_begins(100000, 100000);
@@ -3758,6 +3760,9 @@ TEST(other_calls_wait_for_their_pass) {
     CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_CLOSE, .arg = { SOS_CONN_FIRST + SOS_CONN_MAX - 1 } }));
     CHECK(native_file_call(&(openfiles_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 } }));
     CHECK(native_file_call(&(openfiles_req_t){ .number = SOS_CALL_RENAME, .arg = { SOS_CONN_FIRST } }));
+    CHECK(native_file_call(&(openfiles_req_t){ .number = SOS_CALL_KEEP }) && native_file_call(&(openfiles_req_t){ .number = SOS_CALL_RENAME_AS }));
+    CHECK(native_file_call(&(openfiles_req_t){ .number = SOS_CALL_SETATTR_IF }) && native_file_call(&(openfiles_req_t){ .number = SOS_CALL_MKDIR_STAT }));
+    CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_PROGRESS }));      // the shell's job draws it
     CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_POLL }));
     CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_SCREEN_DRAW }));
     ends_with_files();
