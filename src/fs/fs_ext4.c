@@ -2035,8 +2035,16 @@ static fs_err_t e_remove(const fs_cred_t *who, const char *path) {
 }
 
 // `path_a` onto `path_b`, whose file (`displaced`, a file: the caller checked) moves to the
-// removal directory in the same transaction. A file of one step or less is then removed at
-// once; a refusal there leaves it to fs_background(). The rename stands and is FS_OK whatever
+// removal directory in the same transaction. That one joins the open group, which mostly holds the
+// new file, and is committed before the answer: a replace that returned is on the card. Failing
+// after its first change it takes the open group with it, as any call that joins. To join a group that
+// is open, the heap must hold the call and a commit on top: nothing of the group can be undone once
+// they begin. Without the room lwext4 commits the group at the replace's start, or refuses the call
+// (group_hook()). (A margin: no case was found that needs it.)
+//
+// A file of one step or less is then removed in this call, in the next group, as e_remove() does;
+// a refusal there leaves it to fs_background(). Not in the replace's group: a removal refused there
+// would take the rename with it, and the card's writing. The rename stands and is FS_OK whatever
 // that removal met, even an error that made the card read-only: the caller's next write hears
 // it. On a full card the replace is FS_NOSPC, where a plain rename would go through: both names
 // need room (ext4_room_to_add()).
@@ -2050,15 +2058,27 @@ static fs_err_t replace_file(uint32_t displaced) {
         return err;
     call_start();
     call_hold = name_hold(dir, to + sizeof RM_DIR, false);
-    err = call_end(ext4_frename_replace(path_a, path_b, to), true);
+    int r;
+    if (group_is_open() && !heap_hold(call_needs() + FS_EXT4_RESERVE_COMMIT)) {
+        r = ext4_frename_replace(path_a, path_b, to);
+    } else {
+        group_join(GROUP_ALLOCS, FS_EXT4_RESERVE);
+        r = group_joined(ext4_frename_replace(path_a, path_b, to), 0);
+        if (r == EOK)
+            r = group_commit();
+    }
+    err = call_end(r, true);
     if (err != FS_OK)
         return err;
     rm_pending = true;
     bool is_long = false;
     call_start();
-    int r = long_removal(displaced, &is_long);
-    if (r == EOK && !is_long)
-        r = ext4_fremove(to);
+    r = long_removal(displaced, &is_long);
+    if (r == EOK && !is_long) {
+        call_keeps_names = true;                    // a file's name goes, no directory's
+        group_join(GROUP_FREES, FS_EXT4_RESERVE);    // it lies in two block groups at most
+        r = group_joined(ext4_fremove(to), 0);
+    }
     (void)call_end(r, true);
     return FS_OK;
 }
