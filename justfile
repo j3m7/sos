@@ -91,6 +91,7 @@ test-sdk cc="build-cc":
     apps/tests/make.sh {{ quote(cc) }} irc irc "usage: irc" --help
     apps/tar/tests/test.sh {{ quote(cc) }}
     apps/http/tests/test.sh {{ quote(cc) }}
+    apps/lua/tests/test.sh {{ quote(cc) }}
 
 # Every app's package, Tetris, mail, irc, cc, tar and http built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
 packages key="" directory="":

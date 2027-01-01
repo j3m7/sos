@@ -77,7 +77,7 @@ jobs:
               case $f in
                 .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
                 apps/irc/irc_*.[ch] | apps/mail/*.[ch] | apps/tar/*.[ch] | apps/tar/pico/* | apps/http/*.[ch] | apps/http/pico/* | sdk/view/*.[ch]) sdk=true ;;      # host tests build them too
-                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/base/* | apps/tar/* | apps/http/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
+                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/base/* | apps/tar/* | apps/http/* | apps/lua/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
                 src/native/* | src/core/core1_regions.* | \
@@ -89,7 +89,7 @@ jobs:
                 src/net/http.* | src/net/http_msg.* | src/tls/tls.h | src/tls/tls_admit.h | src/core/loopwake.h | \
                 src/net/progconn_abi.h | src/net/progress.h | src/core/heaptag.* | src/core/memlimit.h | \
                 src/core/sealer.h | src/core/utf8cut.h | \
-                lib/zlib | tools/deps.sh | \
+                lib/zlib | lib/lua | tools/deps.sh | \
                 tests/data/native/* | tests/data/mime/* | tests/fuzz/corpus/mail_* | tests/fuzz/corpus/mime_*) sdk=true ;;
               esac
               if [[ $f != docs/* || $f == docs/commands.md ]]; then
@@ -216,7 +216,7 @@ jobs:
           python -m venv /opt/emulator
           /opt/emulator/bin/pip install -q unicorn==2.1.4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: git may read this checkout     # tools/deps.sh asks it for zlib's commit
+      - name: git may read this checkout     # tools/deps.sh asks it for zlib's and Lua's commits
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: just test-sdk
         env:
