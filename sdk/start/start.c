@@ -60,6 +60,9 @@ void _exit(int status) {
 extern void __thumb_has(unsigned what) __attribute__((weak));
 
 void _start(int argc, char **argv, char **envp, unsigned has) {
+#ifdef SOS_NO_DCP                          // -mno-dcp: neither the program nor the library learns of the coprocessor
+    has &= ~1u;
+#endif
     if (__thumb_has)
         __thumb_has(has);
     _exit(main(argc, argv, envp));

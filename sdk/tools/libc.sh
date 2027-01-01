@@ -32,6 +32,7 @@ printf '%s\n' libc/musl/*.c libc/musl/*/*.c | grep -vxE 'libc/musl/(sqrtf|string
     "${cc[@]}" -Ilibc/musl/private -Ilibc/musl/src/internal -Ilibc/musl/src/include "${flags[@]}" -c {}
 objects+=(out/libc/musl_*.o)
 "${cc[@]}" "${flags[@]}" -c libc/start.c -o out/start.o
+"${cc[@]}" "${flags[@]}" -DSOS_NO_DCP -c libc/start.c -o out/start-no-dcp.o
 rm -f out/libc.a
 "${cc[@]}" -ar rcs out/libc.a "${objects[@]}"
 "${cc[@]}" "${flags[@]}" -c start/note.c -o out/note.o
