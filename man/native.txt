@@ -85,6 +85,11 @@ DESCRIPTION
     smaller -m helps. A program started by its name gets what it has without
     -m.
 
+    Where a program's code and data can lie apart and its file is root's
+    alone, all copies that run use the same code in memory ('man lslib'). That
+    code isn't part of what -m sets: it is taken beside it, once. A program
+    that doesn't say what it needs then gets 2 MB less its code.
+
     A schedule may start one ('man cron'), the boot script can't.
 
     WHO MAY START ONE. Starting a program needs the execute right on the

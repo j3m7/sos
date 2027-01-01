@@ -87,3 +87,7 @@ src/httpd/httpd_rules.c:"#define RULES_CRED (&FS_ROOT)" | /var/conf/httpd.conf, 
 src/httpd/httpd_file.c:begin | /var/www, read as "nobody" (httpd.md decision 9): a file others can't read is never served; ~/public_html is read as its owner
 src/pkg/pkgkeys.c:pkgkeys_load | /var/conf/pkg/keys, a fixed path only root changes: the keys trusted to sign packages, whoever installs
 src/pkg/pkgcmd.c:repository | /var/conf/pkg/source, a fixed path only root changes: the repository's address, whoever installs
+
+# Code that programs share (docs/design/shared-code.md §5): whose a file is, never what is in it.
+src/files/rootalone.c:files_root_alone | owner, mode and identity of a file its starter has opened with their own rights, and of the directories above it: the starter may be unable to look there, and a no would then hide who could change it. The answer is only whether its code is shared
+src/shell/lslib_cmd.c:file | whether the path that a shared program was loaded from still has the same file: a path from SOS's own list, which only root's files get into, and `lslib` says no more than "replaced" or "gone"

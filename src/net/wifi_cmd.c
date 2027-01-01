@@ -269,6 +269,8 @@ void wifi_show(shell_t *sh) {
         if (wifi_wpa3_missing(net.ssid))
             shell_printf(sh, "                not joined: it was joined with WPA3 before, and what answers to "
                          "its name now\n                offers less; if that is right, save it again ('man wifi')\n");
+        if (wifi_old_only(net.ssid))
+            shell_printf(sh, "                not joined: it offers only WPA or WEP, which isn't supported\n");
         wifi_psk_wipe(&net, sizeof(net));
     }
     const char *how = wifi_security();
@@ -543,10 +545,11 @@ static bool scan_step(shell_t *sh, void *arg, bool cancel) {
                      (unsigned)s[i].second);
         else
             snprintf(channel, sizeof(channel), "%u", (unsigned)s[i].channel);
-        shell_printf(sh, "%c %7s  %4d dBm  %02x:%02x:%02x:%02x:%02x:%02x  %-9s  %s\n",
+        shell_printf(sh, "%c %7s  %4d dBm  %02x:%02x:%02x:%02x:%02x:%02x  %-9s  %s%s\n",
                      up && !memcmp(r.bssid, s[i].bssid, 6) ? '*' : ' ', channel,
                      (int)s[i].rssi, s[i].bssid[0], s[i].bssid[1], s[i].bssid[2], s[i].bssid[3],
-                     s[i].bssid[4], s[i].bssid[5], wifi_sec_name(s[i].offers), hidden ? "(hidden)" : name);
+                     s[i].bssid[4], s[i].bssid[5], wifi_sec_name(s[i].offers), hidden ? "(hidden)" : name,
+                     s[i].offers == WIFI_SEC_OLD ? "  (not supported)" : "");
         if (s[i].channel < 15)
             on_channel[s[i].channel]++;
     }
@@ -666,6 +669,14 @@ void wifi_command(shell_t *sh, char *args) {
             shell_job_failed(sh);
         } else if (shell_is_root(sh)) {
             shell_log_change(sh, "wifi: connect asked (the link is dropped and made again)");
+            for (unsigned i = 0; i < config_wifi_count(settings()); i++) {
+                config_wifi_net_t net;
+                config_wifi_get(settings(), i, &net);
+                if (wifi_old_only(net.ssid))
+                    shell_eprintf(sh, "wifi connect: '%s' offered only WPA or WEP, which isn't supported: not joined "
+                                  "unless that has changed\n", net.ssid);
+                wifi_psk_wipe(&net, sizeof(net));
+            }
             wifi_reconnect();
         }
     } else if (!strcmp(args, "keepalive on") || !strcmp(args, "keepalive off")) {

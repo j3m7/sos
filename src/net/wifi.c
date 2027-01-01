@@ -206,6 +206,7 @@ static uint8_t cur_offers;              // WIFI_SEC_*: what cur's access points 
 // had that before; and: the usual one of WPA2 and WPA3 has failed there, so the other is next
 // (wifi_sec_choose()).
 static uint32_t wpa3_missing, try_other;
+static uint32_t old_only;               // one bit for each: it had only WPA or WEP on offer, and wasn't joined
 static wifi_psk_job_t *psk_job;         // W_UP: working the network's key out (heap), or NULL
 static bool psk_due;                    // W_UP: to be worked out from psk_at on
 static absolute_time_t psk_at;
@@ -369,16 +370,7 @@ static uint32_t auth_mode(void) {
          : join_how == WIFI_JOIN_WPA3 ? CYW43_AUTH_WPA3_SAE_AES_PSK : CYW43_AUTH_WPA2_AES_PSK;
 }
 
-// When an access point's security isn't what was asked for, the driver asks for WPA in its place and joins
-// again by name (cyw43_ctrl.c, CYW43_EV_PRUNE). That is how a network with WPA only is joined, but a join
-// with WPA3 must not end there (net/wifi_sec.h): then it is asked for as before, and fails. In the
-// driver's context.
-void __real_cyw43_ll_wifi_set_wpa_auth(cyw43_ll_t *ll);
-void __wrap_cyw43_ll_wifi_set_wpa_auth(cyw43_ll_t *ll);
-void __wrap_cyw43_ll_wifi_set_wpa_auth(cyw43_ll_t *ll) {
-    if (auth_mode() != CYW43_AUTH_WPA3_SAE_AES_PSK)
-        __real_cyw43_ll_wifi_set_wpa_auth(ll);
-}
+static wifi_watch_t watch;              // the join request the chip has; under the driver's lock
 
 // What the access point offers, from the elements at the end of the chip's record, which the driver
 // has been through too (cyw43_ll_wifi_parse_scan_result()).
@@ -504,12 +496,16 @@ static bool relogin;
 static uint32_t relogin_ms;
 static volatile bool sent_away;         // by the access point, or the test command: the chip won't log in by itself
 
-_Static_assert(WIFI_EVENT_LINK == CYW43_EV_LINK && WIFI_EVENT_OF_AP == CYW43_ITF_AP, "the driver's numbers");
+_Static_assert(WIFI_EVENT_LINK == CYW43_EV_LINK && WIFI_EVENT_OF_AP == CYW43_ITF_AP &&
+               WIFI_EVENT_DEAUTH_IND == CYW43_EV_DEAUTH_IND && WIFI_EVENT_DISASSOC_IND == CYW43_EV_DISASSOC_IND &&
+               WIFI_EVENT_PRUNE == CYW43_EV_PRUNE && WIFI_REASON_RSN == CYW43_REASON_RSN_MISMATCH,
+               "the driver's numbers");
 #define REASSOC_IND     10u                 // the chip's event: a client has associated again
 void __real_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
 void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev);
 void __wrap_cyw43_cb_process_async_event(void *data, const cyw43_async_event_t *ev) {
-    if (wifi_event_for_driver(ev->interface, ev->event_type))
+    wifi_event_t e = {ev->interface, ev->event_type, ev->status, ev->reason, ev->flags, ev->_1 + 8};
+    if (wifi_watch_event(&watch, &e))
         __real_cyw43_cb_process_async_event(data, ev);
     if (ev->interface == CYW43_ITF_STA &&
         (ev->event_type == CYW43_EV_DEAUTH_IND || ev->event_type == CYW43_EV_DISASSOC_IND))
@@ -583,6 +579,9 @@ static int join(void) {
         wifi_psk_hex(n->psk, hex);
         secret = hex;
     }
+    cyw43_arch_lwip_begin();
+    wifi_watch_join(&watch);
+    cyw43_arch_lwip_end();
     // No channel is passed: with the scan's channel (cyw43_wifi_join's last argument) the join
     // never completed on this chip firmware.
     int err = join_bssid_set
@@ -635,7 +634,7 @@ static void forget_address_unless_same_network(void) {
 }
 
 static void request_join(void);
-static void retry_later(const char *why, bool wrong_password);
+static void retry_later(const char *why, bool wrong_password);      // why: for the log, or NULL: it has it
 
 // WPA2 or WPA3, for the network just picked. False: not at all, and the next attempt is arranged.
 static bool choose_security(void) {
@@ -644,6 +643,16 @@ static bool choose_security(void) {
         if (scan_aps[i].net == cur)
             cur_offers |= scan_aps[i].offers;
     join_how = WIFI_JOIN_WPA2;
+    if (cur_offers == WIFI_SEC_OLD) {
+        if (!(old_only >> cur & 1))
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: '%s' offers only WPA or WEP, which isn't supported",
+                    nets[cur].ssid);
+        old_only |= 1u << cur;
+        wpa3_missing &= ~(1u << cur);
+        retry_later(NULL, true);
+        return false;
+    }
+    old_only &= ~(1u << cur);
     if (!nets[cur].password[0])
         return true;
     join_how = wifi_sec_choose(cur_offers, nets[cur].wpa3, try_other >> cur & 1);
@@ -923,7 +932,7 @@ static void begin_attempt(void) {
     }
     if (take_networks(c, count)) {      // the failures counted were for other networks
         reset_failures();
-        wpa3_missing = 0;
+        wpa3_missing = old_only = 0;
         prefer_bssid = false;
     }
     // The hostname is sent with DHCP requests (lwIP keeps the pointer): a copy, under the lock.
@@ -1024,7 +1033,8 @@ static void retry_later(const char *why, bool wrong_password) {
     if (join_how == WIFI_JOIN_WPA3 && nets[cur].password[0] && !nets[cur].wpa3 && cur_offers & WIFI_SEC_WPA2) {
         try_other |= 1u << cur;
         prefer_bssid = false;           // or start_join() keeps to that access point, and to WPA3
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: '%s' with WPA3: %s; trying WPA2", nets[cur].ssid, why);
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: '%s' with WPA3: %s; trying WPA2", nets[cur].ssid,
+                why ? why : "failed");
         cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
         state = W_WAIT;
         deadline = make_timeout_time_ms(QUICK_RETRY_DELAY_MS);
@@ -1052,7 +1062,9 @@ static void retry_later(const char *why, bool wrong_password) {
     // The first failures are often transient (see QUICK_RETRIES), so retry those soon, and
     // move on to the next network soon too. Wait longer once every network has failed.
     unsigned delay_ms = round_over ? round_delay_ms() : QUICK_RETRY_DELAY_MS;
-    if (net_count > 1 && give_up && !round_over)
+    if (!why)
+        ;
+    else if (net_count > 1 && give_up && !round_over)
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: '%s': %s; trying the next network in %u s",
                 nets[cur].ssid, why, delay_ms / 1000);
     else
@@ -1462,10 +1474,14 @@ void wifi_poll(void) {
             next_dns_check = make_timeout_time_ms(1000);
         }
         bool no_keys = keys_lost();
-        if (link != CYW43_LINK_UP && !no_keys && chip_logs_in())
+        bool changed = watch.changed;
+        if (link != CYW43_LINK_UP && !no_keys && !changed && chip_logs_in())
             break;
-        if (link != CYW43_LINK_UP || no_keys) {
-            if (no_keys && relogin)
+        if (link != CYW43_LINK_UP || no_keys || changed) {
+            if (changed) {
+                log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the network's security has changed, reconnecting");
+                prefer_bssid = false;       // or start_join() keeps to that access point, and to how it was joined
+            } else if (no_keys && relogin)
                 log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: no keys at the new login, reconnecting");
             else if (no_keys)
                 log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "wifi: the access point has started over and "
@@ -1581,11 +1597,19 @@ const char *wifi_security(void) {
          : join_how == WIFI_JOIN_WPA3 ? "WPA3" : "WPA2";
 }
 
-bool wifi_wpa3_missing(const char *ssid) {
+static bool net_bit(uint32_t bits, const char *ssid) {
     for (unsigned i = 0; i < net_count; i++)
         if (!strcmp(nets[i].ssid, ssid))
-            return wpa3_missing >> i & 1;
+            return bits >> i & 1;
     return false;
+}
+
+bool wifi_wpa3_missing(const char *ssid) {
+    return net_bit(wpa3_missing, ssid);
+}
+
+bool wifi_old_only(const char *ssid) {
+    return net_bit(old_only, ssid);
 }
 
 const char *wifi_state(void) {

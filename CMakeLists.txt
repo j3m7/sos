@@ -697,6 +697,13 @@ set(SOS_SOURCES_NATIVE
     src/native/run_call.c
     src/native/run_core1.c
     src/native/run_host.c
+    src/native/codeload.c
+    src/shell/lslib_cmd.c
+    src/shell/lslib_text.c
+    src/core/parts.c
+    src/core/parts_board.c
+    src/files/filehash.c
+    src/files/rootalone.c
     src/net/progconn.c              # a program's connections (docs/design/program-net.md), and
     src/core/secrets.c              # `secret`, whose secrets it may have sent on them
     src/make/makefile.c             # `make`, which starts the compiler
@@ -975,8 +982,6 @@ endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
-# The driver's own way back from WPA3 to WPA, which src/net/wifi.c doesn't allow.
-target_link_options(sos PRIVATE -Wl,--wrap=cyw43_ll_wifi_set_wpa_auth)
 # The Wi-Fi chip's events (src/net/wifi.c).
 target_link_options(sos PRIVATE -Wl,--wrap=cyw43_cb_process_async_event)
 # The driver's start of a network, for the board's own (src/net/wifi_ap.c).

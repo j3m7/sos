@@ -119,6 +119,7 @@
 #include "files/rm.h"
 #include "files/script_fs.h"
 #if SOS_HAVE_NATIVE
+#include "shell/lslib_cmd.h"
 #include "make/make_fs.h"
 #endif
 #include "files/sdcard.h"
@@ -3538,6 +3539,7 @@ static const shell_cmd_t commands[] = {
 #endif
 #if SOS_HAVE_NATIVE
     {"native", NULL, native_command, NULL, SHELL_PATH | SHELL_STDIN},
+    {"lslib", NULL, lslib_command, NULL, 0},
 #endif
 #if SOS_HAVE_PYTHON
     {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},

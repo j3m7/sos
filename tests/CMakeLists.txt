@@ -564,7 +564,8 @@ target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 add_test(NAME pin_cmd COMMAND test_pin_cmd)
 
 # `ps` and `kill`: the table, and what of it whom is shown (docs/design/ps-kill.md).
-add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/script/script_opts.c)
+add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/script/script_opts.c
+    ${SOS_ROOT}/src/shell/lslib_cmd.c ${SOS_ROOT}/src/shell/lslib_text.c ${SOS_ROOT}/src/core/parts.c)
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
 add_test(NAME ps_cmd COMMAND test_ps_cmd)
@@ -658,6 +659,12 @@ add_executable(test_core1_stoprule test_core1_stoprule.c ${SOS_ROOT}/src/core/co
 target_include_directories(test_core1_stoprule PRIVATE ${SOS_ROOT}/src)
 add_test(NAME core1_stoprule COMMAND test_core1_stoprule)
 
+# src/core/parts.c, which the test includes: what programs share, in every order of starts and ends
+# (docs/design/shared-code.md §5). And src/shell/lslib_text.c.
+add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/lslib_text.c ${SOS_ROOT}/src/shell/termtext.c)
+target_include_directories(test_parts PRIVATE ${SOS_ROOT}/src)
+add_test(NAME parts COMMAND test_parts)
+
 # src/native/box_check.c and src/core/core1_box_frame.c: a native program's MPU table and addresses, and
 # the frame a call leaves (native.md §4, §5).
 add_executable(test_box_check test_box_check.c ${SOS_ROOT}/src/native/box_check.c
@@ -725,7 +732,8 @@ add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
 set(NATIVE_HOST_SRC test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c
     ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/run_call.c
-    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
+    ${SOS_ROOT}/src/native/codeload.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/files/filehash.c ${SOS_ROOT}/src/files/rootalone.c
+    ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${FS_MEM_SRC})
@@ -734,10 +742,17 @@ add_executable(test_native_host ${NATIVE_HOST_SRC})
 add_executable(test_native_host_timed ${NATIVE_HOST_SRC} ${SOS_ROOT}/src/core/polltime.c)
 target_compile_definitions(test_native_host_timed PRIVATE SOS_TEST_COMMANDS=1)
 foreach(t native_host native_host_timed)
-    target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src)
+    target_include_directories(test_${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/native_core1/include ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_${t} PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native")
+    target_link_libraries(test_${t} PRIVATE wolfcrypt_host)
+    target_link_options(test_${t} PRIVATE -Wl,--wrap=filehash_begin)
     add_test(NAME ${t} COMMAND test_${t})
 endforeach()
+
+# src/files/rootalone.c: is an open file root's alone, so that others may have what is in it?
+add_executable(test_rootalone test_rootalone.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC} ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_rootalone PRIVATE ${SOS_ROOT}/src)
+add_test(NAME rootalone COMMAND test_rootalone)
 
 # src/make/: `make`. Its runs over directories of this PC beside GNU make's over the same.
 find_program(GNU_MAKE NAMES gmake make REQUIRED)
@@ -1274,6 +1289,8 @@ if (BASH_EXE)
     add_test(NAME deps COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/deps-test.sh)
     # tools/worktree.sh drop: refuses a worktree with uncommitted work unless --force (#479).
     add_test(NAME worktree_drop COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/worktree-drop-test.sh)
+    # tools/clean-tmp.sh: which leftovers in a temporary directory go, and which stay.
+    add_test(NAME clean_tmp COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/clean-tmp-test.sh)
     # tools/features.sh's guards: an unknown name, a symlinked lock, the lock's directory (#549).
     add_test(NAME features_names COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/features-names-test.sh)
     # tools/lint-app-versions.py: a changed app has a new number, on a small tree of its own.
@@ -3405,6 +3422,7 @@ sos_fuzz_use(openfiles INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
 
 # A native program's file, and its tables alone.
 sos_fuzz(native_load ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
+sos_fuzz(parts)                                                  # what programs share, step by step
 sos_fuzz(native_elf ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c)
 sos_fuzz(native_fix ${SOS_ROOT}/src/native/load_fix.c)
 # The shell's paths: path_resolve() and path_is_protected() against how the card reads the

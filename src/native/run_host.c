@@ -39,6 +39,7 @@
 #include "files/path.h"
 #include "files/stage.h"
 #include "fs/fs.h"
+#include "native/codeload.h"
 #include "native/run.h"
 #include "net/progconn.h"
 #include "script/script_opts.h"
@@ -46,6 +47,7 @@
 #include "time/timesync.h"
 
 #define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program says what heap it needs
+#define NATIVE_LEAST (64u * 1024)       // ... and at least so much, if its code takes the most of that
 #define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
 #define CLEAR_STEP (16 * 1024u)         // of the code region between two looks at the clock
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `kill`
@@ -59,7 +61,9 @@ typedef struct {
     unsigned piece;                     // the one being read, and how much of it is in
     uint32_t piece_done;
     uint32_t cleared;                   // bytes of the code region, before the first piece
-    char load_error[80];                // why the file couldn't be loaded; "": it could
+    codeload_t *load;                   // one in two parts, while it is loaded; the three above are for the others
+    codeload_has_t has;                 // ... and its code, until its memory has been given back
+    char load_error[128];               // why the file couldn't be loaded; "": it could
     char cut_why[160];                  // its fault, or that it was cut off; "": neither
     bool end_noted;                     // note_end() has looked
     shell_t *owner;                     // whose job it is; NULL once that has gone
@@ -103,6 +107,7 @@ typedef struct {
 
 #define PROGS CORE1_PLACES              // docs/design/two-programs.md
 static prog_t progs[PROGS];
+_Static_assert(PROGS <= PARTS_MAX, "a line in the list of shared parts for each record that can have one (core/parts.h)");
 
 // The program a job is of; NULL when that has gone.
 static prog_t *prog_of(const void *job) {
@@ -137,6 +142,8 @@ static void file_done(prog_t *p) {
     if (p->file_open)
         fs_close(&p->file);
     p->file_open = false;
+    codeload_end(p->load);
+    p->load = NULL;
 }
 
 _Static_assert(NATIVE_LINE == SHELL_LINE_MAX + 1, "a line of the shell's and a newline");
@@ -179,7 +186,10 @@ static void native_row(void *of, core1_row_t *r) {
     r->line = p->job_line;
     if (p->asking && (r->state == CORE1_ROW_RUNS || r->state == CORE1_ROW_WAITS))
         r->state = CORE1_ROW_ASKS;
-    r->mem_bytes = p->task->at.mem.data.end - p->task->at.mem.code.start;
+    // Code that it shares, or may share, is in `lslib` and nobody's here.
+    const load_t *l = &p->task->at;
+    uint32_t bytes = l->apart ? l->mem.data.end - l->mem.data.start + p->has.bytes : l->mem.data.end - l->mem.code.start;
+    r->mem_bytes = (bytes + 1023) & ~1023u;     // `ps` says it in KB; what lies beside code is no whole number of them
     snprintf(r->what, sizeof r->what, "%s", p->desc);
     core1_row_name(r, p->name_at, strlen(p->desc));
 }
@@ -219,9 +229,12 @@ static bool read_at(prog_t *p, uint32_t at, void *to, uint32_t n) {
 }
 
 // The arena without -m. What is wrong with the file is prepare()'s to say.
-static uint32_t own_size(const prog_t *p, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE]) {
+// `code`: what of it lies beside the arena, so that a program that says nothing takes no more memory for that.
+static uint32_t own_size(const prog_t *p, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint32_t code) {
     uint32_t n = load_wish(head, more, fs_size(&p->file), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
-    return n ? n : NATIVE_MEM;
+    if (!n)
+        n = NATIVE_MEM;
+    return n - code >= NATIVE_LEAST && n > code ? n - code : NATIVE_LEAST;
 }
 
 // What of the file its layout needs. NULL, or why it can't be run.
@@ -269,8 +282,12 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     uint32_t len = native_args(NULL, 0, argc, argv, envc, env);
     core1_span_t arena = { (uint32_t)(uintptr_t)mem->arena,
                            (uint32_t)((uintptr_t)mem->arena + mem->arena_len) };
-    why = len ? load_layout(&p->task->at, head, more, fs_size(&p->file), arena, len)
-              : "too many arguments (256 words, 4 KB)";
+    if (!len)
+        why = "too many arguments (256 words, 4 KB)";
+    else if (p->load)
+        why = load_layout_apart(&p->task->at, head, more, fs_size(&p->file), codeload_at(p->load), arena, len);
+    else
+        why = load_layout(&p->task->at, head, more, fs_size(&p->file), arena, len);
     if (!why) {
         p->args = heap_alloc(HEAP_NATIVE, len);
         if (!p->args)
@@ -287,23 +304,15 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     return why;
 }
 
-static const char *size_said(size_t n, char *to, size_t cap) {
-    if (n >= 1024 * 1024)
-        snprintf(to, cap, "%u.%u MB", (unsigned)(n >> 20), (unsigned)((n & 0xfffff) * 10 >> 20));
-    else
-        snprintf(to, cap, "%u KB", (unsigned)(n >> 10));
-    return to;
-}
-
-static const char *no_memory(size_t arena) {
+static const char *no_memory(size_t arena, bool apart) {
     static char why[128];
     char is[16], wants[16];
     if (heap_psram_top_fits(core1_mem_arena_piece(arena)))    // it is SRAM that lacks
         return "not enough memory";
     size_t most = heap_pool_largest_free(HEAP_POOL_PSRAM);
     most = most > CORE1_ARENA_WAY ? most - CORE1_ARENA_WAY : 0;     // what is left for an arena (core1_mem.h)
-    snprintf(why, sizeof why, "not enough memory: %s is free in one piece, it needs %s (native -m <size> asks for less)",
-             size_said(most, is, sizeof is), size_said(arena, wants, sizeof wants));
+    snprintf(why, sizeof why, "not enough memory: %s is free in one piece, it needs %s%s (native -m <size> asks for less)",
+             native_size_said(most, is, sizeof is), native_size_said(arena, wants, sizeof wants), apart ? " beside its code" : "");
     return why;
 }
 
@@ -351,18 +360,22 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
 
     uint8_t head[LOAD_HEAD], more[LOAD_MORE];
     why = read_heads(p, head, more);
+    uint32_t align, code = why ? 0 : load_code(head, more, fs_size(&p->file), &align);
+    if (code)                           // first: what is left is the arena's
+        why = codeload_begin(&p->load, &p->has, &p->file, path, head, more, code, align);
     if (why) {
         file_done(p);
         return why;
     }
     core1_mem_want_t want = { .tag = HEAP_NATIVE, .block = sizeof(native_task_t),
-                              .arena = limit ? limit : own_size(p, head, more), .pool = HEAP_POOL_PSRAM };
+                              .arena = limit ? limit : own_size(p, head, more, code), .pool = HEAP_POOL_PSRAM };
     const core1_mem_t *mem = NULL;
     core1_place_t *place = core1_place_take(&want);
     if (!place)
-        why = core1_places_ending() ? "core 1 is still stopping a program: try again in a second" : no_memory(want.arena);
+        why = core1_places_ending() ? "core 1 is still stopping a program: try again in a second" : no_memory(want.arena, code);
     if (!why) {
         p->place = place;
+        core1_place_beside(place, codeload_give, &p->has);
         mem = core1_place_memory(place);
         p->task = (native_task_t *)(void *)mem->block;
         memset(p->task, 0, sizeof *p->task);
@@ -405,9 +418,10 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->job_line = shell_job_owner(sh);
         place->arg = p->task;
         place->frames = p->task->at.mem.data;
-        place->table = (core1_regions_t){0};
         place->doubles_kept = p->task->doubles;     // zeros: the whole task is
-        why = box_regions(&place->table, &p->task->at.mem, native_fix_at())
+        if (p->load)
+            codeload_go(p->load, p->gen);
+        why = box_regions_loading(&place->table, &p->task->at.mem)
                   ? core1_place_start(place, &(core1_place_job_t){ .kind = &native_kind, .name = short_name(p), .id = p->gen, .of = p })
                   : "its memory can't be protected (a bug)";
     }
@@ -422,6 +436,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->place = NULL;
         if (place)
             core1_place_give(place);
+        else
+            codeload_give(&p->has);
     }
     return why;
 }
@@ -443,8 +459,51 @@ static void note_end(prog_t *p) {
 
 // --- while it runs -----------------------------------------------------------------------------------
 
-// One step of the loading: core 1 has cleared the memory and waits. False: it is over, or the file is bad.
+static bool load_failed(prog_t *p, const char *why) {
+    snprintf(p->load_error, sizeof p->load_error, "%s", why);
+    file_done(p);
+    stop(p);
+    return false;
+}
+
+static bool load_done(prog_t *p) {
+    file_done(p);
+    memcpy((void *)(uintptr_t)p->task->at.stack_top, p->args, p->args_len);
+    heap_release(HEAP_NATIVE, p->args);
+    p->args = NULL;
+    __dmb();
+    p->task->stage = NATIVE_LOADED;
+    core1_place_news(p->place);
+    return false;
+}
+
+// One in two parts: its layout again, now that it is known where its code lies. Core 1 waits, and looks at it after NATIVE_LOADED.
+static const char *place_code(prog_t *p) {
+    uint8_t head[LOAD_HEAD], more[LOAD_MORE];
+    codeload_heads(p->load, head, more);
+    load_t *l = &p->task->at;
+    return load_layout_apart(l, head, more, fs_size(&p->file), codeload_at(p->load), l->mem.data, p->args_len);
+}
+
+static bool load_apart(prog_t *p) {
+    const char *why;
+    uint64_t due;
+    bool cleared = p->task->stage == NATIVE_READY;
+    __dmb();
+    codeload_step_t is = codeload_step(p->load, &p->task->at, p->task->data, sizeof p->task->data, cleared, time_us_64(), &due, &why);
+    if (is == CODELOAD_DONE)
+        why = place_code(p);
+    if (is == CODELOAD_DONE || is == CODELOAD_FAILED)
+        return why ? load_failed(p, why) : load_done(p);
+    if (is == CODELOAD_LATER && due != UINT64_MAX)
+        loop_due(due);
+    return is == CODELOAD_MORE;
+}
+
+// One step of the loading: core 1 has cleared the memory and waits. False: it is over, the file is bad, or it has to wait.
 static bool load_part(prog_t *p) {
+    if (p->load)
+        return load_apart(p);
     const load_t *l = &p->task->at;
     uint8_t *arena = (uint8_t *)(uintptr_t)l->mem.code.start;
     uint32_t code = l->mem.code.end - l->mem.code.start;
@@ -462,24 +521,13 @@ static bool load_part(prog_t *p) {
         uint32_t n = sizeof p->task->data - (part->from + p->piece_done) % sizeof p->task->data;
         if (n > part->len - p->piece_done)
             n = part->len - p->piece_done;
-        if (!read_at(p, part->from + p->piece_done, p->task->data, n)) {
-            snprintf(p->load_error, sizeof p->load_error, "the file can't be read, or was cut short");
-            file_done(p);
-            stop(p);
-            return false;
-        }
+        if (!read_at(p, part->from + p->piece_done, p->task->data, n))
+            return load_failed(p, "the file can't be read, or was cut short");
         memcpy(arena + (part->to - l->mem.code.start) + p->piece_done, p->task->data, n);
         p->piece_done += n;
         return true;
     }
-    file_done(p);
-    memcpy(arena + (l->stack_top - l->mem.code.start), p->args, p->args_len);
-    heap_release(HEAP_NATIVE, p->args);
-    p->args = NULL;
-    __dmb();
-    p->task->stage = NATIVE_LOADED;
-    core1_place_news(p->place);
-    return false;
+    return load_done(p);
 }
 
 static void load_step(prog_t *p) {
@@ -782,7 +830,7 @@ static void poll_task(prog_t *p) {
     if (runs(p)) {
         if (p->file_open && !stopping(p)) {
             __dmb();
-            if (p->task->stage == NATIVE_READY)
+            if (p->task->stage == NATIVE_READY || p->load)      // code apart isn't core 1's to clear
                 load_step(p);
         }
         if (p->conns) {
@@ -1196,7 +1244,7 @@ bool native_stop_user(uint16_t uid) {
 
 void native_command(shell_t *sh, int argc, char **argv) {
     prog_t *p = progs;
-    while (p < progs + PROGS - 1 && p->task)
+    while (p < progs + PROGS - 1 && (p->task || codeload_has(&p->has)))
         p++;                            // with none free start() says so
     int at = 1;
     uint32_t limit = 0;
