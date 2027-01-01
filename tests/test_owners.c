@@ -1129,6 +1129,33 @@ TEST(without_an_adopted_card_the_default_holds) {
 
 // `sd adopt` puts every gate back to root's and its default: a gid it names may be a new group's
 // after `config reset`. A missing one is the mount's to make; one that isn't a file is said.
+// Whatever mode can't be set: the card is either adopted with /var/bin closed, or not adopted.
+TEST(adopt_without_closing_it_is_none) {
+    owners_adopt_report_t rep;
+    unsigned refused = 0, nth = 1;
+    for (bool reached = true; reached && nth < 100; nth++) {
+        former_card();
+        old_file("/var/bin/irc", 0);
+        CHECK_EQ(mount(), FS_OWNERS_OTHER);
+        unsigned before = fs_mem_calls(FS_MEM_SET_MODE);
+        fs_mem_fail(FS_MEM_SET_MODE, nth, FS_IO);
+        said[0] = '\0';
+        bool done = owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep) == OWNERS_ADOPT_DONE;
+        reached = fs_mem_calls(FS_MEM_SET_MODE) - before >= nth;
+        fs_mem_fail(FS_MEM_SET_MODE, 0, FS_OK);
+        if (strstr(said, "adopt: /var/bin can't be closed")) {
+            refused++;
+            CHECK(!done && !rep.programs_closed);
+        }
+        if (done)
+            CHECK(is_dir("/var/bin", 0700, 0));
+        else
+            CHECK_EQ(mount(), FS_OWNERS_OTHER);
+    }
+    CHECK_EQ(refused, 1);
+    CHECK(nth < 100);
+}
+
 TEST(adopt_closes_what_everybody_could_start) {
     owners_adopt_report_t rep;
     former_card();
@@ -1265,5 +1292,6 @@ TEST_MAIN(
     RUN(without_an_adopted_card_the_default_holds);
     RUN(adopt_resets_the_gates);
     RUN(adopt_closes_what_everybody_could_start);
+    RUN(adopt_without_closing_it_is_none);
     RUN(a_gate_that_cant_be_reset_leaves_the_card_not_adopted);
 )

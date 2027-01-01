@@ -300,6 +300,19 @@ static pkgput_result_t stale(pkgput_t *p) {
 }
 
 // The next file of .ready/lib, .ready/man or .ready/bin over its namesake: libraries before the programs that need them.
+// A program (0755) before it gets its name: without what was taken from the one it replaces. So one that root closed
+// (`chmod 700 /var/bin/irc`) stays closed over an update, also if that was while the update waited to be finished.
+// Its own frame: the fs_stat_t.
+static __attribute__((noinline)) fs_err_t as_closed(const fs_cred_t *who, const char *from, const char *to) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, to, &st);
+    if (err != FS_OK)
+        return missing(err) ? FS_OK : err;
+    if (st.kind != FS_KIND_FILE || (st.mode & 0755) == 0755)
+        return FS_OK;
+    return fs_set_mode(who, from, st.mode & 0755);
+}
+
 static pkgput_result_t place(pkgput_t *p, const char *kind) {
     char from[PKGAREA_PATH], name[PKG_PATH_MAX + 1], rest[PKG_PATH_MAX + 16];
     snprintf(rest, sizeof(rest), ".ready/%s", kind);
@@ -311,8 +324,11 @@ static pkgput_result_t place(pkgput_t *p, const char *kind) {
         return PKGPUT_MORE;
     }
     snprintf(rest, sizeof(rest), ".ready/%s%s", kind, name);
-    err = fs_rename(p->area->who, pkgarea_path(p->area, from, "apps/", rest),
-                    pkgarea_path(p->area, p->at, kind, name), FS_RENAME_REPLACE);
+    pkgarea_path(p->area, from, "apps/", rest);
+    pkgarea_path(p->area, p->at, kind, name);
+    err = p->state == PROGRAMS ? as_closed(p->area->who, from, p->at) : FS_OK;
+    if (err == FS_OK)
+        err = fs_rename(p->area->who, from, p->at, FS_RENAME_REPLACE);
     if (err == FS_BUSY && p->state == LIBRARIES) {
         p->err = err;
         return PKGPUT_BUSY;

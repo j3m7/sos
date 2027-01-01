@@ -296,7 +296,7 @@ yasos_libc is left. The heap is SOS's own, by TLSF's method (`sdk/libc/heap/heap
   word of a line, may do so if it is `/var/bin/<name>` and root's alone: the file that was opened, and every directory above it, are
   root's and not writable by others (`files_root_alone()`). [maystart.h](../../src/files/maystart.h) is the one rule, for the start and for
   `which`, `help` and Tab. The file's own `x` bits are asked first, with the starter's rights, so `chmod 700` takes a program from the
-  others, and `pkg` keeps that over an update.
+  others, and `pkg` keeps that over an update: it takes the same bits from the new file just before that gets the name.
   - `byname_run()` marks the shell for the one call of `native_command()`. A typed `native /var/bin/irc`, with or without `-m`, has no
     mark and asks the gate.
   - A shell without a user has the gate only. So has everybody on a card that isn't adopted.

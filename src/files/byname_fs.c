@@ -119,8 +119,8 @@ static bool in_build(byname_kind_t kind) {
 // script_host.c, script_fs.c; start() in native/run_host.c). The caller's. A small handle, in SRAM as head()'s.
 static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     const lookup_t *l = ctx;
-    if (!in_build(kind) && kind != BYNAME_NATIVE)       // gate() says that of a native program
-        return false;
+    if (!in_build(kind))
+        return kind == BYNAME_NATIVE;       // gate() says that of a native program, whatever its mark
     fs_file_t *f = heap_alloc_in(HEAP_FILES, HEAP_FAST, sizeof(*f));
     if (!f)
         return false;

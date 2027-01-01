@@ -478,7 +478,7 @@ TEST(root_installs_for_everyone) {
 
 // What root took from a program stays taken when it is updated, and is so before the new one has the name.
 TEST(an_update_keeps_a_program_closed) {
-    static const struct { unsigned had, has; } modes[] = { {0700, 0700}, {0750, 0750}, {0755, 0755}, {0777, 0755}, {0644, 0644}, {0555, 0555} };
+    static const struct { unsigned had, has; } modes[] = { {0700, 0700}, {0750, 0750}, {0755, 0755}, {0777, 0755}, {0644, 0644}, {0555, 0555}, {0720, 0700} };
     for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
         setup();
         pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
@@ -495,6 +495,54 @@ TEST(an_update_keeps_a_program_closed) {
         run("pkg install /p/foil-1.1.tgz");
         CHECK_EQ(mode_of("/var/bin/foil", 0), 0755);
         clean("/var");
+    }
+}
+
+// Root closes it while an update waits to be finished, wherever that stopped; and a program that is closed is so whatever
+// call fails in an update and in the run that finishes it.
+TEST(a_program_stays_closed_over_an_unfinished_update) {
+    unsigned waited = 0;
+    for (unsigned nth = 1; nth < 12; nth++) {
+        setup();
+        pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+        pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+        pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+        run("pkg install /p/foil-1.0.tgz");
+        fs_mem_fail(FS_MEM_RENAME, nth, FS_IO);
+        run("pkg install /p/foil-2.0.tgz");
+        fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
+        waited += there("/var/apps/.ready");
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/foil", 0700), FS_OK);
+        run("pkg install /p/tui-1.tgz");
+        CHECK_EQ(failed_calls, 0);
+        CHECK_EQ(mode_of("/var/bin/foil", 0), 0700);
+        clean("/var");
+    }
+    CHECK(waited > 1);
+    static const fs_mem_op_t ops[] = {FS_MEM_STAT, FS_MEM_SET_MODE};
+    for (unsigned i = 0; i < 2; i++) {
+        unsigned stopped = 0;
+        for (unsigned nth = 1; nth < 200; nth++) {
+            setup();
+            pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+            pack_to("/p/foil-2.0.tgz", "foil", "2.0", "", foil2, &key_mine);
+            pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+            run("pkg install /p/foil-1.0.tgz");
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/foil", 0700), FS_OK);
+            unsigned before = fs_mem_calls(ops[i]);
+            fs_mem_fail(ops[i], nth, FS_IO);
+            run("pkg install /p/foil-2.0.tgz");
+            bool reached = fs_mem_calls(ops[i]) - before >= nth;
+            fs_mem_fail(ops[i], 0, FS_OK);
+            stopped += there("/var/apps/.ready");
+            CHECK_EQ(mode_of("/var/bin/foil", 0), 0700);
+            run("pkg install /p/tui-1.tgz");
+            CHECK_EQ(mode_of("/var/bin/foil", 0), 0700);
+            clean("/var");
+            if (!reached)
+                break;
+        }
+        CHECK(stopped > 0);
     }
 }
 
@@ -2621,7 +2669,7 @@ TEST(the_apps_packed_here) {
 TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
           RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
-          RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_keeps_a_program_closed); RUN(an_update_takes_the_old_files_away);
+          RUN(root_installs_for_everyone); RUN(a_user_installs_at_home); RUN(an_update_keeps_a_program_closed); RUN(a_program_stays_closed_over_an_unfinished_update); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it);
           RUN(a_library_is_roots); RUN(a_library_without_a_signature); RUN(a_library_for_a_home); RUN(a_library_that_is_being_read); RUN(a_launcher_that_is_being_read); RUN(a_library_opened_too_late_to_be_asked_for); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(what_cant_be_looked_at_is_not_replaced);

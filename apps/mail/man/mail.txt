@@ -27,7 +27,8 @@ DESCRIPTION
     has it ('man secret'). Use an app password if your provider has them.
 
     Each user has their own accounts and mail. Root has none, as root has no
-    secrets. Root has to open /sys/bin/native for you ('man native').
+    secrets. If you installed mail at home, root has to open
+    /sys/bin/native for you ('man native').
 
     Ctrl-C ends the program at any moment. What a sync has done until then
     stays done, and the next one goes on from there.
@@ -236,6 +237,9 @@ SYNCING
 
         cron add every 15m -- native bin/mail sync work
 
+    If root installed it and hasn't opened /sys/bin/native for you, write the
+    line 'mail sync work' into a script, and give cron 'sh <script>'.
+
     Cron stops a user's task after 10 minutes; the next sync goes on from
     there.
 
@@ -282,6 +286,8 @@ MEMORY
     goes. 'native -m 2M' gives the program more, here as root installed it:
 
         native -m 2M /var/bin/mail send work draft-3
+
+    That takes the right to start any program ('man native').
 
 NOTES
     'the secret "work": there is none of that name' means that 'secret add'

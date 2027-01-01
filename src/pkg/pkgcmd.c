@@ -1383,20 +1383,6 @@ static bool begin_unpack(shell_t *sh, job_t *j) {
     return open_archive(sh, j, c);
 }
 
-// The mode of the program that is being written: 0755, without what was taken from the one it replaces. So a program that root
-// closed (`chmod 700 /var/bin/irc`) stays closed over an update, and is so before it has its name. Its own frame: the fs_stat_t.
-static __attribute__((noinline)) fs_err_t program_mode(const job_t *j, unsigned *mode) {
-    fs_stat_t st;
-    char at[PKGAREA_PATH];
-    *mode = 0755;
-    fs_err_t err = fs_stat(j->who, pkgarea_path(&j->area, at, j->file.path, ""), &st);
-    if (err == FS_NOENT || err == FS_NOPATH)
-        return FS_OK;
-    if (err == FS_OK && st.kind == FS_KIND_FILE)
-        *mode &= st.mode;
-    return err;
-}
-
 // The current file is whole: it must be what PKG says.
 static const char *end_file(job_t *j) {
     uint8_t got[WC_SHA256_DIGEST_SIZE];
@@ -1411,13 +1397,9 @@ static const char *end_file(job_t *j) {
     j->seen_n++;
     if (!j->out_open)
         return NULL;
-    unsigned mode = FS_MODE_FILE;
-    fs_err_t err = j->file.path[0] == 'b' ? program_mode(j, &mode) : FS_OK;
-    if (err != FS_OK)
-        return fs_strerror(err);                // not_unpacked() closes it and takes .new away
     j->out_open = false;
     const fs_time_t date = fs_time_s(j->mtime);
-    err = fs_close_as(&j->out, j->who, &date, mode);
+    fs_err_t err = fs_close_as(&j->out, j->who, &date, j->file.path[0] == 'b' ? 0755u : FS_MODE_FILE);
     return err == FS_OK ? NULL : fs_strerror(err);
 }
 

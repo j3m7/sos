@@ -1723,6 +1723,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
     {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"srclate", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"native", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"src", NULL, NULL, NULL, SHELL_HIDDEN},    {"srcbad", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcskip", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcfail", NULL, NULL, NULL, SHELL_HIDDEN}, {"srcno", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
@@ -16002,6 +16003,30 @@ TEST(a_by_name_line_in_the_background_and_timed) {
     CHECK_EQ(bn_ran_n, 2);
 }
 
+// Every way in tells the command that it was a name, and no other line of the same script is told so.
+TEST(a_program_by_its_name_is_told_so_every_way) {
+    bn_as("alice", 1000, "/home/alice");
+    ff_reset();
+    ff_put("/x.sh", "pn-prog one\nnative /var/bin/pn-prog two\npn-prog three > /out\nnative /var/bin/pn-prog four\n");
+    type("sh /x.sh\r");
+    idle(40);
+    CHECK_EQ(bn_ran_n, 4);
+    CHECK(bn_named[0] && !bn_named[1] && bn_named[2] && !bn_named[3] && !sh.by_name);
+    bn_ran_n = 0;
+    type("pn-prog &\r");
+    idle(8);
+    type("native /var/bin/pn-prog &\r");
+    idle(8);
+    type("time pn-prog\r");
+    idle(8);
+    type("say hi | pn-prog\r");
+    idle(8);
+    type("say hi | native /var/bin/pn-prog\r");
+    idle(8);
+    CHECK_EQ(bn_ran_n, 5);
+    CHECK(bn_named[0] && !bn_named[1] && bn_named[2] && bn_named[3] && !bn_named[4] && !sh.by_name);
+}
+
 TEST(a_by_name_command_starts_a_pipe_chain) {
     bn_as("alice", 1000, "/home/alice");
     type("bn-lua z | rdecho\r");
@@ -16977,6 +17002,7 @@ TEST_MAIN(
     RUN(no_card_is_an_unknown_command_as_before);
     RUN(a_by_name_line_keeps_its_redirect_and_pipe_stages);
     RUN(a_by_name_line_in_the_background_and_timed);
+    RUN(a_program_by_its_name_is_told_so_every_way);
     RUN(a_by_name_command_starts_a_pipe_chain);
     RUN(a_lua_app_after_a_pipe_reads_it_and_a_shell_script_is_refused);
     RUN(a_script_line_may_name_a_script);

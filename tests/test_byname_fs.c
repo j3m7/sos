@@ -714,6 +714,9 @@ TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: not in this firmware)\n"
                         "plot: /var/bin/plot (lua)\n"));
     CHECK_EQ(names(""), 1);                             // not offered: it can't run
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/cc", 0644), FS_OK);      // no mark would help it
+    which_("cc", NULL);
+    CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: not in this firmware)\n"));
     CHECK(has("plot"));
 #endif
 }

@@ -97,7 +97,8 @@ DESCRIPTION
 
     WHO MAY START ONE. Everybody may start the programs that root installed,
     by their name: 'irc', or '/var/bin/irc' as the first word of a line, at
-    the prompt, in an 'sh' script, in a schedule. Installed means: a file in
+    the prompt or in an 'sh' script, also one that a schedule runs (an entry
+    itself takes no names: 'man cron'). Installed means: a file in
     /var/bin itself that only root can change, as 'sudo pkg install' puts it
     there, or root's 'cp'. So look at a program before you copy it there. Root
     takes one away from the others with 'chmod 700 /var/bin/irc', or from all
