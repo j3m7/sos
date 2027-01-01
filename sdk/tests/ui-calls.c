@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// ui-calls sizes | own | ask: the calls of libscreen.h that ui.c has no use for. views.sh runs it.
+// ui-calls sizes | own | ask | askpoll: the calls of libscreen.h that ui.c has no use for. views.sh runs it.
 
 #include <errno.h>
 #include <stdio.h>
@@ -41,12 +41,12 @@ static int sizes(void) {
     CHECK(ui_list_cursor(a) == 1 && ui_list_cursor(b) == 2);
     CHECK(ui_list_ask(a, 7, "Name: ", "ann", 10) && !ui_list_ask(a, 8, "Name: ", "", 10) && ui_list_choose(b, 9, "sure? (y/n)", "yn"));
     CHECK(ui_list_key(a, 'e') == UI_NONE && ui_list_key(a, '\r') == UI_ANSWER);
-    ui_answer said = ui_list_answer(a);
-    CHECK(said.id == 7 && !said.cancelled && !strcmp(said.text, "anne"));
+    const ui_answer *said = ui_list_answer(a);
+    CHECK(said->id == 7 && !said->cancelled && !strcmp(said->text, "anne"));
     CHECK(ui_list_key(b, 'x') == UI_NONE && ui_list_key(b, 'Y') == UI_ANSWER);
     said = ui_list_answer(b);
-    CHECK(said.id == 9 && said.choice == 'y' && !said.text);
-    CHECK(ui_list_choose(b, 10, "sure? (y/n)", "yn") && ui_list_key(b, 7) == UI_ANSWER && ui_list_answer(b).cancelled);
+    CHECK(said->id == 9 && said->choice == 'y' && !said->text);
+    CHECK(ui_list_choose(b, 10, "sure? (y/n)", "yn") && ui_list_key(b, 7) == UI_ANSWER && ui_list_answer(b)->cancelled);
     CHECK(ui_list_key(a, UI_KEY_RESIZED) == UI_NONE && ui_list_key(a, 'q') == UI_QUIT);
     ui_list_free(a);
     ui_list_free(b);
@@ -168,6 +168,32 @@ static int own_screen(void) {
     return ui_interrupted() ? 130 : 1;
 }
 
+// --- a program that looks at the keys itself -----------------------------------------------------------------
+
+static size_t many(void *ctx) { return (void)ctx, 5000; }
+static void number(void *ctx, size_t i, char *out, size_t cap, size_t cols) { (void)ctx, (void)cols, snprintf(out, cap, "%d", (int)i + 1); }
+
+// With `poll` it never waits in ui_key() while something else could come, as a program with a connection.
+static int ask(bool poll) {
+    ui_rows r = { .size = sizeof r, .count = many, .row = number };
+    ui_list *l = ui_list_new("keys", &r, NULL, NULL);
+    if (!l || ui_open() < 0)
+        return perror("ask"), 1;
+    int key, steps = 0;
+    for (;;) {
+        bool busy = ui_screen_busy(ui_list_screen(l));
+        key = ui_key(ui_list_screen(l), poll && busy ? 0 : -1);
+        if (key == UI_IDLE)
+            steps++;
+        else if (key == UI_FAILED || ui_list_key(l, key) == UI_QUIT)
+            break;
+    }
+    ui_close();
+    return printf("row %d, %s\n", (int)ui_list_cursor(l) + 1, steps ? "in steps" : "at once"), key == UI_FAILED;
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && argv[1][0] == 'a')
+        return ask(!strcmp(argv[1], "askpoll"));
     return argc > 1 && !strcmp(argv[1], "own") ? own_screen() : sizes();
 }

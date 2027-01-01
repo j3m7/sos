@@ -28,11 +28,14 @@ _Static_assert(UI_BOLD == LIST_BOLD && UI_DIM == LIST_DIM && UI_UNDERLINE == LIS
 struct ui_screen {
     screen_t *scr;
     void (*resize)(void *of, int rows, int cols);
+    bool (*busy)(const void *of);               // a search is under way; NULL: there is none
+    void (*step)(void *of, uint64_t now_us);
     void *of;
 };
 struct ui_list {
     ui_screen on;
     list_t l;
+    ui_answer answer;
 };
 struct ui_pager {
     ui_screen on;
@@ -77,8 +80,19 @@ void ui_ctrl_c_ends(void) { view_ctrl_c_ends(); }
 bool ui_interrupted(void) { return view_interrupted(); }
 void ui_ctrl_c_in_turn(bool on) { view_ctrl_c_in_turn(on); }
 
+bool ui_screen_busy(const ui_screen *s) { return s->busy && s->busy(s->of); }
+
 int ui_key(ui_screen *s, int ms) {
-    int key = view_key(s->scr, ms);
+    int key;
+    for (;;) {
+        bool busy = ui_screen_busy(s);
+        key = busy ? view_key_stop(s->scr) : view_key(s->scr, ms);
+        if (!busy || key != KEYS_NONE)
+            break;
+        s->step(s->of, view_now_us());
+        if (ms >= 0)
+            return UI_IDLE;
+    }
     if (key == KEY_RESIZED)
         s->resize(s->of, view_rows(), view_cols());
     return key;
@@ -87,6 +101,8 @@ int ui_key(ui_screen *s, int ms) {
 // --- a list ------------------------------------------------------------------------------------------
 
 static void resize_list(void *l, int rows, int cols) { list_resize(l, rows, cols); }
+static bool busy_list(const void *l) { return list_busy(l); }
+static void step_list(void *l, uint64_t now_us) { list_step(l, now_us); }
 
 ui_list *ui_list_new(const char *title, const ui_rows *rows, const char *keys, const int *codes) {
     ui_rows r;
@@ -97,7 +113,7 @@ ui_list *ui_list_new(const char *title, const ui_rows *rows, const char *keys, c
     ui_list *l = malloc(sizeof *l);
     if (!l)
         return NULL;
-    l->on = (ui_screen){ list_screen(&l->l), resize_list, &l->l };
+    l->on = (ui_screen){ list_screen(&l->l), resize_list, busy_list, step_list, &l->l };
     list_init(&l->l, title, (list_source_t){ .count = r.count, .row = r.row, .attr = r.attr, .window = r.window, .ctx = r.ctx }, keys);
     list_bind(&l->l, codes);
     return l;
@@ -111,8 +127,8 @@ int ui_list_key(ui_list *l, int key) {
     return did == (int)LIST_RESIZE ? UI_NONE : did;     // SOS says a new size by itself
 }
 int ui_list_next(ui_list *l, int ms) {
-    int did = list_next(&l->l, ms);
-    return did == (int)LIST_RESIZE ? UI_NONE : did;
+    int key = ui_key(&l->on, ms);
+    return key == UI_FAILED || key == UI_IDLE ? key : ui_list_key(l, key);
 }
 ui_screen *ui_list_screen(ui_list *l) { return &l->on; }
 int ui_list_last_key(const ui_list *l) { return list_last_key(&l->l); }
@@ -128,14 +144,17 @@ void ui_list_message(ui_list *l, const char *text) { list_message(&l->l, text); 
 bool ui_list_has_message(const ui_list *l) { return list_has_message(&l->l); }
 bool ui_list_ask(ui_list *l, int id, const char *label, const char *prefill, size_t most) { return list_ask(&l->l, id, label, prefill, most); }
 bool ui_list_choose(ui_list *l, int id, const char *question, const char *keys) { return list_choose(&l->l, id, question, keys); }
-ui_answer ui_list_answer(const ui_list *l) {
+const ui_answer *ui_list_answer(ui_list *l) {
     const list_answer_t *a = list_answer(&l->l);
-    return (ui_answer){ .id = a->id, .cancelled = a->cancelled, .text = a->text, .choice = a->choice };
+    l->answer = (ui_answer){ .id = a->id, .cancelled = a->cancelled, .text = a->text, .choice = a->choice };
+    return &l->answer;
 }
 
 // --- a pager -----------------------------------------------------------------------------------------
 
 static void resize_pager(void *p, int rows, int cols) { pager_resize(p, rows, cols); }
+static bool busy_pager(const void *p) { return pager_busy(p); }
+static void step_pager(void *p, uint64_t now_us) { pager_step(p, now_us); }
 
 ui_pager *ui_pager_new(const char *name, const ui_text *text, const char *keys, const int *codes) {
     ui_text t;
@@ -147,7 +166,7 @@ ui_pager *ui_pager_new(const char *name, const ui_text *text, const char *keys, 
     pager_source_t from = { .read = t.read ? t.read : pager_read_mem, .ctx = t.ctx, .size = t.length };
     if (!pager_init(&p->p, name, from, 0))
         return free(p), errno = ENOMEM, NULL;
-    p->on = (ui_screen){ pager_screen(&p->p), resize_pager, &p->p };
+    p->on = (ui_screen){ pager_screen(&p->p), resize_pager, busy_pager, step_pager, &p->p };
     p->keys = keys ? keys : "";
     p->codes = codes;
     p->key = 0;
@@ -183,19 +202,8 @@ int ui_pager_key(ui_pager *p, int key) {
 }
 
 int ui_pager_next(ui_pager *p, int ms) {
-    bool busy = pager_busy(&p->p);
-    int key = busy ? view_key_stop(p->on.scr) : view_key(p->on.scr, ms);
-    if (key == VIEW_FAILED)
-        return UI_FAILED;
-    if (key == KEY_RESIZED)
-        pager_resize(&p->p, view_rows(), view_cols());
-    else if (key != KEYS_NONE)
-        return ui_pager_key(p, key);
-    else if (!busy)
-        return UI_IDLE;
-    else
-        pager_step(&p->p, view_now_us());
-    return UI_NONE;
+    int key = ui_key(&p->on, ms);
+    return key == UI_FAILED || key == UI_IDLE ? key : ui_pager_key(p, key);
 }
 
 ui_screen *ui_pager_screen(ui_pager *p) { return &p->on; }
@@ -219,7 +227,7 @@ ui_edit *ui_edit_new(const char *name, size_t length, size_t limit, char **text)
     *text = editor_open(&e->e, name, length, limit, true);
     if (!*text)
         return ui_edit_free(e), errno = ENOMEM, NULL;
-    e->on = (ui_screen){ editor_screen(&e->e), resize_edit, &e->e };
+    e->on = (ui_screen){ .scr = editor_screen(&e->e), .resize = resize_edit, .of = &e->e };
     return e;
 }
 
@@ -305,7 +313,7 @@ ui_screen *ui_screen_new(const ui_drawing *d) {
     memset(&o->s, 0, sizeof o->s);
     o->d = known;
     screen_init(&o->s, begin, render, cursor, o);
-    o->on = (ui_screen){ &o->s, resize_own, &o->s };
+    o->on = (ui_screen){ .scr = &o->s, .resize = resize_own, .of = &o->s };
     return &o->on;
 }
 

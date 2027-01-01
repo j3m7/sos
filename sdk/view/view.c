@@ -248,7 +248,8 @@ static int more_keys(unsigned ms) {
     return n;
 }
 
-int view_key(screen_t *s, int ms) {
+// *skipped: SOS gave a key that isn't known here, from newer firmware.
+static int key_or_skip(screen_t *s, int ms, bool *skipped) {
     if (interrupted)
         return was_interrupted();
     if (is_new(s))
@@ -277,7 +278,38 @@ int view_key(screen_t *s, int ms) {
         for (int i = next_key; i < (in_turn ? next_key + 1 : n_keys); i++)
             if (keys[i] == 0x03)
                 return was_interrupted();
-    return key_of(keys[next_key++]);
+    int key = key_of(keys[next_key++]);
+    *skipped = key == KEYS_NONE;
+    return key;
+}
+
+int view_key(screen_t *s, int ms) {
+    bool skipped;
+    int key;
+    do {
+        skipped = false;
+        key = key_or_skip(s, ms, &skipped);
+    } while (skipped);
+    return key;
+}
+
+#define KEYS_ROOM (int)(sizeof keys / sizeof keys[0])
+
+// Keys looked through for one that stops a search, and kept behind those at `keys`; what doesn't fit is lost. *stop: the first such
+// key, or 0; what came before it is dropped. A new size isn't kept unless there is a stop: it changes no other key's place.
+static void sift(const uint32_t *k, int n, uint32_t *stop, bool *resized) {
+    for (int i = 0; i < n; i++) {
+        if (!*stop && (k[i] == 0x03 || k[i] == 0x07)) {
+            *stop = k[i];
+            n_keys = n_rest = 0;
+            if (*resized)
+                keys[n_keys++] = SOS_KEY_RESIZE;
+        } else if (!*stop && k[i] == SOS_KEY_RESIZE) {
+            *resized = true;
+        } else if (n_keys < KEYS_ROOM) {
+            keys[n_keys++] = k[i];
+        }
+    }
 }
 
 int view_key_stop(screen_t *s) {
@@ -287,26 +319,26 @@ int view_key_stop(screen_t *s) {
         return KEY_RESIZED;
     if (show(s) < 0)
         return VIEW_FAILED;
-    n_keys -= next_key;
-    memmove(keys, keys + next_key, (size_t)n_keys * sizeof keys[0]);
-    next_key = 0;
-    if (n_keys + SOS_SCREEN_KEYS_MAX <= (int)(sizeof keys / sizeof keys[0]) && more_keys(0) < 0)
-        return VIEW_FAILED;
-    for (int i = 0; i < n_keys; i++) {
-        uint32_t k = keys[i];
-        if (k == 0x03 && ctrl_c_ends)
-            return was_interrupted();
-        if (k == 0x03 || k == 0x07) {
-            next_key = i + 1;
-            n_rest = 0;
-            return (int)k;
-        }
-        if (k == SOS_KEY_RESIZE) {              // it changes no other key's place in the order
-            memmove(keys + i, keys + i + 1, (size_t)(--n_keys - i) * sizeof keys[0]);
-            return KEY_RESIZED;
-        }
+    int first = next_key, held = n_keys - next_key;
+    uint32_t stop = 0;
+    bool resized = false;
+    n_keys = next_key = 0;
+    sift(keys + first, held, &stop, &resized);
+    if (!stop) {                // also with no room left: a stop has to get through
+        int n = ask(SOS_CALL_SCREEN_KEY, &got, sizeof got, 0);
+        if (n < 0)
+            return n_keys = 0, VIEW_FAILED;
+        n_rows = got.rows;
+        n_cols = got.cols;
+        sift(got.key, n, &stop, &resized);
     }
-    if (!n_keys || n_rest || (keys[0] != 'q' && keys[0] != 0x11 && keys[0] != 0x18))
+    if (stop == 0x03 && ctrl_c_ends)
+        return was_interrupted();
+    if (stop)
+        return (int)stop;
+    if (resized)
+        return KEY_RESIZED;
+    if (!n_keys || n_rest || (keys[0] != 'q' && keys[0] != 'Q' && keys[0] != 0x11 && keys[0] != 0x18))
         return KEYS_NONE;
     return (int)keys[next_key++];
 }

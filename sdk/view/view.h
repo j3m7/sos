@@ -42,8 +42,8 @@ uint64_t view_now_us(void);
 // paste, it shows `s` once for 64 of them; it never waits before `s` is shown.
 int view_key(screen_t *s, int ms);
 // The same while a search runs in `s`, without waiting: only what stops that, and the other keys stay for view_key(). Ctrl-C
-// and Ctrl-G come at once, and what was typed before them is dropped; q, Ctrl-Q and Ctrl-X when they are next; KEY_RESIZED.
-// 256 keys can wait: with so many there, no more are read until the search is over.
+// and Ctrl-G come at once, and what was typed before them is dropped; q, Q, Ctrl-Q and Ctrl-X when they are next; KEY_RESIZED.
+// 256 keys can wait: of more than that the last are lost, but a stop among them isn't.
 int view_key_stop(screen_t *s);
 
 // From now on Ctrl-C makes view_key() fail, at once and every time after, whatever keys wait before it (256): each loop leaves

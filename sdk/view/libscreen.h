@@ -15,6 +15,8 @@
 //   - a name stays, and means the same. New ones are added (offers.txt);
 //   - a structure that a program fills in begins with its own size. Fields are added at its end, and zero there is always what
 //     the library did before. One with a field set that the library doesn't know is refused: errno is ENOSYS;
+//   - a structure that the library gives the address of is the library's, and may get more fields at its end: don't copy it
+//     whole, and don't count on its size;
 //   - a newer library may return answers and keys that aren't listed here: skip what you don't know.
 // Nothing here may be used in two programs' memory or by two at once: a program has one screen.
 
@@ -65,7 +67,11 @@ int ui_screen_cols(const ui_screen *s);
 // Shows `s` and waits for a key, `ms` at most, below 0 for ever: the key, UI_IDLE or UI_FAILED. For programs that look at keys
 // before the list, pager or editor does, which then gets them from ui_list_key() and the like; ui_list_next() and the others do
 // both. One screen over another is just another `s`. The new size is in it already when UI_KEY_RESIZED comes.
+// A search under way in `s` goes on in here: with `ms` from 0 on it is one step of it, then UI_IDLE. Keys typed meanwhile wait
+// for its end, 256 of them, but Ctrl-C and Ctrl-G stop it at once and drop what was typed before; q when it is the next key.
 int ui_key(ui_screen *s, int ms);
+// A search is under way: a program that waits for something else too (a connection) doesn't, and calls with 0 again.
+bool ui_screen_busy(const ui_screen *s);
 int ui_unshift(int key);                // an arrow or the like with Shift as the key without it, any other as it is
 
 // Ctrl-C is a key, 0x03: it stops a search, copies in the editor and leaves the pager. After this it ends the program: each
@@ -98,8 +104,7 @@ typedef struct {
 // both are kept by address. NULL and errno if it can't be made.
 ui_list *ui_list_new(const char *title, const ui_rows *rows, const char *keys, const int *codes);
 void ui_list_free(ui_list *l);          // NULL too
-// Shows the list, waits for a key and does what it says, or a step of a search. Keys typed while a search runs wait for its
-// end, but Ctrl-C, Ctrl-G or q stop it.
+// Shows the list, waits for a key as ui_key() does, and does what it says.
 int ui_list_next(ui_list *l, int ms);
 int ui_list_key(ui_list *l, int key);   // the same for a key of ui_key()
 ui_screen *ui_list_screen(ui_list *l);
@@ -125,7 +130,7 @@ typedef struct {
 // are kept by address. False, and nothing is asked, while a search or another question has that row. UI_ANSWER comes later.
 bool ui_list_ask(ui_list *l, int id, const char *label, const char *prefill, size_t most);
 bool ui_list_choose(ui_list *l, int id, const char *question, const char *keys);
-ui_answer ui_list_answer(const ui_list *l);
+const ui_answer *ui_list_answer(ui_list *l);           // until the next key
 
 // A page of `n` rows of text, until q, Left, Enter, h or ?. 0, or UI_FAILED. One at a time.
 int ui_page(const char *title, const char *const *row, size_t n);
@@ -190,7 +195,9 @@ size_t ui_line_row(const ui_line *l, const char *prompt, char *out, size_t n, si
 typedef struct {
     size_t size;                        // sizeof(ui_drawing)
     void (*begin)(void *ctx);           // before the rows of a frame, or NULL
-    // Row r, from 0, added to `out` at n with the functions below, `cols` columns at most; returns the new n.
+    // Row r, from 0, added to `out` at n with the functions below; returns the new n. There is room for `cols` columns of
+    // theirs, 12 bytes each at most, and never for more: what is put twice, or past the edge, counts too. No escape sequences
+    // of the program's own: what they do isn't promised.
     size_t (*row)(void *ctx, int r, char *out, size_t n, size_t cols);
     bool (*cursor)(void *ctx, int *row, int *col);      // from 1. False, or NULL: none is shown
     void *ctx;
@@ -200,7 +207,7 @@ ui_screen *ui_screen_new(const ui_drawing *d);
 void ui_screen_free(ui_screen *s);      // of ui_screen_new() only
 void ui_screen_changed(ui_screen *s);   // draw it again: only rows that differ are sent
 
-size_t ui_put(char *out, size_t n, const char *s, size_t len);         // as it is: nothing a terminal acts on
+size_t ui_put(char *out, size_t n, const char *s, size_t len);         // as it is: only what a terminal shows as itself
 size_t ui_put_text(char *out, size_t n, const char *s, size_t cols, size_t *used);      // *used: its columns, or NULL
 // The line at s, to its end or a '\n', from column `from` on.
 size_t ui_put_line(char *out, size_t n, const char *s, size_t len, size_t from, size_t cols);

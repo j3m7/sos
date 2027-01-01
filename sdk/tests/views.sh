@@ -92,7 +92,8 @@ has "line <8>40<0> of the text"
 # A page of text over it, left with q; nothing else of it stays.
 keys "30x6 h show q show q" t
 has "e edits it"
-[ "$(grep -c '^e edits it$' "$work/out")" = 1 ] && [ "$(grep -c '^line 3 of the text$' "$work/out")" = 2 ]
+[ "$(grep -c '^e edits it$' "$work/out")" = 1 ]
+[ "$(grep -c '^line 3 of the text$' "$work/out")" = 2 ]
 for key in h "?" left enter; do                                     # each leaves it: the list is there again
     keys "30x6 h $key show q" t
     has "line 3 of the text"
@@ -113,8 +114,14 @@ keys "60x6 [ / 4 0 0 0 enter j j ] marks q" n
 grep -q '^<8>4002 *<0>$' "$work/out" || { echo "$level: keys typed ahead of a search"; cat "$work/out"; exit 1; }
 keys "60x6 [ / 4 0 0 0 enter j j ctrl-g j ] marks q" n
 grep -q '^<9>2 *<0>$' "$work/out" || { echo "$level: a stop among keys typed ahead"; cat "$work/out"; exit 1; }
-keys "60x6 [ / 4 0 0 0 enter j q ]" n
-[ $status = 0 ] && grep -qx 4001 "$work/out"
+# So many that no more can wait: the stop gets through.
+keys "60x6 [ / z z enter j*250 ] !j*70 !ctrl-g show q" n
+has "stopped"
+keys "60x6 [ / z z enter j*250 ] !j*70 !ctrl-c show q" n end
+[ "$(grep -c "not found" "$work/out")" = 0 ]
+keys "60x6 [ / 4 0 0 0 enter j q ] .500" n          # the pause: keys that haven't come yet, not the end of all
+[ $status = 0 ]
+grep -qx 4000 "$work/out"                            # the search had ended, and j q came together: not drawn between
 if [ "$level" != views ]; then                         # its pager's loop isn't the library's
     seq 20000 > "$work/root/l"
     keys "60x6 enter [ / 1 5 0 0 0 enter j j ] show q q" l
@@ -176,7 +183,8 @@ keys "" t
 [ $status = 131 ]
 status=0
 env -u KEYS "${PYTHON:-python3}" tools/run.py .. "$work/root" "out/views$level" t > "$work/out" 2>&1 || status=$?
-[ $status = 1 ] && grep -q '^screen: ' "$work/out"
+[ $status = 1 ]
+grep -q '^screen: ' "$work/out"
 echo "$level: the list, the pager and the editor show and take keys as in the firmware"
 [ "$level" != views ] || exit 0
 
@@ -200,4 +208,9 @@ diff - "$work/first" << 'EOF' || { echo "$level: another screen of its own"; exi
 > hXél
 EOF
 has " own                    40 x 6, 1 typed"
+# A search goes on in ui_key() too, also for a program that waits for something else beside.
+calls "60x6 / 4 9 9 9 enter j q" ask
+has "row 5000, at once"
+calls "60x6 / 4 9 9 9 enter j q" askpoll
+has "row 5000, in steps"
 echo "$level: the library's other calls do what they say"

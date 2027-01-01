@@ -49,6 +49,9 @@ def compare(library, listed, archive, headers, start=frozenset(), prefix=None):
         text = "".join(re.sub(r"//[^\n]*", "", h.read_text()) for h in headers)
         wrong += [f"{n}: declared, and the library hasn't got it" for n in sorted(set(re.findall(rf"\b{prefix}\w+(?=\()", text)) - has)]
         wrong += [f"{n}: a name without {prefix}" for n in names if not n.startswith(prefix)]
+    shown = subprocess.run(["readelf", "-W", "--dyn-syms", sdk / f"out/{library}.so.1"], capture_output=True, text=True, check=True).stdout
+    shown = {f[7] for f in map(str.split, shown.splitlines()) if len(f) == 8 and f[4] in ("GLOBAL", "WEAK") and f[6] != "UND"}
+    wrong += [f"{n}: {library}.so.1 and {listed} differ in it" for n in sorted(shown ^ set(names))]
     package = f"apps/{library}/PKG.in"
     version = re.search(r"^version: (\d+)\.(\d+)\.", (sdk.parent / package).read_text(), re.M)
     newest = max(tuple(map(int, o[1].split("."))) for o in offered if len(o) == 2)
