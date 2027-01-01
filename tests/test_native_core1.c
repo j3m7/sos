@@ -32,7 +32,8 @@ static bool faults_ok = true;
 bool box_faults_ok(void) { return faults_ok; }
 core1_pulse_t core1_pulse;
 static core1_place_t place;
-void loop_wake(uint32_t classes) { (void)classes; }
+static uint32_t woken;                   // since the last answer
+void loop_wake(uint32_t classes) { woken |= classes; }
 
 // What the linker gives on a board. The routine isn't run from here: core1_place_go() calls it.
 __asm__(".section native_fix,\"a\"\n.balign 32\n.space 60\n.global native_fix_back\nnative_fix_back: .short 0xdf00\n.short 0xde00\n.previous\n");
@@ -85,6 +86,7 @@ static void drain(void) {
 
 // Core 0's file calls: what was asked, and answers that say how much of `data` they fill.
 static openfiles_req_t mails[16];
+static uint32_t mail_woke[16];          // ... and what that woke the loop for
 static uint8_t mail_data[SOS_IO_MAX];
 static unsigned n_mails;
 static openfiles_ans_t mail_answer;
@@ -94,6 +96,8 @@ static void answer_mail(void) {
     if (t.mail != NATIVE_ASKED || !core0_answers)
         return;
     CHECK_EQ(place.waiting, CORE1_WAIT_CORE0);
+    mail_woke[n_mails % 16] = woken & (WAKE_CORE1 | WAKE_FILE_CALL);
+    woken = 0;
     mails[n_mails++ % 16] = t.req;
     memcpy(mail_data, aside.data, sizeof mail_data);
     memset(aside.data, 0x3c, sizeof aside.data);
@@ -442,6 +446,16 @@ TEST(file_calls) {
     for (uint32_t i = 0; i < 300; i++)                  // the answer went where it was wanted, and no further
         CHECK_EQ(arena[heap - BASE + i], i < 100 ? 0x3c : 0);
     CHECK_EQ(t.mail, NATIVE_NO_MAIL);
+    for (unsigned i = 1; i < 5; i++)                    // (the first has the start's wakes too)
+        CHECK_EQ(mail_woke[i], WAKE_FILE_CALL);
+    // What a shell, a screen or a connection has a part in wakes as everything else of core 1's.
+    fresh();
+    mail_answer = (openfiles_ans_t){ .value = 0 };
+    CHECK_EQ(go("hello.elf", (call_t[]){ { .number = SOS_CALL_FSYNC, .a = { 3 } }, { .number = SOS_CALL_READ, .a = { 0, heap, 1 } },
+                                         { .number = SOS_CALL_CLOSE, .a = { SOS_CONN_FIRST } }, { .number = SOS_CALL_SCREEN_CLOSE }, EXIT(0) }, 5),
+             NATIVE_EXITED);
+    CHECK_EQ(n_mails, 4);
+    CHECK_EQ(mail_woke[1] | mail_woke[2] | mail_woke[3], WAKE_CORE1);
     // Less than it has room for: the rest isn't touched.
     fresh();
     mail_answer = (openfiles_ans_t){ .value = 10, .len = 10 };

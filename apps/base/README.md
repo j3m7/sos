@@ -1,26 +1,47 @@
 # base: commands of SOS as programs
 
 The full-screen commands that are to leave the firmware, in C over the shared library [`libscreen`](../libscreen/README.md), for a Pico
-Plus 2 W. So far `less`; `edit` and `man` follow. There is no package of them yet: `pkg` refuses one with the name of a built-in command, and `less`
-is one. Until the built-in goes, the program is started by its path:
+Plus 2 W. So far `less` and `edit`; `man` follows. There is no package of them yet: `pkg` refuses one with the name of a built-in command, and both
+are that. Until the built-ins go, the programs are started by their path:
 
 ```
 /var/bin/less <file>
 <command> | /var/bin/less
+/var/bin/edit <file>
 ```
 
-It needs the packages `libc` and `libscreen`, 1.1.0 or later. An older `libscreen` can't show a pipe: the program then says "Function not implemented".
+They need the packages `libc`, and `libscreen` 1.2.0 or later (1.1.0 for `less`): with an older one they don't start, and SOS says what is missing. `edit`
+needs a firmware that knows unfinished files (after 1 January 2027), or it saves nothing.
 
 ## less
 
 It has the keys and the search of the built-in `more` (`man more`), as its pager is the same source.
 
-- **A file** is read as it is looked at, whatever its size.
-- **A pipe** can be read while more of it arrives; `F` stays at its end. 256 KB are kept, where the built-in keeps 32: then it reads no more, and the text says so.
+- **A file** is read as it is looked at, so it may be large (up to 4 GB).
+- **A pipe** can be read while more of it arrives; `F` stays at its end. 256 KB are kept, where the built-in keeps 32. Then it reads no more, and the end of the text says so, as it does when the rest can't be read.
 - **Ctrl-C** first stops reading a pipe that still brings something, and leaves after that. `q` leaves at once.
 - **Without a terminal,** in the middle of a pipe or with its output in a file, it passes the text on as `cat` does.
 
-## Building it
+## edit
 
-On a Linux PC, with the compiler and the libraries built as [cc's README](../cc/README.md) says: `apps/base/build.sh ../sos-cc -O2 <directory>`.
-Its tests are `tests/less.sh`, part of `just test-sdk`.
+It has the keys of the built-in `edit` (`man edit`), as its editor is the same source, and saves in the same steps: the text goes to `<file>.~save`, is
+named `<file>.~edit` once it is whole and on the card, and then replaces the file. So whenever the power goes, the last text saved is whole under one name or another,
+and the next start opens it and says so. What differs from the built-in:
+
+- **The text may grow to 128 KB,** whatever its size was when it was opened.
+- **It opens every file that its user may read,** also those under `/sys` and `/var/conf`. The text is then in the PSRAM while it is edited, where the built-in keeps those in the chip's own memory.
+- **A program that is ended in the middle of a save** leaves no half `.~save`: SOS removes it. After a power cut it stays, as with the built-in.
+- **A file that was deleted while root edited it** comes back as root's, with its old mode. `edit` says so when the file's owner has changed.
+
+## Building them
+
+On a Linux PC, from the top of this repository:
+
+```
+sdk/tools/build-cc.sh build-cc          # the compiler, once
+sdk/tools/libc.sh build-cc              # the two libraries
+sdk/tools/screen-so.sh build-cc
+apps/base/build.sh build-cc -O2 <directory>
+```
+
+The tests are `tests/less.sh` and `tests/edit.sh`, part of `just test-sdk`.

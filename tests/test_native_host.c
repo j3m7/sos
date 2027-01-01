@@ -491,9 +491,31 @@ static unsigned n_used;
 void meter_memory(meter_id_t id, const meter_memory_t *m) { CHECK(id == metered || id == 0 || id == 7); used_most = *m; n_used++; }
 static bool gate_shut, chip_open, no_cred;
 static uint32_t tick;                   // what each look at the clock takes
-uint64_t time_us_64(void) { return now += tick; }
+uint64_t time_us_64(void) {
+    static uint64_t last;               // a pass that waits for a clock that stands would never end: it fails instead
+    static unsigned stands;
+    now += tick;
+    stands = now == last ? stands + 1 : 0;
+    last = now;
+    if (stands > 20000000) {
+        fprintf(stderr, "test_native_host: a pass of core 0 doesn't end\n");
+        abort();
+    }
+    return now;
+}
 void core0_turn(void) {}
-void loop_wake(uint32_t classes) { (void)classes; }
+static uint32_t woken;
+void loop_wake(uint32_t classes) { woken |= classes; }
+static bool (*following)(uint64_t at);  // what the programs do while core 0 looks for a next request; false: the loop is wanted
+bool loop_wanted(uint32_t own, uint64_t at) {
+    CHECK_EQ(own, WAKE_FILE_CALL);
+    return !following || !following(at);
+}
+static bool from_outside;
+bool loop_woken_by(uint32_t classes) { CHECK_EQ(classes, WAKE_OUTSIDE); return from_outside; }
+void loop_take(uint32_t classes) { woken &= ~classes; }
+static unsigned rests;
+void loop_rest_follows(void) { rests++; }
 static uint64_t due_at;
 static bool in_loop;                    // main_loop(): what a pass asks for counts as on a board, the earliest
 void loop_due(uint64_t at) { due_at = in_loop && due_at < at ? due_at : at; }
@@ -1116,6 +1138,52 @@ TEST(how_it_ends) {
 }
 
 // Every refusal and failure before core 1 has it.
+// Nothing of it is read before the answer, and who is refused gets one. By name, a program that root installed needs no gate.
+TEST(who_may_start_it) {
+    fresh();
+    gate_shut = true;
+    fs_set_card_owners(FS_OWNERS_OURS);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/var/bin"), FS_OK);
+    CHECK_EQ(fs_mem_put("/var/bin/prog", file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/prog", 0755), FS_OK);
+    static const struct { const char *line; bool by_name; unsigned mode; const char *why; } tries[] = {
+        { "native /var/bin/prog", false, 0755, "not allowed (ls -l /sys/bin/native)" },
+        { "native -m 64K /var/bin/prog", false, 0755, "not allowed (ls -l /sys/bin/native)" },
+        { "native /prog", true, 0755, "not allowed (ls -l /sys/bin/native)" },
+        { "native /var/bin/prog", true, 0700, "permission denied" },
+        { "native /var/bin/prog", true, 0775, "not allowed (ls -l /sys/bin/native)" },
+        { "native /none", true, 0755, "no such file" },
+        { "native", true, 0755, "usage" },
+    };
+    for (size_t i = 0; i < sizeof tries / sizeof *tries; i++) {
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/prog", tries[i].mode), FS_OK);
+        failed = false;
+        said[0] = '\0';
+        fs_mem_fail(FS_MEM_READ, 1, FS_IO);             // would be said instead, if it were read
+        sh.by_name = tries[i].by_name;
+        native(tries[i].line);
+        fs_mem_fail(FS_MEM_READ, 0, FS_OK);
+        if (!strstr(said, tries[i].why))
+            printf("%u: %s", (unsigned)i, said);
+        CHECK(failed && !job && strstr(said, tries[i].why));
+        CHECK(!sh.by_name);                             // it was this command's only
+        nothing_held();
+    }
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/prog", 0755), FS_OK);
+    failed = false;
+    said[0] = '\0';
+    sh.by_name = true;
+    native("native /var/bin/prog");
+    CHECK(!failed && job && !said[0] && !sh.by_name);
+    loaded();
+    core1_ends(NATIVE_EXITED, 0);
+    CHECK(!step(false));
+    CHECK(!failed);
+    nothing_held();
+}
+
 TEST(refusals) {
     static bool *const flags[] = { &gate_shut, &chip_open, &no_cred, &no_stack, &no_memory, &no_start };
     static const char *const why[] = {
@@ -3540,6 +3608,212 @@ TEST(two_at_once) {
     all_over();
 }
 
+// --- requests for files that follow one another, in one pass ---------------------------------------------------
+
+// Their ends, with the file each has open.
+static void ends_with_files(void) {
+    for (unsigned i = 0; i < CORE1_PLACES; i++) {
+        look_at(i);
+        if (!t)
+            continue;
+        core1_ends(NATIVE_EXITED, 0);
+        while (step(false)) {}
+    }
+    nothing_held();
+}
+
+static unsigned looked, answers[CORE1_PLACES], asks_left[CORE1_PLACES];
+static unsigned want_after;             // the loop is wanted at this look; 0: never
+static unsigned takes_us;               // what a program needs until its next request
+static char order[64];
+
+static void ask_size(unsigned i) {
+    tasks[i]->req = (openfiles_req_t){ .number = SOS_CALL_FSTAT, .arg = { 3, sizeof(sos_stat_t) } };
+    tasks[i]->mail = NATIVE_ASKED;
+    loop_wake(WAKE_FILE_CALL);
+}
+
+// Core 1's part: who has an answer asks again, `asks_left` times.
+static bool programs_go_on(uint64_t at) {
+    (void)at;
+    looked++;
+    now += takes_us;
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        if (tasks[i] && tasks[i]->mail == NATIVE_ANSWERED) {
+            CHECK(tasks[i]->ans.value > 0);
+            size_t n = strlen(order);
+            if (n < sizeof order - 1)
+                order[n] = (char)('0' + i);
+            answers[i]++;
+            tasks[i]->mail = NATIVE_NO_MAIL;
+            if (asks_left[i]) {
+                asks_left[i]--;
+                ask_size(i);
+            }
+        }
+    return !want_after || looked < want_after;
+}
+
+static void follow_begins(unsigned a, unsigned b) {
+    memset(answers, 0, sizeof answers);
+    memset(order, 0, sizeof order);
+    looked = want_after = woken = 0;
+    takes_us = 50;
+    asks_left[0] = a;
+    asks_left[1] = b;
+    following = programs_go_on;
+}
+
+static void open_one(unsigned i, const char *name) {
+    look_at(i);
+    t->req = (openfiles_req_t){ .number = SOS_CALL_OPEN, .arg = { SOS_O_RDWR | SOS_O_CREAT, 0644 }, .len = 1 };
+    memcpy(t->aside->data, name, 1);
+    t->mail = NATIVE_ASKED;
+    native_poll();
+    CHECK(t->mail == NATIVE_ANSWERED && t->ans.value == 3);
+    t->mail = NATIVE_NO_MAIL;
+}
+
+TEST(file_calls_follow_in_one_pass) {
+    two();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    open_one(0, "a");
+    open_one(1, "b");
+
+    // One program: all its calls in one pass, and when it asks no more the wait is short and leaves nothing behind.
+    follow_begins(9, 0);
+    ask_size(0);
+    uint64_t from = now;
+    native_poll();
+    CHECK_EQ(answers[0], 10);
+    CHECK(tasks[0]->mail == NATIVE_NO_MAIL && !(woken & WAKE_FILE_CALL));
+    CHECK(now - from <= 10 * 50 + 300 + 50);
+
+    // Two: in turns, whoever was first. (The first two answers of a pass are seen together, in no order.)
+    for (unsigned first = 0; first < CORE1_PLACES; first++) {       // each pass begins one further
+        follow_begins(6, 6);
+        ask_size(0);
+        ask_size(1);
+        native_poll();
+        CHECK(answers[0] == 7 && answers[1] == 7);
+        for (unsigned i = 3; i < 14; i++)
+            CHECK(order[i] != order[i - 1]);
+    }
+
+    // Without end: over after 10 ms, and who waits has the next pass at once.
+    follow_begins(100000, 100000);
+    ask_size(0);
+    ask_size(1);
+    from = now;
+    native_poll();
+    CHECK(now - from >= 10000 && now - from <= 10000 + 2 * 50);
+    CHECK((tasks[0]->mail == NATIVE_ASKED || tasks[1]->mail == NATIVE_ASKED) && woken & WAKE_FILE_CALL);
+    CHECK(answers[0] + 1 >= answers[1] && answers[1] + 1 >= answers[0]);
+    asks_left[0] = asks_left[1] = 0;
+    native_poll();
+    CHECK(tasks[0]->mail == NATIVE_NO_MAIL && tasks[1]->mail == NATIVE_NO_MAIL);
+
+    // Something else wants the loop: at once, and the request that is there isn't forgotten.
+    follow_begins(100, 0);
+    want_after = 3;
+    ask_size(0);
+    native_poll();
+    CHECK(looked == 3 && answers[0] == 3 && tasks[0]->mail == NATIVE_ASKED && woken & WAKE_FILE_CALL);
+    asks_left[0] = 0;
+    want_after = 0;
+    native_poll();
+    CHECK_EQ(tasks[0]->mail, NATIVE_NO_MAIL);
+
+    // After a wake from outside it is one call a pass, until it has been quiet for 50 ms.
+    for (unsigned i = 0; i < 4; i++) {
+        follow_begins(1, 0);
+        from_outside = i == 0;
+        now += i < 2 ? 0 : i == 2 ? 49000 : 1000;
+        ask_size(0);
+        native_poll();
+        CHECK_EQ(answers[0], i < 3 ? 0 : 2);
+        if (i == 3)
+            break;
+        CHECK(!looked && tasks[0]->mail == NATIVE_ANSWERED);
+        tasks[0]->mail = NATIVE_NO_MAIL;
+    }
+
+    // A program that takes long to ask again isn't waited for.
+    follow_begins(0, 0);
+    takes_us = 400;
+    ask_size(0);
+    from = now;
+    native_poll();
+    CHECK(looked == 1 && answers[0] == 1 && now - from <= 400 && !(woken & WAKE_FILE_CALL));
+    ask_size(0);
+    following = NULL;
+    native_poll();
+    CHECK_EQ(tasks[0]->mail, NATIVE_ANSWERED);
+    tasks[0]->mail = NATIVE_NO_MAIL;
+    ends_with_files();
+}
+
+static bool stopped_then(uint64_t at) {
+    bool more = programs_go_on(at);
+    if (looked == 2)
+        core1_place_stop(&place);
+    return more;
+}
+
+static unsigned other_call;             // what the first program asks once it has its answer
+static bool asks_other(uint64_t at) {
+    (void)at;
+    now += 50;
+    if (tasks[0]->mail == NATIVE_ANSWERED) {
+        tasks[0]->req = (openfiles_req_t){ .number = other_call, .arg = { 0, 16 } };
+        tasks[0]->mail = NATIVE_ASKED;
+        looked++;
+    }
+    return true;
+}
+
+// Only calls of files follow, and none of a program that was stopped.
+TEST(other_calls_wait_for_their_pass) {
+    fresh();
+    native("native /prog");
+    loaded();
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0777), FS_OK);
+    open_one(0, "a");
+    static const unsigned others[] = { SOS_CALL_READ, SOS_CALL_RANDOM, SOS_CALL_GETCWD };
+    for (unsigned i = 0; i < sizeof others / sizeof *others; i++) {
+        other_call = others[i];
+        looked = 0;
+        following = asks_other;
+        ask_size(0);
+        native_poll();
+        CHECK(looked == 1 && t->mail == NATIVE_ASKED);
+        following = NULL;
+        t->mail = NATIVE_NO_MAIL;
+    }
+    // Without a request no time is lost in looking for the next.
+    follow_begins(0, 0);
+    rests = 0;
+    native_poll();
+    CHECK(!looked && rests == 1);       // ... and who comes later in the pass is told apart
+    // Stopped, with a request there: it isn't served.
+    follow_begins(100, 0);
+    following = stopped_then;
+    ask_size(0);
+    native_poll();
+    CHECK(answers[0] == 2 && t->mail == NATIVE_ASKED);
+    following = NULL;
+    CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_WRITE, .arg = { SOS_CONN_FIRST } }));
+    CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_CLOSE, .arg = { SOS_CONN_FIRST + SOS_CONN_MAX - 1 } }));
+    CHECK(native_file_call(&(openfiles_req_t){ .number = SOS_CALL_WRITE, .arg = { 3 } }));
+    CHECK(native_file_call(&(openfiles_req_t){ .number = SOS_CALL_RENAME, .arg = { SOS_CONN_FIRST } }));
+    CHECK(native_file_call(&(openfiles_req_t){ .number = SOS_CALL_KEEP }) && native_file_call(&(openfiles_req_t){ .number = SOS_CALL_RENAME_AS }));
+    CHECK(native_file_call(&(openfiles_req_t){ .number = SOS_CALL_SETATTR_IF }) && native_file_call(&(openfiles_req_t){ .number = SOS_CALL_MKDIR_STAT }));
+    CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_PROGRESS }));      // the shell's job draws it
+    CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_POLL }));
+    CHECK(!native_file_call(&(openfiles_req_t){ .number = SOS_CALL_SCREEN_DRAW }));
+    ends_with_files();
+}
+
 // As many as there are places, and no more. All are served in one pass, and one's end in the middle is no other's.
 TEST(all_places_taken) {
     static const char names[] = "abcdefgh";
@@ -4659,6 +4933,27 @@ TEST(a_library_that_others_can_change) {
     }
 }
 
+// Somebody whom the gate keeps out starts what root installed, by its name: with root's libraries only, and not while root has closed them.
+TEST(the_libraries_of_an_installed_program) {
+    static const struct { const char *path; unsigned mode; const char *why; } S[] = {
+        { "/var/lib/libone.so.1", 0664, "others than root can change it: not used" },
+        { "/var/lib", 0775, "others than root can change it: not used" },
+        { "/var/lib", 0700, "permission denied" },
+        { "/var/lib/libone.so.1", 0644, NULL },
+    };
+    for (unsigned i = 0; i < sizeof S / sizeof *S; i++) {
+        libs_fresh();
+        gate_shut = true;
+        fs_set_card_owners(FS_OWNERS_OURS);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, S[i].path, S[i].mode), FS_OK);
+        sh.by_name = true;
+        native("native /var/bin/use");
+        CHECK(S[i].why ? failed && strstr(said, S[i].why) && strstr(said, "/var/lib/lib") : !failed && job);
+        all_over();
+    }
+}
+
 // Each byte of a library changed, one at a time: never loaded. And cut short.
 TEST(a_damaged_library) {
     unsigned at_start = 0, later = 0;
@@ -5012,6 +5307,7 @@ static void with_libraries(void) {
     RUN(a_library_replaced);
     RUN(a_later_library_is_missing);
     RUN(a_library_that_others_can_change);
+    RUN(the_libraries_of_an_installed_program);
     RUN(a_damaged_library);
     RUN(what_is_no_library);
     RUN(a_library_without_a_name);
@@ -5398,8 +5694,8 @@ TEST(a_copy_without_the_list) {
         CHECK(is_loaded(0) && from_flash(0) == !bad && version_of(0) == 0 && c->users == !bad);
         ends_at(0);
         if (bad) {                              // another file of the same length: read twice once, and remembered
+            code_of(c)[in_code] ^= 1;           // before its record is gone
             codecopy_forget();
-            code_of(c)[in_code] ^= 1;
             put_version("/var/bin/x", 1, 0755);
             for (int k = 0; k < 3; k++) {
                 read_bytes = 0;
@@ -5868,6 +6164,78 @@ TEST(off_from_the_start) {
     }
 }
 
+// --- how much it is used ---
+static const codeuse_line_t *used(const char *name) {
+    for (unsigned i = 0; codecopy_use() && i < CODEUSE_LINES; i++)
+        if (codecopy_use()->line[i].starts && !strcmp(codecopy_use()->line[i].name, name))
+            return &codecopy_use()->line[i];
+    return NULL;
+}
+
+// Every way a start gets its code counts once, when it has all of it; one that is killed before doesn't. Also with the switch off.
+TEST(starts_are_counted) {
+    writer_fresh();
+    native("native /var/bin/x");                    // from the file
+    CHECK(!used("x"));
+    native("native /var/bin/x");                    // beside it
+    load_all();
+    const codeuse_line_t *l = used("x");
+    CHECK(l && l->starts == 2 && !l->flash && l->running == 2);
+    main_loop(3600);                                // the writer is no start
+    CHECK(copies_in(CODEAREA_GOOD) == 1 && l->starts == 2);
+    now += 100000000;
+    ends_at(0);
+    CHECK(l->running == 1 && l->last_s == now / 1000000);
+    ends_at(1);
+    main_loop(100);
+    for (unsigned i = 0; i < 2; i++) {              // compared, then joined
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(i) && l->starts == 3 + i && l->flash == 1 + i && l->running == 1 + i);
+    }
+    native("native /var/bin/x");
+    native_stop_user(1000);                         // all three, the last before it was loaded
+    for (unsigned i = 0; i < 3; i++)
+        if (tasks[i])
+            ends_at(i);
+    CHECK(l->starts == 4 && l->flash == 2 && !l->running);
+    turn(false);
+    native("native /var/bin/x");
+    load_all();
+    CHECK(l->starts == 5 && l->flash == 2 && l->running == 1);
+    all_over();
+    writer_fresh();
+    turn(false);                                    // since the boot: there is no list of copies
+    native("native /var/bin/x");
+    load_all();
+    CHECK(!codecopy_area() && used("x") && used("x")->starts == 1);
+    all_over();
+    conf.code_flash_off = 0;
+}
+
+#ifdef SOS_SHARED_LIBS
+// A library counts once for each program that starts with it, whether it was read or was there.
+TEST(libraries_are_counted) {
+    libs_fresh();
+    native("native /var/bin/use");
+    load_all();
+    native("native /var/bin/use");
+    load_all();
+    unsigned n = 0;
+    for (unsigned i = 0; codecopy_use() && i < CODEUSE_LINES; i++) {
+        const codeuse_line_t *l = &codecopy_use()->line[i];
+        CHECK(!l->starts || (l->starts == 2 && !l->flash && l->running == 2));
+        n += l->starts != 0;
+    }
+    CHECK_EQ(n, 3);
+    ends_at(0);
+    ends_at(1);
+    for (unsigned i = 0; codecopy_use() && i < CODEUSE_LINES; i++)
+        CHECK(!codecopy_use()->line[i].running);
+    all_over();
+}
+#endif
+
 // The budget doesn't cover the copy: nothing is erased for it, nothing held, and it is written once the budget does.
 TEST(it_waits_for_the_budget) {
     writer_fresh();
@@ -6163,6 +6531,10 @@ static void with_copies(void) {
     RUN(off_with_libraries);
 #endif
     RUN(off_from_the_start);
+    RUN(starts_are_counted);
+#ifdef SOS_SHARED_LIBS
+    RUN(libraries_are_counted);
+#endif
     RUN(it_waits_for_the_budget);
     RUN(what_is_not_copied);
     RUN(it_rested_at_the_start);
@@ -6280,6 +6652,7 @@ TEST_MAIN(
     RUN(loads_block_by_block);
     RUN(an_elf_file);
     RUN(how_it_ends);
+    RUN(who_may_start_it);
     RUN(refusals);
     RUN(a_read_that_fails);
     RUN(ctrl_c);
@@ -6317,6 +6690,8 @@ TEST_MAIN(
     RUN(an_end_in_the_middle_of_a_paste);
     RUN(ctrl_c_and_a_slow_call);
     RUN(two_at_once);
+    RUN(file_calls_follow_in_one_pass);
+    RUN(other_calls_wait_for_their_pass);
     RUN(all_places_taken);
     RUN(kill_with_two);
     RUN(the_rows_of_two);

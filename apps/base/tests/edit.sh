@@ -130,6 +130,28 @@ FAIL="18:*:5" keys 0 "N $S M $S ctrl-q ctrl-q" x
 has "only saved as x.~save: I/O error"; has "only saved as x.~save2"
 is x old 640; files x x.~save2; is x.~save2 NMold
 
+# An interrupted save whose text is newer than the file, and no room: the mode is the file's.
+fresh; put x.~edit whole 600 10
+FAIL=18:1:28 keys 0 "N $S ctrl-q" x
+is x Nwhole 640; files x
+# Somebody else's file in place of what was recovered: not ours to replace.
+fresh; put x.~edit whole 600 10
+DO="echo mine > x.~edit" keys 0 "N do $S ctrl-q ctrl-q" x
+has "not saved: x.~edit is in the way"
+is x old 640; is x.~edit mine
+# What a failed save left is taken away, and its name comes free: the next one's stays.
+fresh
+DO="rm x.~save" FAIL="18:*:5" keys 0 "N $S do M $S ctrl-q ctrl-q" x
+is x.~save NMold; files x x.~save
+# Another card: asked once.
+fresh
+keys 0 "N card $S $S ctrl-q" x
+has "not saved: the card was changed"; has "saved, 5 bytes"
+is x Nold 640; files x
+fresh
+keys 0 "N card $S card $S ctrl-q ctrl-q" x
+is x old 640; files x
+
 # Each call of a save fails once, in turn: edit says so, and the next Ctrl-S saves the text, with nothing left over.
 # The power goes before each change to the card: the old text or the new one is whole, under x or what the next start opens.
 before() { fresh; case $1 in gone) rm "$r/x" ;; kept) rm "$r/x"; put x.~edit old 600 10 ;; esac; }
@@ -138,7 +160,7 @@ each() { # <what is there before>
     work=$work/$was; r=$work/root; mkdir "$work"
     case $was in gone) want=644 new=N ;; kept) want=600 ;; esac
     if [ "$was" != full ]; then
-        for f in 1:1:5 4:1:28 14:1:5 17:1:5 18:1:5 18:2:5 $([ "$was" != gone ] || echo 16:1:5); do
+        for f in 1w:1:5 4:1:28 14:1:5 17:1:5 18:1:5 18:2:5 $([ "$was" != gone ] || echo 16:1:5); do
             before "$was"
             FAIL=$f keys 0 "N $S .100 $S ctrl-q" x
             grep -qE "not saved: |only saved as " "$work/out" || fail "nothing said"; has "saved, "

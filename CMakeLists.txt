@@ -706,6 +706,7 @@ set(SOS_SOURCES_NATIVE
     src/core/parts_board.c
     src/files/filehash.c
     src/files/rootalone.c
+    src/files/maystart.c
     src/net/progconn.c              # a program's connections (docs/design/program-net.md), and
     src/core/secrets.c              # `secret`, whose secrets it may have sent on them
     src/make/makefile.c             # `make`, which starts the compiler
@@ -718,7 +719,7 @@ include(CMakeDependentOption)
 cmake_dependent_option(SOS_CODE_IN_FLASH "Programs' code is copied to flash and run from there (Plus 2 W)" ON
     "SOS_BOARD_FAMILY STREQUAL plus2;SOS_FEATURE_NATIVE" OFF)
 if (SOS_CODE_IN_FLASH)
-    list(APPEND SOS_SOURCES_NATIVE src/core/codearea.c src/core/codeflash.c src/native/codecopy.c src/shell/codecopy_cmd.c)
+    list(APPEND SOS_SOURCES_NATIVE src/core/codearea.c src/core/codeuse.c src/core/codeflash.c src/native/codecopy.c src/shell/codecopy_cmd.c)
 endif()
 # PYTHON: MicroPython (docs/design/micropython.md). The interpreter and py_run.c are a library, below.
 set(SOS_SOURCES_PYTHON

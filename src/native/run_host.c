@@ -36,9 +36,9 @@
 #include "cron/cron.h"
 #include "edit/taskscreen.h"
 #include "files/files.h"
+#include "files/maystart.h"
 #include "files/path.h"
 #include "files/rm.h"
-#include "files/stage.h"
 #include "fs/fs.h"
 #include "native/codecopy.h"
 #include "native/codeload.h"
@@ -90,6 +90,7 @@ typedef struct {
     codeload_t *load;                   // one in two parts, while it is loaded; the three above are for the others
     codeload_has_t has[MODULES];        // ... and its code, until its memory has been given back; behind it its libraries'
     libs_t *libs;                       // while it is loaded; NULL: it has none
+    bool counted;                       // its code's use: codecopy_started()
     char load_error[128];               // why the file couldn't be loaded; "": it could
     char cut_why[160];                  // its fault, or that it was cut off; "": neither
     bool end_noted;                     // note_end() has looked
@@ -171,8 +172,12 @@ static uint32_t out_waiting(const prog_t *p) {
 // Its memory is given back and nothing of it runs any more: whatever code it has, all of it.
 static void give_code(void *of) {
     prog_t *p = of;
-    for (unsigned i = 0; i < MODULES; i++)
+    for (unsigned i = 0; i < MODULES; i++) {
+        if (p->counted && p->has[i].part.part)
+            codecopy_ended(p->has[i].part.part);
         codeload_give(&p->has[i]);
+    }
+    p->counted = false;
 }
 
 static bool has_code(const prog_t *p) {
@@ -312,19 +317,16 @@ static const core1_place_kind_t native_kind = {
 
 // --- the start ---------------------------------------------------------------------------------------
 
-// The gate /sys/bin/native, tested with the starter's credential (groups.md §5). NULL, or why not.
-static const char *gate_refusal(const shell_t *sh) {
+// May who starts it start this open file (files/maystart.h)? NULL, or why not.
+static const char *start_refusal(const shell_t *sh, bool by_name, const fs_file_t *f, const char *path) {
     static char why[96];
-    const stage_gate_t *g = stage_gate_find("native");
     fs_err_t err = FS_OK;
-    if (!g)
-        return "there is no gate for it: it can't be started";
-    if (stage_gate_allows(files_cred_of(program_uid(sh)), g, &err))
+    if (native_may_start(files_cred_of(program_uid(sh)), by_name, f, path, &err))
         return NULL;
     if (err == FS_OK)
-        snprintf(why, sizeof why, "not allowed (ls -l %s)", g->path);
+        snprintf(why, sizeof why, "not allowed (ls -l %s)", CARD_GATE_NATIVE);
     else
-        snprintf(why, sizeof why, "can't read %s (%s): only root may start it", g->path, fs_strerror(err));
+        snprintf(why, sizeof why, "can't read %s (%s): only root may start it", CARD_GATE_NATIVE, fs_strerror(err));
     return why;
 }
 
@@ -563,11 +565,9 @@ static bool somebody_works_in(void *of, const char *path) {
 }
 
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
-static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit) {
+static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, char *const *argv, uint32_t limit, bool by_name) {
     static char why_not[64];
-    const char *why = gate_refusal(sh);
-    if (why)
-        return why;
+    const char *why;
     if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP";
     why = core1_places_refusal(false);
@@ -582,14 +582,21 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         return why_not;
     }
     p->file_open = true;
+    why = start_refusal(sh, by_name, &p->file, path);       // before anything of it is read, and before the warning: one answer
+    if (why) {
+        file_done(p);
+        return why;
+    }
     files_warn_untrusted(sh, "native", path);
 
     codeload_heads_t is;
     why = read_heads(&p->file, false, &is);
     uint32_t align, code = why ? 0 : load_code(is.head, is.more, fs_size(&p->file), &align), libs = 0;
     const uint32_t size = why ? 0 : own_size(p, &is, code);
-    if (code)                           // first: what is left is the arena's
+    if (code) {                         // first: what is left is the arena's
+        codecopy_counts();
         why = codeload_begin(&p->load, &p->has[0], &p->file, path, &is, code, align, false, cred);
+    }
 #ifdef SOS_SHARED_LIBS
     if (!why && code)
         why = find_libs(p, cred, &is, &libs);
@@ -709,6 +716,10 @@ static bool load_failed(prog_t *p, const char *why) {
 
 static bool load_done(prog_t *p) {
     file_done(p);
+    p->counted = codecopy_counts();             // now: one that isn't counted doesn't end for another either
+    for (unsigned i = 0; p->counted && i < MODULES; i++)        // code of its own alone is in no list, and isn't counted
+        if (p->has[i].part.part)
+            codecopy_started(p->has[i].part.part);
     memcpy((void *)(uintptr_t)p->task->at.stack_top, p->args, p->args_len);
     heap_release(HEAP_NATIVE, p->args);
     p->args = NULL;
@@ -1176,18 +1187,64 @@ static void poll_task(prog_t *p) {
     }
 }
 
-// One request of each in a pass, and each time another one is first.
+// A program often asks for the next piece of a file as soon as it has this one. Without waiting for the next pass it gets it
+// in this one, while nothing else wants the loop: a pass costs about 1 ms, which was up to a third of such a call's time.
+#define FOLLOW_US      10000u           // from the poll's start: then the other polls have their turn. One more call may be under way
+#define FOLLOW_QUIET_US 50000u          // not so long after a wake from outside: a transfer or an echo needs several passes, and they
+                                        // would be longer, though each wake ends this (measured: uploads about 5 % slower)
+#define FOLLOW_WAIT_US 300u             // for the next request: a program takes its 4 KB and asks again in less
+
+static bool asks_file(const prog_t *p) {
+    return p->task && !p->serving && p->task->mail == NATIVE_ASKED && runs(p) && !stopping(p) &&
+           p->task->stage == NATIVE_LOADED && native_file_call(&p->task->req);
+}
+
+// The programs in turns, one call each, from `at` on. The wait is for a program on the other core; one on this core can't ask
+// meanwhile, and would only lose FOLLOW_WAIT_US here.
+static void serve_following(unsigned at, uint64_t from) {
+    uint64_t now = time_us_64(), answer = now;
+    while (now - from < FOLLOW_US && now - answer < FOLLOW_WAIT_US && !loop_wanted(WAKE_FILE_CALL, now)) {
+        loop_take(WAKE_FILE_CALL);      // before the look: a request after it sets the bit again
+        unsigned i = 0;
+        while (i < PROGS && !asks_file(&progs[(at + i) % PROGS]))
+            i++;
+        if (i < PROGS) {
+            at = (at + i) % PROGS;
+            prog_t *p = &progs[at++];
+            meter_id_t was = meter_enter(p->meter, now);
+            serve(p);
+            answer = time_us_64();
+            meter_leave(was, answer);
+        }
+        now = time_us_64();
+    }
+    for (const prog_t *p = progs; p < progs + PROGS; p++)
+        if (asks_file(p))
+            loop_wake(WAKE_FILE_CALL);  // its bit may be taken already
+}
+
+// One request of each, and each time another one is first; then the files' that follow.
 void native_poll(void) {
     static unsigned first;
+    static uint64_t quiet_from;
+    const uint64_t from = time_us_64();
+    if (loop_woken_by(WAKE_OUTSIDE))
+        quiet_from = from + FOLLOW_QUIET_US;
+    bool served = false;
     first = (first + 1) % PROGS;
     for (unsigned i = 0; i < PROGS; i++) {
         prog_t *p = &progs[(first + i) % PROGS];
         if (!p->task)
             continue;
+        const bool asks = asks_file(p);
         meter_id_t was = meter_enter(p->meter, time_us_64());
         poll_task(p);
         meter_leave(was, time_us_64());
+        served |= asks && !p->serving;
     }
+    if (served && from >= quiet_from)
+        serve_following(first, from);
+    loop_rest_follows();                // the copy below counts as what comes after
     codecopy_poll();
 }
 
@@ -1628,6 +1685,8 @@ bool native_stop_user(uint16_t uid) {
 }
 
 void native_command(shell_t *sh, int argc, char **argv) {
+    const bool by_name = sh->by_name;   // this command's, whatever becomes of it
+    sh->by_name = false;
     prog_t *p = progs;
     while (p < progs + PROGS - 1 && (p->task || has_code(p)))
         p++;                            // with none free start() says so
@@ -1653,7 +1712,7 @@ void native_command(shell_t *sh, int argc, char **argv) {
         else if (cron_refuses(sh, path))
             why = "refused";
         else
-            why = start(p, sh, path, argc - at, argv + at, limit);
+            why = start(p, sh, path, argc - at, argv + at, limit, by_name);
         heap_release(HEAP_NATIVE, path);
     }
     if (why) {
