@@ -117,11 +117,10 @@ static int lists(void) {
             return fails(dirs[i], strerror(errno));
         if (!count)
             continue;
-        if (!titled)
-            puts("manual pages ('man <topic>' shows one; in it, q quits, h lists the keys):");
+        if ((!titled && puts("manual pages ('man <topic>' shows one; in it, q quits, h lists the keys):") < 0) ||
+            (i && printf("local pages (%s):\n", dirs[i]) < 0))
+            return fails("output", strerror(errno));
         titled = true;
-        if (i)
-            printf("local pages (%s):\n", dirs[i]);
         for (size_t k = 0; k < count; k++)
             if (printf("  %-12s %s\n", pages[k].topic, describes(path_of(dirs[i], pages[k].topic), pages[k].topic)) < 0)
                 return fails("output", strerror(errno));

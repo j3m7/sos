@@ -49,7 +49,7 @@ local pages (/var/man):
   zoo          a .[31mred. .one.....
 L
 cmp "$work/out" "$work/want" || { cat "$work/out"; exit 1; }
-FAIL=4:1:28 says 1; has "man: output: No space left"
+for n in 1 3; do FAIL="4:$n:28" says 1; has "man: output: No space left"; done      # the heading, what follows it
 # A page, in capitals too; the installed one first; on a screen and without.
 says 0 WiFi; cmp "$work/out" "$r/sys/man/wifi.txt"
 says 0 zoo; cmp "$work/out" "$r/var/man/zoo.txt"
