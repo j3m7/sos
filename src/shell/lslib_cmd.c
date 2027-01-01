@@ -12,7 +12,7 @@
 #include "shell/lslib_text.h"
 #if CODECOPY
 #include "shell/codecopy_cmd.h"
-#define USAGE "usage: lslib [empty]\n"
+#define USAGE "usage: lslib [empty | flash on|off]\n"
 #else
 #define USAGE "usage: lslib\n"
 #endif
@@ -53,6 +53,10 @@ void lslib_command(shell_t *sh, int argc, char **argv) {
 #if CODECOPY
     if (argc == 2 && !strcmp(argv[1], "empty")) {
         codecopy_cmd_empty(sh);
+        return;
+    }
+    if (argc == 3 && !strcmp(argv[1], "flash") && (!strcmp(argv[2], "on") || !strcmp(argv[2], "off"))) {
+        codecopy_cmd_switch(sh, argv[2][1] == 'n');
         return;
     }
 #endif

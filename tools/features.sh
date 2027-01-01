@@ -63,7 +63,7 @@ combos=(
     "plus2w-no-native-test:--features-of plus2w -DSOS_FEATURE_NATIVE=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-no-libs-test:--features-of plus2w -DSOS_SHARED_LIBS=OFF -DSOS_TEST_COMMANDS=ON"     # without shared libraries (shared-code.md §11)
-    "plus2w-code-in-flash-test:--features-of plus2w -DSOS_SHARED_LIBS=ON -DSOS_CODE_IN_FLASH=ON -DSOS_TEST_COMMANDS=ON"      # programs run from flash (#2153), off so far
+    "plus2w-no-code-in-flash-test:--features-of plus2w -DSOS_CODE_IN_FLASH=OFF -DSOS_TEST_COMMANDS=ON"     # programs run from PSRAM alone (program-file.md §8)
     # Lua and Python are off there by default, until each is a program of its own. These keep what the firmware has of
     # them building: Lua alone, and both, as the image that somebody makes with them and with the test commands.
     "plus2w-lua-release:--preset release --features-of plus2w -DSOS_FEATURE_LUA=ON"
@@ -77,7 +77,7 @@ combos=(
     # the board tests of #1814 has both in an update slot, and nothing here checks that it still fits.
     "permanent-test:-DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON"
     "permanent-plus2w-release:--preset release --features-of plus2w -DSOS_PERMANENT_COMMANDS=ON"
-    "permanent-plus2w-code-in-flash:--features-of plus2w -DSOS_PERMANENT_COMMANDS=ON -DSOS_SHARED_LIBS=ON -DSOS_CODE_IN_FLASH=ON"
+    "permanent-plus2w-no-code-in-flash:--features-of plus2w -DSOS_PERMANENT_COMMANDS=ON -DSOS_CODE_IN_FLASH=OFF"
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
     # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card
@@ -297,7 +297,7 @@ for entry in "${combos[@]}"; do
         flags="$of ${BASH_REMATCH[2]}"
     fi
     # shellcheck disable=SC2086  # flags and SOS_CMAKE_ARGS are word lists
-    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER -U SOS_OTA ${SOS_CMAKE_ARGS:-} \
+    if ! cmake --preset "$preset" -B "$dir" -U 'SOS_FEATURE_*' -U PICO_BOARD -U SOS_CARRIER -U SOS_OTA -U SOS_CODE_IN_FLASH ${SOS_CMAKE_ARGS:-} \
             $flags >"$log" 2>&1; then
         printf '%-20s configure failed: %s\n' "$name" "$log"
         failed=1
