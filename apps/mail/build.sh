@@ -6,7 +6,7 @@
 set -euo pipefail
 tcc=$(cd "${1:?usage: build.sh <compiler\'s directory> <level> <file>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-# The heap, 640 KB: a draft of 256 KB and its message take 628 KB (send.c), a list of 2,000 messages 556 KB, a message's text what is left.
+# The heap, 640 KB: a draft of 256 KB and its message take 628 KB (send.c), a list of 2,000 messages 480 KB, a message's text what is left.
 # Also in link.opts, and what a board makes of it in the tests (mem).
 mapfile -t screen < <("$sos/sdk/view/files.sh")
 "$sos/sdk/tools/cc.sh" "$tcc" --libc "$2" -heap-size=655360 "-I$sos/src" "-I$sos/sdk/view" "-I$sos/apps/mail" \

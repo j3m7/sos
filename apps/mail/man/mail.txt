@@ -280,7 +280,7 @@ THE FILES
 
 MEMORY
     The program takes 1.2 MB. When that isn't enough it says so, and nothing
-    is lost. Of a message with more than about 0.45 MB of text it shows the
+    is lost. Of a message with more than about 0.5 MB of text it shows the
     start. A draft of more than about 150 KB in a script that isn't Latin
     isn't sent ("not enough memory") and stays; whatever the editor holds
     goes. 'native -m 2M' gives the program more, here as root installed it:
