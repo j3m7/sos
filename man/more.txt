@@ -5,9 +5,9 @@ SYNOPSIS
     more <file>
     <command> | more
 
-DESCRIPTION
-    'less' is another name for 'more': 'less <file>' and '<command> | less'
-    are the same, with no options of their own.
+    DESCRIPTION 'less' is a program of its own, on a Pico Plus 2 W ('sudo pkg
+    install base'), with these keys and no options: it reads a pipe while more
+    of it comes, and keeps 256 KB of that. 'more' is in every image.
 
     Shows the file a screen at a time, on the same kind of terminal as 'edit'
     and with the same screen size handling (over SSH it follows the window;
@@ -132,9 +132,9 @@ MESSAGES
     program that takes the whole screen (edit, man) ignores '2>'.
 
 VIEWER
-    'man <topic>' shows a manual page in this viewer (piped, it prints the
-    page as text, like 'more <file>'). Log messages are held on
-    the console while it runs there, as for the editor.
+    'man <topic>', a program of a Pico Plus 2 W, shows a manual page with the
+    same keys (piped, it prints the page; 'man man'). Log messages are held on
+    the console while 'more' runs there.
 
 SEE ALSO
     edit, cat, man, grep, head, tail, wc

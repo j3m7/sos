@@ -52,36 +52,46 @@ typedef enum {
 #define BYNAME_LUA_PATH CARD_GATE_LUA
 #define NO_LUA "this image has no Lua"      // what everything that would start a script says in a build without it
 
-// What to say of the word `name`, which no command has, if it starts a language left out of the build. NULL: it doesn't.
-static inline const char *byname_left_out(const char *name) {
-    if (!SOS_HAVE_LUA && !strcmp(name, "lua"))
-        return NO_LUA;
-    if (!SOS_HAVE_PYTHON && !strcmp(name, "python"))
-        return "this image has no Python";
+// The package with the program `name`, if this firmware has no command of that name because it is a program on the card. Else NULL.
+// A command on trial still has its built-in, which comes first, but for a build with SOS_FEATURE_PROGRAMS_ONLY. One more on trial: a
+// line here with true, and `#if !SOS_HAVE_PROGRAMS_ONLY` around its entry in the command table and its lines in `help`. When the
+// built-in goes, true becomes false and the #if goes. `man install` stays in the firmware: it writes /sys/man for any user.
+static inline const char *byname_ported(const char *name) {
+    static const struct {
+        const char *name, *package;
+        bool trial;
+    } ported_commands[] = {
+        {"tar", "tar", false}, {"unzip", "tar", false}, {"less", "base", false}, {"edit", "base", false}, {"man", "base", false},
+        {"http", "http", false},
+    };
+    for (size_t i = 0; i < sizeof(ported_commands) / sizeof(ported_commands[0]); i++)
+        if (!strcmp(name, ported_commands[i].name))
+            return ported_commands[i].trial && !SOS_HAVE_PROGRAMS_ONLY ? NULL : ported_commands[i].package;
     return NULL;
 }
 
 #define BYNAME_NOW_PROGRAM "%s is a program now: sudo pkg install %s"   // the name, byname_package()
 
-// The package with the program `name`, if this build leaves that command to it (SOS_FEATURE_PROGRAMS_ONLY): the name then starts
-// the program. Else NULL. The list is of the commands that are programs on the card too. One more: a line here, and
-// `#if !SOS_HAVE_PROGRAMS_ONLY` around its entry in the command table and its lines in `help`; the linker leaves out what
-// nothing uses then. `man install` stays in the firmware: it writes /sys/man for any user.
+// The same where programs run: the name then starts the program. NULL on a Pico 2 W, where byname_left_out() says why there is none.
 static inline const char *byname_package(const char *name) {
-    static const struct {
-        const char *name, *package;
-    } ported_commands[] = {
-        {"tar", "tar"}, {"unzip", "tar"}, {"less", "base"}, {"edit", "base"}, {"man", "base"}, {"http", "http"},
-    };
-    for (size_t i = 0; SOS_HAVE_PROGRAMS_ONLY && i < sizeof(ported_commands) / sizeof(ported_commands[0]); i++)
-        if (!strcmp(name, ported_commands[i].name))
-            return ported_commands[i].package;
+    return SOS_HAVE_NATIVE ? byname_ported(name) : NULL;
+}
+
+// What to say of the word `name`, which no command has, if it starts a language left out of the build or is a program that this board
+// doesn't run. NULL: neither.
+static inline const char *byname_left_out(const char *name) {
+    if (!SOS_HAVE_LUA && !strcmp(name, "lua"))
+        return NO_LUA;
+    if (!SOS_HAVE_PYTHON && !strcmp(name, "python"))
+        return "this image has no Python";
+    if (!SOS_HAVE_NATIVE && byname_ported(name))
+        return "only on a Pico Plus 2 W, as a program";
     return NULL;
 }
 
 // Are these words the program's, though the table has a command of that name: `man`, but for `man install`?
 static inline bool byname_passed_on(int argc, char *const *argv) {
-    return SOS_HAVE_PROGRAMS_ONLY && argc > 0 && !strcmp(argv[0], "man") && (argc < 2 || strcmp(argv[1], "install"));
+    return SOS_HAVE_NATIVE && argc > 0 && !strcmp(argv[0], "man") && (argc < 2 || strcmp(argv[1], "install"));
 }
 
 // What a native program's file starts with (native/load.c reads the rest). In a build without them too: such a file is

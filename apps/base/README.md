@@ -1,14 +1,14 @@
 # base: commands of SOS as programs
 
-The full-screen commands that are to leave the firmware, in C over the shared library [`libscreen`](../libscreen/README.md), for a Pico
-Plus 2 W. They are `less`, `edit` and `man`, and `just packages` makes the package `base` of them. As long as the firmware has commands of these
-names they come first, which `pkg install` says too, and the programs are started by their path:
+The full-screen commands that were in the firmware until 1 January 2027, in C over the shared library [`libscreen`](../libscreen/README.md), for a Pico
+Plus 2 W. They are `less`, `edit` and `man`, and `just packages` makes the package `base` of them. A firmware from before
+has commands of these names, which come first: there the programs are started by their path, `/var/bin/less`.
 
 ```
-/var/bin/less <file>
-<command> | /var/bin/less
-/var/bin/edit <file>
-/var/bin/man [<topic>]
+less <file>
+<command> | less
+edit <file>
+man [<topic>]
 ```
 
 They need the packages `libc`, and `libscreen` 1.2.0 or later (1.1.0 for `less`, 1.0.0 for `man`): with an older one they don't start, and SOS says what is missing. `edit`
@@ -19,20 +19,20 @@ needs a firmware with the call `SOS_CALL_TAKE_PERM` (after 1 January 2027). With
 It has the keys and the search of the built-in `more` (`man more`), as its pager is the same source.
 
 - **A file** is read as it is looked at, so it may be large (up to 4 GB).
-- **A pipe** can be read while more of it arrives; `F` stays at its end. 256 KB are kept, where the built-in keeps 32. Then it reads no more, and the end of the text says so, as it does when the rest can't be read.
+- **A pipe** can be read while more of it arrives; `F` stays at its end. 256 KB are kept, where `more` keeps 32. Then it reads no more, and the end of the text says so, as it does when the rest can't be read.
 - **Ctrl-C** first stops reading a pipe that still brings something, and leaves after that. `q` leaves at once.
 - **Without a terminal,** in the middle of a pipe or with its output in a file, it passes the text on as `cat` does.
 
 ## edit
 
-It has the keys of the built-in `edit` (`man edit`), as its editor is the same source, and saves in the same steps: the text goes to `<file>.~save`, is
+`man edit` has its keys. It saves in steps: the text goes to `<file>.~save`, is
 named `<file>.~edit` once it is whole and on the card, and then replaces the file. So whenever the power goes, the last text saved is whole under one name or another,
-and the next start opens it or, if it is in a `.~save`, names it. What differs from the built-in:
+and the next start opens it or, if it is in a `.~save`, names it. What differs from the `edit` that was in the firmware:
 
 - **The text may grow to 128 KB,** whatever its size was when it was opened.
-- **It opens every file that its user may read,** also those under `/sys` and `/var/conf`. The text is then in the PSRAM while it is edited, where the built-in keeps those in the chip's own memory.
-- **A program that is ended in the middle of a save** leaves no half `.~save`: SOS removes it. After a power cut it stays, as with the built-in.
-- **Ctrl-\ ends it at once,** as every program, and so do `kill` and `core1 stop`: what wasn't saved is gone. The built-in ignores that key.
+- **It opens every file that its user may read,** also those under `/sys` and `/var/conf`. The text is then in the PSRAM while it is edited.
+- **A program that is ended in the middle of a save** leaves no half `.~save`: SOS removes it. After a power cut it stays.
+- **Ctrl-\ ends it at once,** as every program, and so do `kill` and `core1 stop`: what wasn't saved is gone.
 - **Somebody else's change while a save writes** is asked about as well, up to the last rename: nothing of the refused save stays beside the file. If the power goes
   just between the last two renames, the next start offers a `.~edit` that may be made from the text before such a change.
 - **Another file at the name,** and not the one that was opened with something else in it, is said as such: `another file has that name now`. Ctrl-S again
@@ -43,12 +43,12 @@ and the next start opens it or, if it is in a `.~save`, names it. What differs f
 
 ## man
 
-It lists the manual pages and shows one, those in `/sys/man` before those in `/var/man`, as the built-in `man` does (`man man`), and in a pipe or into a file it
-writes the page's text. What differs:
+It lists the manual pages and shows one, those in `/sys/man` before those in `/var/man` (`man man`), and in a pipe or into a file it
+writes the page's text. What differs from the `man` that was in the firmware:
 
 - **`man install` stays in the firmware.** Any user may ask for it, and it writes to `/sys/man`, which a program of theirs can't. Without pages this program says so, and doesn't offer the download.
 - **What can't be read or written** is an error for the list too: a list that says nothing is whole. Only a page whose first lines can't be read stands there without its description.
-- **The list has every page,** where the built-in stops at 256 in a directory.
+- **The list has every page.**
 
 ## Building them
 

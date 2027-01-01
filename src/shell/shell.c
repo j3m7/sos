@@ -132,8 +132,6 @@
 #include "files/sums.h"
 #include "files/verify.h"
 #include "files/tail.h"
-#include "files/tar.h"
-#include "files/unzip.h"
 #include "pkg/pkgcmd.h"
 #include "man/man.h"
 #endif
@@ -504,10 +502,6 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "sd [info]         SD card status ('clocks sd': its clock)\n");
     files_help(sh);
     gzip_help(sh);
-#if !SOS_HAVE_PROGRAMS_ONLY
-    tar_help(sh);
-    unzip_help(sh);
-#endif
     pkg_help(sh);
 #endif
 #if SOS_HAVE_HTTPD
@@ -519,9 +513,6 @@ static void cmd_help(shell_t *sh) {
     wg_help(sh);
 #endif
 #if SOS_HAVE_FILES
-#if !SOS_HAVE_PROGRAMS_ONLY
-    shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
-#endif
     shell_printf(sh, "more <file>       read a file a screen at a time (q quits, h lists the keys)\n");
 #endif
     shell_printf(sh, "<command> | more  read any command's output the same way (help | more)\n");
@@ -536,10 +527,10 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "                  stages chain: help | grep file | tail 5 | more\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "* and ? in a path   the names that match: cat /sys/log/*.log (man intro)\n");
-#if SOS_HAVE_PROGRAMS_ONLY
+#if SOS_HAVE_NATIVE
     shell_printf(sh, "man install       fetch the manual's pages ('man', a program, shows them)\n");
 #else
-    shell_printf(sh, "man [<topic>]     the manual: list pages or read one (man install fetches them)\n");
+    shell_printf(sh, "man install       fetch the manual's pages (more /sys/man/<topic>.txt shows one)\n");
 #endif
 #endif
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
@@ -563,9 +554,6 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
 #endif
     shell_printf(sh, "ps                what runs on core 1, and whose it is\n");
-#if !SOS_HAVE_PROGRAMS_ONLY
-    shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
-#endif
 #if SOS_HAVE_FILES
     shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops); - for a pipe\n");
 #else
@@ -3434,11 +3422,6 @@ static const shell_word_t lua_words[] = {W("-e"),
                                          {"-m", LUA_SIZES(lua_m_words), 0},
                                          END};
 #endif
-#if !SOS_HAVE_PROGRAMS_ONLY
-static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
-static const shell_word_t http_words[] = {
-    {"get", url_start, 0}, {"head", url_start, 0}, {"post", url_start, 0}, END};
-#endif
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t mem_hold_psram_words[] = {W("leave"), END};
 static const shell_word_t mem_hold_words[] = {
@@ -3569,25 +3552,14 @@ static const shell_cmd_t commands[] = {
     {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_FILES
-#if !SOS_HAVE_PROGRAMS_ONLY             // byname.h
-    {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
-#endif
     {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
-#if !SOS_HAVE_PROGRAMS_ONLY
-    // `less` is `more` (#989): shell_words_alias() makes it "more" before this table is asked;
-    // the entry is for Tab. Not in `help` (the user's decision, 2026-12-06).
-    {"less", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
-#endif
 #endif
     {"watch", NULL, watch_command, NULL, SHELL_SCREEN | SHELL_KEEPS},
 #if defined(SOS_TEST_COMMANDS) && SOS_HAVE_FILES
     {"k1time", NULL, k1time_command, NULL, SHELL_ROOT | SHELL_HIDDEN},  // core/k1time.c
 #endif
 #if SOS_HAVE_FILES
-    {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},
-#endif
-#if !SOS_HAVE_PROGRAMS_ONLY
-    {"http", http_command, NULL, http_words, 0},
+    {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},      // `man install`; the rest is a program's (byname.h)
 #endif
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
     {"passwd", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES},
@@ -3624,9 +3596,6 @@ static const shell_cmd_t *const command_tables[] = {commands, info_commands, con
                                                       sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
                                                       gzip_commands, pkg_commands,
-#if !SOS_HAVE_PROGRAMS_ONLY
-                                                      tar_commands, unzip_commands,
-#endif
 #endif
 #if SOS_HAVE_HTTPD
                                                       httpd_commands,

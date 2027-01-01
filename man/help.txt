@@ -9,7 +9,7 @@ DESCRIPTION
     Prints one line per command with a few words on each. Commands this
     shell may not run (root's, for an ordinary user; the console's, for an
     SSH session) are not listed. For the full story on a command, 'man
-    <command>'.
+    <command>' (or 'more /sys/man/<command>.txt').
 
     The list ends with "apps:" and the names of the scripts you may run by
     their name ('man intro'): those in /home/<you>/bin and /var/bin that are

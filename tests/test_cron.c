@@ -3762,7 +3762,6 @@ TEST(a_full_pool_sends_the_runner_to_sram) {
 #define POOL_CASES
 #endif
 
-#if SOS_HAVE_PROGRAMS_ONLY
 // An entry from before, with a command that is a program now: kept, listed with what to do, never run, for its owner too.
 TEST(an_entry_with_a_ported_command_is_refused_and_says_so) {
     fresh();
@@ -3798,7 +3797,26 @@ TEST(an_entry_with_a_ported_command_is_refused_and_says_so) {
     // Behind another unknown word it is refused as that one is.
     CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | %%; say b | tar x'", GIVE_PATH));
 }
-TEST_MAIN(RUN(an_entry_with_a_ported_command_is_refused_and_says_so);)
+#if !SOS_HAVE_NATIVE
+// The same on a board that runs no programs: no package is named.
+TEST(an_entry_with_a_missing_command_says_that_it_is_missing) {
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "cron: tar: unknown command (only on a Pico Plus 2 W, as a program)"));
+    snprintf(tab_file, sizeof(tab_file), "1 every 1m user=1000 on say a; tar cf b c\n2 every 1m on say fine\n");
+    tab_len = (int)strlen(tab_file);
+    cron_reset();
+    log_clear();
+    cron_poll();
+    CHECK(in_log("cron: entry 1 won't run: tar: unknown command (only on a Pico Plus 2 W, as a program)"));
+    CHECK(in_log("cron: 2 entries loaded"));
+    CHECK(as_says(1000, "cron", "    refused: tar: unknown command (only on a Pico Plus 2 W, as a program)\n"));
+    log_clear();
+    pass(61);
+    pass(5);
+    CHECK(in_log("refused: tar: unknown command") && !strstr(logged, "is a program now"));
+    CHECK(in_log("cron 2: fine") && !strstr(logged, "cron 1: a"));
+}
+TEST_MAIN(RUN(an_entry_with_a_missing_command_says_that_it_is_missing);)
 #else
 TEST_MAIN(
     OVER_THE_POOL
@@ -3877,7 +3895,7 @@ TEST_MAIN(
     RUN(a_users_output_goes_to_their_own_log);
     RUN(a_users_notices_show_in_their_own_list);
     RUN(a_card_not_adopted_hides_its_users_lines_from_users);
-    RUN(add_warns_of_each_script);
+    RUN(add_warns_of_each_script); RUN(an_entry_with_a_ported_command_is_refused_and_says_so);
     POOL_CASES
 )
 #endif

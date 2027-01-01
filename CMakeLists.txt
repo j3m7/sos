@@ -582,8 +582,6 @@ set(SOS_SOURCES_FILES
     src/ssh/sftpc_cmd.c
     src/ssh/sshc_files.c
     src/ssh/sshc_keybase.c
-    src/edit/edit.c
-    src/edit/fsedit.c
     src/man/man.c
     src/man/man_topic.c
     src/pkg/pkgcmd.c
@@ -603,13 +601,8 @@ set(SOS_SOURCES_FILES
     src/files/unz_pair.c
     src/files/gzip.c
     src/files/gzw.c
-    src/files/extract.c src/files/extract_card.c
-    src/files/tar.c
     src/files/tarread.c
-    src/files/tar_create.c
     src/files/tar_parse.c
-    src/files/unzip.c
-    src/files/zip_parse.c
     src/files/tar_write.c
     # Used only by the card code above (man install, glob, the zone and root bundles, the
     # editor); utc_libc.c is SFTP's localtime_r/mktime (the wraps below).
@@ -621,7 +614,6 @@ set(SOS_SOURCES_FILES
     src/tls/certbundle.c
     src/tls/certchain.c
     src/tls/certcheck.c
-    src/edit/editor.c
 )
 # Each option's own files (cmake/features.cmake), added when it is on.
 set(SOS_SOURCES_LUA

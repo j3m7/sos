@@ -73,22 +73,21 @@ the screen and the terminal's scrollback too.
 Tab completes the command name and the subcommand words after it ('time s' Tab Tab lists 'sync
 server'; 'wifi st' Tab gives 'wifi stats '). When the matches agree no further the terminal beeps,
 and a second Tab lists them; words this shell may not run are not offered. Some values are offered
-too: the sensitivity after 'glitch watch|on', 'https://' after 'http get|head|post', the key
-numbers after 'key del', the saved networks' numbers after 'wifi remove|prefer', the NTS servers
-after 'nts ke' and 'timectl server', those and the gateway after 'ping', and the pages on the card
-after 'man'.
+too: the sensitivity after 'glitch watch|on', the key numbers after 'key del', the saved networks'
+numbers after 'wifi remove|prefer', the NTS servers after 'nts ke' and 'timectl server', those and
+the gateway after 'ping', and the pages on the card after 'man'.
 
-After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and after a '>' or '>>' on
-any line, Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab
-goes on inside it); cd and mkdir offer directories only. After a '|' it completes the stage names
-(grep, head, ...). Tab reads the line as the shell does (QUOTING): a '|' or '>' inside quotes is
-text, and quoted words count as what they spell. A name with a space, a quote or one of \ | > < & ;
-( ) * ?, or with a # or ~ in front, goes in escaped: 'cat my' Tab gives 'cat my\ file.txt '; typed
-inside a quote it goes in as it is and the quote is left open for you to close: "cat 'my f" Tab
-gives "cat 'my file.txt". Case counts, as on the card itself (a name is its bytes); names with
-control characters or invalid UTF-8, with a space at either end or two in a row, aren't offered (a
-wildcard reaches them: 'rm bad?name'), and Tab doesn't mount the card. In a directory of more than
-256 entries it lists what it read and says there is more.
+After a file command (ls, cd, cat, cp, mv, rm, mkdir, more, lua) and after a '>' or '>>' on any
+line, Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab goes on
+inside it); cd and mkdir offer directories only. After a '|' it completes the stage names (grep,
+head, ...). Tab reads the line as the shell does (QUOTING): a '|' or '>' inside quotes is text, and
+quoted words count as what they spell. A name with a space, a quote or one of \ | > < & ; ( ) * ?,
+or with a # or ~ in front, goes in escaped: 'cat my' Tab gives 'cat my\ file.txt '; typed inside a
+quote it goes in as it is and the quote is left open for you to close: "cat 'my f" Tab gives "cat
+'my file.txt". Case counts, as on the card itself (a name is its bytes); names with control
+characters or invalid UTF-8, with a space at either end or two in a row, aren't offered (a wildcard
+reaches them: 'rm bad?name'), and Tab doesn't mount the card. In a directory of more than 256
+entries it lists what it read and says there is more.
 
 At the question for a Wi-Fi network's name ('wifi set', 'wifi add', setup), Tab completes the names
 of the networks around, strongest first, and a second Tab lists them with their signal. They come
@@ -123,9 +122,11 @@ Paths given to the file commands are relative to the shell's working directory (
 they start with '/'. A name with spaces is given quoted or escaped ('cat "my file"', 'cp my\ file
 backup'), to the file commands as to tee and a '>'.
 
-Full-screen programs: 'edit <file>' edits a file, 'more <file>' reads one a screen at a time, and
-'man <topic>' shows a page in the same viewer. Any command's output can be read that way too: end
-the line with '| more' ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
+Full-screen programs: 'more <file>' reads a file a screen at a time. On a Pico Plus 2 W, 'edit
+<file>' edits one and 'man <topic>' shows a page; these two, 'less', 'tar', 'unzip' and 'http' are
+programs there, from packages ('man pkg'), and a Pico 2 W doesn't have them. Without 'man', 'more
+/sys/man/<topic>.txt' shows a page. Any command's output can be read that way too: end the line
+with '| more' ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
 
 Pipes: a command's output can go through grep, head, tail and wc on its way, each after a '|'
 ('dmesg | grep wifi', 'ls | tail -n 3', 'cat x | grep error | more'). They take a file too ('grep
@@ -308,7 +309,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
+| `more <file>`<br>`<command> \| more`<br>`DESCRIPTION 'less' is a program of its own, on a Pico Plus 2 W ('sudo pkg`<br>`install base'), with these keys and no options: it reads a pipe while more`<br>`of it comes, and keeps 256 KB of that. 'more' is in every image.`<br>`Shows the file a screen at a time, on the same kind of terminal as 'edit'`<br>`and with the same screen size handling (over SSH it follows the window;`<br>`on the console, press Ctrl-L after resizing). The file`<br>`can be of any size: only a 16 KB window of it is in memory, read from the`<br>`card as you move. Nothing in a file can send the terminal a sequence:`<br>`controls, invalid UTF-8 and invisible or bidi characters show as '?', and`<br>`long lines scroll sideways. A line longer than 16 KB is shown as several,`<br>`split at each 16 KB of the file (a character cut there shows as '?' on`<br>`both sides), and each part counts as a line in the line numbers below.`<br>`Piped, 'more <file>' prints the file as plain text, as 'cat <file>' does,`<br>`instead of opening the pager: 'more /log/sos.log \| tail 5'.`<br>`The bottom row shows the file name, the lines on screen ('lines 12-34',`<br>`with the total once it is known: after G, or once the end has been on`<br>`screen) and how far in you are, or END.`<br>`A search brings the line with the match to the top (near the end, the`<br>`last screen is shown instead), shows every match on screen in reverse`<br>`video, and says on the bottom row which line the match is on ('found on`<br>`line 42'), so a match on a page that fits the screen is shown too. On a`<br>`large file a search reads it a piece at a time, and the bottom row says`<br>`how far it is ('searching: 12.5 MB of 48.0 MB'); Ctrl-C stops it, q`<br>`leaves, other keys wait until it's done. The rest of the board carries`<br>`on meanwhile.` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
 | `watch [-n <seconds>] <command line>` | any | run a command line every few seconds, full screen ([page](../man/watch.txt)) |
 | `grep [-vinq] <text> <file>...`<br>`<command> \| grep [-vinq] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
 | `head [-n <n> \| -c <n>] <file>...`<br>`<command> \| head [-n <n> \| -c <n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |

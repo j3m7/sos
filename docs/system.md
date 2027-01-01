@@ -315,7 +315,6 @@ data), shared by everything on both cores. These are the figures measured on dev
 | A fresh boot | 28 KB in use with no SSH session (20 KB of it the ext4 cache, with a card in), about 54 KB with one shell |
 | Each SSH session | a shell about 27 KB idle (82 KB for three); an SFTP session about 35 KB idle, 73 KB while it transfers; on a Pico Plus 2 W 23 KB while it transfers, with 48 KB in PSRAM, and idle less than 35 KB, not measured; all six of a Pico Plus 2 W, two of them transfers, leave 160 KB of SRAM free, and with work in every one at least 92 KB, in pieces as small as 14 KB (dev-2 and dev-3, 2026-12-19, the Plus 2 W on dev-3 2026-12-24; the shell from 31 KB measured on 2026-12-24, less the 4 KB saved since). A shell keeps small receive windows (2 TCP segments, a 4 KB SSH window); an SFTP session grows them to 8 segments and 16 KB for its transfers |
 | An `ssh` to another machine | admitted only if 100 KB is free above the 64 KB reserve and 18 KB in one block; one at a time on the board ([ssh-client.md](design/ssh-client.md) §6) |
-| A big `tar x` of a gzipped archive | its job 24 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W the job, zlib's 32 KB window and the paths, up to 16,384 in 128 KB, are in PSRAM while it has room (#1171); see [`man tar`](../man/tar.txt), MEMORY |
 | A TLS connection (`http`, `fetch`, Lua `sos.http`, a program's, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | The file system (ext4) | on a Pico 2 W about 33 KB with a card mounted (its cache), up to 64 KB while files are written; on a Pico Plus 2 W mostly in PSRAM |
 | A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a file handle (`fs_file_t`, 80 bytes) for the moment it reads each line |
@@ -323,26 +322,9 @@ data), shared by everything on both cores. These are the figures measured on dev
 | A Lua script | 32 KB of core 1 stack while it runs and for 30 s after, 6 KB of buffers, and its state (a Pico Plus 2 W: 12 KB of core 1 stack, shared with programs, and 55 KB for each script while it runs, 32 KB of them its own stack, which is in PSRAM when the heap is short: 23 KB then). On a Pico 2 W the state grows in the heap up to 128 KB (`lua -m` gives another limit for one run, 16 KB to 8 MB, #1137): a script starts only if core 1's stack (when parked, in one block), the buffers and 30 KB for its state fit above the 64 KB reserve, 64 KB more for each TLS connection still opening (#914) ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710; 64 KB more for each TLS connection still opening, #763). On a Pico Plus 2 W the state is an arena taken whole at the start, 2 MB in PSRAM; the heap then holds only those 55 or 23 KB and core 1's stack. With `lua -s` the arena is in the heap too, 64 KB in one piece with the script's buffers ([lua.md](lua.md)) |
 
 On a Pico Plus 2 W ([psram.md](design/psram.md)) some of this is outside the heap: the directory
-tables live in the PSRAM pool entirely (#1127); a `tar x` of a gzipped archive keeps about 7 KB of
-zlib's state in the heap, with its own job (24 KB), the 32 KB window and the remembered paths
-(up to 128 KB, #1171) in PSRAM; a Lua script holds 41 KB in the heap and its state in PSRAM.
-`mem` shows a heap and a PSRAM column there. Measured on dev-3 (#1159, psram.md §8.1): three idle
-SSH sessions hold 168 KB; a `tar x` of 2,000 files beside them added 88 KB of SRAM before
-phase 2 and 28 KB after (its job was still in the heap then), with 60 KB in PSRAM, so the heap held 196 KB instead of 256 KB and the
-largest free block fell to 107 KB instead of 88 KB. A TLS request and a Lua `sos.http` script
-were admitted during it on both images, and on the second a `mail sync` of the firmware's
-`mail`, which it no longer has.
+tables live in the PSRAM pool entirely (#1127); a program (`tar`, `edit`) has its memory there; a Lua script holds 41 KB in the heap and its state in PSRAM.
+`mem` shows a heap and a PSRAM column there.
 
-During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
-259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`
-were refused up front ("not enough free memory for a TLS connection"), and so was the firmware's
-`mail sync` of then ("146 KB needed, 142 KB free"). Nothing failed halfway, and tar finished undisturbed. With only
-tar's session and the one running it, `mail sync` worked during the extraction. In another run
-(#687 part 2: tar, a monitor, each probe in a third session) `http head`, `timectl sync` and an SFTP
-upload worked while Lua `sos.http` and `mail sync` were refused: what fits depends on what the
-other sessions hold at that moment. A second `tar`, `gunzip` or `fetch` is refused as busy
-whatever the memory: one runs at a time.
-
-So run a big extraction alone, or log out of the SSH sessions you don't need first. `mem` shows
+A second `gzip`, `gunzip` or `fetch` is refused as busy whatever the memory: one runs at a time. `mem` shows
 what is left: its first line has the heap's top (how far up it reaches now, holes included), and
 the second the largest free block, which is what one big request can get.

@@ -89,7 +89,7 @@ def prep_unmount(c):
 
 def prep_cron(c):
     # cron's configuration changes only on the console
-    out = boardio.clean(c.con.run(f"cron add every 24h -- tar tf {TMP}/t.tar", timeout=20))
+    out = boardio.clean(c.con.run(f"cron add every 24h -- gzip -c {TMP}/t.txt", timeout=20))
     m = re.search(r"cron: entry (\d+) added", out)
     if not m:
         raise boardio.Error("cron add: " + out.strip())
@@ -118,10 +118,10 @@ def post_roots(c, out):
 
 
 def prep_nested(c, depth=4):
-    """Shell scripts calling each other `depth` deep, the last listing a tarball."""
+    """Shell scripts calling each other `depth` deep, the last compressing a file."""
     c.ssh.run(f"mkdir {TMP}/nest", timeout=20)
     for i in range(depth):
-        body = f"sh {TMP}/nest/s{i + 1}.sh" if i + 1 < depth else f"tar tf {TMP}/t.tar"
+        body = f"sh {TMP}/nest/s{i + 1}.sh" if i + 1 < depth else f"gzip -c {TMP}/t.txt"
         c.ssh.run(f"echo '{body}' > {TMP}/nest/s{i}.sh", timeout=20)
     return [f"sh {TMP}/nest/s0.sh"]
 
@@ -137,8 +137,8 @@ SCENARIOS = [
              ["lua -e 'local r, e = sos.http.get(\"https://letsencrypt.org/robots.txt\") "
               "print(r and r.status or e)'"],
              needs="lua", timeout=90, expect=r"\b(200|301|302)\b"),
-    Scenario("tar czf and tar cf of the man pages",
-             [f"tar czf {TMP}/m.tgz {MAN}", f"tar cf {TMP}/t2.tar {MAN}"], timeout=180),
+    Scenario("gzip and gunzip of the man pages",
+             [f"gzip -c {TMP}/t.txt > {TMP}/t.gz", f"gunzip -c {TMP}/t.gz | wc"], timeout=180),
     Scenario("timectl zone install (download)", ["timectl zone install"], timeout=120,
              expect=r"timectl zone install: tzdata"),
     Scenario("scripts nested 4 deep", timeout=120, prep=prep_nested),
@@ -279,8 +279,10 @@ def main():
     # The setup must have worked, or the scenarios below measure commands that fail at once.
     out = boardio.clean(ssh.run(f"mkdir {TMP}", timeout=10)).strip()
     if not out:
-        out = boardio.clean(ssh.run(f"tar cf {TMP}/t.tar {MAN}", timeout=120))  # nested, cron
-        out = "" if re.search(r"\d+ files", out) else (out.strip() or "tar cf said nothing")
+        # What the gzip scenario, the nested scripts and the cron entry read.
+        out = boardio.clean(ssh.run(f"cat {MAN}/*.txt > {TMP}/t.txt", timeout=120)).strip()
+        size = boardio.clean(ssh.run(f"cat {TMP}/t.txt | wc", timeout=60))
+        out = out or ("" if re.search(r"^\d+ \d+ [1-9]\d*", size, re.M) else "no manual pages")
     if out:
         print(f"stack-measure: the scratch directory {TMP} can't be set up as this SSH user "
               f"(--user root): {out.splitlines()[-1]}", file=sys.stderr)

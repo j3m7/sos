@@ -256,10 +256,10 @@ where it is set.
 
 ## HTTPS client
 
-The device can make HTTPS requests: from Lua scripts with `sos.http` (see [Lua scripts](lua.md#https)), and from any shell
-with `http get|head <url>` and `http post <url> <text>`, mostly for testing. Every request uses
+The device can make HTTPS requests: from Lua scripts with `sos.http` (see [Lua scripts](lua.md#https)), and on a Pico Plus 2 W
+with the program `http` ([package](files.md#commands-that-are-programs)): `http get|head <url>` and `http post <url> <text>`, mostly for testing. Every request uses
 TLS 1.3, or TLS 1.2 when the server has no 1.3 ([TLS versions](#tls-versions)), with the server
-certificate checked against the trusted roots ([above](#trusted-root-certificates)), and redirects aren't followed (`fetch` follows them). The `http` command
+certificate checked against the trusted roots ([above](#trusted-root-certificates)), and redirects aren't followed (`fetch` follows them). The program `http`
 filters what the server sends before it reaches the terminal (no escape sequences, invisible or
 bidi characters); `sos.http` gives a script the bytes as they are.
 

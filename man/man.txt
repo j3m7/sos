@@ -8,6 +8,11 @@ SYNOPSIS
     man install [--clean] --from <file> (root)
 
 DESCRIPTION
+    'man' and 'man <topic>' are a program of a Pico Plus 2 W, from the package
+    base ('sudo pkg install base'). 'man install' is part of every image. A
+    Pico 2 W runs no programs: 'ls /sys/man' lists the pages there, and 'more
+    /sys/man/<topic>.txt' shows one.
+
     'man' lists the pages on the card with a line on each, your own pages
     (below) in a section of their own; 'man <topic>' shows one in the pager
     (q quits, h lists the keys, / searches). A topic is a command name
@@ -16,11 +21,10 @@ DESCRIPTION
 
     Piped, 'man <topic>' prints the page as plain text instead of opening the
     pager, like 'cat': 'man wifi | head 12', 'man wifi | grep -n channel'.
-    ('man wifi | more' pages the text as any command's output.) 'man' alone
-    and 'man install' are not affected.
+    ('man wifi | more' pages the text as any command's output.)
 
     The pages live on the SD card as /sys/man/<topic>.txt; the firmware holds
-    none. When there are none, 'man' offers to download them. 'man install'
+    none. When there are none, 'man' says so. 'man install'
     downloads them from the SOS repository on GitHub over HTTPS (the board
     needs the network): one file, man/pages.tar.gz, from the commit this
     firmware was built from, and from nowhere else. A release's pages
@@ -96,9 +100,9 @@ DESCRIPTION
 
     Unpacking takes about 50 KB of memory, after the download has given back
     what it used; with less free, the install stops and installs nothing.
-    Only one archive job (tar, gzip, gunzip, fetch, man install) runs at a
+    Only one archive job (gzip, gunzip, fetch, pkg, man install) runs at a
     time across the shells: while another runs, 'man install' is refused
-    and says which ('man install: busy: tar is running in another shell').
+    and says which ('man install: busy: gzip is running in another shell').
 
 YOUR OWN PAGES
     Pages you write go in /var/man/<topic>.txt, the name in lower case: a
@@ -118,4 +122,4 @@ FILES
                            --from (and removes it after)
 
 SEE ALSO
-    help, more, intro, tar
+    help, more, intro, pkg, tar

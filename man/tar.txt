@@ -10,6 +10,10 @@ SYNOPSIS
     tar c|cz [-C <dir>] <path>... | <command>
 
 DESCRIPTION
+    A program of a Pico Plus 2 W, from the package tar
+    ('sudo pkg install tar'). A Pico 2 W runs no programs and doesn't have
+    it. 'gzip' and 'gunzip' are there.
+
     'tar tf' lists an archive; 'tar xf' extracts it into the working
     directory, or into <dir> with -C (which must exist). Plain .tar,
     .tar.gz and .tgz are all read the same way: gzip is recognised by the
@@ -99,25 +103,21 @@ WRITING
     private until whole. A directory tar makes is private until the last
     entry, then gets its date and mode, as Unix tar does, if its name
     still leads to the directory tar made: anything else found under
-    the name by then is left as it is (the log says so once). tar keeps
+    the name by then is left as it is. tar keeps
     date and mode for 87 directories whose paths below the target have
     30 bytes, and for fewer with longer paths (15 at 260 bytes); the
     ones there is no room for get them as they are made, and may keep
-    the time they were extracted (the log says so once); of these, one
+    the time they were extracted; of these, one
     whose mode leaves you, the owner, without a right ends with all
     three of yours (0500 as 0700). A directory made on the way to a
     file in it, before its own entry, is made as any directory (0755)
     and gets its entry's date and mode like the others, if its name
     still leads to it when the entry comes; anything else found under
     the name then is taken as a directory that was there already.
-    When tar is stopped, the first 16 directories that still wait get
-    their date and mode. The others keep the time they were extracted
-    and stay as they were made, private or 0755 (the log says how
-    many); a mode is still set where the entry allows less than that:
-    one that takes a right from you, the owner, and for a directory
-    made on the way any mode short of 0755. Extracting again doesn't
-    open a private one, as a directory that is there is only narrowed:
-    use 'chmod', or remove them first.
+    When tar is stopped, those that still wait keep the time they were
+    extracted and stay as they were made, private or 0755. Extracting again
+    doesn't open a private one, as a directory that is there is only
+    narrowed: use 'chmod', or remove them first.
     A directory that was there
     already, and is yours, is narrowed to the bits its entry allows (not
     with -k); never widened, and another's is left as it is.
@@ -137,9 +137,14 @@ WHAT IS THERE ALREADY
       another user's file stays)
     - a file that a running command has open may be kept: 'in use by
       another command' (GNU tar replaces it)
+    - another user's command may run in between: what somebody else puts
+      in the place of a file or directory that tar made is left as it is,
+      and the entry skipped. What is in an entry's way is removed once
+      ('something is in the way again')
     - an empty directory gives way to a file of its name; one with
       something in it stays: 'directory not empty'. So does one that
-      'rm' would refuse as somebody's working directory
+      'rm' would refuse as a working directory, your own too: 'a
+      directory in use is in the way'
     - a file gives way to a directory entry of its name. A file where
       only a path needs a directory stays: 'a file is in the way of its
       directory'
@@ -155,8 +160,8 @@ WHAT IS THERE ALREADY
     without -o).
 
     To know the directories it made itself from ones already there, tar
-    remembers each path it creates: up to 4096 on the Pico 2 W and 16384
-    on the Pico Plus 2 W, fewer when memory is short, 512 at a time. A
+    remembers each path it creates: up to 16384, fewer when memory is short,
+    512 at a time. A
     directory made on the way to a file, with no entry of its own before
     it, counts twice. A directory made on the way to a file from then on
     looks like one that was there already: its own entry, later in the
@@ -167,10 +172,12 @@ WHAT IS THERE ALREADY
       28258 files, 0 directories, 0 skipped: 305 MB from 49.5 MB in 41:12
       (126 KB/s, 11 files/s)
     ('from' gives a gzipped archive's own size; 'tar t' ends the same way,
-    with the sizes listed). Ctrl-C, a read error, a full card or a damaged
+    with the sizes listed). A read error, a full card or a damaged
     archive stops it with the counts so far, then 'stopped: <why>': the
     current .part is removed and what was extracted stays (directories
-    still waiting for their date and mode: as said above).
+    still waiting for their date and mode: as said above). Ctrl-C ends it at
+    once, with no counts and no 'stopped:'. Taking the card out and putting
+    another in stops it: 'the card changed'.
     An archive that ends without its two end blocks stops with 'archive
     ends early'.
 
@@ -251,28 +258,8 @@ PIPES
     know yet whether the archive is gzipped.
 
 MEMORY
-    Reading: about 24 KB of heap while it runs, and 40 KB more for a
-    gzipped archive (zlib, shown as 'zlib' in 'mem'); 8 bytes more per file
-    or directory made (16 for a directory made on the way to a file, and
-    for one whose date and mode tar had no room to keep), to
-    know what it made, taken 4 KB at a time while 64 KB stays
-    free. Making: about 15 KB, and 56 KB more with z. On a Pico Plus 2 W
-    its own memory, zlib's 32 KB window (reading) and the remembered names
-    go to PSRAM while it has room. It is refused when
-    that would leave less than 64 KB free, and 64 KB more for each TLS
-    connection still opening at that moment. One of tar, gunzip, zcat, gzip
-    and fetch runs at a time across all shells and jobs; another is refused
-    with 'busy: <command> is running in another shell' (or 'in job <n>',
-    'in the foreground': see 'jobs').
-
-    A big extraction (thousands of files) holds most of the free heap for
-    its whole run, so run it alone. Started at the console, it goes on when
-    the console locks itself (see logout), with its summary shown after the
-    next login. While it runs,
-    a TLS connection from Lua or a program can be refused ('not enough
-    free memory'), and every other SSH session (about 27 KB each) leaves
-    tar fewer paths to remember. Log out of the sessions you don't need
-    first.
+    tar has memory of its own in PSRAM, as every program ('man native'), and
+    takes none of the firmware's. Several can run at the same time.
 
 CREATING
     'tar cf <archive> <path>...' puts each path in, a directory with all
@@ -301,9 +288,10 @@ CREATING
     the new one stays in '<archive>.part': tar says why and where ('the
     archive is in <archive>.part'). That is so when a running command has it
     open, when it is another user's file in a sticky directory, and when the
-    card is full or fails at that step. Ctrl-C, a write error or a full card
+    card is full or fails at that step. A write error or a full card
     stops it ('stopped: <why>; <archive> not made') and removes the .part;
-    so does an archive with nothing in it ('nothing to archive'). At the
+    so does an archive with nothing in it ('nothing to archive'). Ctrl-C ends
+    it at once, and the .part goes too. At the
     end: '<archive>: <n> files, <n> directories, <n> skipped: <size> read in
     <time> (<rate> KB/s, <n> files/s), <bytes> bytes made'. Stopped, the
     same without the bytes made, then 'stopped:'.
@@ -319,9 +307,5 @@ PROGRESS
     progress), for 'tar t', into a pipe or '>', over 'ssh -T', or while
     the session is detached ('attach' brings it back). A KB is 1024 bytes.
 
-    When 'tar x' or 'tar c' ends, one line goes to the log (user facility,
-    info): the counts, size and time, how it ended, and the archive and
-    directory, so 'dmesg' shows afterwards how a long run went.
-
 SEE ALSO
-    unzip, gunzip, gzip, fetch, sha256sum, ls, mkdir, dmesg
+    unzip, gunzip, gzip, pkg, fetch, sha256sum, ls, mkdir, dmesg

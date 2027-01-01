@@ -1040,9 +1040,7 @@ static const bn_file_t bn_files[] = {
     {"/home/alice/bn-cwd", "#!/sys/bin/lua\n", false},
     {"/home/alice/tools/bn-x", "#!/sys/bin/lua\n", false},
     {"/var/bin/pn-prog", "\177ELF\x01", false},
-#if SOS_HAVE_PROGRAMS_ONLY
     {"/var/bin/less", "\177ELF\x01", false}, {"/var/bin/man", "\177ELF\x01", false},
-#endif
     {"/var/bin/bn-flat", "#!/sys/bin/lua\n", false},       // not marked to run (bn_may_exec())
     {NULL, NULL, false},
 };
@@ -1290,7 +1288,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         return false;                       // a script by its name: no table knows it
     if (!SOS_HAVE_LUA && !strcmp(argv[0], "lua"))
         return false;
-    if (byname_package(argv[0]) && (strcmp(argv[0], "man") || byname_passed_on(argc, argv)))     // as shell.c
+    if (byname_ported(argv[0]) && (strcmp(argv[0], "man") || byname_passed_on(argc, argv)))     // as shell.c
         return false;
     if (strcmp(argv[0], "nosuch") && !shell_redirect_open(sh))     // as shell_dispatch()
         return true;
@@ -1713,19 +1711,12 @@ static const shell_cmd_t t_files[] = {
     {"head", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"grep", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"wc", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
-#if !SOS_HAVE_PROGRAMS_ONLY
-    {"tar", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_STDIN | SHELL_HIDDEN},
-#else
     {"man", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
-#endif
     {"cp", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
     {"mv", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
     {"rm", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"cd", NULL, NULL, NULL, SHELL_PATH | SHELL_DIR},
     {"echo", NULL, NULL, NULL, 0},
-#if !SOS_HAVE_PROGRAMS_ONLY
-    {"edit", NULL, NULL, NULL, SHELL_PATH | SHELL_SCREEN | SHELL_HIDDEN},
-#endif
     {"chat", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"jobs", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
     {"fg", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN},
@@ -2651,36 +2642,6 @@ TEST(pipe_to_more_pages_a_commands_output) {
     CHECK_EQ(n_executed, 3);
     CHECK(strstr(fake.out, "usage: <command> | more") != NULL);
     CHECK(sh.hist.len > 0 && strstr(sh.hist.buf, "help | more") != NULL);   // as typed
-}
-
-// `less` is `more` (#989): as a command and as a pipe stage, quoted or after `time`; an argument
-// `less` stays a word.
-TEST(less_is_more) {
-    start(&io_plain);
-    paged_calls = 0;
-    type("less docs/x\r");
-    CHECK(!strcmp(executed[n_executed - 1], "more docs/x"));
-    type("'less' docs/y\r");                   // a quoted name is still the command's
-    CHECK(!strcmp(executed[n_executed - 1], "more docs/y"));
-    type("time less docs/z\r");
-    CHECK(!strcmp(executed[n_executed - 1], "more docs/z"));
-    type("echo less\r");                       // not where a command is named
-    CHECK(!strcmp(executed[n_executed - 1], "echo less"));
-    type("lessx docs/x\r");                    // only the whole word
-    CHECK(!strcmp(executed[n_executed - 1], "lessx docs/x"));
-    type("help | less\r");                     // the pager sink
-    CHECK(!strcmp(executed[n_executed - 1], "help"));
-    CHECK_EQ(paged_calls, 1);
-    CHECK(!strcmp(paged_text, "<help>\n"));
-    type("hostname|less\r");
-    CHECK(!strcmp(executed[n_executed - 1], "hostname"));
-    CHECK_EQ(paged_calls, 2);
-    clear_out();
-    type("help | less &\r");                   // the pager, refused in the background as more is
-    CHECK(strstr(fake.out, "&: more runs only in the foreground") != NULL);
-    char why[96];                               // and in a script
-    CHECK(shell_sub_check_as(false, "less docs/x", why, sizeof(why)) != NULL);
-    CHECK(strstr(why, "more needs the screen") != NULL);
 }
 
 TEST(a_foreground_job_waits_while_its_output_is_still_going_out) {
@@ -5112,8 +5073,6 @@ TEST(capture_refuses_what_cant_be_watched) {
     int before = n_executed;
     CHECK_EQ(capture("cmd | more", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
     CHECK(why && strstr(why, "more") && n_executed == before);
-    CHECK_EQ(capture("cmd | less", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
-    CHECK(why && strstr(why, "more") && n_executed == before);     // `less` is `more` (#989)
     // A trailing `&`: refused before anything runs (no background under watch).
     before = n_executed;
     CHECK_EQ(capture("job &", 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
@@ -5144,8 +5103,7 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
     size_t len;
     bool failed;
     const char *why;
-    static const char *const refused[] = {"fg", "fg %1", "bg", "kill %1", "jobs -o %1", "chat",
-                                          "edit x"};
+    static const char *const refused[] = {"fg", "fg %1", "bg", "kill %1", "jobs -o %1", "chat"};
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); i++) {
         int before = n_executed;
         CHECK_EQ(capture(refused[i], 4096, &text, &len, &failed, &why), SHELL_CAPTURE_GONE);
@@ -5153,7 +5111,7 @@ TEST(capture_refuses_job_control_and_lists_jobs) {
         CHECK(sh.job.fn == fake_raw_step && sh.job.key == fake_raw_key);
         CHECK(bg_at(&sh, 0)->state == SHELL_BG_RUNNING && !piped_now());
     }
-    CHECK(strstr(why, "edit") != NULL);
+    CHECK(strstr(why, "chat") != NULL);
     CHECK(capture("jobs -o %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
           !strcmp(why, "jobs -o can't be watched: it runs only at the prompt"));
     CHECK(capture("kill %1", 4096, &text, &len, &failed, &why) == SHELL_CAPTURE_GONE &&
@@ -6030,19 +5988,14 @@ TEST(glob_words_that_name_one_file) {
     type("cat /x | tee -a o*\r");
     CHECK_OUT("cat /x | tee -a o*\nambiguous redirect: o*\nsos> ");
     clear_out();
-    type("tar xf *.tar\r");
-    CHECK_OUT("tar xf *.tar\nambiguous archive: *.tar\nsos> ");
-    clear_out();
-    type("tar cf new.tar -C d* x\r");
-    CHECK_OUT("tar cf new.tar -C d* x\nambiguous directory: d*\nsos> ");
+    type("cp /x d*\r");
+    CHECK_OUT("cp /x d*\nambiguous destination: d*\nsos> ");
     CHECK_EQ(n_executed, 0);
     stub_glob_fs_set(one);
-    type("tar xf *.tar -C d*\r");
-    CHECK(!strcmp(executed[0], "tar xf a.tar -C d1"));
-    type("tar tf *.zip\r");                     // none: as typed, for tar to refuse
-    CHECK(!strcmp(executed[1], "tar tf *.zip"));
-    type("tar cf b*.tar a*\r");                 // a new archive's name; the paths expand
-    CHECK(!strcmp(executed[2], "tar cf b*.tar a.tar"));
+    type("cp *.tar d*\r");
+    CHECK(!strcmp(executed[0], "cp a.tar d1"));
+    type("cp a* *.zip\r");                      // none: as typed, for cp to refuse
+    CHECK(!strcmp(executed[1], "cp a.tar *.zip"));
 }
 
 // #987: cp's and mv's last path word is a destination: one name, as the words above.
@@ -6137,9 +6090,6 @@ TEST(glob_a_pattern_with_a_dash_is_no_option) {
     static const char *const lines[][2] = {
         {"cp -*\r", "ambiguous destination: -*\n"},
         {"mv src -*\r", "ambiguous destination: -*\n"},
-        {"tar cf -* src\r", "ambiguous archive: -*\n"},
-        {"tar c* b*.tgz src\r", "ambiguous archive: b*.tgz\n"},
-        {"tar b* src\r", "ambiguous archive: b*\n"},
         {"echo x | tee -*\r", "ambiguous redirect: -*\n"},
     };
     start(&io_plain);
@@ -7353,7 +7303,7 @@ TEST(tab_completes_subcommands) {
 TEST(tab_completes_pipeline_stages_and_their_options) {
     start(&io_plain);
     type("ls | \t\t");                             // the stage names, not the commands
-    CHECK(strstr(fake.out, "grep  head  less  more  tail  tee   wc") != NULL);
+    CHECK(strstr(fake.out, "grep  head  more  tail  tee   wc") != NULL);
     CHECK(line_is("ls | "));
     start(&io_plain);
     type("cat docs/x | gr\t");                       // after a path command too
@@ -7367,9 +7317,6 @@ TEST(tab_completes_pipeline_stages_and_their_options) {
     start(&io_plain);
     type("timectl sync|m\t");                       // no space needed after the '|'
     CHECK(line_is("timectl sync|more "));
-    start(&io_plain);
-    type("ls | le\t");                              // `less`, another name for more (#989)
-    CHECK(line_is("ls | less "));
     start(&io_plain);
     type("ls | head \t");                           // a count: nothing to offer
     CHECK(line_is("ls | head "));
@@ -9877,8 +9824,8 @@ TEST(only_a_last_unquoted_word_and_sends_to_the_background) {
 // A full-screen program can't run in the background: by its flag, or the sink `more`.
 TEST(full_screen_programs_are_refused_with_and) {
     start(&io_plain);
-    type("edit x &\r");
-    CHECK_HAS("&: edit runs only in the foreground");
+    type("chat &\r");
+    CHECK_HAS("&: chat runs only in the foreground");
     CHECK(sh.job.failed);
     clear_out();
     type("big | more &\r");
@@ -14246,7 +14193,7 @@ TEST(a_script_is_checked_before_anything_runs) {
         {"say a\nsay b &\n", "sh: x.sh:2: & runs a line in the background only at the prompt"},
         {"say a\n\nnope x\n", "sh: x.sh:3: nope: unknown command; nothing ran"},
         {"say a\nsay b | more\n", "sh: x.sh:2: more needs the screen: not in a script"},
-        {"edit f\n", "sh: x.sh:1: edit runs only at the prompt: not in a script"},
+        {"chat\n", "sh: x.sh:1: chat runs only at the prompt: not in a script"},
         {"jobs\n", "sh: x.sh:1: jobs runs only at the prompt"},
         {"kill %1\n", "sh: x.sh:1: kill %<n> runs only at the prompt: not in a script"},
         {"kill -9 %1\n", "sh: x.sh:1: kill %<n> runs only at the prompt: not in a script"},
@@ -16425,8 +16372,9 @@ TEST(a_command_hides_a_script_of_its_name_in_tab) {
     bn_as("alice", 1000, "/");
     bn_tab = true;                                      // /var/bin/ls and alice's ls are Lua apps
     type("l\t\t");
-    CHECK(!strcmp(fake.out, before));
-    CHECK(strstr(fake.out, "ls") != NULL);
+    CHECK(strstr(before, "ls") && !strstr(before, "less"));
+    const char *ls = strstr(fake.out, "ls");
+    CHECK(ls && !strstr(ls + 1, "ls") && strstr(fake.out, "less"));     // once; `less` is a program, and is offered
 }
 
 TEST(tab_after_a_lua_app_completes_file_names_and_after_a_shell_script_nothing) {
@@ -16853,8 +16801,7 @@ TEST(tty_gives_programs_the_screen) {
     CHECK(!strstr(fake.out, "terminal"));
 }
 
-#if SOS_HAVE_PROGRAMS_ONLY
-// A build that leaves the ported commands to their programs (test_shell_line_programs_only). In /var/bin here: less and man.
+// The commands that are programs (src/shell/byname.h). In /var/bin here: less and man.
 static const char *checked(const char *line) {
     static char why[120];
     const char *no = shell_sub_check(&sh, line, true, why, sizeof(why));
@@ -16868,6 +16815,8 @@ TEST(ported_commands_start_their_programs) {
     type("man ls\r");
     type("man\r");
     type("echo a | less\r");
+    idle(20);
+    CHECK(!sh.job.chain);
     CHECK_EQ(bn_ran_n, 4);
     CHECK(!strcmp(bn_ran[0], "native|/var/bin/less|a.txt"));
     CHECK(!strcmp(bn_ran[1], "native|/var/bin/man|ls"));
@@ -16898,6 +16847,7 @@ TEST(a_ported_command_that_is_not_installed_names_its_package) {
     clear_out();
     type("echo a | tar t\r");
     CHECK_HAS("tar is a program now: sudo pkg install tar\n");
+    CHECK(!sh.job.chain);
     CHECK(!strstr(fake.out, "filter"));
     CHECK(!strcmp(checked("unzip a.zip"), "unzip is a program now: sudo pkg install tar"));
     CHECK(!strcmp(checked("edit a"), "edit is a program now: sudo pkg install base"));
@@ -16911,7 +16861,26 @@ TEST(a_ported_command_that_is_not_installed_names_its_package) {
     type("less a\r");
     CHECK_HAS("less is a program now: sudo pkg install base\n");
 }
-TEST_MAIN(RUN(ported_commands_start_their_programs); RUN(a_ported_command_that_is_not_installed_names_its_package);)
+#if !SOS_HAVE_NATIVE
+// A board that runs no programs: they are missing there, and no package is named. `man install` is there.
+TEST(a_board_without_programs_says_where_they_are) {
+    bn_card = true;
+    start(&io_plain);
+    type("tar tf a.tar\r");
+    CHECK_OUT("tar tf a.tar\ntar: unknown command (only on a Pico Plus 2 W, as a program)\nsos> ");
+    clear_out();
+    type("echo a | tar t\r");
+    CHECK_HAS("tar: unknown command (only on a Pico Plus 2 W, as a program)\n");
+    CHECK(!strcmp(checked("edit a"), "edit: unknown command (only on a Pico Plus 2 W, as a program)"));
+    CHECK(!strcmp(checked("http get https://a/"), "http: unknown command (only on a Pico Plus 2 W, as a program)"));
+    CHECK(shell_is_builtin("man") && !shell_is_builtin("less"));
+    clear_out();
+    type("man install\r");
+    type("man ls\r");                                  // the firmware's `man` answers (test_man_install)
+    CHECK_LACKS("unknown");
+    bn_card = false;
+}
+TEST_MAIN(RUN(a_board_without_programs_says_where_they_are);)
 #elif !SOS_HAVE_LUA
 // A build without Lua (test_shell_line_no_lua): a script's start says so, by `lua` and by its name, and so does a
 // language that isn't there; any other unknown word is that.
@@ -17044,7 +17013,6 @@ TEST_MAIN(
     RUN(plain_channel_leaves_newlines);
     RUN(printf_truncates_long_output);
     RUN(pipe_to_more_pages_a_commands_output);
-    RUN(less_is_more);
     RUN(a_foreground_job_waits_while_its_output_is_still_going_out);
     RUN(pipe_to_more_pages_a_job_as_it_runs);
     RUN(pipe_to_more_q_cancels_the_job_quietly);
@@ -17536,6 +17504,8 @@ TEST_MAIN(
     RUN(tty_runs_nothing_that_is_typed);
     RUN(tty_leaves_no_job_behind);
     RUN(tty_gives_programs_the_screen);
+    RUN(ported_commands_start_their_programs);
+    RUN(a_ported_command_that_is_not_installed_names_its_package);
     POOL_CASES
 )
 #endif

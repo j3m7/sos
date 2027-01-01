@@ -630,13 +630,13 @@ One build of a change against one of main says little about speed, because the o
 | `boot` | `reboot` to the next SSH prompt; the boot checks' own time | no |
 | `system` | once the board has been up 200 s, then a minute apart: heap in use, largest free block, core 0's load, the main loop's pass; at the end of the run, heap and peak stack; the image's size (`--image`) | no |
 | `ssh` | key exchange (`ssh-keyscan`), a login, a command's round trip, a keystroke's echo (median, 90th percentile), `cat` to the terminal | `ssh.output` only |
-| `net` | the board answering a ping, an HTTPS request (`http head`), downloads over HTTPS and plain HTTP into a pipe and to a file | to a file only |
+| `net` | the board answering a ping, a small page over HTTPS (`fetch`), downloads over HTTPS and plain HTTP into a pipe and to a file | to a file only |
 | `lua` | start, an arithmetic loop, strings, floating point, `math.sin`, tables, calls, `sos.hash`, `print` | no |
 | `sftp` | upload and download of the big file; 1 KB files up, listed, removed | yes |
 | `fs` | `sd test` (console), `wc` (a plain read), `cp`, `gzip`, `zcat`, an `sh` script writing 100 small files | yes |
 | `hash` | `sha256sum`, `sha1sum`, `sha512sum` of the big file | yes |
 | `pipes` | `cat` and `grep` of the text file into `wc` | yes |
-| `dir` | one directory of 1000 files: `tar xf` into it, `ls`, opening its last files, `du -s`, `tar cf`, `rm -r` | yes |
+| `dir` | one directory of 1000 files: `tar xf` into it, `ls`, opening its last files, `du -s`, `tar cf`, `rm -r` (with the program `tar` on the card) | yes |
 
 **How it measures.** Every time is taken on the workstation, from the moment a line is sent to
 the moment its prompt is back: v0.1.0 has no `time <command line>`, and one clock for every
@@ -1296,7 +1296,7 @@ Flash it, then on the console:
 
 ```
 log history debug
-http get https://letsencrypt.org/robots.txt
+fetch https://letsencrypt.org/robots.txt - | wc
 dmesg -f daemon
 ```
 

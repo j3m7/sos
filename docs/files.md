@@ -30,9 +30,9 @@ shell, SSH included, and each shell has its own working directory:
 | `sha256sum <file>...`, `sha256sum -c <list>` | print files' SHA-256, or check files against a checksum list (also `sha1sum`, `sha512sum`; [below](#checksums)) |
 | `gunzip [-k] [-f] <file>...`, `zcat <file>` | decompress `x.gz` to `x` (`x.tgz` to `x.tar`); print a gzip file decompressed ([below](#gzip-files)) |
 | `gzip [-k] [-f] [-1..-9] <file>...` | compress `x` to `x.gz` ([below](#gzip-files)) |
-| `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-k]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
-| `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
-| `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | list or extract a .zip archive ([below](#zip-archives)) |
+| `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-k]` | a program: list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
+| `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | a program: make a tar archive, plain or gzipped ([below](#making-an-archive)) |
+| `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | a program: list or extract a .zip archive ([below](#zip-archives)) |
 | `pkg install`, `update`, `remove`, `list`... | apps as signed packages, with what they need ([below](#packages)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
 | `sd format [plain] [erase] [inodes <KB>]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery. `erase` first erases the whole card with its own erase command, and formats it only if it then reads as empty. `inodes <KB>` sets one inode (one file or directory) per that much card, 4 to 16384, default 256 |
@@ -48,7 +48,7 @@ to their output, and `sha256sum`, `gunzip`, `gzip` and `tar` read what the comma
 writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 [Pipes of bytes](#pipes-of-bytes).
 
-- **Long commands run in steps.** `ls`, `cat`, `cp`, `gunzip`, `zcat`, `gzip`, `tar` and `unzip` do a
+- **Long commands run in steps.** `ls`, `cat`, `cp`, `gunzip`, `zcat` and `gzip` do a
   little work per pass of the main loop, so SSH sessions, the console and the watchdog keep
   going; Ctrl-C stops them. Commands typed meanwhile run afterwards.
 - **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole, so Ctrl-C, an
@@ -306,6 +306,9 @@ run as jobs (Ctrl-C stops them) and read what GNU gzip writes, including joined 
 
 ## tar archives
 
+`tar` and `unzip` are programs of a Pico Plus 2 W, from the package `tar`
+([below](#commands-that-are-programs)). A Pico 2 W doesn't have them.
+
 `tar tf pkg.tar.gz` lists an archive, `tar xf pkg.tar.gz -C /apps` extracts it (into the working
 directory without `-C`; the directory must exist). `.tar`, `.tar.gz` and `.tgz` are read alike:
 gzip is recognised by its first bytes and decompressed in the same pass. GNU tar, bsdtar and pax
@@ -321,8 +324,8 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
   archived. A file that `-k` keeps is such an entry; links, devices, FIFOs and the archive itself
   are not (`man tar`, RESULT).
 - **Nothing half-written:** each file is written to `<name>.part` and renamed at its end;
-  Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`, removing only the current
-  `.part`. An existing file is replaced, as on Linux, in one step, so the name has the old file or
+  a damaged archive or a full card stops with `stopped: <why>`, removing only the current
+  `.part`, and so does Ctrl-C, without a word. An existing file is replaced, as on Linux, in one step, so the name has the old file or
   the new one; `tar xkf` keeps it. A file in a directory whose path is too long for a
   `.part` beside it is written through the target directory (see "`tar x` and `unzip` write a
   deep file through the target directory" above).
@@ -330,18 +333,15 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) Â
   date on the card). Files and directories get the archive's modes, less group and others'
   write and set-uid or set-gid; the owner is whoever extracts. A directory gets its date and
   mode after the last entry, if its name still leads to the directory `tar` made (anything
-  else found there is left as it is, and the log says so once). `tar` keeps them for 87
+  else found there is left as it is). `tar` keeps them for 87
   directories with paths of 30
   bytes below the target, fewer with longer paths (15 at 260 bytes). One there is no room for
-  gets them as it is made, and may keep the time of extraction; the log says so once.
+  gets them as it is made, and may keep the time of extraction.
 - **Progress and summary:** on a terminal (the console, SSH with a pty) `tar x` and `tar c`
   keep a progress line up to date: files, size, rate, how much of the archive is read and the
   directory being written. It ends with the counts, size, time and rate (`28258 files, 0
-  directories, 0 skipped: 305 MB from 49.5 MB in 41:12 (126 KB/s, 11 files/s)`), and one log
-  line says the same for `dmesg` later.
-- **Memory:** `tar x` takes about 24 KB, plus 40 KB for a gzipped archive; one of `tar`, `gunzip`,
-  `zcat`, `gzip` and `fetch` runs at a time. On a Pico Plus 2 W, its own memory, zlib's 32 KB
-  window and the remembered paths are in PSRAM while it has room ([design](design/psram.md)).
+  directories, 0 skipped: 305 MB from 49.5 MB in 41:12 (126 KB/s, 11 files/s)`).
+- **Memory** is its own, in PSRAM, and several can run at the same time.
 
 ### Making an archive
 
@@ -359,7 +359,6 @@ too long, skipped`), never cut. GNU tar, bsdtar and `tar xf` here read names of 
 - **Nothing half-written:** it writes `<archive>.part` and renames it at the end; Ctrl-C, an
   error or a full card deletes the `.part`, and so does an archive with nothing in it. An
   existing archive is replaced only with `-f`.
-- **Memory:** about 15 KB, plus 56 KB with `z`.
 
 ## Zip archives
 
@@ -372,6 +371,25 @@ dates and modes follow `tar x`'s rules, paths up to 511 bytes and the temporary 
 included. Encrypted entries, compression other than deflate, Zip64 and
 archives in several files aren't supported (`man unzip`;
 [design](design/archives.md#11-unzip)).
+
+## Commands that are programs
+
+`tar` and `unzip` (package `tar`), `less`, `edit` and `man` (`base`) and `http` (`http`) are programs on
+the card of a Pico Plus 2 W. Without its package such a name says which one it is:
+
+```
+alice@sos> edit notes.txt
+edit is a program now: sudo pkg install base
+```
+
+A Pico 2 W runs no programs and doesn't have these commands: `edit: unknown command (only on a Pico Plus 2 W, as a
+program)`. In both cases, and on a board whose packages are gone, an owner still has `cat`, `more`, `echo` with `>`,
+`cp` and `mv`, `fetch`, `gzip` and `gunzip`, `man install`, and SFTP and `scp` to change a file on a computer; `pkg` brings the
+programs back. Without a card there are no files, no `pkg` and no program, but the configuration, the network and the log
+(`dmesg | more`) need none.
+
+**Scheduled lines** from a firmware before 2027 that use one of these names stay in the table and don't run: `cron` shows each as
+refused, and the log says why. On a Pico Plus 2 W, install the package, remove the entry and add it again.
 
 ## Packages
 

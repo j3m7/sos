@@ -162,6 +162,8 @@ class Shell:
             return "".join(f"{n}\n" for n in names).encode(), ""
         if cmd == "du":
             return f"64 KB  {args[-1]}\n".encode(), ""
+        if cmd == "which":
+            return f"{args[0]}: /var/bin/{args[0]} (native)\n".encode(), ""
         if cmd == "version":
             return (f"SOS v9.9.9 (0123456789ab)\nboard: serial {SERIAL} (Pico 2 W)\n").encode(), ""
         if cmd == "mem":

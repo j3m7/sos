@@ -183,13 +183,21 @@ static const char *user_log(const fs_cred_t *cred, const char *home, const char 
 }
 
 // What the owner's list says of entry n: a note, if there is one.
-// Does the line have a command that this build leaves to a program (byname_package())? Then the first such in `name` and the package.
-// Such an entry stays in the table, and each run is refused: a name there doesn't come to mean a file (run-by-name.md §5), and its
-// owner sees it in their list. Its own frame, as names_script().
-static __attribute__((noinline)) const char *now_program(const char *what, char *name, size_t size) {
-    return shell_line_unknown_words(what, name, size) ? byname_package(name) : NULL;
+// Does the line have a command that is no longer in the firmware (byname_ported())? Then the first such in `name`, and what to say of
+// it in `said`. Such an entry stays in the table, and each run is refused: a name there doesn't come to mean a file (run-by-name.md
+// §5), and its owner sees it in their list. Its own frame, as put_paths().
+#define GONE_NAME 16
+#define GONE_SAID 128
+static __attribute__((noinline)) bool gone_command(const char *what, char name[GONE_NAME], char said[GONE_SAID]) {
+    const char *package = shell_line_unknown_words(what, name, GONE_NAME) ? byname_ported(name) : NULL;
+    if (!package)
+        return false;
+    if (SOS_HAVE_NATIVE)
+        snprintf(said, GONE_SAID, "%s is a program now: once its package, %s, is installed, add the entry again", name, package);
+    else
+        snprintf(said, GONE_SAID, "%s: unknown command (%s)", name, byname_left_out(name));
+    return true;
 }
-#define NOW_PROGRAM_ENTRY "%s is a program now: once its package, %s, is installed, add the entry again"
 
 static void note_set(entry_t *e, note_t note) {
     e->note = (uint8_t)note;
@@ -432,10 +440,9 @@ static void table_load(void) {
                 kept += n;
                 buf[kept++] = '\n';
             } else if (!gone) {
-                char name[16];
-                const char *package = now_program(l.what, name, sizeof(name));
-                if (package && !(retry && st.lines_said))
-                    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u won't run: " NOW_PROGRAM_ENTRY, l.num, name, package);
+                char name[GONE_NAME], said[GONE_SAID];
+                if (!(retry && st.lines_said) && gone_command(l.what, name, said))
+                    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u won't run: %s", l.num, said);
                 loaded++;
             }
         }
@@ -928,16 +935,15 @@ static void task_start(unsigned n) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u%s '%s' started", n, of, shown);
         return;
     }
-    char name[16];
-    const char *package = now_program(r->what, name, sizeof(name));
-    if (package) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u%s '%s' refused: " NOW_PROGRAM_ENTRY, n, of, shown, name, package);
+    char name[GONE_NAME], said[GONE_SAID];
+    if (gone_command(r->what, name, said)) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u%s '%s' refused: %s", n, of, shown, said);
         e->last = LAST_REFUSED;
         e->last_at = r->start_at;
         e->last_secs = 0;
         note_set(e, NOTE_PROGRAM);
         if (e->uid)
-            user_log(cred, home, "cron %u: refused: " NOW_PROGRAM_ENTRY, n, name, package);
+            user_log(cred, home, "cron %u: refused: %s", n, said);
         runner_free();
         return;
     }
@@ -1494,10 +1500,9 @@ static void list(shell_t *sh) {
                          last_names[e->last], secs);
         } else
             shell_printf(sh, "    next: %s\n", next);
-        char name[16];
-        const char *package = now_program(e->what, name, sizeof(name));
-        if (package) {
-            shell_printf(sh, "    refused: " NOW_PROGRAM_ENTRY "\n", name, package);
+        char name[GONE_NAME], gone[GONE_SAID];
+        if (gone_command(e->what, name, gone)) {
+            shell_printf(sh, "    refused: %s\n", gone);
             continue;
         }
         char *said = e->uid ? NULL : heap_alloc(HEAP_SHELL, OTHERS_SAID);
@@ -1774,12 +1779,16 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                 return why;
             }
     }
-    char name[16];
-    const char *package = now_program(what, name, sizeof(name));
-    if (package && !probe)
+    char name[GONE_NAME], said[GONE_SAID];
+    const bool gone = gone_command(what, name, said);
+    if (gone && !probe)
         return NULL;                            // one in the table stays there, as a Lua script's without Lua
-    if (package && !cron_port_installed(who, 0, name)) {    // in /var/bin: then the user's own bin has one too, and a path is asked for
-        snprintf(why, size, BYNAME_NOW_PROGRAM, name, package);
+    if (gone && !SOS_HAVE_NATIVE) {
+        snprintf(why, size, "%s", said);
+        return why;
+    }
+    if (gone && !cron_port_installed(who, 0, name)) {       // in /var/bin: then the user's own bin has one too, and a path is asked for
+        snprintf(why, size, BYNAME_NOW_PROGRAM, name, byname_package(name));
         return why;
     }
     // A word that no table knows, where a command stands. A schedule doesn't change meaning when a

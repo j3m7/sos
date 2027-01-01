@@ -1753,19 +1753,6 @@ static void capture_unask(shell_t *sh) {
     sh->job.pipe.capturing = capturing;
 }
 
-void shell_words_alias(words_t *w) {
-    if (byname_package("less"))         // a program of its own
-        return;
-    for (int i = 0; i < w->n; i++)
-#if SOS_HAVE_FILES
-        if ((i == 0 || word_kind(w, i - 1) == WORD_PIPE) && word_kind(w, i) == WORD_PLAIN
-#else // no `more` command with no card: only the pager after a pipe (`less x` is unknown)
-        if (i > 0 && word_kind(w, i - 1) == WORD_PIPE && word_kind(w, i) == WORD_PLAIN
-#endif
-                && w->v[i] && !strcmp(w->v[i], "less"))
-            memcpy(w->v[i], "more", 4);         // the same length: the word's own bytes
-}
-
 // The caller's job, put aside while a capture's entry or step runs (and put back after), so that
 // a job the entry or step starts is told apart from it: shell_run_job() and shell_run_raw()
 // overwrite sh->job, and the host's own job must not be lost to them. Its `failed` goes too: a
@@ -1924,7 +1911,6 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t size, size_t cap
     const char *why = words_split(line, &w);
     if (why)
         return why;
-    shell_words_alias(&w);
     int argc = 0;
     while (argc < w.n && w.v[argc])
         argc++;
@@ -2900,8 +2886,6 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
         w.v[--w.n] = NULL;
     }
     bool timed = !why && time_prefix(sh, time_typed, &w);
-    if (!why)
-        shell_words_alias(&w);
     if (timed && (!w.v[0] || (word_kind(&w, 0) == WORD_PLAIN && !strcmp(w.v[0], "time")))) {
         shell_eprintf(sh, "usage: time <command line>\n");    // `time | x`, `time time x`
         line_wrong(sh);
@@ -4992,7 +4976,6 @@ static const char *sub_check_part(shell_t *sh, unsigned granted, bool cwd_unsure
     const char *bad = words_split(text, &w);
     if (bad)
         return bad;
-    shell_words_alias(&w);
     if (amp && w.n > 0 && word_kind(&w, w.n - 1) == WORD_PLAIN && w.v[w.n - 1] &&
         !strcmp(w.v[w.n - 1], "&")) {
         snprintf(why, size, "& runs a line in the background only at the prompt (run the "
@@ -5065,7 +5048,6 @@ unsigned shell_line_unknown_words(const char *line, char *word, size_t size) {
         words_t w;
         if (words_split(text, &w))
             return 0;
-        shell_words_alias(&w);
         for (int i = 0; i < w.n; i++) {
             const char *name = w.v[i];
             if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) ||
@@ -5212,8 +5194,6 @@ static shell_sub_result_t sub_part_start(shell_t *sh, shell_sub_t *s) {
     const bool numbered = strstr(s->line, "$?");
     const char *why = words_put_status(s->line, SIZE_MAX, sizeof(s->line), s->last) ? words_split(s->line, &w) : NO_ROOM_STATUS;
     const bool wrong = why;
-    if (!why)
-        shell_words_alias(&w);
     int argc = 0;
     while (!why && argc < w.n && w.v[argc])
         argc++;

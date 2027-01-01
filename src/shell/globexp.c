@@ -16,13 +16,6 @@
 
 // --- roles ---------------------------------------------------------------------------------------
 
-// tar's mode word (tar.c's parse_mode()): an archive word follows when it has an f.
-static bool tar_has_f(const char *mode) {
-    if (*mode == '-')
-        mode++;
-    return strchr(mode, 'f') != NULL;
-}
-
 // An option as it stands. A pattern isn't one: its matches get "./" in front.
 static bool is_option(const words_t *w, int i) {
     return w->v[i][0] == '-' && !(w->kind[i] & WORD_GLOB);
@@ -31,23 +24,12 @@ static bool is_option(const words_t *w, int i) {
 // The arguments [s + 1, e) of a SHELL_GLOB command named w->v[s], with table flags f.
 static void command_roles(const words_t *w, int s, int e, unsigned f, unsigned char *role) {
     const char *name = w->v[s];
-    bool tar = !strcmp(name, "tar");
     int text = !strcmp(name, "grep") ? s + fileform_grep_text(e - s, &w->v[s]) : -1;
-    // A mode word that is a pattern may come to have an f: it must match one name, and so must the next.
-    bool mode = tar && s + 1 < e && (w->kind[s + 1] & WORD_GLOB);
-    int archive = tar && s + 1 < e && (mode || tar_has_f(w->v[s + 1])) ? s + 2 : -1;
     int last = -1;                          // the last path word
     for (int j = s + 1; j < e; j++) {
-        role[j] = j == archive || (mode && j == s + 1) ? GLOB_ROLE_ARCHIVE : GLOB_ROLE_MANY;
-        if (j == text || (tar && j == s + 1))
-            continue;                       // grep's text, tar's mode word: no path, but a word
-        if (is_option(w, j)) {
-            role[j] = GLOB_ROLE_MANY;
-            if (tar && !strcmp(w->v[j], "-C") && j + 1 < e)
-                role[++j] = GLOB_ROLE_DIRECTORY;
-            continue;
-        }
-        last = j;
+        role[j] = GLOB_ROLE_MANY;
+        if (j != text && !is_option(w, j))  // grep's text: no path, but a word
+            last = j;
     }
     // cp's and mv's destination, even as the only path word: `cp *.txt` with two matches would
     // otherwise copy one over the other.
@@ -376,10 +358,7 @@ static bool expand(run_t *r, char *pat, int first) {
 }
 
 static const char *noun(unsigned char role) {
-    return role == GLOB_ROLE_ARCHIVE     ? "archive"
-           : role == GLOB_ROLE_DIRECTORY ? "directory"
-           : role == GLOB_ROLE_DEST      ? "destination"
-                                         : "redirect";
+    return role == GLOB_ROLE_DEST ? "destination" : "redirect";
 }
 
 const char *globexp_run(words_t *w, const unsigned char *role, glob_fs_t *fs, void **block) {

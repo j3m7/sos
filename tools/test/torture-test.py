@@ -334,6 +334,8 @@ class Shell:
             f = b.files
             if c == "echo":
                 return (" ".join(args) + "\n").encode(), ""
+            if c == "which":
+                return f"{args[0]}: /var/bin/{args[0]} (native)\n".encode(), ""
             if c == "mkdir":
                 f[args[0]] = None
             elif c == "rm":

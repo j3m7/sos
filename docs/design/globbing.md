@@ -111,19 +111,12 @@ For file commands:
   with one match gives that name; one with none is passed on as typed (§3.4). The words are:
   - the path of `| tee [-a] <path>` and of `> <path>` / `>> <path>`:
     `ambiguous redirect: <pattern>`;
-  - `tar`'s archive word, the word after a mode word that has `f` (`tar xf *.tar`,
-    `tar czf b*.tar.gz dir`): `ambiguous archive: <pattern>` (§8, 11). An archive being
-    created usually doesn't exist yet, so its pattern matches nothing and reaches `tar` as typed,
-    a name like any other;
   - from #987, the destination of `cp` and `mv`, their last path word, even when it is the only
     one: `ambiguous destination: <pattern>` (§8, 12). The table flag `SHELL_GLOB_DEST` marks
     it (`shell_tables_check()` requires `SHELL_GLOB` with it). Without it, `cp *.txt` with two
     matches copies one over the other, and `mv *` moves everything into the last directory. A
     pattern earlier on the line can have any number of matches, and `cp a* d` with `d` typed is
     unaffected.
-  - `tar`'s `-C <dir>`: `ambiguous directory: <pattern>` (§8, 13). Without it,
-    `tar cf a.tar -C d* x` would take the first match as the directory and put the others in
-    the archive.
 
 ### 3.2 Matching
 
@@ -438,9 +431,7 @@ beyond the matcher's from phase 1:
   that expands past `SHELL_WORDS_MAX` words (40 matches) to a filter, and checks it still
   rewrites: the rewrite tests the expanded array's `cap`, not the typed limit.
 - **The one-name words:** `> o*` and `| tee o*` with two matches refuse the line
-  (`ambiguous redirect: o*`), and with one match write to it. `tar xf *.tar` with two archives
-  refuses (`ambiguous archive: *.tar`) and with one extracts it. `tar tf *.tar` with none
-  reaches `tar` as typed. Each refusal starts nothing and counts as a failed line (#879), so a
+  (`ambiguous redirect: o*`), and with one match write to it. Each refusal starts nothing and counts as a failed line (#879), so a
   script stops on it.
 - The rest from §3: `./` in front of `-r`, `-` and an all-digit match (§3.3); a pattern with no
   match in the middle of a line (§3.4); the mixed-quote refusal; each limit's refusal and the
@@ -496,13 +487,12 @@ Added 2026-12-05 (the user, on #970 and #987; §9's earlier questions D1-D3):
 
 10. **`gzip` and `gunzip` get `SHELL_GLOB` in #987**, with `rm`, `cp`, `mv` and `mkdir`, since
     they delete their inputs. `zcat` gets it in phase 2 (§3.1).
-11. **`tar`'s archive word must match exactly one name**, otherwise the line is refused:
-    `ambiguous archive: <pattern>` (§3.1).
+11. **`tar`'s archive word must match exactly one name.** No longer so: `tar` is a program since 2027-01-01, and a
+    program gets every match, as on Linux (`tar xf *.tar` with two archives looks for the second in the first).
 12. **A `cp` or `mv` destination that came from a pattern with more than one match refuses the
     line; a pattern with exactly one match is allowed** (#987, §3.1). `rm` doesn't ask before
     deleting many matches.
-13. **`tar`'s `-C <dir>` is a word that names one file too**: several matches refuse the line,
-    `ambiguous directory: <pattern>` (§3.1).
+13. **`tar`'s `-C <dir>` is a word that names one file too.** Gone with 11.
 
 Added 2026-12-30 (the user):
 

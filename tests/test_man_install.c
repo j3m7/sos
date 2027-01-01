@@ -1229,76 +1229,16 @@ TEST(many_old_pages_over_two_questions) {
     finish();
 }
 
-// The user's pages in /var/man: `man <topic>` finds one there, /sys/man wins on a name both
-// have, and the list shows both, the user's under a heading of their own.
-TEST(user_pages_in_var_man) {
+// A word that isn't `install`, on a board that runs no programs: where the pages are, and how to read one.
+TEST(another_word_names_where_the_pages_are) {
     start();
-    files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
-    write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - my own page\n");
-    man("mine");                                        // only user pages: still found
-    CHECK(!strcmp(shown, CARD_USER_MAN "/mine.txt"));
+    man("wifi");
+    CHECK(strstr(out, "man: read the page with 'more " CARD_MAN_DIR "/wifi.txt'") != NULL);
     man("");
-    CHECK(strstr(out, "local pages (" CARD_USER_MAN "):\n  mine") != NULL);
-    serve(pages);
-    man("install");
-    write_file(CARD_USER_MAN "/ls.txt", "NAME\n    ls - my ls notes\n");
-    man("ls");
-    CHECK(!strcmp(shown, CARD_MAN_DIR "/ls.txt"));
-    man("mine");
-    CHECK(!strcmp(shown, CARD_USER_MAN "/mine.txt"));
-    man("nothing");
-    CHECK(strstr(out, "no page for 'nothing'") != NULL);
-    man("");
-    const char *sys_ls = strstr(out, "  ls ");
-    const char *local = strstr(out, "local pages (" CARD_USER_MAN "):\n");
-    CHECK(sys_ls && local && sys_ls < local);
-    CHECK(local && strstr(local, "  ls ") && strstr(local, "my ls notes"));
-    CHECK(local && strstr(local, "  mine ") && strstr(local, "my own page"));
-    CHECK(strstr(out, "  cat ") && strstr(out, "  cat ") < local);
-    man("install --clean");                             // never looks in /var/man
-    CHECK(strstr(out, "no old pages") != NULL);
-    CHECK(exists(CARD_USER_MAN "/mine.txt") && exists(CARD_USER_MAN "/ls.txt"));
-    finish();
-}
-
-// More pages than fit: each directory has room of its own, so the installed ones never push the
-// user's out, and what isn't listed is counted. Pages come sorted.
-TEST(the_list_has_room_for_each_directory) {
-    start();
-    files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
-    files_make_dirs(&FS_SYSTEM, CARD_MAN_DIR, true);
-    // 32 characters each: 93 fill the names' room (3072 bytes).
-    for (int i = 0; i < 95; i++) {
-        char path[96];
-        snprintf(path, sizeof(path), CARD_MAN_DIR "/p%03d-456789012345678901234567890.txt", 94 - i);
-        write_file(path, "NAME\n    p - installed\n");
-    }
-    write_file(CARD_USER_MAN "/zz.txt", "NAME\n    zz - my page\n");
-    write_file(CARD_USER_MAN "/aa.txt", "NAME\n    aa - my first\n");
-    readies = 0;
-    man("");
-    CHECK(strstr(out, "... and 2 more: only 93 are listed\n") != NULL);
-    const char *first = strstr(out, "  p010-"), *second = strstr(out, "  p011-");
-    CHECK(first && second && first < second);
-    const char *local = strstr(out, "local pages (" CARD_USER_MAN "):\n  aa ");
-    CHECK(local && strstr(local, "  zz           my page\n") && local > second);
-    CHECK(strstr(out, "manual pages (") == out);
-    CHECK(readies > 95 / 16 + 93 / 4);                  // no sleep between its steps
-    finish();
-}
-
-// A capital in a page's file name: `man` could never open it, so it isn't listed either.
-TEST(a_page_in_capitals_is_no_page) {
-    start();
-    files_make_dirs(&FS_SYSTEM, CARD_USER_MAN, true);
-    write_file(CARD_USER_MAN "/Backup.txt", "NAME\n    backup - x\n");
-    write_file(CARD_USER_MAN "/notes.TXT", "NAME\n    notes - x\n");
-    write_file(CARD_USER_MAN "/mine.txt", "NAME\n    mine - x\n");
-    man("");
-    CHECK(strstr(out, "  mine ") != NULL);
-    CHECK(!strstr(out, "backup") && !strstr(out, "notes"));
-    man("Mine");                                        // the topic may be typed in any case
-    CHECK(!strcmp(shown, CARD_USER_MAN "/mine.txt"));
+    CHECK(strstr(out, "'ls " CARD_MAN_DIR "' lists the pages") != NULL);
+    man("a b");
+    CHECK(strstr(out, "'ls " CARD_MAN_DIR "' lists the pages") != NULL);
+    CHECK_EQ(http_starts, 0);
     finish();
 }
 
@@ -1322,10 +1262,6 @@ TEST(the_calls_go_as_the_shell_or_the_system) {
                       "permission denied\n") != NULL);    // FS_ACCES
     CHECK(strstr(out, "man install: removed") == NULL);
     CHECK(old_kept() && others_kept());
-    man("ls");                                          // read as a user: shown
-    CHECK(!strcmp(shown, CARD_MAN_DIR "/ls.txt"));
-    man("");
-    CHECK(strstr(out, "  ls ") != NULL && strstr(out, "  cat ") != NULL);
     put_file(CARD_CONF "/man.tgz", pages);
     man("install --from " CARD_CONF "/man.tgz");       // console only, read as its cred
     CHECK(strstr(out, "2 pages installed") != NULL);
@@ -1641,11 +1577,7 @@ TEST_MAIN(
     RUN(a_from_file_past_the_cap_is_refused);
     RUN(many_refused_entries_are_counted);
     RUN(a_stop_or_card_change_stops_the_removal);
-#if !SOS_HAVE_PROGRAMS_ONLY         // there the program `man` shows the pages
-    RUN(user_pages_in_var_man);
-    RUN(the_list_has_room_for_each_directory);
-    RUN(a_page_in_capitals_is_no_page);
+    RUN(another_word_names_where_the_pages_are);
     RUN(the_calls_go_as_the_shell_or_the_system);
-#endif
     free(pages.data);
 )

@@ -28,7 +28,7 @@ HTTPS_GIT = "v0.1.0:docs/pico2w/pico-2-w-datasheet.pdf"
 TLS_URL = "https://letsencrypt.org/"
 FIGURES = [
     ("net.ping", "ms", "lower", "the workstation's ping answered by the board"),
-    ("net.tls.request", "ms", "lower", "`http head` of an HTTPS page (handshake)"),
+    ("net.tls.small", "ms", "lower", "`fetch` of a small HTTPS page into `wc` (handshake)"),
     ("net.fetch.https.pipe", "KB/s", "higher", "HTTPS download into `wc`"),
     ("net.fetch.https.card", "KB/s", "higher", "HTTPS download to a file (card)"),
     ("net.fetch.http.pipe", "KB/s", "higher", "plain HTTP download into `wc`"),
@@ -106,13 +106,13 @@ def run(b):
     else:
         b.skip(["net.ping"], f"{len(times)} of 20 pings answered")
 
-    def head():
-        secs, out = b.run(f"http head {TLS_URL}", 60)
-        if not re.search(r"^HTTP/1\.[01] 200", out, re.M):
-            raise benchlib.Failed("http head: no 200", out[:200])
+    def small():
+        secs, out = b.run(f"fetch {TLS_URL} - | wc", 60)
+        if not re.search(r"^200 OK", out, re.M) or not benchlib.wc_bytes(out):
+            raise benchlib.Failed("fetch: no 200", out[:200])
         return secs * 1000
-    head()                                          # the first one also looks the name up
-    b.add("net.tls.request", b.repeat(head, max(b.a.repeat, 5)))
+    small()                                         # the first one also looks the name up
+    b.add("net.tls.small", b.repeat(small, max(b.a.repeat, 5)))
 
     blob = subprocess.run(["git", "-C", benchlib.ROOT, "cat-file", "blob", HTTPS_GIT],
                           capture_output=True)

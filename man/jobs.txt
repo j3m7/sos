@@ -61,9 +61,9 @@ LIMITS
     A shell with no background job can always start one, whatever the
     other shells run.
 
-    One big file job at a time on the whole board (fetch, tar, gzip,
-    gunzip, zcat): one started while another runs, in any shell
-    or job, is refused with "busy: tar is running in job 1" (in this
+    One big file job at a time on the whole board (fetch, gzip,
+    gunzip, zcat, pkg): one started while another runs, in any shell
+    or job, is refused with "busy: gzip is running in job 1" (in this
     shell's job 1), "... in the foreground", or "... in another shell".
 
     Each job holds at most 4 KB of output, and all jobs together 16 KB. A
@@ -77,10 +77,10 @@ LIMITS
     prints without waiting for room keeps only its newest output, and the
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 
-    Not in the background: full-screen programs (edit, more, man, and a
+    Not in the background: full-screen programs ('more', and a
     line ending in '| more'), chat, logout and exit, attach, and jobs,
     'kill %<n>', fg and bg themselves. 'man install' is
-    refused with '&' too, as all of 'man' is. A background job has
+    refused with '&' too. A background job has
     no terminal: no progress lines, as with 'ssh -T'. A command that asks a
     question in the background (a confirmation, a password) stops, with
     "[n] stopped: ... (asks a question)", until 'fg %n' poses the question;

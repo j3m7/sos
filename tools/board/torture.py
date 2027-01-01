@@ -849,7 +849,8 @@ class FileLane(ShellLane):
                 self.basic()
             return
         try:
-            self.rng.choice((self.tar, self.gzip, self.gunzip, self.unzip))()
+            self.rng.choice([self.gzip, self.gunzip] + [getattr(self, n) for n in ("tar", "unzip")
+                                                        if n in self.r.programs])()
         finally:
             token.give()
         self.count(archives=1)
@@ -1100,7 +1101,7 @@ class TypingLane(ShellLane):
         super().hang_up()
 
     def step(self):
-        self.rng.choices((self.edit, self.more, self.watch), (2, 1, 1))[0]()
+        self.rng.choices((self.edit, self.more, self.watch), (2 * ("edit" in self.r.programs), 1, 1))[0]()
 
     def begin(self, line, done):
         self.r.going()
@@ -1828,6 +1829,7 @@ class Run:
         self.big_kb = 1500 if args.quick else 4000
         self.began, self.t0 = time.strftime("%Y-%m-%d %H:%M %Z"), self.clock.now()
         self.seed_text, self.seed_data, self.seed_zip = seed_files(self.seed)
+        self.programs = set()                   # of tar, unzip and edit, those on the card: prepare()
 
     # what ends the run, and what it records
     def end(self, hard=None, couldnt=None):
@@ -2017,6 +2019,9 @@ class Run:
                 there = sh.run(f"ls -A {home}")
                 if not re.search(r"no such|not found", there, re.I) and MARK not in there:
                     raise CouldntRun(f"{home} is on the board and isn't this tool's: move it away")
+                # Programs from their packages: a Pico 2 W runs none, and the lanes then do without.
+                self.programs = {n for n in ("tar", "unzip", "edit")
+                                 if re.search(rf"^{n}: /\S+ \(native(?!, not)", sh.run(f"which {n}"), re.M)}
                 sh.run(f"rm -r {home}", timeout=600)
                 for line in (f"mkdir {home}", f'echo "tools/board/torture.py" > {home}/{MARK}',
                              f"mkdir {home}/seed"):

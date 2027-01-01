@@ -43,11 +43,11 @@ DESCRIPTION
     A program may have the name of a built-in command. The built-in comes
     first then, and the line says so:
 
-      pkg: installed base 1.0.0 in /var/apps
-        less (native): the built-in command of that name comes first, until a
+      pkg: installed mytools 1.0.0 in /var/apps
+        grep (native): the built-in command of that name comes first, until a
         firmware without it
 
-    Until then the program runs by its path, /var/bin/less. Some names stay
+    Until then the program runs by its path, /var/bin/grep. Some names stay
     SOS's own, whatever the firmware has: commands that ask for a password
     or a key ('sudo', 'passwd', 'ssh', 'wifi'), that say who may do what or
     what is installed ('user', 'key', 'pkg', 'chmod'), that say what a name

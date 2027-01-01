@@ -1,8 +1,11 @@
 # Editor, pager and manual pages
 
+`edit`, `less` and `man` are programs of a Pico Plus 2 W, from the package `base`
+([commands that are programs](files.md#commands-that-are-programs)). `more` and `man install` are in every image.
+
 ## Editor
 
-`edit <file>` opens a file of up to 128 KB (less while memory is short) in a full-screen editor,
+`edit <file>` opens a file of up to 128 KB in a full-screen editor,
 on the console or over SSH (a VT100/xterm-compatible terminal; it uses the alternate screen, so
 the shell's output is back afterwards). Ctrl-S saves, Ctrl-Q quits (twice with unsaved changes),
 Ctrl-F finds, Ctrl-R replaces, Ctrl-L redraws and asks the terminal for its size again. Over SSH
@@ -15,8 +18,7 @@ Ctrl-L. UTF-8 is fine, wide characters take two columns, and CRLF line ends are 
   move without Shift ends the selection. Ctrl-^ or Ctrl-Space sets a mark instead, for a
   terminal that sends no Shift codes: any move then selects. Ctrl-G unselects. Ctrl-C copies,
   Ctrl-K cuts the selection (or the whole line when nothing is selected), Ctrl-U pastes. The
-  clipboard holds up to 32 KB (taken at the first copy, leaving the heap's reserve, and freed
-  when the editor closes); a paste that doesn't fit is refused whole. A selection never splits
+  clipboard holds up to 32 KB (taken at the first copy); a paste that doesn't fit is refused whole. A selection never splits
   a character: both ends move by character, as the cursor does.
 - **Delete a selection** (#2100): Backspace, Delete and Ctrl-D remove it, of any size, and leave the
   clipboard as it is. Without a selection they delete one character.
@@ -43,7 +45,7 @@ Ctrl-L. UTF-8 is fine, wide characters take two columns, and CRLF line ends are 
   the text up from the `.~edit` copy if the save got that far.
 - While the editor runs on the console, log messages wait (the status bar counts them) and appear
   when it quits; `wall` and `chat` messages wait too.
-- Files under `/sys` and `/var/conf` can be opened from SSH but saved only from the console.
+- It opens what its user may read and saves what they may write: most files under `/sys` and `/var/conf` only as root.
 
 The keys and details are in the manual page [man/edit.txt](../man/edit.txt) and
 [`src/edit/`](../src/edit/README.md).
@@ -110,9 +112,8 @@ has its lines. Their pages are [grep](../man/grep.txt), [head](../man/head.txt),
 
 ## Manual pages
 
-`man` lists the manual pages and `man <topic>` reads one in the pager: one page per command,
-written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`. A board
-without them is offered a download: `man install` fetches them from this repository on GitHub over
+`man` lists the manual pages and `man <topic>` reads one in the pager (on a Pico 2 W: `ls /sys/man`, and `more /sys/man/<topic>.txt`): one page per command,
+written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`. `man install` fetches them from this repository on GitHub over
 HTTPS, matching the firmware's commit, from any shell. Without the network, as root:
 `tools/man-install.sh root@<host>` copies the archive over SFTP to `/var/conf/man.tgz`, runs
 `man install --from /var/conf/man.tgz` (it takes a file only from `/sys` or `/var/conf`, where only

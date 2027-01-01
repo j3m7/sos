@@ -96,14 +96,6 @@ static void from_hint(shell_t *sh) {
                       "root: man install --from " CARD_CONF "/man.tgz\n");
 }
 
-#if !SOS_HAVE_PROGRAMS_ONLY
-static void how_to_install(shell_t *sh) {
-    shell_eprintf(sh, "no manual pages on the card: 'man install' downloads them from GitHub (the "
-                      "board needs\nthe network); or ");
-    from_hint(sh);
-}
-#endif
-
 static void page_path(char *out, size_t cap, const char *dir, const char *topic) {
     snprintf(out, cap, "%s/%s" MAN_EXT, dir, topic);
 }
@@ -131,23 +123,6 @@ static __attribute__((noinline)) fs_err_t next_entry(fs_dir_t *d, char *topic, c
     return FS_OK;
 }
 
-#if !SOS_HAVE_PROGRAMS_ONLY
-// Is there at least one page in `dir`? (A /sys/man left empty by a failed download counts as no
-// pages, so the offer to download comes again.) Read as `sh` asks (files_cred()). Not inlined,
-// so that its handle isn't on its callers' frames.
-static __attribute__((noinline)) bool have_pages(shell_t *sh, const char *dir) {
-    fs_dir_t d;
-    if (fs_opendir(&d, files_cred(sh), dir) != FS_OK)
-        return false;
-    bool found = false, end = false;
-    char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];
-    while (!found && next_entry(&d, topic, name, &end) == FS_OK && !end)
-        found = topic[0] != '\0';
-    fs_closedir(&d);
-    return found;
-}
-
-#endif
 // --- installing ----------------------------------------------------------------------------------
 //
 // The archive comes from GitHub (`man install`, any shell: a fixed source, the firmware's own
@@ -1195,265 +1170,6 @@ static void install(shell_t *sh, bool clean) {
     shell_run_job(sh, install_step, j);
 }
 
-// From here to the topics for Tab: what shows pages. Left out where that is a program's (shell/byname.h).
-#if !SOS_HAVE_PROGRAMS_ONLY
-// No pages on the card: offer the download.
-static void on_install_answer(shell_t *sh, char *answer, void *arg) {
-    (void)arg;
-    if (answer && (!strcasecmp(answer, "y") || !strcasecmp(answer, "yes"))) {
-        install(sh, false);
-    } else {
-        how_to_install(sh);
-        shell_job_failed(sh);
-    }
-}
-
-static void offer_install(shell_t *sh) {
-    if (shell_output_piped(sh)) {           // `man x | head`: no question in a pipeline
-        how_to_install(sh);
-        shell_job_failed(sh);
-        return;
-    }
-    char url[128];
-    if (!archive_url(url, sizeof(url))) {    // nothing to download for this build
-        how_to_install(sh);
-        shell_job_failed(sh);
-        return;
-    }
-    shell_eprintf(sh, "No manual pages on the card. Download them from GitHub?\n  %s\n", url);
-    shell_ask(sh, "Download now? [y/N] ", false, on_install_answer, NULL);
-}
-
-// --- the listing ---------------------------------------------------------------------------------
-
-typedef struct {
-    fs_dir_t dir;
-    bool dir_open;
-    bool local;                             // the user's own pages now, MAN_USER_DIR (#979)
-    bool titled;                            // the list's heading is out
-    unsigned count, next, more;             // names held, the next one shown, pages with no room
-    unsigned used;                          // of `names`
-    uint16_t at[MAN_PAGES_MAX];             // the names by name: where each starts in `names`
-    char names[MAN_NAMES_BYTES];
-    char head[MAN_HEAD_BYTES + 1];
-    char desc[MAN_DESC_MAX * 2 + 8];        // filtered: a replaced byte may grow to '.'
-    fs_file_t f;
-    files_hold_t hold;              // the files hold (files.h), given back at the end
-} list_job_t;
-
-_Static_assert(MAN_PAGES_MAX >= MAN_KEEP_MAX, "an archive of the most pages fits the list, unless their names are long");
-
-// A name into its place among those held. A directory has few, and an insertion moves 2 bytes each.
-static void list_add(list_job_t *j, const char *name) {
-    size_t n = strlen(name) + 1;
-    if (j->count == MAN_PAGES_MAX || n > sizeof(j->names) - j->used) {
-        j->more++;
-        return;
-    }
-    memcpy(j->names + j->used, name, n);
-    unsigned i = j->count++;
-    for (; i && strcmp(j->names + j->at[i - 1], name) > 0; i--)
-        j->at[i] = j->at[i - 1];
-    j->at[i] = (uint16_t)j->used;
-    j->used += (unsigned)n;
-}
-
-// The description from the start of a page: the first non-empty line after NAME, without its
-// indentation and without the "<topic> - " that opens it. Filtered for the terminal.
-static const char *describe(list_job_t *j, const char *name, size_t len) {
-    j->head[len] = '\0';
-    char *p = j->head;
-    if (!strncmp(p, "NAME", 4)) {
-        p = strchr(p, '\n');
-        p = p ? p + 1 : j->head + len;
-    }
-    while (*p == ' ' || *p == '\n' || *p == '\r')
-        p++;
-    size_t nl = strlen(name);
-    if (!strncmp(p, name, nl) && !strncmp(p + nl, " - ", 3))
-        p += nl + 3;
-    char *end = strchr(p, '\n');
-    if (end)
-        *end = '\0';
-    while (*p == ' ')
-        p++;
-    size_t n = strlen(p);
-    if (n > MAN_DESC_MAX)
-        n = MAN_DESC_MAX;                   // may cut a UTF-8 character: the filter shows '.'
-    termtext_t t = TERMTEXT_INIT;
-    size_t o = termtext_filter(&t, (const uint8_t *)p, n, j->desc);
-    o += termtext_flush(&t, j->desc + o);
-    j->desc[o] = '\0';
-    return j->desc;
-}
-
-static bool list_done(shell_t *sh, list_job_t *j) {
-    (void)sh;
-    if (j->dir_open)
-        fs_closedir(&j->dir);
-    files_release(j->hold);
-    heap_release(HEAP_FILES, j);
-    return false;
-}
-
-// The next directory: the user's own pages after the installed ones. False when there is none.
-static bool list_next_dir(shell_t *sh, list_job_t *j) {
-    if (j->local || fs_opendir(&j->dir, files_cred(sh), MAN_USER_DIR) != FS_OK)
-        return false;
-    j->dir_open = j->local = true;
-    j->count = j->next = j->more = j->used = 0;
-    return true;
-}
-
-// One directory after the other: its names (phase 1), then a line for each (phase 2).
-static bool list_step(shell_t *sh, void *arg, bool cancel) {
-    list_job_t *j = arg;
-    if (cancel)
-        return list_done(sh, j);
-    if (j->dir_open) {                      // phase 1: 16 entries per pass
-        for (int i = 0; i < 16; i++) {
-            char topic[MAN_TOPIC_MAX + 1], name[MAN_NAME_CAP];      // the pages Tab offers
-            bool end;
-            fs_err_t err = next_entry(&j->dir, topic, name, &end);
-            if (err != FS_OK) {
-                shell_eprintf(sh, "man: %s\n", fs_strerror(err));
-                shell_job_failed(sh);
-                return list_done(sh, j);
-            }
-            if (end) {
-                fs_closedir(&j->dir);
-                j->dir_open = false;
-                if (j->count && !j->titled) {
-                    j->titled = true;
-                    shell_printf(sh, "manual pages ('man <topic>' shows one; in it, q quits, h lists the keys):\n");
-                }
-                if (j->count && j->local)
-                    shell_printf(sh, "local pages (" MAN_USER_DIR "):\n");
-                break;
-            }
-            if (topic[0])
-                list_add(j, topic);
-        }
-        shell_job_ready(sh);
-        return true;
-    }
-    // Phase 2: a line per page.
-    for (int i = 0; i < MAN_PER_PASS; i++) {
-        if (!shell_job_room(sh, MAN_LIST_LINE))
-            return true;                    // wait for the client to read
-        if (j->next == j->count) {
-            if (j->more)
-                shell_eprintf(sh, "... and %u more: only %u are listed\n", j->more, j->count);
-            if (list_next_dir(sh, j))
-                break;
-            if (!j->titled)                 // (have_pages() saw some: gone meanwhile)
-                how_to_install(sh);
-            return list_done(sh, j);
-        }
-        const char *name = j->names + j->at[j->next++];
-        char path[sizeof(MAN_USER_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
-        page_path(path, sizeof(path), j->local ? MAN_USER_DIR : MAN_DIR, name);
-        size_t got = 0;
-        if (fs_open(&j->f, files_cred(sh), path, FS_O_READ) == FS_OK) {
-            fs_read(&j->f, j->head, MAN_HEAD_BYTES, &got);
-            fs_close(&j->f);
-        }
-        shell_printf(sh, "  %-*s %s\n", 12, name, describe(j, name, got));
-    }
-    shell_job_ready(sh);
-    return true;
-}
-
-static void list_pages(shell_t *sh) {
-    if (!sdcard_mount(sh))
-        return;
-    bool installed = have_pages(sh, MAN_DIR);
-    if (!installed && !have_pages(sh, MAN_USER_DIR)) {
-        offer_install(sh);
-        return;
-    }
-    // Holds file handles and their buffers: FS_HEAP_FILES, no reserve as before (fs/fs.h)
-    list_job_t *j = fs_files_zalloc(HEAP_FILES, sizeof(*j));
-    if (!j) {
-        shell_eprintf(sh, "man: out of memory\n");
-        shell_job_failed(sh);
-        return;
-    }
-    // Only the user's own pages: phase 1 starts in MAN_USER_DIR.
-    const char *first = installed ? MAN_DIR : MAN_USER_DIR;
-    fs_err_t err = fs_opendir(&j->dir, files_cred(sh), first);
-    if (err != FS_OK) {
-        shell_eprintf(sh, "man: %s: %s\n", first, fs_strerror(err));
-        shell_job_failed(sh);
-        heap_release(HEAP_FILES, j);
-        return;
-    }
-    j->dir_open = true;
-    j->local = !installed;
-    j->hold = files_hold();
-    shell_run_job(sh, list_step, j);
-}
-
-// --- a page --------------------------------------------------------------------------------------
-
-// What is at `path`, as `sh` asks: FS_OK, and in *page whether it is a file with something in
-// it. Not inlined: the fs_stat_t (296 bytes) is on this frame only, not on show_page()'s under
-// have_pages() and the pager.
-static __attribute__((noinline)) fs_err_t page_at(shell_t *sh, const char *path, bool *page) {
-    fs_stat_t st;
-    fs_err_t err = fs_stat(files_cred(sh), path, &st);
-    *page = err == FS_OK && st.kind == FS_KIND_FILE && st.size != 0;
-    return err;
-}
-
-// No such page there: the file is missing, or a directory on the way (or a file where one goes).
-static bool no_page(fs_err_t err) {
-    return err == FS_NOENT || err == FS_NOPATH || err == FS_NOTDIR;
-}
-
-// The page for `topic`: the installed one in /sys/man, else the user's own in /var/man (#979).
-static void show_page(shell_t *sh, const char *topic) {
-    char path[sizeof(MAN_USER_DIR) + MAN_TOPIC_MAX + sizeof(MAN_EXT)];
-    page_path(path, sizeof(path), MAN_DIR, topic);
-    if (!sdcard_mount(sh))
-        return;
-    bool page;
-    fs_err_t err = page_at(sh, path, &page);
-    if (no_page(err)) {
-        page_path(path, sizeof(path), MAN_USER_DIR, topic);
-        err = page_at(sh, path, &page);
-    }
-    if (no_page(err)) {
-        if (!have_pages(sh, MAN_DIR) && !have_pages(sh, MAN_USER_DIR)) {
-            offer_install(sh);
-            return;
-        }
-        shell_eprintf(sh, "man: no page for '%s' ('man' lists the pages, 'help' the commands)\n",
-                     topic);
-        shell_job_failed(sh);
-        return;
-    }
-    if (err != FS_OK) {
-        shell_eprintf(sh, "man: %s: %s\n", path, fs_strerror(err));
-        shell_job_failed(sh);
-        return;
-    }
-    if (!page) {                            // a directory, or empty
-        shell_eprintf(sh, "man: %s: not a page\n", path);
-        shell_job_failed(sh);
-        return;
-    }
-    if (shell_output_piped(sh)) {           // `man wifi | head 12`: the text, not the pager
-        files_cat(sh, "man", path);         // a job: a page can be long
-        return;
-    }
-    char name[MAN_TOPIC_MAX + 8];
-    snprintf(name, sizeof(name), "man %s", topic);
-    edit_view_file(sh, path, name);
-}
-
-#endif // !SOS_HAVE_PROGRAMS_ONLY
-
 // Tab after `man`: `install`, and the topics of the pages on the card, installed and the user's
 // own. They come through the file lister (files.c): only while the card is mounted, at most 256
 // entries a directory.
@@ -1497,18 +1213,7 @@ static void install_usage(shell_t *sh) {
 }
 
 void man_command(shell_t *sh, char *args) {
-#if SOS_HAVE_PROGRAMS_ONLY              // only `man install` gets here (byname_passed_on())
-    if (!args) {
-        install_usage(sh);
-        return;
-    }
-#else
-    if (!args || !*args) {
-        list_pages(sh);
-        return;
-    }
-#endif
-    if (!strncmp(args, "install", 7) && (args[7] == ' ' || !args[7])) {
+    if (args && !strncmp(args, "install", 7) && (args[7] == ' ' || !args[7])) {
         // man install [--clean] [--from <file>], or --clean after the file.
         const char *a = args + 7;
         while (*a == ' ')
@@ -1543,13 +1248,10 @@ void man_command(shell_t *sh, char *args) {
             install(sh, clean);
         return;
     }
-#if SOS_HAVE_PROGRAMS_ONLY
-    install_usage(sh);
-#else
-    if (strchr(args, ' ') || !man_topic_ok(args)) {
-        install_usage(sh);
-        return;
-    }
-    show_page(sh, strcmp(args, "less") ? args : "more");     // `less` is `more` (#989)
-#endif
+    // Where programs run, the other words are the program's (byname_passed_on()). A Pico 2 W has none.
+    if (!args || !man_topic_ok(args))
+        shell_eprintf(sh, "man: 'ls " MAN_DIR "' lists the pages, 'more " MAN_DIR "/<topic>" MAN_EXT "' shows one; 'man install' downloads them\n");
+    else
+        shell_eprintf(sh, "man: read the page with 'more " MAN_DIR "/%s" MAN_EXT "'; 'man install' downloads the pages\n", args);
+    shell_job_failed(sh);
 }

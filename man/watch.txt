@@ -43,8 +43,8 @@ KEYS
 
 NOTES
     Some lines can't be watched, and watch says why: a full-screen program
-    (edit, another watch), a command that asks a question, a line ending in
-    '| more', or a line of several commands joined by '|' (gunzip, tar), a
+    (another watch), a command that asks a question, a line ending in
+    '| more', or a line of several commands joined by '|' (gunzip, grep), a
     line ending in '&', and what runs only at the prompt: fg, bg, kill,
     'jobs -o', logout, attach, chat. 'watch jobs' lists the background jobs
     as they change. The output of watch itself can't be piped. 'watch more

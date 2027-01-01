@@ -90,7 +90,7 @@ WHAT RUNS
     console's rights. 'cron add' refuses a line that uses a command or word
     that needs more than that (a user's line with config, passwd, key,
     reboot ...; any line with 'conf reset' or another console-only word),
-    one that needs the screen (edit, more, man, chat) or ends in '&', and a
+    one that needs the screen (more, chat) or ends in '&', and a
     script the entry's user could not run (a file they can't read, or that
     isn't marked to run for them: 'chmod +x' marks it):
 

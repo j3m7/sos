@@ -785,11 +785,11 @@ TEST(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing) {
     CHECK_EQ(names(".x"), 0);
 }
 
-#if SOS_HAVE_PROGRAMS_ONLY
 TEST(which_names_the_package_of_a_ported_command) {
     bins();
     which_("tar", "nosuch");
-    CHECK(!strcmp(said, "tar: not found (tar is a program now: sudo pkg install tar)\nnosuch: not found\n"));
+    CHECK(!strcmp(said, SOS_HAVE_NATIVE ? "tar: not found (tar is a program now: sudo pkg install tar)\nnosuch: not found\n"
+                                        : "tar: not found (only on a Pico Plus 2 W, as a program)\nnosuch: not found\n"));
     put("/var/bin/tar", 0755, 0, "\177ELF\x01");
     which_("tar", NULL);
     CHECK(!strncmp(said, "tar: /var/bin/tar (native", 25));
@@ -809,8 +809,7 @@ TEST(a_sudo_line_takes_a_ported_command_from_var_bin) {
     sh.job.elevated = false;
 }
 
-TEST_MAIN(RUN(which_names_the_package_of_a_ported_command); RUN(a_sudo_line_takes_a_ported_command_from_var_bin);)
-#elif !SOS_HAVE_LUA
+#if !SOS_HAVE_LUA
 // A build without Lua: a script is found, and told from others, but nothing offers it.
 TEST(which_says_that_there_is_no_lua) {
     bins();
@@ -825,6 +824,8 @@ TEST(which_says_that_there_is_no_lua) {
 TEST_MAIN(RUN(which_says_that_there_is_no_lua);)
 #else
 TEST_MAIN(
+    RUN(which_names_the_package_of_a_ported_command);
+    RUN(a_sudo_line_takes_a_ported_command_from_var_bin);
     RUN(a_file_in_var_bin_is_found_and_read_by_its_first_line);
     RUN(a_users_bin_comes_first_and_a_roots_home_is_never_looked_in);
     RUN(only_a_regular_file_counts);

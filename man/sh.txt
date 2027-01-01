@@ -27,7 +27,7 @@ DESCRIPTION
     (256 bytes, as typed lines); control characters; quotes; a line that
     ends in '&'; what SOS's shell doesn't have ('<', '>&', brackets,
     'if' and the like, and any other '&'); unknown commands; commands that
-    need the screen (edit, more, man, chat, the job commands, logout); and,
+    need the screen (more, chat, the job commands, logout); and,
     on a shell that isn't root, commands and words that only root may run.
 
     A script can be run by its name: a file with no '#!' line in

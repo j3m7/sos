@@ -83,7 +83,7 @@ SSH_STEPS = [
     ("who", "who", [r"^\* +\d+ +\S+ +ssh "]),
     ("help", "help | wc", [r"^\d+ \d+ \d+$"]),
     ("man", "man | wc", [r"^[1-9]\d* \d+ \d+$"]),
-    ("https", "http head https://letsencrypt.org/", [r"^HTTP/1\.1 200", r"^--- 200, "]),
+    ("https", "fetch https://letsencrypt.org/robots.txt - | wc", [r"^200 OK", r"^\d+ \d+ [1-9]\d*$"]),
     ("lua", "lua -e 'print(1 + 1)'", [r"^2$"]),
     ("lua sha256", "lua -e 'print(sos.hash(\"sha256\", \"abc\"))'",
      [r"^ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad$"]),
@@ -245,10 +245,9 @@ def has_lua(version):
     return not m or "LUA" in m[1].split("(off:")[0].split()
 
 
-def programs_only(version):
-    """Whether the image leaves tar, unzip, less, edit, man and http to their programs (docs/building.md)."""
-    m = re.search(r"^features: +(.*)$", version, re.M)
-    return bool(m) and "PROGRAMS_ONLY" in m[1].split("(off:")[0].split()
+def installed(ssh, name):
+    """Whether the program `name` is on the card (its package: docs/building.md). A Pico 2 W runs none."""
+    return re.search(rf"^{re.escape(name)}: /\S+ \(native(?!, not)", ssh.run(f"which {name}", timeout=20), re.M) is not None
 
 
 def starts_lua(step):
@@ -268,6 +267,10 @@ def ssh_steps(run, ssh, only=None, no_card=False, no_carrier=False, no_lua=False
     for name, cmd, patterns in steps:
         if only and name not in only:
             continue
+        if name == "man" and not installed(ssh, "man"):
+            print("  man: not run, the program isn't on this board")
+            continue
+
         def one(cmd=cmd, patterns=patterns, name=name):
             if callable(cmd):                   # a check of its own (boardio.health_step())
                 return cmd(ssh)
@@ -328,7 +331,10 @@ def file_steps(run, ssh, host, user):
     def tar():
         ssh.run("tar czf /smoke/s.tgz -C /smoke a.txt r.txt", timeout=30)
         return expect(ssh.run("tar tf /smoke/s.tgz"), [r" a\.txt$", r" r\.txt$"])
-    run.step("tar", tar)
+    if installed(ssh, "tar"):
+        run.step("tar", tar)
+    else:
+        print("  tar: not run, the program isn't on this board")
 
     def sftp():
         data = secrets.token_bytes(256 * 1024)
@@ -471,11 +477,11 @@ def needs_card(mod):
     return getattr(mod, "NEEDS_CARD", True) is not False
 
 
-def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False, no_lua=False, no_edit=False):
+def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False, no_lua=False):
     """A module's steps in its scratch directory, which is made first and removed after. On a
     board without a card (a module with NEEDS_CARD = False), there is no scratch directory. A
     step with the option card_code (a command an image built for no carrier leaves out) is left
-    out on such an image, and one with built_in_edit where `edit` is a program."""
+    out on such an image."""
     def steps():
         for step_name, spec in mod.STEPS:
             if callable(spec):
@@ -483,8 +489,7 @@ def module_steps(run, ssh, name, mod, no_card=False, no_carrier=False, no_lua=Fa
             else:
                 cmd, patterns, *rest = spec
                 opts = rest[0] if rest else {}
-                if no_carrier and opts.get("card_code") or no_lua and starts_lua((step_name, cmd)) or \
-                        no_edit and opts.get("built_in_edit"):
+                if no_carrier and opts.get("card_code") or no_lua and starts_lua((step_name, cmd)):
                     continue
 
                 def fn(ssh, cmd=cmd, patterns=patterns, opts=opts):
@@ -642,7 +647,7 @@ def main():
         for name, mod in mods.items():
             if name in wanted:
                 module_steps(run, ssh, name, mod, no_card=args.no_card, no_carrier=no_carrier,
-                             no_lua=no_lua, no_edit=programs_only(version))
+                             no_lua=no_lua)
         if "core" in wanted and not args.no_console:
             console_steps(run, args.port, password, ssh)
     finally:

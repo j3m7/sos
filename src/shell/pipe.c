@@ -1348,9 +1348,6 @@ static const shell_word_t tee_options[2] = {{"-a", NULL, SHELL_PATH}, {0}};
 const shell_cmd_t pipe_stage_table[] = {
     {"grep", NULL, NULL, grep_options, 0},
     {"head", NULL, NULL, NULL, 0},
-#if !SOS_HAVE_PROGRAMS_ONLY
-    {"less", NULL, NULL, NULL, 0},          // `| less` is `| more` (#989): for Tab
-#endif
     {"more", NULL, NULL, NULL, 0},
     {"tail", NULL, NULL, NULL, 0},
 #if SOS_HAVE_FILES

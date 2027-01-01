@@ -365,6 +365,10 @@ class Bench:
     # `sh <file>` runs a file marked to run (permissions.md §3, §4): the bench marks each script
     # once, before its first run, whoever logged in (root needs the mark too). Nothing else about
     # the path matters; the files are in /bench, or in the login's home when it is no root's.
+    def installed(self, name):
+        """Whether the program `name` is on the card (its package). A Pico 2 W runs none."""
+        return re.search(rf"^{re.escape(name)}: /\S+ \(native(?!, not)", self.out(f"which {name}"), re.M) is not None
+
     def script(self, path, timeout=120.0):
         """(seconds, output) of `sh <path>`, for either kind of login."""
         marked = self.__dict__.setdefault("marked", set())

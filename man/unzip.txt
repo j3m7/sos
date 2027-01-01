@@ -6,6 +6,10 @@ SYNOPSIS
     unzip [-o] <archive> [-d <dir>]
 
 DESCRIPTION
+    A program of a Pico Plus 2 W, from the package tar
+    ('sudo pkg install tar'). A Pico 2 W runs no programs and doesn't have
+    it.
+
     'unzip -l' lists an archive; 'unzip' extracts it into the working
     directory, or into <dir> with -d (which must exist). Reading never
     changes the archive.
@@ -88,18 +92,15 @@ NAMES AND DATES
     directory unzip made, as 'man tar' says (WHAT IS THERE ALREADY).
 
 MEMORY
-    About 62 KB of heap while it extracts, and 8 bytes for each path it
-    makes (16 for a directory made on the way to a file: see 'man tar',
-    WHAT IS THERE ALREADY, for what it remembers and up to how many).
-    It is refused when that would leave less than 64 KB free. One
-    archive command runs at a time across all shells.
+    unzip has memory of its own in PSRAM, as every program ('man native'), and
+    takes none of the firmware's. 'man tar' (WHAT IS THERE ALREADY) says how
+    many paths it remembers.
 
-    On a terminal one line shows the progress. Ctrl-C, a read error or a
-    full card stops it with the counts so far, then 'stopped: <why>': the
-    current .part is removed and what was extracted stays. Of the
-    directories that still wait for their date and mode, the first 16 get
-    them and the others stay as they were made, or get a mode that allows
-    less, as 'man tar' says (WHAT IS THERE ALREADY).
+    On a terminal one line shows the progress. A read error or a full card
+    stops it with the counts so far, then 'stopped: <why>'; Ctrl-C ends it at
+    once, without them. The current .part is removed and what was extracted
+    stays. Directories that still wait for their date and mode stay as they
+    were made, as 'man tar' says (WRITING).
 
 SEE ALSO
-    tar, gunzip, fetch, sha256sum, ls, timectl
+    tar, gunzip, pkg, fetch, sha256sum, ls, timectl

@@ -76,13 +76,12 @@ DESCRIPTION
     Tab Tab lists 'sync server'; 'wifi st' Tab gives 'wifi stats '). When the
     matches agree no further the terminal beeps, and a second Tab lists them;
     words this shell may not run are not offered. Some values are
-    offered too: the sensitivity after 'glitch watch|on', 'https://' after
-    'http get|head|post', the key numbers after 'key del', the saved networks'
-    numbers after 'wifi remove|prefer', the NTS servers after 'nts ke' and
-    'timectl server', those and the gateway after 'ping', and the pages on the
-    card after 'man'.
+    offered too: the sensitivity after 'glitch watch|on', the key numbers
+    after 'key del', the saved networks' numbers after 'wifi remove|prefer',
+    the NTS servers after 'nts ke' and 'timectl server', those and the
+    gateway after 'ping', and the pages on the card after 'man'.
 
-    After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and
+    After a file command (ls, cd, cat, cp, mv, rm, mkdir, more, lua) and
     after a '>' or '>>' on any line, Tab completes file names on the SD card
     ('cat do' Tab gives 'cat docs/', the next Tab goes on inside it); cd and
     mkdir offer directories only. After a '|' it completes the stage names
@@ -140,8 +139,11 @@ DESCRIPTION
     is given quoted or escaped ('cat "my file"', 'cp my\ file backup'), to
     the file commands as to tee and a '>'.
 
-    Full-screen programs: 'edit <file>' edits a file, 'more <file>' reads one
-    a screen at a time, and 'man <topic>' shows a page in the same viewer.
+    Full-screen programs: 'more <file>' reads a file a screen at a time. On a
+    Pico Plus 2 W, 'edit <file>' edits one and 'man <topic>' shows a page;
+    these two, 'less', 'tar', 'unzip' and 'http' are programs there, from
+    packages ('man pkg'), and a Pico 2 W doesn't have them. Without 'man',
+    'more /sys/man/<topic>.txt' shows a page.
     Any command's output can be read that way too: end the line with '| more'
     ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
 
@@ -271,7 +273,7 @@ QUOTING
     ", \\ is a \ and '$?' is a number (above). Outside quotes a backslash
     takes the next character as it is ('a\ b' is one word). The quotes
     themselves don't reach the command: 'echo "a   b"' prints "a   b". The
-    commands that take paths (ls, cd, cat, cp, mv, rm, mkdir, edit, more,
+    commands that take paths (ls, cd, cat, cp, mv, rm, mkdir, more,
     lua) get each word whole, so a quoted path is one argument however many
     spaces it holds, and 'cd a b' is two (a usage error).
 
@@ -350,10 +352,9 @@ PATTERNS
     command is help.
 
     A match that starts with '-' or is all digits gets './' in front, so it is
-    never taken as an option or a count. The file of '>', '>>' and '| tee',
-    tar's archive, tar's '-C' directory and the last path of cp and mv must
-    match one name; several refuse the line ('ambiguous redirect: o*'). 'rm *'
-    doesn't ask.
+    never taken as an option or a count. The file of '>', '>>' and '| tee'
+    and the last path of cp and mv must match one name; several refuse the
+    line ('ambiguous redirect: o*'). 'rm *' doesn't ask.
 
     A line reads at most 1024 directory entries, and expands to at most 256
     words and 8 KB of names. Past that, or when the card can't be read, a

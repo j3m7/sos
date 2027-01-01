@@ -70,10 +70,13 @@ def run(b):
         b.fail(["unpack.file"], "the file's hash differs")
     b.add("unpack.pipe", b.rate(f"gunzip -c {top}/un.txt.gz | wc", len(text), check=lambda o: None
                                 if benchlib.wc_bytes(o) == len(text) else "wrong size"))
-    b.add("unpack.tar", b.rate(f"tar xzf {top}/un.tgz -C {top}", len(text), before=f"rm -r {top}/un",
-                               check=lambda o: "gave an error" if "tar: " in o else None))
-    if want not in b.out(f"cat {top}/un/f*.txt | sha256sum", 120):
-        b.fail(["unpack.tar"], "the files' hash differs")
+    if b.installed("tar"):
+        b.add("unpack.tar", b.rate(f"tar xzf {top}/un.tgz -C {top}", len(text), before=f"rm -r {top}/un",
+                                   check=lambda o: "gave an error" if "tar: " in o else None))
+        if want not in b.out(f"cat {top}/un/f*.txt | sha256sum", 120):
+            b.fail(["unpack.tar"], "the files' hash differs")
+    else:
+        b.skip(["unpack.tar"], "the program tar isn't on this board")
     one = f"gunzip -c {top}/un5.gz | wc"
     times = min(TINY, (TYPED + 2) // (len(one) + 2))
     line = "; ".join([one] * times)
