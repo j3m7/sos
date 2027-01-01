@@ -4,6 +4,9 @@
 // The command `http` (src/net/http.c): its words, what it prints where, its exit, and what it makes of a hostile
 // server's answer. The connection plays a script and the clock is the test's, so a wait takes no time. The client
 // under it has tests of its own (test_http_msg.c, test_http_floor.c, test_http_gzip.c).
+//
+// The same tests run over the program `http` (apps/http), with SOS_HTTP_PROGRAM its module, loaded anew for each run as SOS does.
+// Its calls are served by the firmware's net/progconn.c over the same connection.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -20,6 +23,18 @@
 #include "tls/tls.h"
 
 #include "test.h"
+#ifdef SOS_HTTP_PROGRAM
+#include <dlfcn.h>
+#include <setjmp.h>
+#include "core/keyprov.h"
+#include "native/abi.h"
+#include "net/progconn.h"
+#define MEMORY ""                       // what a program isn't told
+#define OF_PROGRAM 1
+#else
+#define MEMORY ", wolfSSL heap peak 3 KB, largest block 2000"
+#define OF_PROGRAM 0
+#endif
 
 static uint64_t now_us;
 uint64_t time_us_64(void) { return now_us; }
@@ -49,6 +64,7 @@ struct tls_conn {
     tls_state_t state;
     size_t at;
     uint64_t ready_at, next_at;
+    bool full;                          // it didn't take the last write
     const char *error;
 };
 static struct tls_conn conn;
@@ -97,7 +113,8 @@ tls_state_t tls_poll(tls_conn_t *c) {
 int tls_write(tls_conn_t *c, const void *buf, size_t len) {
     if (c->state != TLS_READY)
         return -1;
-    if (server.full) {
+    c->full = server.full > 0;
+    if (c->full) {
         server.full--;
         return 0;
     }
@@ -107,10 +124,16 @@ int tls_write(tls_conn_t *c, const void *buf, size_t len) {
     asked[asked_len] = '\0';
     return (int)len;
 }
+// A server answers once it has the request.
+static bool asked_whole(void) {
+    const char *end = strstr(asked, "\r\n\r\n"), *length = strstr(asked, "Content-Length: ");
+    return end && (!length || strlen(end + 4) >= strtoul(length + 16, NULL, 10));
+}
+
 int tls_read(tls_conn_t *c, void *buf, size_t len) {
     if (c->state != TLS_READY)
         return -1;
-    if (now_us < c->next_at || !asked_len)
+    if (now_us < c->next_at || !asked_whole())
         return 0;
     size_t left = answer_len() - c->at, n = left < len ? left : len;
     if (!n) {
@@ -142,6 +165,8 @@ static void time_goes_on(uint64_t until) {
     uint64_t next = conn.state == TLS_CONNECTING ? conn.ready_at : conn.next_at;
     if (next > now_us && next < until)
         until = next;
+    if (conn.full && until > now_us + 10000)
+        until = now_us + 10000;         // the other side takes more, which wakes too
     now_us = until > now_us ? until : now_us + 1000;
 }
 
@@ -214,18 +239,12 @@ static void serves(const char *head, const char *body) {
                            .cert_subject = "www.example", .cert_issuer = "/C=US/CN=R", .cert_not_after = 1234567890 };
 }
 
-static int stop_at = -1;                // a Ctrl-C before this step; -1: none
+static int stop_at = -1;                // a Ctrl-C before this step, or call of the program; -1: none
 
-static void run(const char *line) {
-    char args[3000];
-    snprintf(args, sizeof args, "%s", line);
-    now_us = 1000000;
-    out.len = err.len = asked_len = opened = closed = logged = 0;
-    out.text[0] = err.text[0] = asked[0] = host[0] = '\0';
-    failed = false;
+#ifndef SOS_HTTP_PROGRAM
+static void run_it(char *args) {
     step = NULL;
-    memset(&conn, 0, sizeof conn);
-    http_command(sh, *line ? args : NULL);
+    http_command(sh, args);
     for (int i = 0; step; i++) {
         wake = 0;
         if (!step(sh, job, i == stop_at))
@@ -238,6 +257,149 @@ static void run(const char *line) {
             break;
         }
     }
+}
+#else
+static progconn_t conns;
+static jmp_buf over;
+static int calls, exit_status;
+static int refuse_at = -1, refuse_with; // this call is answered with that
+static bool no_reader;                  // of the output
+
+// The program's memory: an allocation from `fail_from` on, `fail_many` of them, is refused.
+static int allocations, fail_from = -1, fail_many;
+static bool refused(void) {
+    int n = allocations++;
+    return fail_from >= 0 && n >= fail_from && n - fail_from < fail_many;
+}
+#define EXPORTED __attribute__((visibility("default")))
+EXPORTED void *program_malloc(size_t n);
+EXPORTED void *program_calloc(size_t n, size_t size);
+EXPORTED void *program_realloc(void *p, size_t n);
+void *program_malloc(size_t n) { return refused() ? NULL : malloc(n); }
+void *program_calloc(size_t n, size_t size) { return refused() ? NULL : calloc(n, size); }
+void *program_realloc(void *p, size_t n) { return refused() ? NULL : realloc(p, n); }
+
+void keyprov_wipe(void *p, size_t len) { memset(p, 0, len); }
+void tzshow_source(const char *(*rule)(void)) { (void)rule; }       // the module's tzshow() is the test's
+// For a connection that begins in the clear: http has none.
+int tls_clear_read(tls_conn_t *c, void *buf, size_t len) { (void)c; (void)buf; (void)len; abort(); }
+int tls_clear_write(tls_conn_t *c, const void *buf, size_t len) { (void)c; (void)buf; (void)len; abort(); }
+void tls_clear_fail(tls_conn_t *c, const char *why) { (void)c; (void)why; abort(); }
+bool tls_start_tls(tls_conn_t *c) { (void)c; abort(); }
+
+__attribute__((visibility("default"))) int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d);
+int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
+    static uint8_t data[SOS_IO_MAX];
+    (void)d;
+    if (calls == stop_at)
+        longjmp(over, 1);
+    if (now_us > 4000ull * 1000000 || calls > 400000) {
+        CHECK(!"it goes on without end");
+        longjmp(over, 1);
+    }
+    if (calls++ == refuse_at && number != SOS_CALL_EXIT && number != SOS_CALL_CLOSE)
+        return refuse_with;
+    progconn_tick(&conns);
+    openfiles_req_t q = { .number = (uint32_t)number, .arg = { (uint32_t)a } };
+    void *to = NULL;
+    switch (number) {
+    case SOS_CALL_EXIT:
+        exit_status = (int)a;
+        longjmp(over, 1);
+    case SOS_CALL_CLOCK:
+        *(int64_t *)a = (int64_t)now_us;
+        return 0;
+    case SOS_CALL_SLEEP:
+        now_us += a;
+        return 0;
+    case SOS_CALL_WRITE:
+        CHECK(c <= sizeof data);
+        if (a == 1 || a == 2) {
+            if (a == 1 && no_reader)
+                return -SOS_EIO;
+            (a == 1 ? shell_write : shell_ewrite)(sh, (const char *)b, c);
+            return (int)c;
+        }
+        memcpy(data, (const void *)b, q.len = (uint32_t)c);
+        break;
+    case SOS_CALL_CONNECT:
+        memcpy(data, (const void *)a, q.len = (uint32_t)b);
+        break;
+    case SOS_CALL_POLL:
+        q.arg[0] = (uint32_t)c;
+        memcpy(data, to = (void *)a, q.len = (uint32_t)(b * sizeof(sos_poll_t)));
+        break;
+    case SOS_CALL_READ:
+    case SOS_CALL_CONN_INFO:
+        to = (void *)b;
+        q.arg[1] = (uint32_t)c;
+        break;
+    case SOS_CALL_CLOSE:
+        break;
+    default:
+        printf("call %d\n", number);
+        abort();
+    }
+    if (refuse_at >= 0 && !progconn_takes(&q))      // CONNECT was answered with a number that is no connection's
+        return -SOS_EBADF;
+    CHECK(progconn_takes(&q));
+    openfiles_ans_t ans;
+    uint64_t due;
+    while (!progconn_serve(&conns, &q, data, now_us, &ans, &due)) {
+        time_goes_on(due);
+        progconn_tick(&conns);
+    }
+    if (to && ans.len)
+        memcpy(to, data, ans.len);
+    return ans.value;
+}
+
+#if defined(__SANITIZE_ADDRESS__)       // a program that is stopped gives nothing back: on a board its memory goes whole
+#include <sanitizer/lsan_interface.h>
+#define LEAKS(on) ((on) ? __lsan_enable() : __lsan_disable())
+#else
+#define LEAKS(on) ((void)0)
+#endif
+
+static void run_it(char *args) {
+    char name[] = "http", *argv[40] = { name };
+    int argc = 1;
+    // Words as the shell makes them, but for a text with more than one space, which is typed in quotes.
+    for (char *w = args ? strtok(args, " ") : NULL; w; w = argc == 3 && !strcmp(argv[1], "post") ? strtok(NULL, "") : strtok(NULL, " "))
+        argv[argc++] = w;
+    void *of = dlopen(SOS_HTTP_PROGRAM, RTLD_NOW | RTLD_LOCAL);
+    int (*start)(int, char **) = NULL;
+    if (of)
+        *(void **)&start = dlsym(of, "program_main");
+    if (!start) {
+        printf("%s\n", dlerror());
+        abort();
+    }
+    memset(&conns, 0, sizeof conns);
+    conns.root = shell_is_root(sh);
+    calls = allocations = 0;
+    volatile int status = exit_status = -1;
+    LEAKS(false);
+    if (!setjmp(over))
+        status = start(argc, argv);
+    else
+        status = exit_status;
+    LEAKS(true);
+    failed = status != 0;
+    progconn_end(&conns);
+    dlclose(of);
+}
+#endif
+
+static void run(const char *line) {
+    char args[8000];
+    snprintf(args, sizeof args, "%s", line);
+    now_us = 1000000;
+    out.len = err.len = asked_len = opened = closed = logged = 0;
+    out.text[0] = err.text[0] = asked[0] = host[0] = '\0';
+    failed = false;
+    memset(&conn, 0, sizeof conn);
+    run_it(*line ? args : NULL);
     CHECK_EQ(opened, closed);
     CHECK_EQ(heap_tag_used(HEAP_HTTP), 0);
 }
@@ -267,8 +429,7 @@ static void expect(const char *what, const char *want_out, const char *want_err,
     CHECK(good);
 }
 
-#define ENDING(status, bytes) "--- " status ", " bytes " bytes, N ms (headers after N ms; TLS 1.3 handshake N ms, wolfSSL heap peak 3 KB, " \
-                              "largest block 2000)\n" CERTIFICATE
+#define ENDING(status, bytes) "--- " status ", " bytes " bytes, N ms (headers after N ms; TLS 1.3 handshake N ms" MEMORY ")\n" CERTIFICATE
 #define CERTIFICATE "--- certificate: www.example, from /C=US/CN=R, valid until <1234567890>\n"
 
 // --- the tests ------------------------------------------------------------------------------------------
@@ -310,7 +471,7 @@ TEST(get_gives_the_body_and_says_the_rest) {
                          "Connection: close\r\n\r\n"));
     CHECK(!strcmp(host, "www.example") && port == 443);
     CHECK_EQ(opened, 1);
-    CHECK_EQ(logged, 1);
+    CHECK_EQ(logged, !OF_PROGRAM);
     serves("HTTP/1.0 404 Not Found\r\n\r\n", "gone");       // an answer like any other; no end of line in the output
     run("get https://a:8443");
     expect("404", "gone", "HTTP/1.0 404 Not Found\n\n" ENDING("404", "4"), false);
@@ -343,14 +504,14 @@ TEST(the_last_lines) {
     stats.tls12 = true;
     stats.cert_not_after = 0;
     run("get https://a/");
-    expect("TLS 1.2", "x\n", "HTTP/1.1 200 OK\n--- 200, 2 bytes, N ms (headers after N ms; TLS 1.2 handshake N ms, wolfSSL heap peak 3 KB, "
-           "largest block 2000)\n--- certificate: www.example, from /C=US/CN=R, valid until ?\n", false);
+    expect("TLS 1.2", "x\n", "HTTP/1.1 200 OK\n--- 200, 2 bytes, N ms (headers after N ms; TLS 1.2 handshake N ms" MEMORY ")\n"
+           "--- certificate: www.example, from /C=US/CN=R, valid until ?\n", false);
     CHECK(strstr(err.text, "handshake 120 ms"));
     serves(OK "\r\n", "x\n");
     stats.cert_known = false;
     run("get https://a/");
-    expect("an unread certificate", "x\n", "HTTP/1.1 200 OK\n--- 200, 2 bytes, N ms (headers after N ms; TLS 1.3 handshake N ms, "
-           "wolfSSL heap peak 3 KB, largest block 2000)\n", false);
+    expect("an unread certificate", "x\n", "HTTP/1.1 200 OK\n--- 200, 2 bytes, N ms (headers after N ms; TLS 1.3 handshake N ms" MEMORY ")\n",
+           false);
 }
 
 TEST(roots_connection) {
@@ -543,6 +704,79 @@ TEST(slow_ends) {
     CHECK(n > 8 && !strcmp(asked + n - 8, "\r\n\r\ntext"));
 }
 
+#ifdef SOS_HTTP_PROGRAM
+// Whatever a call answers, the program ends by itself and says something, or all went well.
+TEST(program_each_call_refused_once) {
+    static const int with[] = { -SOS_EAGAIN, -SOS_EIO, -SOS_EBADF, -SOS_ENOMEM, -SOS_ENOSYS, 0 };
+    for (size_t w = 0; w < sizeof with / sizeof *with; w++) {
+        refuse_with = with[w];
+        for (refuse_at = 0; ; refuse_at++) {
+            serves(OK "Content-Length: 6\r\n\r\n", "hello\n");
+            run("post https://a/ text");
+            if (calls <= refuse_at)
+                break;
+            bool whole = !strcmp(out.text, "hello\n") && strstr(err.text, "--- 200, 6 bytes");
+            if (!whole && !failed)
+                printf("call %d answered %d: [%s] [%s]\n", refuse_at, refuse_with, out.text, err.text);
+            CHECK(whole || failed);
+        }
+        CHECK(refuse_at > 8);
+    }
+    refuse_at = -1;
+}
+
+TEST(program_without_memory) {
+    for (fail_many = 1; fail_many < 1000; fail_many += 998)     // one is refused, or all from there on
+        for (fail_from = 0; ; fail_from++) {
+            serves(OK "Content-Length: 6\r\n\r\n", "hello\n");
+            run("post https://a/ text");
+            if (allocations <= fail_from)
+                break;
+            if (failed)
+                expect("no memory", "", "http: out of memory\n", true);
+            else                        // what only makes a block smaller isn't missed
+                expect("no memory", "hello\n", "HTTP/1.1 200 OK\n" ENDING("200", "6"), false);
+        }
+    CHECK(fail_from >= 4);
+    fail_from = -1;
+}
+
+TEST(program_says_what_an_old_firmware_lacks) {
+    serves(OK "\r\n", "");
+    refuse_at = 0;
+    refuse_with = -SOS_ENOSYS;
+    for (; refuse_at < 4 && (!refuse_at || !strstr(err.text, "this firmware")); refuse_at++)
+        run("get https://a/");
+    refuse_at = -1;
+    expect("no calls", "", "http: this firmware has no connections for programs\n", true);
+}
+
+TEST(program_ends_when_nobody_reads) {
+    serves(OK "\r\n", "");
+    server.again = "on and on\n";
+    no_reader = true;
+    run("get https://a/");
+    no_reader = false;
+    CHECK(failed && !out.len && conn.at < 20000);
+}
+#endif
+
+// More than a program's call takes at once. It waits for room, not for an answer that can't come yet.
+TEST(a_long_text_goes_out_whole) {
+    char line[7000] = "post https://a/ ";
+    size_t n = strlen(line);
+    for (size_t i = 0; i < 6000; i++)
+        line[n + i] = (char)('a' + i % 23);
+    for (unsigned full = 0; full < 9; full++) {
+        serves(OK "Content-Length: 3\r\n\r\n", "ok\n");
+        server.full = full;
+        run(line);
+        expect("a long text", "ok\n", "HTTP/1.1 200 OK\n" ENDING("200", "3"), false);
+        CHECK(!strcmp(strstr(asked, "\r\n\r\n") + 4, line + n));
+        CHECK(now_us - 1000000 < 500000);
+    }
+}
+
 TEST(a_long_body_comes_whole) {
     static char body[60001];
     for (size_t i = 0; i < 60000; i++)
@@ -567,7 +801,7 @@ TEST(stopped_at_any_time) {
         steps += out.len > 0;
     }
     stop_at = -1;
-    CHECK(steps > 100);
+    CHECK(steps > (OF_PROGRAM ? 50 : 100));
 }
 
 TEST_MAIN(
@@ -587,7 +821,14 @@ TEST_MAIN(
     RUN(headers_over_the_limits);
     RUN(times);
     RUN(slow_ends);
+    RUN(a_long_text_goes_out_whole);
     RUN(a_long_body_comes_whole);
     RUN(stopped_at_any_time);
+#ifdef SOS_HTTP_PROGRAM
+    RUN(program_each_call_refused_once);
+    RUN(program_without_memory);
+    RUN(program_says_what_an_old_firmware_lacks);
+    RUN(program_ends_when_nobody_reads);
+#endif
     free(sh);
 )

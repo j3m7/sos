@@ -1,0 +1,22 @@
+# http: the command as a program
+
+The `http` that SOS has as a command of its own, made from the same source ([`src/net/http.c`](../../src/net/http.c)) as a program for a
+Pico Plus 2 W. Words, messages and results are the same, so `man http` holds, but for what is below. It runs without privilege, with the
+rights of whoever starts it: what a server sends is read there. Names, TCP, TLS and the check of the certificate stay SOS's.
+
+SOS's own `http` comes first for now. The program is started by its path, `/var/bin/http`. It needs the package `libc`.
+
+**What is different**
+
+- **The last line but one** doesn't say how much memory TLS took: programs aren't told.
+- **No line in the log** for a request.
+- **A connection lost while the request goes out** is said as one that ended before the answer did, as SOS takes the request whole and
+  sends it while the program already waits.
+- **Ctrl-C** ends it where it is.
+- On a firmware from before it, the handshake's time is 0, the certificate's end is `?`, and a root that is missing isn't named.
+
+## Building it
+
+On a PC: `just packages` makes the package. `apps/http/build.sh` makes the program, after `sdk/tools/build-cc.sh` and `sdk/tools/libc.sh`.
+Two files are only the program's: `conn.c` has the firmware's connections by a program's calls, and `host.c` its shell. The command's tests
+(`tests/test_http_cmd.c`) run over both the built-in command and the program; `tests/test.sh` tries the finished program in the emulator.

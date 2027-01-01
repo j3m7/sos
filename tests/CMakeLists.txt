@@ -1660,6 +1660,22 @@ add_executable(test_http_cmd test_http_cmd.c ${SOS_ROOT}/src/net/http.c ${SOS_RO
 target_include_directories(test_http_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
 target_link_libraries(test_http_cmd PRIVATE zlib_host)
 add_test(NAME http_cmd COMMAND test_http_cmd)
+# The program http (apps/http), a module which the same suite loads, its calls served by the firmware's net/progconn.c.
+add_library(http_program MODULE ${SOS_ROOT}/apps/http/host.c ${SOS_ROOT}/apps/http/conn.c ${SOS_ROOT}/src/net/http.c ${SOS_ROOT}/src/net/http_msg.c
+    ${SOS_ROOT}/src/shell/termtext.c)
+set_source_files_properties(${SOS_ROOT}/apps/http/host.c PROPERTIES COMPILE_DEFINITIONS "malloc=program_malloc;calloc=program_calloc;realloc=program_realloc")
+target_include_directories(http_program PRIVATE ${SOS_ROOT}/apps/http ${SOS_ROOT} ${SOS_ROOT}/src)
+target_compile_definitions(http_program PRIVATE SOS_PROGRAM)
+target_compile_options(http_program PRIVATE -USOS_HAVE_FILES -DSOS_HAVE_FILES=0)
+set_target_properties(http_program PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+target_link_options(http_program PRIVATE -Wl,-Bsymbolic)
+add_executable(test_http_program test_http_cmd.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_http_program PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
+target_compile_definitions(test_http_program PRIVATE SOS_HTTP_PROGRAM="$<TARGET_FILE:http_program>")
+target_link_libraries(test_http_program PRIVATE ${CMAKE_DL_LIBS})
+set_target_properties(test_http_program PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(test_http_program http_program)
+add_test(NAME http_program COMMAND test_http_program)
 
 # src/httpd: the web server's request head and the path it names (docs/design/httpd.md §4).
 add_executable(test_http_req test_http_req.c ${SOS_ROOT}/src/httpd/http_req.c)
