@@ -1,6 +1,6 @@
 # SOS patch to lwIP's src/core/tcp_in.c: four fixes from lwIP's master branch, made after the 2.2.1
 # release that pico-sdk 2.3.1 pins, carried here as upstream committed them until an lwIP release,
-# and an SDK that ships it, has them, and two changes of SOS's own. Applied at configure time by cmake/lwip_patch.cmake, which
+# and an SDK that ships it, has them, and three changes of SOS's own. Applied at configure time by cmake/lwip_patch.cmake, which
 # refuses to build if tcp_in.c is not the exact file this was made against.
 #
 #   3d896ba0a37f (2026-06-16): reading an option byte past the segment's options gives 0.
@@ -13,15 +13,17 @@
 #     merged into an in-order segment that already fills the receive window; it stays queued
 #     until the window has moved on.
 #
-# SOS's own, marked "Changed by SOS" (lwIP's master has neither, 2026-12-23):
+# SOS's own, marked "Changed by SOS" (lwIP's master has none of them, 2026-12-31):
 #   - the segment size is set by the handshake's first SYN only, and holds for the connection.
 #   - the persist timer stops when an acknowledgement leaves nothing to send.
+#   - a peer that agrees to window scaling leaves our receive window alone: lwIP expects TCP_WND
+#     there, and stops on an assert at a connection held to less.
 #
 # The upstream hunks are its code unchanged; only their line numbers differ from the commits.
 # Upstream's tests for the window's are in its test/unit/tcp/test_tcp_oos.c; SOS's tests are in tests/test_lwip_tcp_in.c, on the real lwIP with
 # config/lwipopts.h and the window SOS holds connections to (src/net/tcpwnd.h).
 #
-# When the SDK's lwIP has the four commits: keep only SOS's own two changes, or, if it has those
+# When the SDK's lwIP has the four commits: keep only SOS's own three changes, or, if it has those
 # as well, delete this file and its entry in cmake/lwip_patch.cmake
 # (the SHA-256 check there stops the build when tcp_in.c changes, so it can't be forgotten).
 #
@@ -132,3 +134,16 @@
    if ((tcphdr_opt2 == NULL) || (optidx < tcphdr_opt1len)) {
      u8_t *opts = (u8_t *)tcphdr + TCP_HLEN;
      return opts[optidx];
+@@ -1977,10 +2036,8 @@
+             }
+             pcb->rcv_scale = TCP_RCV_SCALE;
+             tcp_set_flags(pcb, TF_WND_SCALE);
+-            /* window scaling is enabled, we can use the full receive window */
+-            LWIP_ASSERT("window not at default value", pcb->rcv_wnd == TCPWND_MIN16(TCP_WND));
+-            LWIP_ASSERT("window not at default value", pcb->rcv_ann_wnd == TCPWND_MIN16(TCP_WND));
+-            pcb->rcv_wnd = pcb->rcv_ann_wnd = TCP_WND;
++            /* Changed by SOS: the receive window stays as it is, TCP_WND or what net/tcpwnd.h
++             * holds the connection to. There is no larger one to open: TCP_WND fits in 16 bits. */
+           }
+           break;
+ #endif /* LWIP_WND_SCALE */

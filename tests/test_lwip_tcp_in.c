@@ -8,9 +8,11 @@
 // read it (tcp_recved), as pico-sshd does from the main loop. Segments go in at ip4_input(), as
 // the Wi-Fi driver's frames do. An lwIP assert ends the program (tests/stubs/lwip_host/arch/cc.h).
 // Also the segment size, the persist timer and the end of the handshake (the same patch), and
+// TCP's window scaling, both ways round, and
 // what a session may queue for sending, held to PICO_SSHD_TCP_SND_BUF at accept as pico-sshd
 // does, as the peer acknowledges it.
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "lwip/inet_chksum.h"
@@ -61,16 +63,22 @@ static struct netif nif;
 static ip4_addr_t me, peer;
 static u32_t sent_seq;          // the last segment lwIP sent: its sequence number and flags
 static u8_t sent_flags;
+static u16_t sent_wnd;          // the window it stated, as in the packet
+static u8_t sent_opt[40];       // and its options
+static size_t sent_nopt;
 
 static err_t nif_output(struct netif *n, struct pbuf *p, const ip4_addr_t *dst) {
     (void)n;
     (void)dst;
-    u8_t buf[64];
+    u8_t buf[80] = {0};
     if (pbuf_copy_partial(p, buf, sizeof(buf), 0) >= 40) {
         const struct ip_hdr *ih = (const struct ip_hdr *)buf;
         const struct tcp_hdr *th = (const struct tcp_hdr *)(buf + IPH_HL_BYTES(ih));
         sent_seq = lwip_ntohl(th->seqno);
         sent_flags = (u8_t)TCPH_FLAGS(th);
+        sent_wnd = lwip_ntohs(th->wnd);
+        sent_nopt = TCPH_HDRLEN_BYTES(th) - 20u;
+        memcpy(sent_opt, th + 1, sizeof(sent_opt));
     }
     return ERR_OK;
 }
@@ -126,13 +134,16 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
 }
 
 static u16_t peer_port = 40000;
+static u16_t my_port = 22;
+static int peer_scale = -1;     // the window scaling option in the peer's SYN; -1: none
 static u32_t isn, my_isn;       // the peer's and lwIP's initial sequence numbers
 static u32_t acked;             // how much of lwIP's data the peer's segments acknowledge
 
 // One segment from the peer, `len` bytes of data at `off` past the first data byte.
 // It offers a window of `wnd`, and carries an MSS option of `mss` unless that is 0.
 static void segment_with(u32_t off, u8_t flags, u16_t len, u16_t wnd, u16_t mss) {
-    u16_t opt = mss ? 4 : 0;
+    bool scaling = (flags & TCP_SYN) && peer_scale >= 0;
+    u16_t opt = (u16_t)((mss ? 4 : 0) + (scaling ? 4 : 0));
     u16_t tot = (u16_t)(40 + opt + len);
     static u8_t pkt[1600];
     memset(pkt, 'A', sizeof(pkt));
@@ -148,16 +159,23 @@ static void segment_with(u32_t off, u8_t flags, u16_t len, u16_t wnd, u16_t mss)
     struct tcp_hdr *th = (struct tcp_hdr *)(pkt + 20);
     memset(th, 0, 20);
     th->src = lwip_htons(peer_port);
-    th->dest = lwip_htons(22);
+    th->dest = lwip_htons(my_port);
     th->seqno = lwip_htonl(isn + 1 + off - ((flags & TCP_SYN) ? 1 : 0));
-    th->ackno = lwip_htonl((flags & TCP_SYN) ? 0 : my_isn + 1 + acked);
+    th->ackno = lwip_htonl((flags & TCP_ACK) ? my_isn + 1 + acked : 0);
     TCPH_HDRLEN_FLAGS_SET(th, 5 + opt / 4, flags);
-    if (opt) {
-        u8_t *o = pkt + 40;
+    u8_t *o = pkt + 40;
+    if (mss) {
         o[0] = 2;               // MSS
         o[1] = 4;
         o[2] = (u8_t)(mss >> 8);
         o[3] = (u8_t)(mss & 0xff);
+        o += 4;
+    }
+    if (scaling) {
+        o[0] = 1;               // one byte of padding
+        o[1] = 3;               // window scaling
+        o[2] = 3;
+        o[3] = (u8_t)peer_scale;
     }
     th->wnd = lwip_htons(wnd);
     struct pbuf *seg = pbuf_alloc(PBUF_RAW, (u16_t)(tot - 20), PBUF_RAM);
@@ -305,7 +323,8 @@ static u32_t fill(u16_t piece) {
     static u8_t data[TCP_MSS];
     u32_t n = 0;
     while (tcp_sndbuf(conn) > 0) {
-        u16_t len = tcp_sndbuf(conn) < piece ? tcp_sndbuf(conn) : piece;
+        u16_t room = tcp_sndbuf(conn);
+        u16_t len = room < piece ? room : piece;
         if (tcp_write(conn, data, len, TCP_WRITE_FLAG_COPY) != ERR_OK)
             break;
         n += len;
@@ -505,6 +524,107 @@ TEST(a_handshake_ends_with_a_segment_in_the_window) {
     done();
 }
 
+// The shift in the window scaling option of the last segment lwIP sent, or -1 without one.
+static int sent_scale(void) {
+    for (size_t i = 0; i + 2 < sent_nopt && sent_opt[i];) {
+        if (sent_opt[i] == 1) {
+            i++;
+            continue;
+        }
+        if (sent_opt[i] == 3)
+            return sent_opt[i + 2];
+        if (sent_opt[i + 1] < 2)
+            break;
+        i += sent_opt[i + 1];
+    }
+    return -1;
+}
+
+// A connection from us to port 80, held to `hold` right after tcp_connect() as src/tls/tls.c does,
+// and the peer's SYN-ACK with the option `scale` (-1: without one).
+static void connect_out(u32_t hold, int scale) {
+    isn = 7000;
+    acked = 0;
+    got = 0;
+    errs = 0;
+    conn = tcp_new();
+    CHECK(conn != NULL);
+    if (!conn)
+        return;
+    tcp_recv(conn, on_recv);
+    tcp_err(conn, on_err);
+    ip_addr_t to = peer;
+    CHECK_EQ(tcp_connect(conn, &to, 80, NULL), ERR_OK);
+    tcpwnd_hold(conn, hold);
+    CHECK_EQ(sent_flags, TCP_SYN);
+    CHECK_EQ(sent_scale(), 0);              // offered by every connection of ours
+    CHECK_EQ(sent_wnd, TCP_WND);
+    my_isn = sent_seq;
+    u16_t was = peer_port;
+    my_port = conn->local_port;
+    peer_port = 80;
+    peer_scale = scale;
+    segment_with(0, TCP_SYN | TCP_ACK, 0, 65535, TCP_MSS);
+    peer_scale = -1;
+    CHECK(conn != NULL && conn->state == ESTABLISHED);
+    CHECK_EQ(sent_wnd, hold);               // the ACK behind the handshake
+    segment_with(0, TCP_ACK, 0, 288, 0);
+    if (conn) {
+        CHECK_EQ(conn->snd_wnd, scale > 0 ? 288u << scale : 288u);
+        CHECK_EQ(conn->rcv_wnd, hold);
+    }
+    // A full window comes in and none of it is read, then all of it is.
+    stream(0, hold);
+    CHECK_EQ(got, hold);
+    if (conn) {
+        CHECK_EQ(conn->rcv_wnd, 0u);
+        read_all(hold);
+        CHECK_EQ(conn->rcv_wnd, hold);
+        CHECK_EQ(sent_wnd, hold);
+    }
+    done();
+    peer_port = was;
+    my_port = 22;
+}
+
+// Servers that agree and servers that don't know the option, for fetch's window and the small one.
+// lwIP as released stops on an assert at a held connection whose peer agrees.
+TEST(our_connections_offer_scaling_and_keep_their_window) {
+    connect_out(TCP_WND, 9);
+    connect_out(SOS_TCP_WND_SMALL, 9);
+    connect_out(TCP_WND, -1);
+    connect_out(SOS_TCP_WND_SMALL, -1);
+    connect_out(SOS_TCP_WND_SMALL, 0);
+}
+
+// Who connects to us with the option gets it back and may offer a window above 64 KB; who doesn't
+// is answered without it. Our own window is the same either way.
+TEST(those_who_connect_get_scaling_only_if_they_offer_it) {
+    peer_scale = 7;
+    open_syn();
+    peer_scale = -1;
+    CHECK_EQ(sent_scale(), 0);
+    segment_with(0, TCP_ACK, 0, 1000, 0);
+    CHECK(conn != NULL);
+    if (conn) {
+        CHECK_EQ(conn->snd_wnd, 1000u << 7);
+        CHECK_EQ(conn->rcv_wnd, WND);
+        CHECK_EQ(conn->mss, TCP_MSS);
+        CHECK_EQ(fill(TCP_MSS), SND_CAP);       // what we queue doesn't grow with it
+    }
+    stream(0, WND);
+    CHECK_EQ(got, WND);
+    done();
+
+    open_syn();
+    CHECK_EQ(sent_scale(), -1);
+    segment_with(0, TCP_ACK, 0, 1000, 0);
+    CHECK(conn != NULL);
+    if (conn)
+        CHECK_EQ(conn->snd_wnd, 1000u);
+    done();
+}
+
 TEST_MAIN(
     IP4_ADDR(&me, 192, 168, 1, 2);
     IP4_ADDR(&peer, 192, 168, 1, 50);
@@ -532,4 +652,6 @@ TEST_MAIN(
     RUN(a_repeated_syn_keeps_the_segment_size);
     RUN(a_waiting_segment_longer_than_new_ones_takes_no_more);
     RUN(the_persist_timer_stops_when_nothing_waits);
-    RUN(a_handshake_ends_with_a_segment_in_the_window);)
+    RUN(a_handshake_ends_with_a_segment_in_the_window);
+    RUN(our_connections_offer_scaling_and_keep_their_window);
+    RUN(those_who_connect_get_scaling_only_if_they_offer_it);)
