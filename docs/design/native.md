@@ -755,7 +755,8 @@ script doesn't: there it ends the script, as before.
 - **SOS drops nothing that was typed before a Ctrl-C,** since it may be a key like the others.
 - **Keys wait for the program.** SOS keeps about 250; the rest of a paste stays in the session, and then with the sender,
   until the program takes some. One that takes fewer than 128 in 5 s, without the time core 0 works for it, holds nothing back any more,
-  so that a Ctrl-C behind a paste is found. What has no room then is dropped, and a Ctrl-C takes the last one's place.
+  so that a Ctrl-C behind a paste is found. At a program that hangs, the 5 s of that Ctrl-C begin only then: up to 10 s in all.
+  What has no room then is dropped, and a Ctrl-C takes the last one's place.
 - **Ctrl-\ overtakes the keys that wait,** as Ctrl-C does for a script: in the 256 bytes of type-ahead, and over SSH also in
   the 1 KB behind them. On the console one further back waits until the program has got that far, or falls behind as above.
 - **When a program ends in the middle of a paste,** the rest is typed nowhere: not at the prompt, nor for what runs next. It is
