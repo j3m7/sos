@@ -212,6 +212,15 @@ static uint64_t worth(const codearea_copy_t *c) {
     return c->state == CODEAREA_DAMAGED ? 0 : (uint64_t)c->last << 32 | c->serial;
 }
 
+unsigned codearea_goes(const codearea_t *a, const codearea_copy_t *c) {
+    unsigned n = 1;
+    if (!may_go(c))
+        return 0;
+    for (const codearea_copy_t *o = a->copy; o < a->copy + CODEAREA_COPIES; o++)
+        n += may_go(o) && (worth(o) < worth(c) || (worth(o) == worth(c) && o < c));
+    return n;
+}
+
 // A place for the job: one that hasn't had more than its turns of erases; of these a free one, the next behind
 // the last erase; else where the copy worth most of those that have to go is worth least. In the part that wasn't looked at only its very start will do, as a copy that
 // begins before the place and that nobody knows of would hide the new one.
@@ -274,6 +283,11 @@ static void tick(codearea_t *a, uint64_t now_ms) {
     }
 }
 
+uint32_t codearea_budget(const codearea_t *a, uint64_t now_ms) {
+    uint64_t more = now_ms > a->now ? now_ms - a->now : 0;
+    return (uint32_t)((more < FULL - a->credit ? a->credit + more : FULL) / ERASE_COST);
+}
+
 uint64_t codearea_wait(codearea_t *a, uint64_t now_ms, const codearea_new_t *what) {
     tick(a, now_ms);
     // Its own sectors, and a header for each unit, as if the smallest copies lay there, and for one that begins before it.
@@ -317,6 +331,8 @@ static bool clear_header(codearea_t *a) {
             evict(a, c);
             if (c->state == CODEAREA_STUCK)
                 failed(a);
+            else
+                a->went++;
             return true;
         }
         if (may_go(c) && (!last || worth(c) < worth(last)))
@@ -332,10 +348,12 @@ static bool clear_header(codearea_t *a) {
     }
     if (used < CODEAREA_COPIES)
         return false;
-    if (last)
+    if (last) {
         evict(a, last);
-    else
+        a->went += last->state != CODEAREA_STUCK;
+    } else {
         a->job = CODEAREA_NO_JOB;           // all of them are in use
+    }
     return true;
 }
 
@@ -373,6 +391,7 @@ static void finish(codearea_t *a, uint8_t *buf) {
         return;
     }
     a->serial += a->serial + 1 < SERIALS;
+    a->made++;
     codearea_copy_t *c = add(a, a->start, &h);
     if (c)
         c->last = ++a->uses;                // somebody has just launched it

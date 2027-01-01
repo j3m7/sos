@@ -354,9 +354,10 @@ hybrid with X25519, which is on. Any of them can be added without changing a fil
 - The connection, known hosts, `ssh-keygen`, both logins and `ssh <host> <command>`:
   `src/ssh/sshc.c` (the connection), `sshc_run.c` (what the commands share: the questions),
   `sshc_cmd.c`, `sshc_known.c`, `sshc_key.c`, `sshc_keybase.c`, `sshc_files.c`, `sshc_target.c`.
-  wolfSSH has one patch for it (`src/ssh/patches/wolfssh-client.patch`): the login can wait for a
+  wolfSSH has two patches for it (`src/ssh/patches/`). `wolfssh-client.patch`: the login can wait for a
   password, a client limits a packet's size, and two functions keep their large buffers on the heap,
-  the stack being 8 KB.
+  the stack being 8 KB. `wolfssh-rekey-no-memory.patch`: with no memory for a new exchange of keys
+  the session ends.
 
 - `scp` and `sftp`: `sftpc.c` (the protocol), `sftpc_cmd.c` (the commands). Ctrl-C during a copy
   ends the connection, not only the copy: a shell job that is stopped can't go back to a prompt.

@@ -25,6 +25,8 @@
 #      callback that isn't ready yet, the largest packet a client takes
 #      (WOLFSSH_CLIENT_MAX_PACKET_SZ), its terminal's type and size, and two large buffers on the
 #      heap instead of the stack.
+#   4. wolfssh-rekey-no-memory.patch: SOS's own: a client with no memory for a new exchange of keys
+#      ends the session.
 #
 # Each file's patches were made against the upstream file with the SHA-256 below; a wolfSSH update
 # that changes it must make them again (or drop them, once upstream has the change: each patch's
@@ -60,6 +62,7 @@ function(sos_wolfssh_internal_patched root)
     sos_wolfssh_patch_file(${root} internal.c ${SOS_WOLFSSH_INTERNAL_UPSTREAM_SHA256} out
         ${SOS_WOLFSSH_PATCHES}/wolfssh-channel-grow.patch
         ${SOS_WOLFSSH_PATCHES}/wolfssh-preauth-packet.patch
-        ${SOS_WOLFSSH_PATCHES}/wolfssh-client.patch)
+        ${SOS_WOLFSSH_PATCHES}/wolfssh-client.patch
+        ${SOS_WOLFSSH_PATCHES}/wolfssh-rekey-no-memory.patch)
     set(SOS_WOLFSSH_INTERNAL_C ${out} PARENT_SCOPE)
 endfunction()

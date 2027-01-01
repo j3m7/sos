@@ -10,6 +10,7 @@
 #define SOS_PROGMEM_TEXT_H
 
 #include "core/codearea.h"
+#include "core/codeuse.h"
 #include "core/parts.h"
 
 #define PROGMEM_LINE 192                  // the longest line, with its end
@@ -40,5 +41,11 @@ void progmem_text(const progmem_ask_t *ask);
 #define PROGMEM_COPIES "  SIZE  HASH      USED  COPY IN FLASH"
 void progmem_copy(const codearea_copy_t *c, const char *name, char line[PROGMEM_LINE]);
 void progmem_copies_sum(unsigned n, uint32_t bytes, char line[PROGMEM_LINE]);
+
+// `progmem -v`: how much each was used. `l` NULL: it has a copy and no line, as it wasn't started, or (`lost`) as that isn't known any more.
+// `c` NULL: no copy; else `goes` is codearea_goes().
+#define PROGMEM_USE "STARTS  FLASH   LAST USED  GOES    SIZE  HASH      FILE"
+void progmem_use(const codeuse_line_t *l, bool lost, const codearea_copy_t *c, unsigned goes, const char *name, uint32_t now_s,
+                 char line[PROGMEM_LINE]);
 
 #endif
