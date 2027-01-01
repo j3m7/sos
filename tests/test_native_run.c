@@ -101,6 +101,7 @@ TEST(asks) {
         { SOS_CALL_SETATTR_IF, { C, 5, D, 28 }, { 5 }, { { C, 5 }, { D, 28 } }, { 0 } },
         { SOS_CALL_TAKE_PERM, { C, 5, 4, 1 }, { 4, 1 }, { { C, 5 } }, { 0 } },
         { SOS_CALL_UNLINK_IF, { C, 5, D, 12 }, { 5 }, { { C, 5 }, { D, 12 } }, { 0 } },
+        { SOS_CALL_UNLINK_IF, { C, 5, D, 32 }, { 5 }, { { C, 5 }, { D, 32 } }, { 0 } },
         { SOS_CALL_MKDIR_STAT, { C, 5, 0700 | 48u << 16, D }, { 0700, 48 }, { { C, 5 } }, { D, 48 } },
         { SOS_CALL_PROGRESS, { C, 160, 7 }, { 7 }, { { C, 160 } }, { 0 } },
         { SOS_CALL_CHMOD, { C, 5, 0600 }, { 0600 }, { { C, 5 } }, { 0 } },
@@ -179,6 +180,7 @@ TEST(asks_with_bad_spans) {
     }
     CHECK(answers(native_look(&MEM, SOS_CALL_SETATTR_IF, (uint32_t[4]){ D, 5, D, 27 }), -SOS_EINVAL));
     CHECK(answers(native_look(&MEM, SOS_CALL_UNLINK_IF, (uint32_t[4]){ D, 5, D, 11 }), -SOS_EINVAL));
+    CHECK(answers(native_look(&MEM, SOS_CALL_UNLINK_IF, (uint32_t[4]){ D, 5, D, 28 }), -SOS_EINVAL));
     CHECK(answers(native_look(&MEM, SOS_CALL_UNLINK_IF, (uint32_t[4]){ D, 5, D, 0xffffffff }), -SOS_EINVAL));
     CHECK(answers(look(SOS_CALL_PROGRESS, D, SOS_PROGRESS_MAX + 1, 0), -SOS_EINVAL));
     for (size_t i = 0; i < sizeof SPAN / sizeof *SPAN; i++) {

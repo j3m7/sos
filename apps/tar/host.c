@@ -71,6 +71,9 @@ uint64_t time_us_64(void) {
     return clock_us;
 }
 
+// The next look is a fresh one: for a time that is shown.
+void clock_fresh(void) { looks = 0; }
+
 uint64_t shell_now_us(void) { return time_us_64(); }
 
 // A step ends when the progress line may be due.

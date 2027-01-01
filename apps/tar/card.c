@@ -143,6 +143,9 @@ static const fs_time_t *sayable(const fs_time_t *date) {
 
 // Only to read: what these programs write, files_open_new() makes.
 fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags) {
+#ifdef GZIP
+    clock_fresh();                          // each file's time is shown
+#endif
     (void)who;
     if (flags != FS_O_READ)
         return FS_INVAL;
@@ -222,7 +225,12 @@ static fs_err_t close_as(fs_file_t *f, const fs_time_t *date, uint32_t mode) {
     return err == FS_OK ? closed : err;
 }
 
-fs_err_t fs_close(fs_file_t *f) { return close_as(f, NULL, SOS_MODE_KEEP); }
+fs_err_t fs_close(fs_file_t *f) {
+#ifdef GZIP
+    clock_fresh();
+#endif
+    return close_as(f, NULL, SOS_MODE_KEEP);
+}
 fs_err_t fs_close_at(fs_file_t *f, fs_time_t date) { return close_as(f, &date, SOS_MODE_KEEP); }
 fs_err_t fs_close_as(fs_file_t *f, const fs_cred_t *who, const fs_time_t *date, unsigned mode) {
     (void)who;
@@ -564,14 +572,18 @@ files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *
     return placed(sh, cmd, what, part, dest, replace, err, why);
 }
 
-fs_err_t files_remove_same(const fs_cred_t *who, const char *path, const fs_id_t *id) {
+fs_err_t files_remove_same(const fs_cred_t *who, const char *path, const files_seen_t *seen) {
     (void)who;
-    sos_file_is_t is = { id->ino, id->gen, card };
+    sos_file_same_t is = { seen->id.ino, seen->id.gen, card, seen->mtime.nsec, seen->mtime.sec, seen->size };
     return err_of(on(SOS_CALL_UNLINK_IF, path, (uintptr_t)&is, sizeof is));
 }
 
 fs_err_t files_may_pass(const char *dir) { return err_of(on(SOS_CALL_ACCESS, dir, SOS_X_OK, 0)); }
 
-// SOS has what an output is given its mode by: asked before any work is done.
-bool card_serves(void) { return sos(SOS_CALL_TAKE_PERM, (uintptr_t)"/", 1, (uintptr_t)-1, 0) != -SOS_ENOSYS; }
+// SOS has what an output is given its mode by, and the removal of a file that is as it was: asked before any work is done. No file is either.
+bool card_serves(void) {
+    sos_file_same_t none = { .card = 1 };
+    int r = sos(SOS_CALL_UNLINK_IF, (uintptr_t)"/", 1, (uintptr_t)&none, sizeof none);
+    return r != -SOS_ENOSYS && r != -SOS_EINVAL && sos(SOS_CALL_TAKE_PERM, (uintptr_t)"/", 1, (uintptr_t)-1, 0) != -SOS_ENOSYS;
+}
 #endif

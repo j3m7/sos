@@ -81,7 +81,9 @@ PROGRAM
     The package 'gzip' has gzip, gunzip and zcat as programs for a Pico
     Plus 2 W. They do the same, but take their memory from PSRAM and none
     of the heap, so several can run at a time and none is 'busy'. Ctrl-C
-    ends them without the line 'stopped'.
+    ends them without the line 'stopped', and they leave no line in the
+    log. In a script or a job without a terminal, compressed data goes to
+    the output also where nothing takes it.
 
     There -9 has the 32 KB window of a computer's gzip. Most files get
     about 10% smaller than with -6, long ones with repeats much more. A

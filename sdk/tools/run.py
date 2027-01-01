@@ -799,11 +799,19 @@ class Program:
             return 0
         if n == 24:                     # a file goes, if it is still that one
             at = path(a[0], a[1])
-            ino, gen, card = struct.unpack("<3I", self.uc.mem_read(a[2], 12)) if a[3] == 12 else (0,) * 3
+            if a[3] not in (12, 32):
+                return -22
+            ino, gen, card = struct.unpack("<3I", self.uc.mem_read(a[2], 12))
             if not card:
                 return -22
             if (ino, gen, card) != (os.stat(at).st_ino & 0xffffffff, 0, self.card):
                 return -116
+            if a[3] == 32:              # and as it was
+                nsec, sec, size = struct.unpack("<IqQ", self.uc.mem_read(a[2] + 12, 20))
+                if (sec * 10**9 + nsec, size) != (os.stat(at).st_mtime_ns, os.stat(at).st_size):
+                    return -116
+            if os.path.isdir(at):
+                return -21
             if any(self.same(fd, at) for fd in self.files.values()):
                 return -16
             os.unlink(at)

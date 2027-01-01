@@ -551,10 +551,11 @@ static files_install_t install_part(shell_t *sh, const char *cmd, const char *wh
 }
 
 // A frame of its own for the fs_stat_t (what_at()).
-__attribute__((noinline)) fs_err_t files_remove_same(const fs_cred_t *who, const char *path, const fs_id_t *id) {
+__attribute__((noinline)) fs_err_t files_remove_same(const fs_cred_t *who, const char *path, const files_seen_t *seen) {
     fs_stat_t st;
     fs_err_t err = fs_stat(who, path, &st);
-    if (err == FS_OK && (st.id.ino != id->ino || st.id.gen != id->gen))
+    if (err == FS_OK && (st.id.ino != seen->id.ino || st.id.gen != seen->id.gen || st.size != seen->size ||
+                         st.mtime.sec != seen->mtime.sec || st.mtime.nsec != seen->mtime.nsec))
         return FS_REVOKED;
     return err == FS_OK ? fs_remove(who, path) : err;
 }

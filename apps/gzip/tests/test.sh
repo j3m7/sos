@@ -80,7 +80,9 @@ fresh; echo hello > "$r/x.gz"
 run 1 gunzip x.gz; has "not in gzip format"; files x.gz
 # What it changes names the file that it is about: others put theirs in its place.
 fresh; cp "$work/code" "$r/x"
-DO="mv x mine; echo theirs > x" FAIL=24:1:do run 0 gzip x; has "not deleted: it is another file now"; files mine x x.gz
+DO="mv x mine; echo theirs > x" FAIL=24:2:do run 0 gzip x; has "not deleted: it is another file now"; files mine x x.gz
+fresh; cp "$work/code" "$r/x"
+DO="echo more >> x" FAIL=24:2:do run 0 gzip x; has "or was written to"; files x x.gz     # 24:1 asks whether SOS has the call
 fresh; cp "$work/code" "$r/x"
 DO="echo theirs > x.gz" FAIL=18:1:do run 1 gzip x; has "exists (-f replaces it)"; files x x.gz; [ "$(cat "$r/x.gz")" = theirs ]
 fresh; cp "$work/code" "$r/x"

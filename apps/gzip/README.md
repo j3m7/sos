@@ -20,7 +20,8 @@ packages `libc` and `libcompress`, and the SOS that came with them or a newer on
 - **Compressed data to the output** in a script or a job without a terminal is written also where nothing takes it. To a terminal it is refused.
 - **Another user's command may run between two of its steps.** So each step says which file it is about. What somebody else puts at the name of
   the input, the `.part` or the output isn't deleted and doesn't get the contents, and it gives the output neither mode nor owner. With `-f`
-  the output replaces what is at its name, as ever.
+  the output replaces what is at its name, as ever. An input that was written to after it was read stays: `not deleted: it is another file now, or was
+  written to`.
 - **If the card is changed** while it runs, it stops and changes nothing on the other card.
 
 ## Building it

@@ -136,7 +136,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         l = with_path(mem, number, a, a[1], 0);
         if (l.what != NATIVE_ASK)
             return l;
-        if (a[3] != sizeof(sos_file_is_t))
+        if (a[3] != sizeof(sos_file_is_t) && a[3] != sizeof(sos_file_same_t))
             return answer(-SOS_EINVAL);
         if (!box_may(mem, a[2], a[3], false))
             return answer(-SOS_EFAULT);

@@ -69,7 +69,7 @@ typedef struct {
     bool open;
     bool from_pipe;                 // the input is the pipe (shell_read_in()), not a file
     const char *arg;                // as typed, for messages
-    fs_id_t in_id;                  // the input file: only this one is deleted at the end
+    files_seen_t in_seen;           // the input file as it was read: only this one is deleted at the end
     fs_id_t part_id;                // the .part made: only this one is installed or deleted
     bool part_left;                 // close_file(): not removed, which is said
     fs_file_t in, out;              // the input (not from a pipe), the output's .part
@@ -97,11 +97,13 @@ typedef struct {
 
 // The input's mode and owner as they are now, from the open file. A frame of its own for the
 // fs_stat_t (what_at()).
-static __attribute__((noinline)) fs_err_t input_perm(const gzjob_t *j, files_perm_t *perm) {
+static __attribute__((noinline)) fs_err_t input_perm(gzjob_t *j, files_perm_t *perm) {
     fs_stat_t st;
     fs_err_t err = fs_fstat(&j->in, &st);
-    if (err == FS_OK)
+    if (err == FS_OK) {
         *perm = (files_perm_t){ st.mode, st.uid, st.gid, &j->in };
+        j->in_seen = (files_seen_t){ st.id, st.size, st.mtime };
+    }
     return err;
 }
 
@@ -141,8 +143,8 @@ static void file_failed(shell_t *sh, gzjob_t *j, const char *why) {
 
 // Delete the input, if its name is still the file that was read.
 static const char *remove_input(const fs_cred_t *who, const gzjob_t *j) {
-    fs_err_t err = files_remove_same(who, j->in_path, &j->in_id);
-    return err == FS_OK ? NULL : err == FS_REVOKED ? "it is another file now" : fs_strerror(err);
+    fs_err_t err = files_remove_same(who, j->in_path, &j->in_seen);
+    return err == FS_OK ? NULL : err == FS_REVOKED ? "it is another file now, or was written to" : fs_strerror(err);
 }
 
 // The input ended cleanly: gunzip and gzip rename the .part into place and delete the input.
@@ -315,8 +317,6 @@ static bool start_file(shell_t *sh, gzjob_t *j) {
     }
     const fs_cred_t *who = files_cred(sh);
     fs_err_t err = fs_open(&j->in, who, j->in_path, FS_O_READ);
-    if (err == FS_OK && (err = fs_file_id(&j->in, &j->in_id)) != FS_OK)
-        fs_close(&j->in);
     if (err != FS_OK) {
         shell_eprintf(sh, "%s: %s: %s\n", j->cmd, j->arg, fs_strerror(err));
         return false;

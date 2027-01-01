@@ -1676,6 +1676,40 @@ TEST(program_gives_nothing_to_a_file_put_there_meanwhile) {
         }
 }
 
+// Its own user writes to the input, which works once the program has closed it: it isn't deleted then.
+static bool added;
+static void add_to_input(void) {
+    fs_file_t f;
+    if ((added = fs_open(&f, &FS_ROOT, WORK[work].in, FS_O_WRITE | FS_O_APPEND) == FS_OK)) {
+        size_t n;
+        CHECK_EQ(fs_write(&f, "more", 4, &n), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+    }
+}
+
+TEST(program_keeps_an_input_that_was_written_to) {
+    for (work = 0; work < WORKS; work++) {
+        work_setup(work);
+        run(WORK[work].line);
+        int all = steps, from = first_open + 1;
+        unsigned kept = 0;
+        for (int k = from; k < all; k++) {
+            work_setup(work);
+            at_call = k;
+            at_call_do = add_to_input;
+            run(WORK[work].line);
+            CHECK(!at_call_do);
+            if (added && card_has(WORK[work].in)) {
+                kept++;
+                CHECK_HAS("or was written to");
+            } else if (added) {
+                CHECK(k == all - 1);            // after it was deleted: a file of its own, by then without the text
+            }
+        }
+        CHECK(kept > 0);
+    }
+}
+
 TEST(program_by_another_name_or_with_an_older_sos_does_nothing) {
     work_setup(0);
     char other[] = "/var/bin/unpack", right[] = "/var/bin/gzip", file[] = "/d/x", *argv[] = { other, file, NULL };
@@ -1754,6 +1788,7 @@ TEST_MAIN(
     RUN(program_stopped_at_each_call_leaves_the_input_or_the_output);
     RUN(program_changes_nothing_on_another_card);
     RUN(program_gives_nothing_to_a_file_put_there_meanwhile);
+    RUN(program_keeps_an_input_that_was_written_to);
     RUN(program_by_another_name_or_with_an_older_sos_does_nothing);
     RUN(program_says_that_its_output_is_cut);
 #endif

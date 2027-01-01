@@ -169,9 +169,16 @@ files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *
                                       const char *part, const fs_id_t *made, const char *dest,
                                       bool replace, const files_perm_t *from, const char **why);
 
-// Delete the file at `path` if it is still the file `id`, in one step: a file may be renamed while it is open, and another put
-// there. FS_REVOKED: it is another one, which stays.
-fs_err_t files_remove_same(const fs_cred_t *who, const char *path, const fs_id_t *id);
+// A file as it was when it was read.
+typedef struct {
+    fs_id_t id;
+    uint64_t size;
+    fs_time_t mtime;
+} files_seen_t;
+
+// Delete the file at `path` if it is still that one and as it was, in one step: a file may be renamed while it is open, and another put
+// there, and a program closes it before. FS_REVOKED: it is another one or was written to since, and stays.
+fs_err_t files_remove_same(const fs_cred_t *who, const char *path, const files_seen_t *seen);
 
 // Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
 // with `self` true, `path` itself too, through the file layer as `who`. A directory that exists
