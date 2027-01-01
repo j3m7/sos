@@ -9,10 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef SOS_ELF
+#ifdef __arm__
 double __sqrt_soft(double);
 #else
-#define __sqrt_soft sqrt
+#define __sqrt_soft sqrt        // the PC's own
 #endif
 
 #define FRACTION 0xfffffffffffffull

@@ -940,7 +940,7 @@ static const bn_file_t bn_files[] = {
     {"/home/alice/bn-here", "#!/sys/bin/lua\n", false},
     {"/home/alice/bn-cwd", "#!/sys/bin/lua\n", false},
     {"/home/alice/tools/bn-x", "#!/sys/bin/lua\n", false},
-    {"/var/bin/pn-prog", "YAFF\x06", false},
+    {"/var/bin/pn-prog", "\177ELF\x01", false},
     {"/var/bin/bn-flat", "#!/sys/bin/lua\n", false},       // not marked to run (bn_may_exec())
     {NULL, NULL, false},
 };

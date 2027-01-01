@@ -79,17 +79,6 @@ test-sdk cc="build-cc":
     apps/irc/tests/test.sh {{ quote(cc) }}
     apps/tests/make.sh {{ quote(cc) }} irc irc "usage: irc" --help
 
-# The same for the compiler before ours, made in <tcc>: it builds the library and the programs still, to compare with
-test-sdk-old tcc="build-tcc":
-    sdk/tools/build-tcc.sh {{ quote(tcc) }}
-    sdk/tests/programs.sh {{ quote(tcc) }}
-    sdk/tests/libc.sh {{ quote(tcc) }}
-    sdk/tests/names.sh {{ quote(tcc) }}
-    sdk/tests/registers.sh {{ quote(tcc) }}
-    sdk/tests/flags.sh {{ quote(tcc) }}
-    sdk/tests/bool.sh {{ quote(tcc) }}
-    sdk/tests/many.sh {{ quote(tcc) }}
-
 # Every app's package, Tetris, mail, irc and cc built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
 packages key="" directory="":
     apps/packages.sh {{ if key + directory == "" { "" } else { quote(key) + " " + quote(directory) } }}

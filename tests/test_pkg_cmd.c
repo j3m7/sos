@@ -1772,13 +1772,13 @@ TEST(a_program_in_c_is_packed) {
                        "source: apps/foil=.\n");
     app_file("foil.c", "int main;\n");
     not_packed("pkg pack foil", "/p/foil/foil: not built yet");
-    app_file("foil", "YAFF program");
+    app_file("foil", "\177ELF program");
     not_packed("pkg pack foil", "they are in the package cc, which isn't installed");
     // Somebody's own directory of that name isn't the package.
     fs_mem_put("/var/apps/cc/LICENSE", "mine", 4);
     not_packed("pkg pack foil", "they are in the package cc, which isn't installed");
     static const entry_t cc[] = {{"apps/cc/COPYRIGHT.musl", "mit"}, {"apps/cc/LICENSE", "gpl"}, {"apps/cc/lib/crt1.o", "o"},
-                                 {"bin/cc", "YAFF"}, {0}};
+                                 {"bin/cc", "\177ELF"}, {0}};
     pack_to("/p/cc-1.0.tgz", "cc", "1.0", "", cc, &key_mine);
     run("pkg install -f /p/cc-1.0.tgz");
     CHECK_EQ(failed_calls, 0);
@@ -1788,7 +1788,7 @@ TEST(a_program_in_c_is_packed) {
     fs_mem_set_time(T_NOW + 10);
     app_file("foil.c", "int main2;\n");
     not_packed("pkg pack foil", "/p/foil/foil: older than foil.c: build it again");
-    app_file("foil", "YAFF program");
+    app_file("foil", "\177ELF program");
     as_alice();
     run("pkg pack /p/foil");
     CHECK_EQ(failed_calls, 0);
@@ -1805,7 +1805,7 @@ TEST(a_program_in_c_is_packed) {
 }
 
 static void make_the_program(void) {
-    app_file("foil", "YAFF program");
+    app_file("foil", "\177ELF program");
 }
 
 static void setup_build(void) {
@@ -1842,7 +1842,7 @@ TEST(built_and_packed) {
         CHECK(failed_calls == 1 && !there("/home/alice/foil-1.0.tgz") && released());
     }
     setup_build();
-    app_file("foil", "YAFF program");           // a header it doesn't use is newer: make has judged that
+    app_file("foil", "\177ELF program");           // a header it doesn't use is newer: make has judged that
     fs_mem_set_time(T_NOW + 10);
     app_file("unused.h", "\n");
     make_does = NULL;

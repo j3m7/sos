@@ -3,8 +3,8 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # test.sh <compiler's directory>: the rules of Tetris (check.c) with the PC's compiler and
-# library and, in the emulator ($PYTHON has the `unicorn` package), with ours at -O0 and -O2. The outputs must agree.
-# Then the game itself, with keys typed by the emulator: the same end and last picture at both levels; the same with
+# library and, in the emulator ($PYTHON has the `unicorn` package), with ours. The outputs must agree.
+# Then the game itself, with keys typed by the emulator: its end and last picture; the same with
 # a calendar that isn't set.
 set -euo pipefail
 tcc=$(cd "${1:?usage: test.sh <compiler\'s directory>}" && pwd)
@@ -42,14 +42,8 @@ one() {
 }
 mem=$((104 * 1024))      # less than a board gives it for that heap
 keys="left*3 up space .1500 right*4 z space down*2 x space left space right*2 space .700 p .9000 p .100 q"
-[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
-one -O2 & second=$!
-failed=
-wait "$first" || failed=1
-wait "$second" || failed=1
-[ -z "$failed" ]
-[ ! -e "$work/game-O0" ] || diff "$work/game-O0" "$work/game-O2"
+one -O2
 if ! grep -q '^score 168, 0 lines, level 1$' "$work/game-O2" || ! grep -q '^(24 frames)$' "$work/game-O2"; then
     cat "$work/game-O2"; echo "the game: another end than expected"; exit 1
 fi
-echo "the game: played to its end, the same at both levels"
+echo "the game: played to its end"

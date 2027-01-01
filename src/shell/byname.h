@@ -50,10 +50,10 @@ typedef enum {
 // (script_host.c, docs/design/groups.md §5).
 #define BYNAME_LUA_PATH CARD_GATE_LUA
 
-// What a native program's file starts with, one or the other (native/load.c reads the rest). In a build without them too:
-// such a file is never taken for a shell script.
-#define BYNAME_NATIVE_MAGIC "YAFF"
+// What a native program's file starts with (native/load.c reads the rest). In a build without them too: such a file is
+// never taken for a shell script. Nor is one in the format before ELF, which the loader refuses in plain words.
 #define BYNAME_ELF_MAGIC "\177ELF"
+#define BYNAME_OLD_MAGIC "YAFF"
 
 // Is `word` a name that may be looked for: ASCII letters, digits, '-', '_' and '.', not starting
 // with '-' or '.', 1 to BYNAME_NAME_MAX bytes. An option, a path, `.` and `..` are not.

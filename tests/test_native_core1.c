@@ -120,10 +120,8 @@ void core0_turn(void) {
     memset(arena, 0, t.at.mem.code.end - BASE);
     for (int i = 0; i < LOAD_PIECES; i++)
         memcpy(arena + (t.at.piece[i].to - BASE), file + t.at.piece[i].from, t.at.piece[i].len);
-    if (spoil && t.at.elf.base)         // the dynamic section asks for a library
+    if (spoil)                          // the dynamic section asks for a library
         arena[t.at.elf.base + t.at.elf.dynamic - BASE] = 1;
-    else if (spoil)                     // the first relocation names no place
-        arena[t.at.piece[LOAD_RELOCS].to - BASE] = 2;
     code_may(PROT_READ);
     t.stage = NATIVE_LOADED;
 }
@@ -326,23 +324,16 @@ static void fresh(void) {
 
 TEST(a_run) {
     fresh();
-    CHECK_EQ(go("tables-O2", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
+    CHECK_EQ(go("tables.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
     CHECK_EQ(t.status, 7);
     CHECK_EQ(first[0], 3);
     CHECK_EQ(first[1], 0x1234);
     CHECK_EQ(first[2], 0x5678);
-    CHECK_EQ(first_r9, t.at.table_at);
+    CHECK(!first_r9);
     CHECK_EQ(first_sp, t.at.stack_top);
     CHECK_EQ(first_pc | 1, t.at.entry);
     CHECK_EQ(place.waiting, CORE1_WAIT_NONE);
     CHECK(place.waits > 0 && place.beats > 0 && pauses);        // for the stop rule, and the other place
-    // An ELF file: no table of addresses, and its words are right.
-    CHECK_EQ(go("tables.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
-    CHECK_EQ(t.status, 7);
-    CHECK(t.at.elf.base && !first_r9);
-    CHECK_EQ(first_sp, t.at.stack_top);
-    CHECK_EQ(first_pc | 1, t.at.entry);
-    CHECK_EQ(first[1], 0x1234);
     // In two parts: its r9 is what the routine found.
     CHECK_EQ(go("tables-two.elf", (call_t[]){ EXIT(7) }, 1), NATIVE_EXITED);
     CHECK_EQ(t.status, 7);
@@ -391,10 +382,17 @@ TEST(large_stack) {
     fresh();
 }
 
+// Where the program that ran has its "hello\n".
+static uint32_t hello_at(void) {
+    const uint8_t *p = memmem(arena, t.at.mem.data.end - BASE, "hello\n", 6);
+    CHECK(p);
+    return p ? BASE + (uint32_t)(p - arena) : 0;
+}
+
 TEST(output) {
     fresh();
-    CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);  // for the addresses
-    uint32_t hello = t.at.piece[LOAD_DATA].to, big = t.at.heap;
+    CHECK_EQ(go("hello.elf", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);  // for the addresses
+    uint32_t hello = hello_at(), big = t.at.heap;
     call_t c[] = {
         { .number = SOS_CALL_WRITE, .a = { 1, hello, 6 } },
         { .number = SOS_CALL_WRITE, .a = { 1, 0x20000000, 6 } },
@@ -402,7 +400,7 @@ TEST(output) {
         { .number = SOS_CALL_WRITE, .a = { 2, big, 10000 } },           // more than the ring, and cut
         EXIT(0),
     };
-    CHECK_EQ(go("hello-O2", c, 5), NATIVE_EXITED);
+    CHECK_EQ(go("hello.elf", c, 5), NATIVE_EXITED);
     CHECK_EQ(answers[0], 6);
     CHECK_EQ(answers[1], (uint32_t)-SOS_EFAULT);
     CHECK_EQ(answers[2], (uint32_t)-SOS_ENOSYS);
@@ -413,8 +411,8 @@ TEST(output) {
 
 TEST(file_calls) {
     fresh();
-    go("hello-O2", (call_t[]){ EXIT(0) }, 1);                           // for the addresses
-    uint32_t hello = t.at.piece[LOAD_DATA].to, heap = t.at.heap;
+    go("hello.elf", (call_t[]){ EXIT(0) }, 1);                           // for the addresses
+    uint32_t hello = hello_at(), heap = t.at.heap;
     fresh();
     mail_answer = (openfiles_ans_t){ .value = 100, .len = 100 };
     call_t c[] = {
@@ -426,7 +424,7 @@ TEST(file_calls) {
         { .number = SOS_CALL_RENAME, .a = { hello, 2, hello + 1, 4 } },
         EXIT(0),
     };
-    CHECK_EQ(go("hello-O2", c, 7), NATIVE_EXITED);
+    CHECK_EQ(go("hello.elf", c, 7), NATIVE_EXITED);
     CHECK_EQ(n_mails, 5);
     CHECK_EQ(answers[0], (uint32_t)-SOS_EIO);
     CHECK_EQ(answers[1], 100);
@@ -447,7 +445,7 @@ TEST(file_calls) {
     // Less than it has room for: the rest isn't touched.
     fresh();
     mail_answer = (openfiles_ans_t){ .value = 10, .len = 10 };
-    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .a = { 3, heap, 100 } }, EXIT(0) }, 2),
+    CHECK_EQ(go("hello.elf", (call_t[]){ { .number = SOS_CALL_READ, .a = { 3, heap, 100 } }, EXIT(0) }, 2),
              NATIVE_EXITED);
     CHECK_EQ(answers[0], 10);
     for (uint32_t i = 0; i < 100; i++)
@@ -455,13 +453,13 @@ TEST(file_calls) {
     // Over the registers it returns with: they are as they were, but for the answer in r0.
     fresh();
     mail_answer = (openfiles_ans_t){ .value = 32, .len = 32 };
-    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .over_frame = true }, EXIT(0) }, 2), NATIVE_EXITED);
+    CHECK_EQ(go("hello.elf", (call_t[]){ { .number = SOS_CALL_READ, .over_frame = true }, EXIT(0) }, 2), NATIVE_EXITED);
     CHECK_EQ(answers[0], 32);
     CHECK_EQ(n_mails, 1);
     // An error's answer brings nothing.
     fresh();
     mail_answer = (openfiles_ans_t){ .value = -SOS_ENOENT };
-    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_READ, .a = { 3, heap, 100 } }, EXIT(0) }, 2),
+    CHECK_EQ(go("hello.elf", (call_t[]){ { .number = SOS_CALL_READ, .a = { 3, heap, 100 } }, EXIT(0) }, 2),
              NATIVE_EXITED);
     CHECK_EQ(answers[0], (uint32_t)-SOS_ENOENT);
     CHECK_EQ(arena[heap - BASE], 0);
@@ -469,7 +467,7 @@ TEST(file_calls) {
     fresh();
     core0_answers = false;
     stop_at_entry = 2;
-    CHECK_EQ(go("hello-O2", c, 1), NATIVE_STOPPED);
+    CHECK_EQ(go("hello.elf", c, 1), NATIVE_STOPPED);
     CHECK_EQ(t.mail, NATIVE_ASKED);
     CHECK_EQ(entries, 2);
 }
@@ -478,24 +476,24 @@ TEST(stops) {
     fresh();
     stop_when_waiting = true;           // while it waits for the file
     core0_loads = false;
-    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_STOPPED);
+    CHECK_EQ(go("hello.elf", NULL, 0), NATIVE_STOPPED);
     CHECK_EQ(entries, 0);
     fresh();
     place.stop = true;             // while it clears
-    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_STOPPED);
+    CHECK_EQ(go("hello.elf", NULL, 0), NATIVE_STOPPED);
     CHECK_EQ(t.stage, NATIVE_CLEARING);
     fresh();
     stop_at_entry = 3;                  // at a call: its answer isn't seen any more
     call_t c[] = { { .number = 99 }, { .number = 99 }, { .number = 99 } };
-    CHECK_EQ(go("hello-O2", c, 3), NATIVE_STOPPED);
+    CHECK_EQ(go("hello.elf", c, 3), NATIVE_STOPPED);
     CHECK_EQ(entries, 3);
     fresh();                            // while it waits for room
     core0_drains = false;
-    CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
+    CHECK_EQ(go("hello.elf", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
     call_t w[] = { { .number = SOS_CALL_WRITE, .a = { 1, t.at.heap, 4096 } } };
     // The wait for the file must not be the one that is stopped.
     stop_at_entry = 2;
-    CHECK_EQ(go("hello-O2", w, 1), NATIVE_STOPPED);
+    CHECK_EQ(go("hello.elf", w, 1), NATIVE_STOPPED);
     CHECK_EQ(t.head, NATIVE_OUT);
 }
 
@@ -503,14 +501,14 @@ TEST(stops) {
 TEST(two_files_of_output) {
     fresh();
     marks = true;
-    CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
+    CHECK_EQ(go("hello.elf", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
     const uint32_t heap = t.at.heap;
     fresh();
     n_printed = 0;
     call_t c[] = { { .number = SOS_CALL_WRITE, .a = { 1, heap, 3 } }, { .number = SOS_CALL_WRITE, .a = { 1, heap, 1 } },
                    { .number = SOS_CALL_WRITE, .a = { 2, heap, 2 } }, { .number = SOS_CALL_WRITE, .a = { 1, heap, 1 } },
                    EXIT(0) };
-    CHECK_EQ(go("hello-O2", c, 5), NATIVE_EXITED);
+    CHECK_EQ(go("hello.elf", c, 5), NATIVE_EXITED);
     drain();
     CHECK(n_printed == 13 && !memcmp(printed, "1>", 2) && !memcmp(printed + 6, "2>", 2) && !memcmp(printed + 10, "1>", 2));
     CHECK_EQ(answers[2], 2);
@@ -520,24 +518,22 @@ TEST(two_files_of_output) {
 TEST(damage) {
     fresh();
     spoil = true;                       // found by load_fix(): the program never starts
-    CHECK_EQ(go("tables-O2", NULL, 0), NATIVE_DAMAGED);
-    CHECK_EQ(entries, 1);
     CHECK_EQ(go("tables.elf", NULL, 0), NATIVE_DAMAGED);
     CHECK_EQ(entries, 1);
     fresh();
     call_t lost[] = { { .number = SOS_CALL_EXIT, .lost = true } };
-    CHECK_EQ(go("hello-O2", lost, 1), NATIVE_BAD_STACK);
+    CHECK_EQ(go("hello.elf", lost, 1), NATIVE_BAD_STACK);
     // The chip's attribution unit, open or with a region beyond the boot ROM.
     faults_ok = false;
-    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_BAD_CHIP);
+    CHECK_EQ(go("hello.elf", NULL, 0), NATIVE_BAD_CHIP);
     faults_ok = true;
     fake_sau.ctrl = M33_SAU_CTRL_ALLNS_BITS;
-    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_BAD_CHIP);
+    CHECK_EQ(go("hello.elf", NULL, 0), NATIVE_BAD_CHIP);
     fresh();
     fake_sau.rlar = 0x8000 | M33_SAU_RLAR_ENABLE_BITS;
-    CHECK_EQ(go("hello-O2", NULL, 0), NATIVE_BAD_CHIP);
+    CHECK_EQ(go("hello.elf", NULL, 0), NATIVE_BAD_CHIP);
     fake_sau.rlar = 0x7fe0 | M33_SAU_RLAR_ENABLE_BITS;
-    CHECK_EQ(go("hello-O2", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
+    CHECK_EQ(go("hello.elf", (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);
 }
 
 // A fault or a cut at its start or later: over at once, whatever its registers say, and its call isn't served.
@@ -545,11 +541,11 @@ TEST(left_without_a_call) {
     call_t c[] = { { .number = SOS_CALL_WRITE, .a = { 1, 0, 0 } }, { .number = SOS_CALL_WRITE, .a = { 1, 0, 0 }, .lost = true } };
     for (leave_at = 1; leave_at <= 3; leave_at++) {
         leave_how = BOX_FAULT;
-        CHECK_EQ(go("hello-O2", c, 2), NATIVE_FAULTED);
+        CHECK_EQ(go("hello.elf", c, 2), NATIVE_FAULTED);
         CHECK_EQ(entries, leave_at);
         CHECK(t.fault.program && t.fault.cfsr == 0x82 && t.fault.addr == 0x20000000);
         leave_how = BOX_LOOK;
-        CHECK_EQ(go("hello-O2", c, 2), NATIVE_CUT);
+        CHECK_EQ(go("hello.elf", c, 2), NATIVE_CUT);
         CHECK_EQ(entries, leave_at);
         CHECK(!t.fault.cfsr);
     }
@@ -566,7 +562,7 @@ static void map_arena(void) {
 
 TEST(clock_and_terminal) {
     fresh();
-    go("hello-O2", (call_t[]){ EXIT(0) }, 1);                           // for the address
+    go("hello.elf", (call_t[]){ EXIT(0) }, 1);                           // for the address
     uint32_t heap = t.at.heap;
     fresh();
     tty[1] = tty[2] = true;
@@ -578,7 +574,7 @@ TEST(clock_and_terminal) {
     c[6] = (call_t){ .number = SOS_CALL_CLOCK, .a = { 0x20000000 } };
     c[7] = (call_t){ .number = SOS_CALL_HEAP, .a = { heap + 8 } };
     c[8] = (call_t)EXIT(0);
-    CHECK_EQ(go("hello-O2", c, 9), NATIVE_EXITED);
+    CHECK_EQ(go("hello.elf", c, 9), NATIVE_EXITED);
     for (int i = 0; i < 5; i++)
         CHECK_EQ(answers[i], i == 1 || i == 2);
     CHECK_EQ(answers[5], 0);
@@ -594,7 +590,7 @@ TEST(clock_and_terminal) {
 
 TEST(sleeps) {
     fresh();
-    CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_SLEEP, .a = { 120000 } },
+    CHECK_EQ(go("hello.elf", (call_t[]){ { .number = SOS_CALL_SLEEP, .a = { 120000 } },
                                         { .number = SOS_CALL_SLEEP }, EXIT(0) }, 3), NATIVE_EXITED);
     CHECK_EQ(answers[0], 0);
     CHECK_EQ(answers[1], 0);
@@ -605,7 +601,7 @@ TEST(sleeps) {
     for (int i = 0; i < 2; i++) {
         fresh();
         stop_at = 5000000 + 10 * CORE1_TICK_US;
-        CHECK_EQ(go("hello-O2", (call_t[]){ { .number = SOS_CALL_SLEEP, .a = { LONG[i][0], LONG[i][1] } }, EXIT(0) }, 2),
+        CHECK_EQ(go("hello.elf", (call_t[]){ { .number = SOS_CALL_SLEEP, .a = { LONG[i][0], LONG[i][1] } }, EXIT(0) }, 2),
                  NATIVE_STOPPED);
         CHECK_EQ(now, stop_at);
     }
@@ -614,7 +610,7 @@ TEST(sleeps) {
 // What the program says it uses, copied at each call and at its end, and how deep its stack went.
 TEST(what_it_uses) {
     for (int apart = 0; apart < 2; apart++) {
-        const char *name = apart ? "tables-two.elf" : "hello-O2";
+        const char *name = apart ? "tables-two.elf" : "hello.elf";
         code_apart = apart;
         fresh();
         CHECK_EQ(go(name, (call_t[]){ EXIT(0) }, 1), NATIVE_EXITED);    // where its memory is
