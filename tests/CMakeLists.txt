@@ -575,7 +575,7 @@ add_test(NAME pin_cmd COMMAND test_pin_cmd)
 
 # `ps` and `kill`: the table, and what of it whom is shown (docs/design/ps-kill.md).
 add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/script/script_opts.c
-    ${SOS_ROOT}/src/shell/lslib_cmd.c ${SOS_ROOT}/src/shell/lslib_text.c ${SOS_ROOT}/src/core/parts.c)
+    ${SOS_ROOT}/src/shell/progmem_cmd.c ${SOS_ROOT}/src/shell/progmem_text.c ${SOS_ROOT}/src/core/parts.c)
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
 add_test(NAME ps_cmd COMMAND test_ps_cmd)
@@ -674,16 +674,16 @@ add_executable(test_codearea test_codearea.c ${SOS_ROOT}/src/core/codearea.c ${S
     ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_codearea PRIVATE ${SOS_ROOT}/src)
 add_test(NAME codearea COMMAND test_codearea)
-# src/shell/codecopy_cmd.c: what `lslib` says of the copies, and `lslib empty`.
-add_executable(test_codecopy_cmd test_codecopy_cmd.c ${SOS_ROOT}/src/shell/codecopy_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/lslib_text.c
+# src/shell/codecopy_cmd.c: what `progmem` says of the copies, and `progmem empty`.
+add_executable(test_codecopy_cmd test_codecopy_cmd.c ${SOS_ROOT}/src/shell/codecopy_cmd.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/progmem_text.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/core/codearea.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 target_include_directories(test_codecopy_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_codecopy_cmd PRIVATE SOS_CODE_IN_FLASH=1)
 add_test(NAME codecopy_cmd COMMAND test_codecopy_cmd)
 
 # src/core/parts.c, which the test includes: what programs share, in every order of starts and ends
-# (docs/design/shared-code.md §5). And src/shell/lslib_text.c.
-add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/lslib_text.c ${SOS_ROOT}/src/shell/termtext.c)
+# (docs/design/shared-code.md §5). And src/shell/progmem_text.c.
+add_executable(test_parts test_parts.c ${SOS_ROOT}/src/shell/progmem_text.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_parts PRIVATE ${SOS_ROOT}/src)
 add_test(NAME parts COMMAND test_parts)
 

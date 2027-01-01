@@ -40,7 +40,7 @@ DESCRIPTION
             size alone is what it was given: the program doesn't say what it
             uses. That is so for one that never called malloc(), one built
             before this or without our C library, and a script in Python. Code
-            that several programs can share isn't in it: 'lslib' lists that.
+            that several programs can share isn't in it: 'progmem' lists that.
             'slow stack' behind it: the heap was short when the script
             started, so its stack is in PSRAM too and it runs slower
             ('man lua').
@@ -59,4 +59,4 @@ DESCRIPTION
     as 'tar', aren't listed: 'jobs' shows those of your own session.
 
 SEE ALSO
-    kill, lslib, jobs, watch, who, time, load
+    kill, progmem, jobs, watch, who, time, load

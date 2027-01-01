@@ -686,6 +686,89 @@ static void nap_reset(int steps) {
 
 // "roomjob": prints a line once its output has room for room_need bytes (shell_job_room()).
 static int room_steps, room_need = 64;
+// "srclate": writes nothing, and says 100 messages once the screen of the command behind it is open.
+static int late_at;
+static bool late_parts;                 // ... in parts, without an end of line
+
+// "rdscreen": a command that opens the whole screen in its second step, as a program does (edit/taskscreen.c). Keys: q closes it
+// and the command ends; o closes it and the command opens another; Ctrl-\ ends the line.
+static size_t scr_reads;                // bytes it takes in each step
+static struct scr {
+    bool started, open, again, closing, cancelled, killed, fails, ready;
+    int opens, end;
+    uint64_t due;
+    size_t len;
+    char got[20000 + 1];
+} scr;
+
+static bool srclate_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (!cancel && scr.open && late_at < 100)
+        for (int i = 0; i < 10; i++)
+            shell_eprintf(s, late_parts ? "part %d, a message with no end, " : "srclate: late %d\n", late_at++);
+    return !cancel && late_at < 100;
+}
+
+static bool scr_step(shell_t *s, void *arg, bool cancel);
+
+static void scr_key(shell_t *s, int key, void *arg) {
+    (void)s, (void)arg;
+    scr.closing = key == 'q' || key == 'o' || key == 0x1c;
+    scr.again = key == 'o';
+    scr.killed = key == 0x1c;
+    scr.fails = key == 'k';
+    scr.closing |= scr.fails;
+}
+
+static bool scr_job(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel) {
+        scr.cancelled = true;
+        return false;
+    }
+    if (scr.started) {
+        scr.started = false;
+        return true;
+    }
+    if (!scr.opens || scr.again) {
+        scr.opens++;
+        scr.again = scr.closing = false;
+        shell_line_screen(s, true);
+        shell_run_raw(s, scr_step, scr_key, NULL);
+        shell_write(s, "[on]", 4);
+        scr.open = true;
+        return true;
+    }
+    if (scr.fails) {                    // k: as a program stopped by `kill`
+        shell_eprintf(s, "scr: stopped\n");
+        shell_job_failed(s);
+        return false;
+    }
+    shell_printf(s, "scr: %u bytes\n", (unsigned)scr.len);
+    return false;
+}
+
+static bool scr_step(shell_t *s, void *arg, bool cancel) {
+    (void)arg;
+    if (cancel || scr.closing) {
+        CHECK(shell_line_has_screen(s));
+        scr.open = false;
+        if (!cancel)
+            shell_write(s, "[off]", 5);
+        return shell_line_goes_on(s, cancel || scr.killed);
+    }
+    size_t room = sizeof scr.got - scr.len, n = scr_reads < room ? scr_reads : room;
+    int r = n ? shell_read_in(s, scr.got + scr.len, n) : 0;
+    if (r > 0)
+        scr.len += (size_t)r;
+    else if (r < 0)
+        scr.end = r;
+    uint32_t wake_on = 0;
+    scr.due = shell_line_feed(s, &wake_on);
+    scr.ready = shell_input_ready(s);
+    return true;
+}
+
 static bool fake_roomjob(shell_t *s, void *arg, bool cancel) {
     (void)arg;
     if (cancel)
@@ -736,6 +819,11 @@ static int chain_command(shell_t *s, const char *cmd) {
         src_steps = src_cancels = 0;
         shell_run_job(s, fake_src, NULL);
         return 1;
+    }
+    if (!strcmp(cmd, "srclate")) {
+        late_at = 0;
+        shell_run_job(s, srclate_step, NULL);
+        return true;
     }
     if (!strcmp(cmd, "srcsay")) {
         shell_write(s, "data1", 5);
@@ -1559,6 +1647,11 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         shell_run_raw(sh, fake_raw_step, fake_raw_key, &job_arg_token);
         return true;
     }
+    if (!strcmp(cmd, "rdscreen")) {
+        scr = (struct scr){ .started = true };
+        shell_run_job(sh, scr_job, NULL);
+        return true;
+    }
     shell_printf(sh, "<%s>\n", cmd);
     return true;
 }
@@ -1620,11 +1713,13 @@ static const shell_cmd_t t_files[] = {
 static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHELL_STDIN)
     {"rd", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdq", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"rdscreen", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdno", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdecho", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdslow", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdstuck", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"rdroom", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
+    {"srclate", NULL, NULL, NULL, SHELL_STDIN | SHELL_HIDDEN},
     {"src", NULL, NULL, NULL, SHELL_HIDDEN},    {"srcbad", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcskip", NULL, NULL, NULL, SHELL_HIDDEN},
     {"srcfail", NULL, NULL, NULL, SHELL_HIDDEN}, {"srcno", NULL, NULL, NULL, SHELL_HIDDEN}, {0}};
@@ -4148,6 +4243,154 @@ TEST(chain_writer_failure_reaches_the_reader) {
     CHECK_EQ(rd_len, 500);                  // what came before the failure
     CHECK_OUT("srcfail | rd\nsrcfail: broke\nrd: input failed\nsos> ");
     CHECK_EQ(src_cancels, 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// The last command with the whole screen: its job is the shell's, and steps the others.
+TEST(chain_goes_on_beside_a_screen) {
+    start(&io_plain);
+    scr_reads = 0;
+    type("src 20000 | rdscreen\r");
+    run_out(60);
+    CHECK(scr.open && shell_raw_mode(&sh) && !shell_output_piped(&sh));
+    CHECK(src_made >= 4096 && src_made < 20000);        // the pipe is full, and nobody reads
+    CHECK(scr.ready && scr.due != UINT64_MAX);
+    size_t made = src_made;
+    run_out(20);
+    CHECK_EQ(src_made, made);
+    scr_reads = 700;
+    run_out(200);
+    CHECK_EQ(scr.len, 20000);
+    CHECK(pattern_ok(scr.got, scr.len));
+    CHECK(scr.end == SHELL_IN_END && scr.due == UINT64_MAX);    // nothing to wait for but keys
+    CHECK(scr.open && scr.ready);                       // its end is there for good
+    type("q");
+    run_out(5);
+    CHECK_OUT("src 20000 | rdscreen\n[on][off]scr: 20000 bytes\nsos> ");
+    CHECK(!sh.job.fn && !sh.job.chain && src_cancels == 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+TEST(chain_screen_that_ends_first_stops_the_writer_quietly) {
+    start(&io_plain);
+    scr_reads = 100;
+    type("src 100000 | rdscreen\r");
+    run_out(10);
+    CHECK(scr.open);
+    type("q");
+    run_out(5);
+    CHECK_EQ(src_cancels, 1);
+    CHECK(strstr(fake.out, "[off]scr: ") && !strstr(fake.out, "src: "));
+    CHECK(!sh.job.fn && !sh.job.chain);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// ... but for a file, which gets all of it.
+TEST(chain_screen_that_ends_first_leaves_a_whole_file) {
+    start(&io_plain);
+    scr_reads = 100;
+    type("src 20000 | tee /f | rdscreen\r");
+    run_out(10);
+    CHECK(scr.open && tee_len < 20000);
+    type("q");
+    run_out(200);
+    CHECK_EQ(src_cancels, 0);
+    CHECK_EQ(tee_len, 20000);
+    CHECK(pattern_ok(tee_card, tee_len) && !tee_open_now);
+    CHECK(!strstr(fake.out, "incomplete"));
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// ... unless it was stopped or crashed: as any command that fails, it cuts the line, and the file says so (§6).
+TEST(chain_screen_that_is_stopped_cuts_the_file) {
+    start(&io_plain);
+    scr_reads = 100;
+    type("src 20000 | tee /f | rdscreen\r");
+    run_out(10);
+    CHECK(scr.open);
+    type("k");
+    run_out(200);
+    CHECK_EQ(src_cancels, 1);
+    CHECK(tee_len < 20000 && !tee_open_now);
+    CHECK(strstr(fake.out, "[off]scr: stopped\n") && strstr(fake.out, "/f: incomplete, "));
+    CHECK(!strstr(fake.out, "src: ") && !sh.job.fn && !sh.job.chain);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// What the others say meanwhile would be in the middle of the screen: it comes after it.
+TEST(chain_messages_wait_for_the_screen_to_go) {
+    start(&io_plain);
+    scr_reads = 4096;
+    type("srcsay | rdscreen\r");
+    run_out(20);
+    CHECK_EQ(scr.len, 10);
+    CHECK_OUT("srcsay | rdscreen\nsrcsay: a message\n[on]");       // said before it opened
+    type("q");
+    run_out(5);
+    clear_out();
+    type("srcfail | rdscreen\r");
+    run_out(20);
+    CHECK_EQ(scr.end, SHELL_IN_FAILED);
+    CHECK_EQ(scr.len, 500);
+    type("q");
+    run_out(5);
+    CHECK(strstr(fake.out, "srcfail: broke\n"));
+    clear_out();
+    type("nap 30 | srclate | rdscreen\r");
+    run_out(40);
+    CHECK(scr.open && !strstr(fake.out, "late 0"));
+    type("q");
+    run_out(5);
+    char *off = strstr(fake.out, "[off]");
+    CHECK(off && strstr(off, "srclate: late 0\n") && strstr(off, "srclate: late 10\n"));
+    CHECK(off && strstr(off, "(there were more messages than are kept while a screen is open)\n"));
+    CHECK(!strstr(fake.out, "late 99"));
+    clear_out();
+    late_parts = true;
+    type("nap 30 | srclate | rdscreen\r");
+    run_out(40);
+    type("q");
+    run_out(5);
+    late_parts = false;
+    off = strstr(fake.out, "[off]part 0, ");
+    CHECK(off && strstr(off, "no end, \n(there were more messages"));
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+}
+
+// The key that ends the program ends the line, and so does the session's end.
+TEST(chain_with_a_screen_is_ended_whole) {
+    for (int session = 0; session < 2; session++) {
+        start(&io_plain);
+        scr_reads = 100;
+        type("src 100000 | rdscreen\r");
+        run_out(10);
+        CHECK(scr.open);
+        if (session)
+            shell_end(&sh);
+        else
+            type("\x1c");
+        run_out(3);
+        CHECK_EQ(src_cancels, 1);
+        CHECK(scr.cancelled && !sh.job.fn && !sh.job.chain);
+        CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    }
+}
+
+// Closed and opened again, it reads on where it was.
+TEST(chain_screen_twice) {
+    start(&io_plain);
+    scr_reads = 700;
+    type("src 20000 | rdscreen\r");
+    run_out(5);
+    size_t had = scr.len;
+    CHECK(scr.open && had && had < 20000);
+    type("o");
+    run_out(200);
+    CHECK_EQ(scr.opens, 2);
+    CHECK_EQ(scr.len, 20000);
+    CHECK(pattern_ok(scr.got, scr.len));
+    type("q");
+    run_out(5);
     CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
 }
 
@@ -16832,6 +17075,13 @@ TEST_MAIN(
     RUN(chain_ring_over_32_kb_is_a_failure);
     RUN(chain_messages_skip_the_pipe);
     RUN(chain_writer_failure_reaches_the_reader);
+    RUN(chain_goes_on_beside_a_screen);
+    RUN(chain_screen_that_ends_first_stops_the_writer_quietly);
+    RUN(chain_screen_that_ends_first_leaves_a_whole_file);
+    RUN(chain_screen_that_is_stopped_cuts_the_file);
+    RUN(chain_messages_wait_for_the_screen_to_go);
+    RUN(chain_with_a_screen_is_ended_whole);
+    RUN(chain_screen_twice);
     RUN(chain_reader_ending_early_stops_the_writer_quietly);
     RUN(chain_reader_ending_early_drains_into_a_file_before_it);
     RUN(chain_head_at_the_end_drains_into_an_earlier_file);

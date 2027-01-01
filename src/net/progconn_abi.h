@@ -95,6 +95,8 @@ typedef struct {
 #define SOS_POLL_FOREVER UINT32_MAX     // ms
 #define SOS_POLL_KEYS   (-1)            // a handle, with SOS_POLL_READ alone: the open screen has keys to give
                                         // (SOS_CALL_SCREEN_KEY). Without a screen -SOS_EBADF
+#define SOS_POLL_INPUT  0               // the same, for the pipe that comes into the program: a read of file 0 has bytes, the end or
+                                        // an error to give, and doesn't wait. Without a pipe -SOS_EBADF. Once it has ended, always
 
 typedef struct {
     int32_t handle;

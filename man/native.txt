@@ -45,9 +45,9 @@ DESCRIPTION
     command before writes. With nothing piped into it, one whose output goes
     to a file or a pipe finds the end of its input at once, and so does one
     in an 'sh' script: nobody is there to ask. With '&' it runs in the
-    background; a question it asks there waits for 'fg'. A program can't be
-    piped into another, or into a Lua script. An exit status other than 0
-    fails the command.
+    background; a question it asks there waits for 'fg'. A '|' can join two
+    programs; each has a place of its own, as below. An exit status other
+    than 0 fails the command.
 
     FOUR AT ONCE. Up to four programs can run: from several sessions, or
     started with '&'. While one waits for a key, a file, the network or a
@@ -64,10 +64,12 @@ DESCRIPTION
     program that hangs, and doesn't take it for 5 seconds, not counting the
     time SOS works for it, is ended by it. Every end gives the screen back;
     Ctrl-L draws the screen again. Each program can have such a screen, in a
-    session of its own. There is none for one in a pipe, an 'sh' script or
-    the background. What a program prints meanwhile isn't shown; if it then
-    fails, the last 256 bytes are, once the screen is back. The calls are in
-    src/edit/taskscreen_abi.h.
+    session of its own. The last command of a line can have one too and read
+    the pipe meanwhile; what the commands before it say in that time comes
+    after it. There is none for a program whose output goes to a file or a
+    pipe, in an 'sh' script or in the background. What a program prints
+    meanwhile isn't shown; if it then fails, the last 256 bytes are, once
+    the screen is back. The calls are in src/edit/taskscreen_abi.h.
 
     A program may open two connections at once, over TLS or plain, to any
     server the board reaches, and have a stored password sent on one ('man
@@ -87,7 +89,7 @@ DESCRIPTION
 
     Where a program's code and data can lie apart, as 'cc' makes them
     without an option, and its file is root's alone, all copies that run use
-    the same code, in memory or from a copy in flash ('man lslib'). That code
+    the same code, in memory or from a copy in flash ('man progmem'). That code
     isn't part of what -m sets: it is taken beside it, once. A program that
     doesn't say what it needs then gets 2 MB less its code.
 

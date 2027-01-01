@@ -17,6 +17,7 @@ their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the 
 NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words".
+With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 A program's shared libraries come from <directory>/lib, from LIBS, or without either from sdk/out, and lie behind its arena."""
 import fcntl
 import base64
@@ -215,6 +216,7 @@ class Program:
         self.entry = entry
         keys = os.environ.get("KEYS")
         self.keys = None if keys is None else [w for k in keys.split() for w in self.repeat(k)]
+        self.piped = bool(os.environ.get("PIPED"))
         self.together = False
         self.size = (24, 80)
         self.rows, self.clock, self.frames = None, int(os.environ.get("CLOCK", 1_000_000_000)) * 1_000_000, 0
@@ -282,11 +284,11 @@ class Program:
         if a[1] < 8:
             return -22
         ms, size = a[2], struct.pack("<HH", *self.size)
-        if self.net and not self.key_ready():
+        if (self.net or self.piped) and not self.key_ready():
             if self.keys or ms == 0:
                 self.stuck()
                 return self.put(a[0], size) * 0
-        elif self.net:
+        elif self.net or self.piped:
             k = self.keys.pop(0)
             if k == "show":
                 self.print_screen()
@@ -382,9 +384,9 @@ class Program:
             return self.put(a[0], os.urandom(min(a[1], 256)))
         if n == 44:
             want = [list(struct.unpack("<iHH", self.uc.mem_read(a[0] + 8 * i, 8))) for i in range(a[1])]
-            if any(h not in self.conns and (h != -1 or self.rows is None) for h, _, _ in want):
+            if any(h not in self.conns and (h != -1 or self.rows is None) and (h != 0 or not self.piped) for h, _, _ in want):
                 return -9
-            if any(h == -1 and w != 1 for h, w, _ in want):
+            if any(h in (-1, 0) and w != 1 for h, w, _ in want):
                 return -22
             start = time.monotonic()
             until = start + a[2] / 1000
@@ -392,6 +394,8 @@ class Program:
                 for w in want:
                     if w[0] == -1:
                         w[2] = int(self.key_ready())
+                    elif w[0] == 0:
+                        w[2] = int(bool(select.select([0], [], [], 0)[0]))
                     elif self.conns[w[0]][3]:
                         self.conns[w[0]][3] -= 1
                         w[2] = 0
@@ -534,7 +538,7 @@ class Program:
     def serve(self, n, a):
         put, path = self.put, self.path
         signed = lambda v: v - (1 << 32) if v >> 31 else v
-        if self.net and (41 <= n <= 46 or (2 <= n <= 4 and 64 <= a[0] <= 65)):
+        if n == 44 and self.piped or self.net and (41 <= n <= 46 or (2 <= n <= 4 and 64 <= a[0] <= 65)):
             return self.connection(n, a)
         if n == 30 or n == self.EXIT:
             self.status = a[0] & 255
@@ -559,7 +563,7 @@ class Program:
             os.close(self.fd(a[0]))
             del self.files[a[0]]
             return 0
-        if n == 3 and a[0] == 0 and self.rows is not None:
+        if n == 3 and a[0] == 0 and self.rows is not None and not self.piped:
             return -16
         if n == 3:
             sys.stdout.flush()

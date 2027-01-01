@@ -9,7 +9,7 @@
 #include "core/heaptag.h"
 #include "core/settings.h"
 #include "native/codecopy.h"
-#include "shell/lslib_text.h"
+#include "shell/progmem_text.h"
 #include "shell/progline.h"
 
 #define LOOK_US 100000u                 // how often to see how far it is
@@ -29,15 +29,15 @@ static bool over(job_t *j) {
 static bool list_step(shell_t *sh, void *arg, bool cancel) {
     job_t *j = arg;
     const codearea_t *a = codecopy_area();
-    char line[LSLIB_LINE], name[CODEAREA_NAME + 1];
+    char line[PROGMEM_LINE], name[CODEAREA_NAME + 1];
     if (cancel || !a)
         return over(j);
-    if (!shell_job_room(sh, 2 * LSLIB_LINE))
+    if (!shell_job_room(sh, 2 * PROGMEM_LINE))
         return true;
     const codearea_copy_t *c = j->n < CODEAREA_COPIES ? codearea_list(a, j->i++) : NULL;
     if (!c) {
         if (j->n) {
-            lslib_copies_sum(j->n, j->bytes, line);
+            progmem_copies_sum(j->n, j->bytes, line);
             shell_printf(sh, "%s\n", line);
         }
         if (codecopy_off())
@@ -46,9 +46,9 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
         return over(j);
     }
     if (!j->n++)
-        shell_printf(sh, "\n" LSLIB_COPIES "\n");
+        shell_printf(sh, "\n" PROGMEM_COPIES "\n");
     codearea_name(a, c, name);
-    lslib_copy(c, name, line);
+    progmem_copy(c, name, line);
     shell_printf(sh, "%s\n", line);
     j->bytes += c->units * CODEAREA_UNIT;
     shell_job_ready(sh);
@@ -56,7 +56,7 @@ static bool list_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 static void refused(shell_t *sh, const char *why) {
-    shell_eprintf(sh, "lslib: %s\n", why);
+    shell_eprintf(sh, "progmem: %s\n", why);
     shell_job_failed(sh);
 }
 
@@ -108,7 +108,7 @@ static bool empty_step(shell_t *sh, void *arg, bool cancel) {
     }
     progline_clear(&j->progress, sh);
     if (cancel) {
-        shell_eprintf(sh, "lslib: the erasing goes on without this command\n");
+        shell_eprintf(sh, "progmem: the erasing goes on without this command\n");
         return over(j);
     }
     unsigned waiting;
@@ -120,8 +120,8 @@ static bool empty_step(shell_t *sh, void *arg, bool cancel) {
         shell_printf(sh, "erased %u %s, %lu KB\n", j->n > stay ? j->n - stay : 0, j->n == stay + 1 ? "copy" : "copies",
                      (unsigned long)(j->bytes > bytes ? (j->bytes - bytes) / 1024 : 0));
     if (waiting)
-        shell_printf(sh, "%u %s in use and will be erased when the programs end ('lslib'). If the board restarts before that, "
-                         "run 'lslib empty' again.\n", waiting, waiting == 1 ? "copy is" : "copies are");
+        shell_printf(sh, "%u %s in use and will be erased when the programs end ('progmem'). If the board restarts before that, "
+                         "run 'progmem empty' again.\n", waiting, waiting == 1 ? "copy is" : "copies are");
     return over(j);
 }
 
@@ -145,7 +145,7 @@ void codecopy_cmd_switch(shell_t *sh, bool on) {
     if (settings_unread(SETREC_SYSTEM) || on != !settings()->code_flash_off) {
         if (!shell_change_failed(sh, settings_set(code_flash_off, !on))) {
             codecopy_switched();
-            shell_log_change(sh, "lslib: flash %s", on ? "on" : "off");
+            shell_log_change(sh, "progmem: flash %s", on ? "on" : "off");
         } else if (on || !codecopy_off()) {
             return;                     // else it is off already, as the settings can't be read
         }
@@ -160,10 +160,10 @@ void codecopy_cmd_switch(shell_t *sh, bool on) {
     const codearea_t *a = codecopy_look();
     const unsigned n = count(a, &bytes, &waiting);
     if (!a)                             // the setting holds all the same
-        shell_printf(sh, "what is in flash already stays there, where whoever has the board can read it: 'lslib empty' erases it\n");
+        shell_printf(sh, "what is in flash already stays there, where whoever has the board can read it: 'progmem empty' erases it\n");
     else if (n)
-        shell_printf(sh, "%u %s still in flash, %lu KB, where whoever has the board can read %s: 'lslib empty' erases %s\n", n,
+        shell_printf(sh, "%u %s still in flash, %lu KB, where whoever has the board can read %s: 'progmem empty' erases %s\n", n,
                      n == 1 ? "copy is" : "copies are", (unsigned long)(bytes / 1024), n == 1 ? "it" : "them", n == 1 ? "it" : "them");
     else                                // one that was given up has no header, and isn't in the list
-        shell_printf(sh, "no copy is in flash, but parts of one may be, where whoever has the board can read them: 'lslib empty' erases those\n");
+        shell_printf(sh, "no copy is in flash, but parts of one may be, where whoever has the board can read them: 'progmem empty' erases those\n");
 }
