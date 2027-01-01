@@ -52,6 +52,8 @@ function(sos_add_micropython target)
 
     # Upstream's code isn't SOS's to warn about.
     set_source_files_properties(${upstream} PROPERTIES COMPILE_OPTIONS -w)
+    # About what its macros for objects and types expand to.
+    set_source_files_properties(${port} PROPERTIES COMPILE_OPTIONS -Wno-cast-qual)
 endfunction()
 
 function(sos_add_python_sos user library)
