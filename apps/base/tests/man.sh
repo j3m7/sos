@@ -59,7 +59,7 @@ for t in nosuch notes dir empty; do says 1 "$t"; done
 for t in "$(printf 'y%.0s' {1..33})" ../man/wifi "" -x; do says 2 "$t"; has "usage: man"; done
 says 1 empty; has "/sys/man/empty.txt: not a page"
 says 1 nosuch; has "man: no page for 'nosuch'"
-says 1 dir; has "/sys/man/dir.txt: not a page"
+says 1 dir; has "/sys/man/dir.txt: Is a directory"
 page sys/man more "the pager"; for t in less LESS; do says 0 "$t"; has "the pager"; done; rm "$r/sys/man/more.txt"
 says 2 a b; has "usage: man"
 says 1 install; has "the firmware's own"
