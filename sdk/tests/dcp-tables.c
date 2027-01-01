@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Are the coprocessor's tables for 1/Y and 1/sqrt(X) the ones that the proofs go by (sqrt-proof.c, and thumb-ddiv-proof.c in the
-// compiler's tests)? They are an RP2350 A2's: run this once on the first board with a newer chip. Status 0: they are; 1: they
-// aren't, and the proofs have to be done again with what this prints; 2: this program may not use the coprocessor.
+// compiler's tests)? They are an RP2350 A2's, and an A4 has the same (run on both, 2026-12-31): run this once on the first board with a
+// newer chip. Status 0: they are; 1: they aren't, and the proofs have to be done again with what this prints; 2: this program may not use the coprocessor.
 // On a board, with this file copied to it:
 //   cc dcp-tables.c -o dcp-tables && ./dcp-tables
 // On a PC: sdk/tools/cc.sh <compiler's directory> --libc sdk/tests/dcp-tables.c -o dcp-tables
