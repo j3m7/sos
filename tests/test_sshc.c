@@ -213,6 +213,23 @@ TEST(with_nobody_to_ask_a_password_is_a_refusal) {
     sshc_close(c);
 }
 
+// The host would take a key too, and there is none: no reason to call the login refused when the
+// connection ends with a password on its way.
+TEST(a_connection_lost_after_a_password_is_no_refusal) {
+    setup();
+    uint8_t other[SSHC_BLOB_LEN] = {0};
+    sshc_opts_t o = opts("true");
+    rig_server_start(&(rig_login_t){.password = "sesame", .key = other});
+    sshc_t *c = open_ok(&o);
+    CHECK_EQ(past_key(c), SSHC_PASSWORD);
+    sshc_password(c, "sesame");
+    CHECK_EQ(sshc_poll(c), SSHC_CONNECTING);
+    rig_server_stop();
+    CHECK_EQ(leave(c, SSHC_CONNECTING), SSHC_FAILED);
+    CHECK(!strstr(sshc_error(c), "refused"));
+    sshc_close(c);
+}
+
 TEST(a_login_survives_a_transport_that_takes_little) {
     setup();
     rig_write_max = 7;
@@ -635,6 +652,7 @@ TEST_MAIN(
     RUN(a_password_is_asked_for_three_times);
     RUN(the_key_goes_first_and_the_password_after_it);
     RUN(with_nobody_to_ask_a_password_is_a_refusal);
+    RUN(a_connection_lost_after_a_password_is_no_refusal);
     RUN(a_login_survives_a_transport_that_takes_little);
     RUN(too_little_memory_is_said);
     RUN(a_server_that_isnt_one_is_given_up);

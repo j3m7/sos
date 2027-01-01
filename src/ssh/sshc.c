@@ -235,7 +235,6 @@ static int auth_cb(byte type, WS_UserAuthData *data, void *arg) {
         return WOLFSSH_USERAUTH_FAILURE;
     }
     c->want_password = true;
-    c->no_way = false;
     return WOLFSSH_USERAUTH_WOULD_BLOCK;
 }
 

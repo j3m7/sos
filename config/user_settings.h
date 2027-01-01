@@ -150,8 +150,8 @@ extern "C"
  * In wolfsftp.c only SETSTAT/FSETSTAT's sizes use it; reads and writes go to sftp_fs.c with the
  * request's two offset words, never through wResolveOffset(). */
 #define WOLFSSH_MAX_FILE_OFFSET 0x7FFFFFFFFFFFFFFFULL
-/* WOLFSSH_MAX_SFTP_RW stays at wolfSSH's default, 32 KB: wolfSSH refuses (fatally) a READ for
- * more than it, and OpenSSH's sftp asks for 32 KB. Each request is handled in one main-loop pass,
+/* WOLFSSH_MAX_SFTP_RW stays at wolfSSH's default, 32 KB: wolfSSH answers a READ for more with that
+ * much, and OpenSSH's sftp asks for 32 KB. Each request is handled in one main-loop pass,
  * so a 32 KB reply holds the loop while it's encrypted (see docs/files.md,
  * "File transfer (SFTP)"). */
 /* At most 32 entries in one READDIR reply (upstream's default is
