@@ -388,6 +388,28 @@ static int32_t do_remove(openfiles_t *c, ending_t end, bool dir) {
     return answer(c, err);
 }
 
+// SOS_CALL_UNLINK_IF: the look and the removal are one pass.
+static int32_t do_unlink_if(openfiles_t *c, uint32_t first, uint32_t len, const uint8_t *data) {
+    sos_file_is_t is;
+    ending_t end;
+    fs_stat_t st;
+    if (first > len || len - first != sizeof is)
+        return -SOS_EINVAL;
+    memcpy(&is, data + first, sizeof is);
+    if (!is.card)
+        return -SOS_EINVAL;
+    int32_t e = path_in(c, data, first, c->paths->path, &end);
+    if (e)
+        return -e;
+    fs_err_t err = stat_as(c, end, &st);
+    if (err != FS_OK)
+        return answer(c, err);
+    if (is.card != fs_card_id() || is.ino != st.id.ino || is.gen != st.id.gen)
+        return -SOS_ESTALE;
+    tell(c, c->paths->path);
+    return do_remove(c, end, false);
+}
+
 static int32_t do_chmod(openfiles_t *c, ending_t end, uint32_t mode) {
     fs_stat_t st;
     fs_err_t err = stat_as(c, end, &st);
@@ -563,6 +585,33 @@ static fs_err_t take_perm(const openfiles_t *c, const fs_stat_t *of) {
     return err == FS_OK ? fs_take_mode(c->who, c->paths->path, c->paths->asked, FS_MODE_FILE_PRIVATE) : err;
 }
 
+// SOS_CALL_TAKE_PERM. By the open file and not by a name, where somebody else may have put a file of their own.
+static int32_t do_take_perm(openfiles_t *c, ending_t end, uint32_t number, uint32_t flags) {
+    if (flags & ~SOS_PERM_SAME)
+        return -SOS_EINVAL;
+    fs_stat_t st, from;
+    const openfile_t *n = file_of(c, number);
+    if (!n)
+        return -SOS_EBADF;
+    fs_err_t err = stat_as(c, end, &st);
+    if (err != FS_OK)
+        return answer(c, err);
+    if (!mark_of(c, &st.id))
+        return -SOS_ESTALE;
+    for (const openfile_t *o = c->files; o < c->files + OPENFILES_FILES; o++) {
+        fs_id_t id;
+        if (o->open && fs_file_id(&o->f, &id) == FS_OK && same_file(&id, &st.id))
+            return -SOS_EBUSY;
+    }
+    tell(c, c->paths->path);
+    err = fs_fstat(&n->f, &from);
+    if (err == FS_OK && (st.mode & 07777u) != FS_MODE_FILE_PRIVATE)
+        err = fs_set_mode(c->who, c->paths->path, FS_MODE_FILE_PRIVATE);
+    if (err == FS_OK)
+        err = fs_take_perm(c->who, c->paths->path, from.mode, from.uid, from.gid, flags & SOS_PERM_SAME);
+    return answer(c, err);
+}
+
 static int32_t do_rename(openfiles_t *c, uint32_t first, uint32_t flags, uint32_t len, const uint8_t *data) {
     const uint32_t perm = flags >> 24;          // SOS_RENAME_PERM()
     if (first > len || perm > len - first || (flags & 0xffffffu & ~(SOS_RENAME_NEW | SOS_RENAME_MINE)))
@@ -614,6 +663,7 @@ static int32_t by_path(openfiles_t *c, const openfiles_req_t *req, uint8_t *data
     case SOS_CALL_MKDIR:   return do_mkdir(c, end, arg[0]);
     case SOS_CALL_MKDIR_STAT: return do_mkdir_stat(c, end, arg[0], arg[1], data, len);
     case SOS_CALL_KEEP:    return do_keep(c, end, arg[0]);
+    case SOS_CALL_TAKE_PERM: return do_take_perm(c, end, arg[0], arg[1]);
     case SOS_CALL_CHMOD:   return do_chmod(c, end, arg[0]);
     case SOS_CALL_UTIMENS: return do_utimens(c, end, arg[0], arg[1]);
     case SOS_CALL_OPENDIR: return do_opendir(c);
@@ -674,6 +724,7 @@ static bool serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, ope
     case SOS_CALL_MKDIR:
     case SOS_CALL_MKDIR_STAT:
     case SOS_CALL_KEEP:
+    case SOS_CALL_TAKE_PERM:
     case SOS_CALL_CHMOD:
     case SOS_CALL_UTIMENS:
     case SOS_CALL_OPENDIR:
@@ -687,6 +738,9 @@ static bool serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, ope
         return true;
     case SOS_CALL_SETATTR_IF:
         ans->value = do_setattr_if(c, req->arg[0], req->len, data);
+        return true;
+    case SOS_CALL_UNLINK_IF:
+        ans->value = do_unlink_if(c, req->arg[0], req->len, data);
         return true;
     case SOS_CALL_WRITE: {
         openfile_t *n = file_of(c, req->arg[0]);

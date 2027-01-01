@@ -569,7 +569,7 @@ TEST(hostile_requests) {
     CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_RDONLY, 0, 0, 0, SOS_PATH_MAX), 3);
     CHECK_EQ(serve(SOS_CALL_READ, 3, 0xFFFFFFFFu, 0, 0, 0), SOS_IO_MAX);
     CHECK_EQ(serve(SOS_CALL_NONE, 0, 0, 0, 0, 0), -SOS_ENOSYS);
-    CHECK_EQ(serve(24, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(26, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(29, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(0xFFFFFFFFu, 0, 0, 0, 0, 0), -SOS_ENOSYS);
 }
@@ -1176,6 +1176,152 @@ TEST(a_directory_is_finished_only_if_it_is_still_that_one) {
     }
 }
 
+static int32_t unlink_if(const char *path, sos_file_is_t is) {
+    size_t n = strlen(path);
+    memcpy(data, path, n);
+    memcpy(data + n, &is, sizeof is);
+    return serve(SOS_CALL_UNLINK_IF, (uint32_t)n, 0, 0, 0, (uint32_t)(n + sizeof is));
+}
+
+TEST(a_file_goes_only_if_it_is_still_that_one) {
+    for (int what = 0; what < 9; what++) {
+        setup_pub(&ALICE);
+        CHECK_EQ(c_open("f", SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL, 0600), 3);
+        sos_stat_t st = { 0 };
+        CHECK_EQ(serve(SOS_CALL_FSTAT, 3, sizeof st, 0, 0, 0), sizeof st);
+        memcpy(&st, data, sizeof st);
+        sos_file_is_t is = { st.ino, st.gen, st.card };
+        if (what != 6)
+            CHECK_EQ(c_close(3), 0);
+        int32_t want = 0;
+        switch (what) {
+        case 1:                                 // another's file in its place
+            CHECK_EQ(fs_rename(&FS_ROOT, "/pub/f", "/pub/away", 0), FS_OK);
+            CHECK_EQ(fs_mem_put("/pub/f", "theirs", 6), FS_OK);
+            want = -SOS_ESTALE;
+            break;
+        case 2:
+            CHECK_EQ(fs_rename(&FS_ROOT, "/pub/f", "/pub/away", 0), FS_OK);
+            want = -SOS_ENOENT;
+            break;
+        case 3:
+            fs_mem_card_change(true);
+            want = -SOS_ESTALE;
+            break;
+        case 4:
+            is.card = 0;
+            want = -SOS_EINVAL;
+            break;
+        case 5:
+            is.gen++;
+            want = -SOS_ESTALE;
+            break;
+        case 6:                                 // open: as UNLINK
+            want = -SOS_EBUSY;
+            break;
+        case 7:                                 // no more rights than UNLINK has
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/pub", 0755), FS_OK);
+            want = -SOS_EACCES;
+            break;
+        case 8:                                 // "f/" is no file
+            want = -SOS_ENOTDIR;
+            break;
+        }
+        n_told = 0;
+        CHECK_EQ(unlink_if(what == 8 ? "f/" : "f", is), want);
+        CHECK_EQ(n_told, want == 0 || want == -SOS_EBUSY || want == -SOS_EACCES);
+        CHECK_EQ(is_there("/pub/f"), want != 0 && what != 2);
+        ends();
+    }
+    setup_pub(&ALICE);
+    sos_stat_t st = made("d", 0700);            // nor a directory
+    sos_file_is_t is = { st.ino, st.gen, st.card };
+    CHECK_EQ(unlink_if("d", is), -SOS_EISDIR);
+    CHECK(is_there("/pub/d"));
+    CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 2, 0, 0, 0, 1), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 0xFFFFFFF0u, 0, 0, 0, 12), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 1, 0, 0, 0, sizeof is), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 1, 0, 0, 0, sizeof is + 2), -SOS_EINVAL);
+    CHECK_EQ(unlink_if("", is), -SOS_ENOENT);
+}
+
+// What the built-in gzip gives its output: fs_take_perm(). Private until then, and by the open file, whatever its name leads to.
+TEST(a_file_takes_the_mode_and_owner_of_an_open_one) {
+    static const struct { const fs_cred_t *who; unsigned mode; uint16_t uid, gid; unsigned want, same; } S[] = {
+        { &FS_ROOT, 0666, 1001, 1002, 0644, 0666 }, { &FS_ROOT, 0640, 0, 0, 0640, 0640 }, { &FS_ROOT, 0600, 1001, 1001, 0600, 0600 }, { &FS_ROOT, 0777, 0, 1002, 0755, 0777 },
+        { &ALICE, 0664, 1001, 1002, 0644, 0664 }, { &ALICE, 0654, 1001, 1002, 0644, 0654 },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        setup_pub(S[i].who);
+        CHECK_EQ(fs_mem_put("/pub/in", "in", 2), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/in", S[i].uid, S[i].gid), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/in", S[i].mode), FS_OK);
+        int32_t out = c_open("new", UNFINISHED, 0666);              // wider than private at first
+        int32_t in = c_open("in", SOS_O_RDONLY, 0);
+        CHECK(out == 3 && in == 4);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)in, 0), -SOS_EBUSY);        // still written
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)out, 0), -SOS_EBUSY);
+        CHECK_EQ(c_close(out), 0);
+        // Somebody puts another file at the input's name.
+        CHECK_EQ(fs_rename(&FS_ROOT, "/pub/in", "/pub/away", 0), FS_OK);
+        CHECK_EQ(fs_mem_put("/pub/in", "theirs", 6), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/in", BOB.uid, BOB.gid), FS_OK);
+        n_told = 0;
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)in, 0), 0);
+        CHECK_EQ(n_told, 1);
+        bool root = S[i].who == &FS_ROOT;
+        who_has("/pub/new", root ? S[i].uid : S[i].who->uid, root ? S[i].gid : S[i].who->gid, S[i].want);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)in, 2), -SOS_EINVAL);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)in, SOS_PERM_SAME), 0);
+        who_has("/pub/new", root ? S[i].uid : S[i].who->uid, root ? S[i].gid : S[i].who->gid, S[i].same);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", 9, 0), -SOS_EBADF);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "nothing", (uint32_t)in, 0), -SOS_ENOENT);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "away", (uint32_t)in, 0), -SOS_ESTALE);      // not one it is making
+        who_has("/pub/away", S[i].uid, S[i].gid, S[i].mode);
+        ends();
+        CHECK(!is_there("/pub/new"));           // still unfinished
+    }
+    // Somebody else's input of any mode: a user's file stays the user's, root's goes with the input. What isn't a plain file is never open
+    // as one. An input on the card that was in before: nothing is changed on this one; an output there: it isn't this one's.
+    setup_pub(&ALICE);
+    CHECK_EQ(c_close(c_open("new", UNFINISHED, 0600)), 0);
+    CHECK_EQ(c_open("/pub", SOS_O_RDONLY, 0), -SOS_EISDIR);
+    int32_t dir = on_path(SOS_CALL_OPENDIR, "/pub", 0, 0);
+    CHECK(dir >= 0);
+    CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)dir, 0), -SOS_EBADF);
+    for (uint32_t std = 0; std < 3; std++)
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", std, 0), -SOS_EBADF);
+    who_has("/pub/new", ALICE.uid, ALICE.gid, 0600);
+    ends();
+    setup_pub(&FS_ROOT);
+    CHECK_EQ(fs_mem_put("/pub/in", "in", 2), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/in", BOB.uid, BOB.gid), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/in", 0644), FS_OK);
+    int32_t before = c_open("in", SOS_O_RDONLY, 0);
+    CHECK_EQ(c_close(c_open("old", UNFINISHED, 0600)), 0);
+    fs_mem_card_change(true);
+    CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "old", (uint32_t)before, 0), -SOS_ESTALE);
+    CHECK_EQ(c_close(c_open("new", UNFINISHED, 0600)), 0);
+    CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", (uint32_t)before, 0), -SOS_EIO);
+    who_has("/pub/new", 0, 0, 0600);
+    ends();
+    // A failure on the way leaves it private.
+    for (int what = 0; what < 2; what++) {
+        setup_pub(&FS_ROOT);
+        CHECK_EQ(fs_mem_put("/pub/in", "in", 2), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/in", 1001, 1001), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/in", 0644), FS_OK);
+        CHECK_EQ(c_close(c_open("new", UNFINISHED, 0600)), 0);
+        CHECK_EQ(c_open("in", SOS_O_RDONLY, 0), 3);
+        fs_mem_fail(what ? FS_MEM_SET_MODE : FS_MEM_SET_OWNER, 1, FS_IO);
+        CHECK_EQ(on_path(SOS_CALL_TAKE_PERM, "new", 3, 0), -SOS_EIO);
+        fs_mem_fail(FS_MEM_SET_MODE, 0, FS_OK);
+        fs_mem_fail(FS_MEM_SET_OWNER, 0, FS_OK);
+        CHECK_EQ(mode_of("/pub/new"), 0600);
+        ends();
+    }
+}
+
 TEST(a_mode_that_only_loses_bits) {
     setup_pub(&ALICE);
     sos_stat_t st = made("d", 0755);
@@ -1296,6 +1442,8 @@ TEST_MAIN(
     RUN(a_rename_that_takes_care);
     RUN(a_rename_that_takes_the_permissions_of_a_file);
     RUN(a_directory_is_finished_only_if_it_is_still_that_one);
+    RUN(a_file_goes_only_if_it_is_still_that_one);
+    RUN(a_file_takes_the_mode_and_owner_of_an_open_one);
     RUN(a_mode_that_only_loses_bits);
     RUN(hostile_looks_and_changes);
     RUN(a_directory_that_somebody_works_in);

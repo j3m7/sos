@@ -619,6 +619,22 @@ TEST(bad_data_is_deleted_and_the_rest_extracted) {
     }
 }
 
+#ifdef SOS_TAR_PROGRAM
+// The next command of the line is told by this alone, whatever the status.
+TEST(program_says_that_its_output_is_cut) {
+    zspec_t s[] = {{.name = "a", .data = "aaaa"}};
+    make(s, 1);
+    zip_len--;
+    refused("not a zip archive, or its end is missing");
+    CHECK(tar_program_cut);
+    make(s, 1);
+    setup();
+    store();
+    run("unzip -l /a.zip");
+    CHECK(!tar_program_cut);
+}
+#endif
+
 TEST(a_damaged_archive_is_refused_before_anything_is_made) {
     zspec_t s[] = {{.name = "a", .data = "aaaa"}, {.name = "b", .data = "bbbb"}};
     make(s, 2);
@@ -1465,6 +1481,9 @@ TEST_MAIN(
     RUN(dates);
     RUN(bad_data_is_deleted_and_the_rest_extracted);
     RUN(a_lost_decoder_ends_one_entry);
+#ifdef SOS_TAR_PROGRAM
+    RUN(program_says_that_its_output_is_cut);
+#endif
     RUN(a_damaged_archive_is_refused_before_anything_is_made);
     RUN(entries_that_share_their_data_are_refused);
     RUN(zip64_only_when_needed);
