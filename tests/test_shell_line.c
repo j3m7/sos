@@ -16897,6 +16897,46 @@ TEST(exec_has_messages_apart) {
     APART("hello", SHELL_OK, "<hello>\n", "");
 }
 
+// A full-screen program in a part of `a; b`: its line runs, without the console's rights, and the parts behind it still run.
+TEST(a_programs_line_in_a_part_of_a_list) {
+    start(&io_admin);
+    type("quiet; raw; hello\r");
+    idle(3);
+    CHECK(shell_raw_mode(&sh));
+    clear_out();
+    CHECK_EQ(program_line("who"), SHELL_CAPTURE_DONE);
+    CHECK(strstr(pl_text, "who: "));
+    const shell_capture_t r = program_line("needconsole");
+    CHECK(strstr(r == SHELL_CAPTURE_DONE ? pl_text : pl_why ? pl_why : "", "only on the serial console"));
+    CHECK(shell_is_console(&sh));
+    CHECK_OUT("");
+    type("\x11");
+    idle(3);
+    CHECK_HAS("<hello>");
+}
+
+// What is said of a program's line beside its output goes to that program, on a channel with messages apart too.
+TEST(a_programs_line_is_silent) {
+    static const char *const lines[] = {"cmd | nofilter", "fails | nofilter", "cmd > "};
+    start(&io_plain);
+    type("raw\r");
+    shell_io_t io = io_plain;
+    for (int k = 0; k < 2; k++) {
+        clear_out();
+        apart_len = 0;
+        for (size_t i = 0; i < sizeof(lines) / sizeof(*lines); i++) {
+            CHECK_EQ(program_line(lines[i]), SHELL_CAPTURE_GONE);
+            CHECK(pl_says[0] || pl_why);
+        }
+        CHECK_OUT("");
+        CHECK_EQ(apart_len, 0);
+        io.write_err = fake_write_err;
+        shell_rebind(&sh, &io, sh.ctx);
+    }
+    shell_rebind(&sh, &io_plain, sh.ctx);
+    type("\x11");
+}
+
 TEST(exec_logs_out) {
     exec_line("logout");
     CHECK_EQ(fake.logouts, 1);
@@ -17593,6 +17633,8 @@ TEST_MAIN(
     RUN(a_programs_line_cant_sudo);
     RUN(a_programs_line_has_its_jobs_rights);
     RUN(a_programs_line_refuses_what_watch_does);
+    RUN(a_programs_line_is_silent);
+    RUN(a_programs_line_in_a_part_of_a_list);
     RUN(sudo_k_says_nothing_and_a_root_shell_takes_it);
     RUN(needs_root_names_sudo_where_it_works);
     RUN(a_dropped_connection_ends_what_a_root_line_could_be_told);

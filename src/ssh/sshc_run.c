@@ -460,12 +460,17 @@ static const char *seed(void *arg, uint8_t out[SSHC_KEY_LEN]) {
     return sshc_keybase_open(r->place.uid, &r->key, out);
 }
 
+// Without known hosts: who sits there is asked each time.
+static bool may_go_without_files(const shell_t *sh) {
+    return shell_is_console(sh) && shell_is_root(sh);
+}
+
 // The user's files: known hosts, and the key. NULL, or why it can't go on (*said: said already).
 static const char *user_files(shell_t *sh, run_t *r, sshc_opts_t *o, char algos[KNOWN_ALGOS_MAX],
                               bool *said) {
     const char *why = sshc_place(sh, &r->place, said);
     if (why) {
-        if (!sh->io->console || !shell_is_root(sh))
+        if (!may_go_without_files(sh))
             return why;
         r->no_file = true;              // it asks each time
         *said = false;                  // about the card, not about what comes next
@@ -548,7 +553,7 @@ bool sshc_run(shell_t *sh, const sshc_start_t *s) {
     why = user_files(sh, r, &o, algos, &said);
 #else
     r->no_file = true;
-    if (!sh->io->console || !shell_is_root(sh))
+    if (!may_go_without_files(sh))
         why = "this build has no files to keep known hosts in: only root on the serial console can "
               "connect";
 #endif

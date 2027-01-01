@@ -217,8 +217,7 @@ static void line_ends(prog_t *p) {
 }
 
 static void finish(prog_t *p) {
-    line_ends(p);
-    heap_release(HEAP_NATIVE, p->run);
+    progrun_free(p->run);
     p->run = NULL;
     file_done(p);
     if (p->asking && p->owner)          // every way here ends the question first: a guard
@@ -1558,6 +1557,7 @@ static void read_pipe(prog_t *p, shell_t *sh) {
 // Whoever has the shell by then must be who started the program.
 static uint64_t run_beside(prog_t *p) {
     shell_t *sh = p->owner;
+    const bool under_way = p->run && p->run->sh;
     if (asks_run(p) && !p->piped) {
         look_begins(p);
         if (!p->run)                    // the shell's words lie in it: read and written by core 0 alone
@@ -1569,7 +1569,8 @@ static uint64_t run_beside(prog_t *p) {
         else
             answered(p, p->run ? progrun_start(p->run, sh, short_name(p), p->aside->data, p->req.len) : -SOS_ENOMEM, 0);
         look_ends(p, false);
-    } else if (p->run && progrun_step(p->run)) {
+    }
+    if (under_way && progrun_step(p->run)) {    // also beside a second request, which is refused
         loop_due_now();                 // for its wait
     }
     return p->run && p->run->sh ? FSHOST_NOW : FSHOST_NONE;

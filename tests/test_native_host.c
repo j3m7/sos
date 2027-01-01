@@ -36,6 +36,7 @@
 #include "native/codecopy.h"
 #include "native/codeload.h"
 #include "native/native.h"
+#include "native/progrun.h"
 #include "native/run.h"
 #include "pico/time.h"
 #include "script/script_rights.h"
@@ -490,7 +491,8 @@ const char shell_capture_no_memory[] = "not enough free memory for its output";
 static shell_t *line_of;                // whose line runs
 static unsigned line_passes, lines_begun, lines_cut;
 static const char *line_gives, *line_no, *line_gone, *line_says;
-static bool line_fails, line_kills;
+static bool line_fails, line_kills, line_forgets;
+static progrun_t *line_frees;           // freed inside the shell's step for it
 static const char *line_is;             // the program's line as the shell got it: where it lies
 static char line_was[SHELL_LINE_MAX + 1];
 static size_t line_cap;
@@ -513,6 +515,11 @@ shell_capture_t shell_program_line_feed(shell_t *s, bool cancel, char **text, si
     *len = 0;
     *why = NULL;
     *f = line_fails;
+    if (line_frees) {
+        progrun_free(line_frees);
+        line_frees = NULL;
+        CHECK(line_of == s && !strcmp(line_is, line_was));
+    }
     if (cancel) {
         line_of = NULL;
         lines_cut++;
@@ -520,6 +527,11 @@ shell_capture_t shell_program_line_feed(shell_t *s, bool cancel, char **text, si
     }
     if (line_kills)
         kill_it(kills);
+    if (line_forgets) {                 // its program's record goes under this step
+        line_forgets = false;
+        native_forget(s);
+        CHECK(line_of == s && !strcmp(line_is, line_was));
+    }
     if (line_passes) {
         line_passes--;
         return SHELL_CAPTURE_MORE;
@@ -599,10 +611,11 @@ static unsigned records;
 static int recorded_as = -1;
 void shell_log_change_as(const shell_t *s, uint16_t uid, const char *fmt, ...) {
     recorded_as = uid;
-    CHECK(s == &sh && records < 4);
+    CHECK(s == &sh);
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(recorded[records++], sizeof recorded[0], fmt, ap);
+    vsnprintf(recorded[records < 4 ? records : 3], sizeof recorded[0], fmt, ap);
+    records++;
     va_end(ap);
 }
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
@@ -2640,7 +2653,7 @@ static void fresh_marked(bool marked) {
     line_no = line_gone = line_says = NULL;
     line_gives = "";
     line_passes = lines_begun = lines_cut = 0;
-    line_fails = line_kills = false;
+    line_fails = line_kills = line_forgets = false;
     log_all[0] = '\0';
     records = 0;
     if (!marked)
@@ -2934,7 +2947,7 @@ TEST(a_line_that_isnt_one) {
 
 // However the program goes, or only its screen: the line goes first, once.
 TEST(the_line_ends_with_its_program) {
-    for (int how = 0; how < 11; how++) {
+    for (int how = 0; how < 12; how++) {
         fresh_marked(true);
         screen_open();
         line_passes = 1000;
@@ -2968,6 +2981,11 @@ TEST(the_line_ends_with_its_program) {
             now += 60u * 1000000;
             polls(3);
             CHECK(!line_of && lines_cut == 1);
+            break;
+        case 10:                                        // its shell forgets it in the line's own step
+            line_forgets = true;
+            CHECK(view());
+            CHECK(!line_of);
             break;
         default:                                        // Ctrl-C, which it never takes
             key(0x03);
@@ -3032,6 +3050,71 @@ TEST(roots_lines_are_logged) {
     CHECK(records == 3 && !strcmp(recorded[1], "prog runs: mem") && !strcmp(recorded[2], "prog runs: secret add ..."));
     runs_line("user list");
     CHECK_EQ(records, 3);
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    // Many: some are left out, and that is said once.
+    for (int i = 0; i < 300; i++) {
+        char line[32];
+        snprintf(line, sizeof line, "mem %d", i);
+        runs_line(line);
+        CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    }
+    CHECK(records > 90 && records < 110);
+    // Each part of a line counts, and later the number is said.
+    char many[SHELL_LINE_MAX + 1];
+    for (int i = 0; i < 20; i++) {
+        int n = snprintf(many, sizeof many, "x%d", i);
+        while (n + 3 < SHELL_LINE_MAX)
+            n += snprintf(many + n, sizeof many - (size_t)n, ";a");
+        runs_line(many);
+        CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    }
+    CHECK(records < 110);
+    const unsigned before = records;
+    now += LOG_SPARE_US;
+    runs_line("mem again");
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    CHECK_EQ(records, before + 2);
+    program_ends();
+}
+
+// Its record is freed inside the shell's step: at its start, in a later step, in the step that ends it.
+TEST(a_line_freed_in_its_own_step) {
+    fresh_marked(true);
+    sos_run_t q = { .bytes = sizeof q, .keep = 100, .line = "slow" };
+    for (int how = 0; how < 4; how++) {
+        progrun_t *r = heap_zalloc_in(HEAP_NATIVE, HEAP_BULK, sizeof *r);
+        const size_t held = heap_tag_used(HEAP_NATIVE);
+        line_passes = how == 1 ? 0 : 100;
+        line_gives = "text";
+        line_frees = how < 2 ? r : NULL;
+        CHECK_EQ(progrun_start(r, &sh, "prog", (const uint8_t *)&q, sizeof q), SOS_RUN_HANDLE);
+        if (how >= 2) {
+            CHECK(!progrun_step(r));
+            line_frees = r;
+            if (how == 2)
+                CHECK(progrun_step(r));
+            else
+                progrun_end(r);
+        }
+        CHECK(!line_of && !line_frees);
+        CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+        CHECK(heap_tag_used(HEAP_NATIVE) < held);
+    }
+    nothing_held();
+}
+
+// A program that asks for a second line again and again: the first one goes on meanwhile.
+TEST(a_second_line_doesnt_hold_the_first) {
+    fresh_marked(true);
+    screen_open();
+    line_passes = 5;
+    runs_line("slow");
+    for (int i = 0; i < 10 && line_of; i++) {
+        asks_line("mem", 100);
+        CHECK(view());
+        CHECK_EQ(answer(), -SOS_EBUSY);
+    }
+    CHECK(!line_of && lines_begun == 1);
     program_ends();
 }
 
@@ -7821,6 +7904,8 @@ TEST_MAIN(
     RUN(the_line_ends_with_its_program);
     RUN(keys_while_a_line_runs);
     RUN(roots_lines_are_logged);
+    RUN(a_second_line_doesnt_hold_the_first);
+    RUN(a_line_freed_in_its_own_step);
     RUN(a_screen_over_a_progress_line);
     RUN(screen_refusals);
     RUN(last_words);

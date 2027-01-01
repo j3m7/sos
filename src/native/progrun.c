@@ -8,14 +8,16 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "pico/time.h"
+
 #include "core/heaptag.h"
 #include "files/openfiles_abi.h"
 #include "shell/words.h"
 
 _Static_assert(SOS_RUN_LINE > SHELL_LINE_MAX && sizeof(sos_run_t) == 272 && sizeof(sos_run_info_t) == 140, "a promise to programs");
 
-// What root's programs run is in the log, each different line once: nobody typed it. Of every command two words, as `sudo` does: what
-// follows can be a password.
+// What root's programs run is in the log: nobody typed it. A line that is one of the last few isn't said again, and there is a limit,
+// so that a program can't drive older entries out of the log. Of each part two words, as `sudo` does: what follows can be a password.
 static void record(progrun_t *r, const shell_t *sh, const char *name) {
     for (unsigned i = 0; i < PROGRUN_LOGGED; i++)
         if (!strcmp(r->logged[i], r->line))
@@ -29,8 +31,15 @@ static void record(progrun_t *r, const shell_t *sh, const char *name) {
         size_t n = strcspn(cmd, " ");
         if (cmd[n])
             n += 1 + strcspn(cmd + n + 1, " ");
-        if (*cmd)
+        unsigned left_out;
+        if (*cmd && !log_spare_take(&r->spare, time_us_64(), &left_out)) {      // an entry for each part: each counts
+            if (left_out)
+                shell_log_change_as(sh, SHELL_UID_ROOT, "%.24s runs many lines: most are left out here from now on", name);
+        } else if (*cmd) {
+            if (left_out)
+                shell_log_change_as(sh, SHELL_UID_ROOT, "%.24s: %u left out", name, left_out);
             shell_log_change_as(sh, SHELL_UID_ROOT, "%.24s runs: %.*s%s", name, (int)(n < 60 ? n : 60), cmd, cmd[n] || n > 60 ? " ..." : "");
+        }
         if (at <= was)
             break;
     }
@@ -41,6 +50,12 @@ static void over(progrun_t *r, unsigned state, const char *why) {
     r->state = (uint16_t)state;
     if (why)
         snprintf(r->why, sizeof r->why, "%s", why);
+}
+
+// An end that came while the shell was in it. Afterwards *r may be gone.
+static void late_end(progrun_t *r) {
+    r->ending = false;
+    progrun_end(r);
 }
 
 int32_t progrun_start(progrun_t *r, shell_t *sh, const char *name, const uint8_t *data, uint32_t len) {
@@ -78,12 +93,11 @@ int32_t progrun_start(progrun_t *r, shell_t *sh, const char *name, const uint8_t
     } else {
         r->sh = sh;
         r->state = SOS_RUN_GOES_ON;
-        if (r->ending)
-            progrun_end(r);
-        else
-            (void)progrun_step(r);      // over at once, unless the command is a job
     }
-    r->ending = false;
+    if (r->ending)
+        late_end(r);
+    else if (!why)
+        (void)progrun_step(r);          // over at once, unless the command is a job
     return SOS_RUN_HANDLE;
 }
 
@@ -106,8 +120,8 @@ bool progrun_step(progrun_t *r) {
         over(r, SOS_RUN_REFUSED, why ? why : "it stopped");
     }
     if (r->ending) {
-        r->ending = false;
-        progrun_end(r);
+        late_end(r);
+        return true;
     }
     return !r->sh;
 }
@@ -162,4 +176,12 @@ void progrun_end(progrun_t *r) {
     heap_release(HEAP_EDIT, r->text);
     r->text = NULL;
     r->len = r->at = 0;
+    if (r->gone)
+        heap_release(HEAP_NATIVE, r);
+}
+
+void progrun_free(progrun_t *r) {
+    if (r)
+        r->gone = true;                 // by progrun_end(), now or as the step that is under way returns
+    progrun_end(r);
 }

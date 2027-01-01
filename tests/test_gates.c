@@ -241,7 +241,7 @@ static const count_t expected[] = {
     {"cron/cron_board.c", 0, 0, 1, 0, 1},          // the session name; whose a Lua task is
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
     {"ssh/detach.c", 0, 0, 0, 0, 1},               // a detached shell's channel is no console
-    {"ssh/sshc_run.c", 0, 0, 5, 0, 5},             // without a card only root on the console may connect out, and is asked each time; vt100; root may end another user's connection (ssh -O exit), whose shell is named by where it is; whose connection
+    {"ssh/sshc_run.c", 0, 0, 4, 1, 3},             // without a card only root on the console may connect out, and is asked each time; vt100; root may end another user's connection (ssh -O exit), whose shell is named by where it is; whose connection
     {"ssh/sshc_shell.c", 0, 0, 0, 0, 4},           // the terminal is asked its size (again after the lock), and put
                                                    // back when stopped
     {"ssh/sshd.c", 1, 0, 2, 0, 1},                 // logout <n>; a session's channel; detached commands; root's seat
@@ -342,6 +342,7 @@ TEST(who_asks_for_the_console) {
         {"net/net_change.c", "net_change_who", 1, REFUSES},      // (and nothing whose output is kept changes the filter or the routes)
         {"net/wifi_ap_cmd.c", "wifi_ap_command", 1, REFUSES},    // on, off, key
         {"shell/rights.c", "shell_require_console", 1, REFUSES},
+        {"ssh/sshc_run.c", "may_go_without_files", 1, REFUSES},  // without a card
     };
     unsigned named = 0, all = 0;
     for (unsigned i = 0; i < n_found; i++)

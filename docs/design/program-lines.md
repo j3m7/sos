@@ -21,8 +21,8 @@ from the screen.
 `READ` of the handle gives `-EAGAIN` while the line runs, then its output, then 0. `POLL` waits for its end, together with keys. `CLOSE`
 ends a line that still runs. The structures are in `src/native/abi.h`.
 
-- **A line that is refused gives a handle too.** `RUN_INFO` says why in words that are SOS's own: the shell's refusal, or the first line
-  of what it said about the line's stages.
+- **A line that is refused gives a handle too.** `RUN_INFO` says why: the shell's refusal, or the first line of what it said about the
+  line's stages, which may quote a word of the line. In `a; b` or a script only the part is refused: the line counts as failed, and its output says why.
 - **It starts in the step of the shell's job that the program's screen is,** not when the request is read: only there does the
   shell say whose line it is. This is core 0's, as everything of a shell is. The program may be on either core.
 
@@ -46,7 +46,9 @@ Rules 2 to 5 protect. The screen (6) limits where such a line can come from at a
    the background, and a program inside such a line: a second level can't be reached. A program that reads a pipe may have a screen, but its
    shell's line is taken: `-EBUSY`.
 7. **One line at a time,** 256 bytes at most, without control characters, its output 16 KB at most. A line that gives more is ended there.
-8. **What root's programs run is in the log:** each different line once, of every command two words, as `sudo` has it.
+8. **What root's programs run is in the log:** of each part of `a; b` the first two words, as `sudo` has it, so not what stands behind a `|` or a
+   `>`. A line that is one of the last four isn't said again. A program has about 100 entries, and then one every four minutes with the
+   number left out, so that it can't drive older ones out of the log.
 
 What a marked program can do: everything its user can do at the prompt, but for the above. Started by root it can change users and settings.
 It can use its user's SSH key by `ssh <host> <command>` (the user's decision, 2027-01-01).

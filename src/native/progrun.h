@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/log.h"
 #include "native/abi.h"
 #include "shell/shell.h"
 
@@ -22,6 +23,7 @@ typedef struct {
     bool open;                          // the handle is the program's
     bool stepping;                      // its shell is in it: an end that comes now waits for the step's
     bool ending;
+    bool gone;                          // freed meanwhile: as the step returns
     shell_t *sh;                        // while the line runs: whose it is. Else NULL
     uint16_t state, flags;              // as in sos_run_info_t
     char *text;                         // its output once it is over (HEAP_EDIT)
@@ -30,6 +32,7 @@ typedef struct {
     char why[sizeof((sos_run_info_t *)0)->why];
     char logged[PROGRUN_LOGGED][SHELL_LINE_MAX + 1];
     unsigned next_logged;
+    log_spare_t spare;
 } progrun_t;
 
 // The request's `len` bytes at `data`, in the step of the shell's job that the program's screen is: the handle, or an error.
@@ -43,5 +46,7 @@ int32_t progrun_read(progrun_t *r, uint32_t room, uint8_t *data, uint32_t *out);
 // The line ends here if it still runs, whoever wants that: the program by its close, its screen that goes, or its end. Its output
 // goes too. Nothing when it has ended. NULL is ignored.
 void progrun_end(progrun_t *r);
+// The same, and its memory (HEAP_NATIVE).
+void progrun_free(progrun_t *r);
 
 #endif

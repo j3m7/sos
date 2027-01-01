@@ -94,7 +94,8 @@ typedef struct {
 enum {                                  // sos_run_info_t.state
     SOS_RUN_GOES_ON = 1,
     SOS_RUN_OVER,
-    SOS_RUN_REFUSED,                    // it didn't start, or was ended because it asked something or wanted the screen: `why`
+    SOS_RUN_REFUSED,                    // it didn't start, or was ended because it asked something or wanted the screen: `why`. In a part of
+                                        // `a; b` or a script only that part is: the line is over and failed, and its output says why
     SOS_RUN_NO_MEMORY,                  // none for its output now: another try may have some
 };
 #define SOS_RUN_FAILED 1u               // sos_run_info_t.flags: the command failed
