@@ -127,8 +127,8 @@ flash and write and execute all of the programs' memory: its box is wider than t
   since 2026-12-31 (#2104, [scripts-beside-programs.md](scripts-beside-programs.md) §4), and r3 at the start says so
   ([program-file.md](program-file.md) §5).
 - **Nothing left over is readable.** A program can read memory it never wrote, which a Lua script
-  can't. So the runner clears the whole arena before the start (the pool's blocks keep what their
-  last user left: mail, another user's file), and every register, the floating point unit's and
+  can't. So the runner clears what the program may touch before it may (the pool's blocks keep what their
+  last user left: mail, another user's file; §12.9 says how far and when), and every register, the floating point unit's and
   the double coprocessor's included. When a system call returns, the registers a call must
   preserve get the program's own values back, and the others are cleared. Clearing takes
   about 0.1 s per MB of PSRAM (phase 2).
@@ -462,7 +462,7 @@ makes it fault or damage its own program, as a wrong pointer in the program woul
 - **Nothing needs §6's "seal"**: the code is read-only and executable from the program's first instruction.
 
 **Core 0 loads the file** from one handle, opened at the start as the user the program runs as, with
-`FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the data region first and waits; core 0 then
+`FS_O_READ | FS_O_EXEC` (permissions.md §4). Core 1 clears the data and the stack first (§12.9) and waits; core 0 then
 clears the code region, which core 1 can't write any more, not even privileged, puts the rest of the file
 straight where it goes, for up to 20 ms per pass of its loop, as the file commands work, a block of the file
 at a time (a read across two blocks takes three card commands instead of one), with the
@@ -588,7 +588,7 @@ way to a DMA channel, so what was checked stays as it was.
   at once. With `&` it stops with "asks a question", and `fg` asks it; from `cron` it is the end at once. When the shell's own input is over (`ssh -T`), a program that reads on after it was told so is
   stopped. A program can print what looks like a prompt of the board's own, as a script can; what is typed
   at it is shown on the screen, which a password never is.
-- **Its free memory** is what `SOS_CALL_HEAP` says, for the library's allocator.
+- **Its free memory** is what `SOS_CALL_HEAP` says, for the library's allocator, which then asks before it goes further (§12.9).
 - **How much it uses** (#2152): in the same call the library says where it keeps three words, what malloc() has given out now
   and at most, and how far `sbrk()` went. The core that runs the program checks the address and copies them at each call and at
   the end; core 0 reads only the copies, and cuts them to the program's own memory. How deep the stack went shows in its zeros:
@@ -642,6 +642,32 @@ Nothing was reset.
 - The compiler had 10 files open at most, counted on the PC (§5); a program gets 6. To be settled with the
   compiler.
 - Whether the library copes with files that are locked while open (§12.3): PR 4 shows it.
+
+### 12.9 What is cleared, and when
+
+A program gets 2 MB unless its file says otherwise, and most use little of it. Clearing all of it took about 65 ms of every start.
+
+- **Before the start** core 1 clears its data, its stack, and 64 KB behind the data (`native_first_clear()`). Between those and
+  the stack lies **the gap** (`box_mem_t.gap`): what others left is still in it.
+- **Nobody reaches the gap.** The MPU's table opens the two parts beside it and not the gap itself, so a touch is a crash, as with any wrong
+  pointer. A call with an address there gives `EFAULT`. Table and check are made from the same record, by `box_regions()` and `box_may()`.
+- **The library asks** (`sbrk()`): with `SOS_HEAP_ASKS` in the call for the heap's place, and with `SOS_CALL_HEAP_TO` before the heap goes
+  further. Core 1 clears 64 KB or a multiple, then changes the record, then the table. 2 to 4 ms per 64 KB, in the program's own time.
+  *Measured* (2027-01-01, 218 MHz, a debug build (`plus2w`, `-Og`), both ways in one image): a small program with the library inside
+  114 -> 48 ms from start to end, with the shared one 124 -> 97; those that say what heap they need 0 to 15 ms less. One that takes all 2 MB waits for it in the run instead: 70 ms in one call,
+  or 4 ms at most at a time in small steps. `cc` on 240 KB of source: +0.6 %. Typing beside them got no slower.
+- **One that doesn't say so** has all of it cleared in its call for the heap's place, as before: programs with an older library in them
+  or beside them, and those with an allocator of their own. The other way round an older SOS answers 0, and the library doesn't ask.
+- **What no longer works:** to read behind the heap's end, or behind the variables without any call for the heap's place. That was zeros, and is a crash now.
+- **Regions:** code, data, stack, four libraries, and during a start the routine that puts addresses in: all eight.
+- During a start the list of functions' addresses (`link_fix()`) has those 64 KB, enough for 8,192 functions. `cc`, the largest program, lists
+  fewer than 400 with its libraries.
+- **Stacks of a program's own** (coroutines) go on as before: they work inside the stack it was given (`-stack-size`), and not in the heap or the
+  variables, as `PSPLIM` is at that stack's lower end and a program can't move it. `own_stack` and `own_stack_low` show both.
+
+**Tests:** `test_native_core1.c` looks at each byte when a table changes; `test_native_run.c` tries every call's number with addresses at
+the gap; on QEMU with its MPU `gap_read`, `gap_write_low` and `gap_calls` (sdk/tests/hostile) look for what was left there; and the SDK's
+tests run with the gap shut (`sdk/tools/run.py`).
 
 ## 13. A full screen for programs
 

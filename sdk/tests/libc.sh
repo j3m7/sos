@@ -4,7 +4,7 @@
 #
 # libc.sh <compiler's directory>: tests/libc/check.c, plain.c, aeabi.c, dates.c, more.c, stdio.c, ends.c, numbers.c, walk.c, maths.c, sqrt.c, sqrtf-all.c and atomics.c with the PC's library and, in
 # the emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours. The outputs must agree.
-# edges.c, ours alone, must print edges.txt; heap.c looks into the heap; connect.c has a connection. starts.c: constructors and destructors.
+# edges.c, ours alone, must print edges.txt; heap.c looks into the heap and grow.c goes to its end; connect.c has a connection. starts.c: constructors and destructors.
 # maths.c and sqrt.c run once more there, with a model of the double-precision coprocessor (tools/dcp.py).
 set -euo pipefail
 levels=(-O2)            # -O0 only leaves out what our compiler does for speed
@@ -133,12 +133,26 @@ for level in "${levels[@]}"; do
     diff tests/libc/edges.txt "$work/sos$level" &&
         echo "edges, $level: $(wc -l < tests/libc/edges.txt) lines agree" || failed=1
 done
+# The heap's way to the end of its memory, in steps of some bytes and of many, with this SOS and with an older one.
+tools/cc.sh "$tcc" --libc -O2 tests/libc/grow.c -o out/grow-O2
+for step in 1000 65536 65537 300000 900000; do
+    for old in "" 1; do
+        said=$(SOS_OLD=$old "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/grow-O2 "$step" 2>&1) || true
+        [ "$said" = "all of it" ] || { echo "grow $step${old:+, an older SOS}: $said"; failed=1; }
+    done
+done
 # The heap, with every block looked at after each call.
 for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/heap.c -o "out/heap$level"
     MEM_SHOW=1 MEM=$((40 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" > "$work/sos$level" 2> "$work/said" || true
     grep -q '^it says: 0 in use, 3670040 at most, heap 24[0-9]*$' "$work/said" || { echo "heap, $level: what SOS is told:"; cat "$work/said"; failed=1; }
     status=0
+    grep -q '^it asked for more [1-9][0-9]* times$' "$work/said" || { echo "heap, $level: it never asked for more"; failed=1; }
+    # A SOS from before SOS_CALL_HEAP_TO: the same, and no such call.
+    SOS_OLD=1 MEM_SHOW=1 MEM=$((40 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" > "$work/old" 2> "$work/said" || true
+    if ! cmp "$work/old" "$work/sos$level" || ! grep -q '^it asked for more 0 times$' "$work/said"; then
+        echo "heap, $level: with an older SOS"; cat "$work/said"; failed=1
+    fi
     said=$("${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" spoil 2>&1) || status=$?
     if [ "$said, $status" != "the heap is damaged, 134" ]; then
         echo "heap, $level: a spoiled block: $said, $status"; failed=1

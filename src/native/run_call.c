@@ -61,8 +61,10 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
     case SOS_CALL_HEAP:
         if (!box_may(mem, a[0], 2 * sizeof(uint32_t), true))
             return answer(-SOS_EFAULT);
-        return (native_look_t){ .what = NATIVE_HEAP, .at = a[0],
+        return (native_look_t){ .what = NATIVE_HEAP, .at = a[0], .value = a[3] == SOS_HEAP_ASKS,
                                 .use = a[2] == SOS_USE_BYTES && a[1] % 4 == 0 && box_may(mem, a[1], a[2], true) ? a[1] : 0 };
+    case SOS_CALL_HEAP_TO:
+        return (native_look_t){ .what = NATIVE_HEAP_TO, .at = a[0] };
     case SOS_CALL_SLEEP:
         return (native_look_t){ .what = NATIVE_SLEEP, .us = (uint64_t)a[1] << 32 | a[0] };
     case SOS_CALL_WRITE:
@@ -213,6 +215,18 @@ uint32_t native_args(uint8_t *out, uint32_t at, int argc, char *const *argv, int
     if (!put(out, at, 0, &text, argc, argv) || !put(out, at, envp, &text, envc, env))
         return 0;
     return (text + 7) & ~7u;            // NATIVE_ARGS_MAX is a multiple of 8
+}
+
+// --- what is cleared of it, and when ---
+
+core1_span_t native_gap(const load_t *l, uint32_t cleared) {
+    const uint32_t stack = l->stack_low & ~(CORE1_REGION_STEP - 1);
+    return cleared < stack ? (core1_span_t){ cleared, stack } : (core1_span_t){ 0 };
+}
+
+uint32_t native_first_clear(const load_t *l) {
+    const uint32_t stack = l->stack_low & ~(CORE1_REGION_STEP - 1), heap = (l->heap + CORE1_REGION_STEP - 1) & ~(CORE1_REGION_STEP - 1);
+    return heap < stack && stack - heap > NATIVE_CLEAR_MORE ? heap + NATIVE_CLEAR_MORE : l->mem.data.end;
 }
 
 // --- what it uses of its memory ---

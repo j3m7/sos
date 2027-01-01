@@ -40,7 +40,9 @@ enum {
     SOS_CALL_SLEEP = 35,                // how long: its low word, its high word
     // The memory that is free for the program, above its data and below its stack.
     SOS_CALL_HEAP = 36,                 // to (uint32_t[2]): its first byte, the byte after its last; where a sos_use_t is that
-                                        // the program keeps up to date, and SOS_USE_BYTES, or 0, 0
+                                        // the program keeps up to date, and SOS_USE_BYTES, or 0, 0;
+                                        // SOS_HEAP_ASKS: it will ask before it goes further than the answer, an address
+                                        // (0, by an older SOS: it may use all). Without that all of it is cleared now
     // 37 to 40: the full screen (edit/taskscreen_abi.h). -SOS_ENOTTY: it has no terminal of its own (a pipe, a
     // file, a shell script, the background, cron, `ssh <board> <command>`); `ssh -T` has one here, though SOS_CALL_ISATTY says no.
     // -SOS_EBUSY: one is open. -SOS_EINVAL: none is, or a draw that is too long, cut short or has unknown
@@ -53,7 +55,11 @@ enum {
                                         // bytes: the line goes. In how many ms the next would be drawn; -SOS_ENOTTY: nobody
                                         // watches as it begins (who stops watching later may come back: a
                                         // number, and nothing is drawn); -SOS_EBUSY: a full screen is open
+    // For a program that said SOS_HEAP_ASKS. What lies between the last answer and its stack may hold what another one left: it can't
+    // be touched, and a call with an address there gives -SOS_EFAULT.
+    SOS_CALL_HEAP_TO = 48,              // the address up to which it wants to go. How far it may, which can be further; -SOS_ENOMEM
 };
+#define SOS_HEAP_ASKS 0xc1ea20adu       // no address in any memory, so that nobody says it by chance
 #define SOS_PROGRESS_MAX 160u
 
 // What the program uses of that memory, for `ps` and `time` to show. SOS looks at it during a call and at the end, and believes
