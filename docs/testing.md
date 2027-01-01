@@ -54,6 +54,10 @@ Lua, `just test-sdk` for `sdk/` and the apps in C. A change to `src/native/`, to
 sources mail's viewer is built from (`apps/mail/proto/mime*`, `src/files/path.*`, `src/shell/termtext.*`). The host tests build
 some sources in `apps/` too (`apps/mail/*.c`, `apps/irc/irc_*.c`): a change to one needs those tests.
 
+`sdk/tests/hard-cases.py` has the hardest cases for the C compiler, over 500 programs, and isn't part of `just test-sdk`. Run it by hand after a
+change of the compiler's code generator or run time library, or of how SOS loads and switches programs: first in the emulator (`build`, then
+`emulate`: about two minutes), and on a board only for what the emulator can't show, about 10 minutes in a slot of its own.
+
 ## The slow ext4 sweeps
 
 46 host tests are slow: the sweeps, which cut the power after every write of a workload, fail

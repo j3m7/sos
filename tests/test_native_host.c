@@ -26,6 +26,7 @@
 #include "files/files.h"
 #include "files/stage.h"
 #include "fs/fs_mem.h"
+#include "fs/fs_vol.h"
 #include "hardware/sync.h"
 #include "core/parts.h"
 #include "core/psheap.h"
@@ -625,6 +626,26 @@ void sha256hw_finish(uint8_t o[SHA256HW_DIGEST]) {
     chip_hash = false;
 }
 void sha256hw_abort(void) { chip_hash = false; }
+// The SRAM that is free, as core/heap.c would say, and what each step of a start was given to read into.
+static size_t sram_free = SIZE_MAX;
+size_t heap_free(void) { return sram_free; }
+static uint32_t room_is;    // room_is: so much of it only, 0: all
+static unsigned steps_large, steps_small, later_large;
+codeload_step_t __real_codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint32_t room, bool cleared, uint64_t at, uint64_t *due, const char **why);
+codeload_step_t __wrap_codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint32_t room, bool cleared, uint64_t at, uint64_t *due, const char **why);
+codeload_step_t __wrap_codeload_step(codeload_t *c, const load_t *l, uint8_t *buf, uint32_t room, bool cleared, uint64_t at, uint64_t *due, const char **why) {
+    CHECK(room == 4096 || room == 8192);
+    CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM) >= 8192, room == 8192);      // it is there, and only then
+    bool beside = false;                // the buffer and its size belong together: the one beside a program's memory has 4 KB
+    for (unsigned i = 0; i < CORE1_PLACES; i++)
+        beside = beside || (tasks[i] && buf == tasks[i]->aside->data);
+    CHECK_EQ(beside, room == 4096);
+    memset(buf, 0xa5, room);            // nobody counts on what an earlier step left
+    codeload_step_t is = __real_codeload_step(c, l, buf, room_is && room_is < room ? room_is : room, cleared, at, due, why);
+    *(room == 8192 ? &steps_large : &steps_small) += 1;
+    later_large += is == CODELOAD_LATER && room == 8192;
+    return is;
+}
 static bool no_hash;
 bool __real_filehash_begin(filehash_t *h);
 bool __wrap_filehash_begin(filehash_t *h);
@@ -938,7 +959,7 @@ TEST(loads_in_shares) {
 }
 
 static uint64_t read_from;
-static unsigned read_calls, read_ends, read_across;
+static unsigned read_calls, read_ends, read_across, read_block = 4096;
 
 static fs_err_t seek_seen(fs_file_store_t *f, uint64_t pos) {
     read_from = pos;
@@ -946,15 +967,17 @@ static fs_err_t seek_seen(fs_file_store_t *f, uint64_t pos) {
 }
 static fs_err_t read_seen(fs_file_store_t *f, void *buf, size_t n, size_t *got) {
     read_calls++;
-    read_ends += (read_from + n) % 4096 == 0;
-    read_across += n && read_from / 4096 != (read_from + n - 1) / 4096;
+    read_ends += (read_from + n) % read_block == 0;
+    read_across += n && read_from / read_block != (read_from + n - 1) / read_block;
     return fs_mem_backend.read(f, buf, n, got);
 }
 
-// No read of the program goes across two of the file's blocks, which would be three card commands: its
+// No read of the program goes across a multiple of what is read at once, which would be more card commands: its
 // parts begin anywhere in the file.
-TEST(loads_block_by_block) {
+static void block_by_block(unsigned block) {
     fresh();
+    read_block = block;
+    sram_free = block == 8192 ? SIZE_MAX : 0;
     native("native /prog");
     load_piece_t data = { 0 };
     unsigned n = 0;
@@ -991,10 +1014,15 @@ TEST(loads_block_by_block) {
     loaded();
     CHECK_EQ(read_across, 0);
     CHECK(read_ends > 0);
-    CHECK(read_calls <= 2 + LOAD_PIECES + file_len / 4096);     // two for the header, one per part and block
+    CHECK(read_calls <= 2 + LOAD_PIECES + file_len / block);    // two for the header, one per part and block
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!step(false));
     nothing_held();
+    sram_free = SIZE_MAX;
+}
+TEST(loads_block_by_block) {
+    block_by_block(4096);
+    block_by_block(8192);
 }
 
 static void elf(const char *name) {     // in place of the program fresh() put there
@@ -4690,7 +4718,8 @@ static fs_err_t read_counted(fs_file_store_t *f, void *buf, size_t n, size_t *go
 
 enum { L_USE, L_TWO, L_ONE };
 static const char *const lib_files[] = { "use", "libtwo.so.1", "libone.so.1" };
-static uint8_t of_lib_file[3][4096];
+#define LIB_MAX 24576
+static uint8_t of_lib_file[3][LIB_MAX];
 static size_t lib_len[3];
 
 static const char *lib_path(int i) {
@@ -4737,7 +4766,7 @@ static void hash_again(uint8_t *f, size_t n) {
 }
 
 // The program in place i has all of itself and its libraries, and each library's code is where the box may read and run it.
-static bool libs_right(unsigned i, uint8_t files[3][4096]) {
+static bool libs_right(unsigned i, uint8_t files[3][LIB_MAX]) {
     if (!is_loaded(i))
         return false;
     const load_t *l = &tasks[i]->at;
@@ -4836,7 +4865,7 @@ TEST(a_library_changed_in_a_pc) {
         libs_fresh();
         native("native /var/bin/use");
         load_all();
-        uint8_t now_there[3][4096];
+        uint8_t now_there[3][LIB_MAX];
         memcpy(now_there, of_lib_file, sizeof now_there);
         load_t at;
         const char *why;
@@ -4884,7 +4913,7 @@ TEST(a_library_replaced) {
         libs_fresh();
         native("native /var/bin/use");
         load_all();
-        uint8_t newer[3][4096];
+        uint8_t newer[3][LIB_MAX];
         memcpy(newer, of_lib_file, sizeof newer);
         for (size_t i = 0; i + 4 < lib_len[L_ONE]; i++)
             if (!memcmp(newer[L_ONE] + i, "the first", 9))
@@ -5165,7 +5194,7 @@ TEST(a_library_and_a_program_of_the_same_bytes) {
     enum { NAMES = 0x120, NOTE = 0x180, DYNAMIC = NOTE + 28, PROGRAMS_NOTE = 0x240 };
     for (int first = 0; first < 2; first++) {       // the program first, or the library
         libs_fresh();
-        uint8_t files[3][4096], both[4096];
+        uint8_t files[3][LIB_MAX], both[4096];
         memcpy(files, of_lib_file, sizeof files);
         uint8_t *f = files[L_ONE];
         uint32_t code[8], dynamic[8], note[8], old[64], is[64] = { 0 }, n = 8;       // the first eight words: the hash
@@ -5300,7 +5329,169 @@ TEST(no_memory_for_a_library) {
     printf("short of memory: %u of 23 starts refused\n", refused);
     CHECK(refused > 1);
 }
+// A program and libraries of several reads: their data made longer, with a pattern.
+static void longer(int i, uint32_t more) {
+    uint8_t *f = of_lib_file[i];
+    uint32_t last = 0, s[8];
+    for (uint32_t at = 52; at < 52 + 32u * f[44]; at += 32) {
+        memcpy(s, f + at, sizeof s);
+        if (s[0] == 1 && s[1])
+            last = at;
+    }
+    CHECK(last);
+    memcpy(s, f + last, sizeof s);
+    uint32_t end = s[1] + s[4];
+    CHECK(end <= lib_len[i] && lib_len[i] + more <= LIB_MAX);
+    memmove(f + end + more, f + end, lib_len[i] - end);
+    for (uint32_t k = 0; k < more; k++)
+        f[end + k] = (uint8_t)(k * 7 + k / 251 + (uint32_t)i);
+    s[4] += more;
+    s[5] += more;
+    memcpy(f + last, s, sizeof s);
+    lib_len[i] += more;
+    hash_again(f, lib_len[i]);
+    put_lib(i, f, lib_len[i]);
+}
+// ... and its code, so that its data begins that much later. What it refers to is wrong then: nothing here is linked or run.
+static void longer_code(int i, uint32_t more) {
+    uint8_t *f = of_lib_file[i];
+    uint32_t code[8], data[8], a = 52, b = 52 + 32;
+    memcpy(code, f + a, sizeof code);
+    memcpy(data, f + b, sizeof data);
+    CHECK(more % 32 == 0 && code[0] == 1 && data[0] == 1 && !code[1] && code[4] == data[1] && lib_len[i] + more <= LIB_MAX);
+    memmove(f + data[1] + more, f + data[1], lib_len[i] - data[1]);
+    for (uint32_t k = 0; k < more; k++)
+        f[data[1] + k] = (uint8_t)(k * 5 + k / 241 + (uint32_t)i);
+    code[4] += more, code[5] += more;
+    data[1] += more, data[2] += more, data[3] += more;
+    memcpy(f + a, code, sizeof code);
+    memcpy(f + b, data, sizeof data);
+    lib_len[i] += more;
+    hash_again(f, lib_len[i]);
+    put_lib(i, f, lib_len[i]);
+}
+static void large_libs(void) {
+    libs_fresh();
+    longer(L_USE, 19000);
+    longer(L_TWO, 17004);
+    longer(L_ONE, 20400);
+}
+static void starts_right(void) {
+    native("native /var/bin/use");
+    CHECK(!failed);
+    if (room_is)
+        tick = 0;                       // small pieces: many in one pass
+    load_all();
+    CHECK(libs_right(0, of_lib_file));
+    ends_at(0);
+    nothing_held();
+}
+
+// What is read at once may be of any size, and another one in the middle of a file: the same program is there.
+TEST(large_files_in_any_pieces) {
+    large_libs();
+    steps_large = steps_small = later_large = 0;
+    starts_right();
+    CHECK(steps_large > 9 && !steps_small);
+    large_libs();
+    sram_free = 0;
+    steps_large = 0;
+    starts_right();
+    CHECK(!steps_large && steps_small > 15);
+    for (unsigned pass = 0; pass < 24; pass++)          // the SRAM gets short after some passes, or is there again
+        for (int first = 0; first < 2; first++) {
+            large_libs();
+            sram_free = first ? SIZE_MAX : 0;
+            steps_large = steps_small = 0;
+            native("native /var/bin/use");
+            clears(0);
+            for (unsigned k = 0; k < pass; k++)
+                native_poll();
+            sram_free = first ? 0 : SIZE_MAX;
+            load_all();
+            CHECK(libs_right(0, of_lib_file));
+            CHECK(pass < 2 || pass > 6 || (steps_large && steps_small));
+            ends_at(0);
+            nothing_held();
+        }
+    sram_free = SIZE_MAX;
+    large_libs();
+    uint32_t note = 0;
+    for (uint32_t at = 52; at < 52 + 32u * of_lib_file[L_ONE][44]; at += 32)
+        if (of_lib_file[L_ONE][at] == 4)
+            memcpy(&note, of_lib_file[L_ONE] + at + 4, 4);
+    CHECK(note);
+    for (uint32_t cut = 0; cut <= 32; cut++) {          // a library's hash across the end of a piece
+        large_libs();
+        room_is = note + LOAD_LIB_HASH + cut;
+        starts_right();
+    }
+    uint32_t seed = 7;
+    for (unsigned i = 0; i < 300; i++) {
+        large_libs();
+        native("native /var/bin/use");
+        unsigned waits = i % 40;
+        for (unsigned k = 0; k < 400 && !is_loaded(0); k++) {
+            seed = seed * 1103515245u + 12345u;
+            room_is = 1 + (seed >> 16) % 8192;
+            sram_free = seed >> 30 ? SIZE_MAX : 0;
+            if (k == waits) {                           // core 1 clears the memory only now: nothing may be there yet
+                core1_span_t d = tasks[0]->at.mem.data;
+                memset((void *)(uintptr_t)d.start, 0, d.end - d.start);
+                clears(0);
+            }
+            native_poll();
+        }
+        CHECK(libs_right(0, of_lib_file));
+        ends_at(0);
+        nothing_held();
+    }
+    room_is = 0;
+    sram_free = SIZE_MAX;
+    CHECK(later_large > 100);
+}
+
+// Data that begins after the first 4 KB of a piece waits for core 1's clearing too.
+TEST(data_late_in_a_piece) {
+    for (uint32_t more = 0; more <= 12288; more += 1024) {
+        libs_fresh();
+        for (int i = 0; i < 3; i++)
+            longer_code(i, more);
+        native("native /var/bin/use");
+        CHECK(!failed);
+        for (unsigned k = 0; k < 50; k++)
+            native_poll();
+        CHECK(!is_loaded(0));
+        core1_span_t d = tasks[0]->at.mem.data;
+        memset((void *)(uintptr_t)d.start, 0, d.end - d.start);
+        load_all();
+        CHECK(libs_right(0, of_lib_file));
+        ends_at(0);
+        nothing_held();
+    }
+}
+
+// The larger piece is taken only if so much stays free that a login and a connection have room besides, also one that is opening.
+TEST(a_larger_read_leaves_room) {
+    for (unsigned opening = 0; opening < 3; opening++) {
+        size_t least = 8192 + (size_t)HEAP_RESERVE * (2 + opening);
+        heap_reserve_opening(opening);
+        for (int enough = 0; enough < 2; enough++) {
+            large_libs();
+            sram_free = least - !enough;
+            steps_large = steps_small = 0;
+            starts_right();
+            CHECK(enough ? steps_large && !steps_small : steps_small && !steps_large);
+        }
+    }
+    heap_reserve_opening(0);
+    sram_free = SIZE_MAX;
+}
+
 static void with_libraries(void) {
+    RUN(large_files_in_any_pieces);
+    RUN(data_late_in_a_piece);
+    RUN(a_larger_read_leaves_room);
     RUN(a_program_with_libraries);
     RUN(a_library_is_read_once);
     RUN(a_library_changed_in_a_pc);
@@ -5798,7 +5989,7 @@ TEST(libraries_from_flash) {
 // Two copies as long as each other of one library, the newer one written later: the older library finds its own at once.
 TEST(two_versions_of_a_library) {
     libs_fresh();
-    static uint8_t newer[3][4096];
+    static uint8_t newer[3][LIB_MAX];
     memcpy(newer, of_lib_file, sizeof newer);
     fs_backend_t seen = fs_mem_backend;
     seen.read = read_counted;
@@ -6410,6 +6601,228 @@ TEST(replaced_while_it_is_copied) {
     all_over();
 }
 
+#ifdef SOS_SHARED_LIBS
+// --- the card goes, or another one comes, while copies are written ---
+
+// What is on the card, and what another one has in its place: as long, and with one byte of each file's code changed.
+static struct { const char *path; const uint8_t *is[2]; size_t len; unsigned mode; } on_card[3];
+static unsigned on_card_n;
+static uint8_t other_card[3][LIB_MAX];
+static void put_card(int version) {
+    for (unsigned i = 0; i < on_card_n; i++) {
+        CHECK_EQ(fs_mem_put(on_card[i].path, on_card[i].is[version], on_card[i].len), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, on_card[i].path, on_card[i].mode), FS_OK);
+    }
+}
+
+// A program and its two libraries: three copies of a sector each.
+static void three_files(void) {
+    libs_fresh();
+    memcpy(other_card, of_lib_file, sizeof other_card);
+    for (int i = 0; i < 3; i++) {
+        uint8_t *f = other_card[i];
+        uint32_t at = 52, from, len;
+        while (at < 52 + 32u * f[44] && !(f[at] == 1 && (f[at + 24] & 1)))      // what is loaded and can run
+            at += 32;
+        memcpy(&from, f + at + 4, 4);
+        memcpy(&len, f + at + 16, 4);
+        f[from + len - 1] ^= 1;
+        if (i != L_USE)
+            hash_again(f, lib_len[i]);
+        on_card[i].path = lib_path(i);
+        on_card[i].is[0] = of_lib_file[i];
+        on_card[i].is[1] = f;
+        on_card[i].len = lib_len[i];
+        on_card[i].mode = i == L_USE ? 0755 : 0644;
+    }
+    on_card_n = 3;
+}
+
+// A program with 10 KB of constants behind its code: one copy of several sectors, so it can be cut off within.
+static void a_large_file(void) {
+    enum { CONSTANTS = 10 * 1024, AT = 0x800 };
+    shared_fresh();
+    const uint32_t from = (uint32_t)(file_len + 31) & ~31u, constants[8] = { 1, from, AT, AT, CONSTANTS, CONSTANTS, 4, 4 };
+    CHECK(from + CONSTANTS <= sizeof versions[0]);
+    for (unsigned v = 0; v < 2; v++) {
+        put_version("/var/bin/x", v, 0755);
+        memset(versions[v] + file_len, 0, from - file_len);
+        memcpy(versions[v] + 52 + 32, constants, sizeof constants);             // in place of its data
+        for (uint32_t i = 0; i < CONSTANTS; i++)
+            versions[v][from + i] = (uint8_t)(i * 7 + i / 251 + 1);
+        on_card[0].is[v] = versions[v];
+    }
+    on_card[0].path = "/var/bin/x";
+    on_card[0].len = from + CONSTANTS;
+    on_card[0].mode = 0755;
+    on_card_n = 1;
+    put_card(0);
+}
+
+// One pass of the main loop, when the last one asked for it. False: nothing more is asked for.
+static bool one_pass(void) {
+    due_at = UINT64_MAX;
+    in_loop = true;
+    native_poll();
+    in_loop = false;
+    now = due_at != UINT64_MAX && due_at > now ? due_at : now;
+    return due_at != UINT64_MAX;
+}
+
+// The code of each part that was loaded, by its key: what a copy with that key has to have.
+static struct { uint8_t key[PARTS_HASH], code[32768]; uint32_t len; } code_seen[6];
+static unsigned codes_seen;
+static void note_loaded(void) {
+    part_t *p;
+    for (unsigned i = 0; (p = parts_at(i)); i++) {
+        bool known = false;
+        for (unsigned k = 0; k < codes_seen; k++)
+            known = known || !memcmp(code_seen[k].key, p->hash, PARTS_HASH);
+        if (known || !p->ready)
+            continue;
+        CHECK(codes_seen < 6 && p->code <= sizeof code_seen[0].code);
+        memcpy(code_seen[codes_seen].key, p->hash, PARTS_HASH);
+        memcpy(code_seen[codes_seen].code, bytes(p->at), p->code);
+        code_seen[codes_seen++].len = p->code;
+    }
+}
+// How many copies are marked as whole. Each has all its bytes.
+static unsigned whole_copies(void) {
+    unsigned n = 0;
+    const codearea_copy_t *c;
+    for (unsigned i = 0; codecopy_area() && (c = codearea_list(codecopy_area(), i)); i++) {
+        bool right = false;
+        if (c->state != CODEAREA_GOOD)
+            continue;
+        for (unsigned k = 0; k < codes_seen; k++)
+            right = right || (!memcmp(code_seen[k].key, c->hash, PARTS_HASH) && !memcmp(code_seen[k].code, code_of(c), code_seen[k].len));
+        CHECK(right);
+        n++;
+    }
+    return n;
+}
+
+static void mount_card(void) {
+    fs_why_t why;
+    const char *is, *no;
+    CHECK_EQ(fs_mount(&why, &is, &no), FS_MOUNTED);
+}
+
+typedef enum { PULLED, FORMATTED, ANOTHER, SAME_NUMBERS, PUT_BACK, CARD_EVENTS } card_event_t;
+static void card_event(card_event_t e) {
+    static uint8_t work[FS_MEM_FORMAT_WORK];
+    fs_why_t why;
+    fs_id_t was[3] = { 0 };
+    if (e == PULLED || e == FORMATTED) {
+        fs_unmount();
+        (void)one_pass();               // the loop goes on between the steps of `sd format`
+        if (e == FORMATTED) {
+            CHECK_EQ(fs_format(work, sizeof work, &why), FS_OK);
+            (void)one_pass();
+            mount_card();
+        }
+    } else if (e == ANOTHER) {
+        fs_mem_card_change(false);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+        put_card(1);
+    } else {                            // the same card, as it was or changed in a PC: every file has its number, size and time
+        fs_stat_t st;
+        for (unsigned i = 0; i < on_card_n; i++) {
+            CHECK_EQ(fs_stat(&FS_SYSTEM, on_card[i].path, &st), FS_OK);
+            was[i] = st.id;
+        }
+        fs_mem_card_change(true);
+        if (e == SAME_NUMBERS)
+            put_card(1);
+        for (unsigned i = 0; i < on_card_n; i++) {
+            CHECK_EQ(fs_stat(&FS_SYSTEM, on_card[i].path, &st), FS_OK);
+            CHECK(st.id.ino == was[i].ino && st.id.gen == was[i].gen && st.size == on_card[i].len);
+        }
+    }
+}
+
+// The writer copies from memory and reads nothing of the card. So a copy is right in all its bytes or isn't marked as whole, whenever
+// the card goes; and what is started from the next card has that card's code, also if its files have the same numbers as the old ones.
+static bool card_right(unsigned i, bool large, int version) {
+    return large ? is_loaded(i) && version_of(i) == version : libs_right(i, version ? other_card : of_lib_file);
+}
+static void card_changes(bool large) {
+    const char *const line = large ? "native /var/bin/x" : "native /var/bin/use";
+    unsigned cut[CARD_EVENTS] = { 0 }, done[CARD_EVENTS] = { 0 }, within = 0;
+    for (int e = 0; e < CARD_EVENTS; e++)
+        for (int stays = 0; stays < 2; stays++)
+            for (unsigned at = 0;; at++) {
+                writer_fresh();
+                if (large)
+                    a_large_file();
+                else
+                    three_files();
+                now = 5000000000;
+                tick = 0;
+                fs_backend_t counted = fs_mem_backend;
+                counted.read = read_counted;
+                fs_init(&counted);
+                codes_seen = 0;
+                native(line);
+                load_all();
+                CHECK(card_right(0, large, 0));
+                note_loaded();
+                CHECK_EQ(codes_seen, on_card_n);
+                if (!stays)
+                    ends_at(0);
+                codecopy_rest(false);
+                read_bytes = 0;
+                bool more = true;
+                for (unsigned i = 0; i < at && more; i++)
+                    more = one_pass();
+                const bool writes = codecopy_area() && codearea_writing(codecopy_area());
+                const unsigned before = whole_copies();
+                within += writes && codecopy_area()->sector > 0 && e <= ANOTHER;
+                card_event((card_event_t)e);
+                main_loop(200);
+                const unsigned after = whole_copies();
+                CHECK_EQ(read_bytes, 0);                            // not of the old card, and not of the new one
+                CHECK(codecopy_area() == NULL || !codearea_writing(codecopy_area()));
+                if (e == PULLED || e == FORMATTED || e == ANOTHER)  // for nobody: at most the one is finished that was nearly done
+                    CHECK(after <= before + writes);
+                cut[e] += writes && after == before;
+                done[e] += after > before;
+                CHECK(!stays || card_right(0, large, 0));        // who runs goes on with what it has
+
+                // The next card, and starts from it. Each gives one file its copy, so the fourth can run from flash.
+                if (e == PULLED)
+                    mount_card();
+                if (e == PULLED || e == FORMATTED) {
+                    fs_mem_card_change(false);
+                    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+                    put_card(1);
+                }
+                for (int k = 0; k < 4; k++) {
+                    const unsigned i = (unsigned)stays;
+                    native(line);
+                    load_all();
+                    CHECK(card_right(i, large, e != PUT_BACK));
+                    if (k == 3)
+                        CHECK(from_flash(i) || stays);      // a file as long as that of who runs is compared with that one alone
+                    note_loaded();
+                    ends_at(i);
+                    main_loop(200);
+                    (void)whole_copies();
+                }
+                all_over();
+                if (!more)
+                    break;
+                CHECK(at < 200);
+                if (at >= 200)
+                    return;
+            }
+    CHECK(cut[PULLED] && cut[FORMATTED] && cut[ANOTHER] && done[SAME_NUMBERS] && done[PUT_BACK]);
+    CHECK(!large || within > 10);       // with some sectors written and others not
+}
+TEST(the_card_changes_during_a_copy) { card_changes(false); }
+TEST(the_card_changes_within_a_copy) { card_changes(true); }
+#endif
+
 // What was loaded right before that gets its copy afterwards, without another start.
 TEST(loaded_before_it_is_emptied) {
     writer_fresh();
@@ -6546,6 +6959,8 @@ static void with_copies(void) {
     RUN(replaced_while_it_is_copied);
     RUN(it_cannot_be_written);
 #ifdef SOS_SHARED_LIBS
+    RUN(the_card_changes_during_a_copy);
+    RUN(the_card_changes_within_a_copy);
     RUN(copies_of_a_program_and_its_libraries);
 #endif
     RUN(it_runs_from_flash);
@@ -6578,7 +6993,7 @@ TEST(in_any_order) {
     shared_fresh();
     int had[CORE1_PLACES];
     unsigned version = 0;
-    for (unsigned i = 0; i < 20000; i++) {
+    for (unsigned i = 0; i < 40000; i++) {
         seed = seed * 1103515245u + 12345u;
         unsigned x = seed >> 16, u = x % CORE1_PLACES, what = x / CORE1_PLACES % 16;
         tick = 0;
@@ -6591,7 +7006,8 @@ TEST(in_any_order) {
             }
         } else if (what == 3) {
             version = (version + 1) % 3;
-            put_version(x & 4096 ? "/var/bin/x" : "/var/bin/y", version, 0755);
+            put_version("/var/bin/new", version, 0755);         // as an update does it: who reads the old one goes on with that
+            CHECK_EQ(fs_rename(&FS_SYSTEM, "/var/bin/new", x & 4096 ? "/var/bin/x" : "/var/bin/y", true), FS_OK);
         } else if (what == 4) {
             chip_busy = x & 4096;
         } else if (what < 7 && tasks[u]) {
@@ -6603,7 +7019,10 @@ TEST(in_any_order) {
                 step(false);
                 CHECK(!tasks[u]);
             }
-        } else if (what == 7 && x & 2048) {
+        } else if (what == 7 && !(x & 2048)) {
+            sram_free = x & 4096 ? SIZE_MAX : 0;
+            room_is = x & 8192 ? 1500 + seed % 2500 : 0;
+        } else if (what == 7) {
             copies += copy_all();
 #if CODECOPY
             codecopy_rest(x & 1024);
@@ -6629,6 +7048,8 @@ TEST(in_any_order) {
     CHECK(loads > 500 && shared > 500);
     printf("%u copies made, %u starts from flash\n", copies, from_flash);
     CHECK(!CODECOPY || (copies && from_flash > 100));
+    sram_free = SIZE_MAX;
+    room_is = 0;
     all_over();
 }
 

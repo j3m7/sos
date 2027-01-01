@@ -13,7 +13,7 @@ firmware's own, in `../src`. A firmware built with `SOS_FEATURE_NATIVE` runs the
 | `libc/` | the C library: musl's files in `musl/`, the layer over SOS's calls in `sos.c` and `musl/sos/`, the beginning of a program in `start.c`, the heap in `heap/` |
 | `examples/` | small programs, the firmware's test files among them; in `examples/libc/`, with the library |
 | `view/` | SOS's own full-screen list, pager and editor for a program: with a typed line and rows of its own. `libscreen.h` is what a program sees of it, as a shared library; mail and irc use it, and `tests/ui.c` is an example. `files.sh` says what such a program is built with |
-| `tests/` | `programs.sh` builds the examples, `hostile/`, programs that try to get out, and `net/`, a download for a board (it and `hostile/bad_net.c` need the network); `libc.sh` tests the library, `self.sh` the compiler as a program: it makes itself, and its package; `screen.sh` the screen calls, `views.sh` the full-screen views; `self-board.py` the compiler making itself on a board, by hand; `ends-board.py` how programs end on a board, by hand; `two-board.py` two programs, and four, at once on a board, by hand; `kill-board.py` `kill` for scripts and a card job on a board, by hand; `compare-board.py` the programs of two compilers or two C libraries beside each other on a board, by hand, with `compare-kit.sh`, which builds them, and `compare-standin.sh`, which tries the script without a board |
+| `tests/` | `programs.sh` builds the examples, `hostile/`, programs that try to get out, and `net/`, a download for a board (it and `hostile/bad_net.c` need the network); `libc.sh` tests the library, `self.sh` the compiler as a program: it makes itself, and its package; `screen.sh` the screen calls, `views.sh` the full-screen views; `self-board.py` the compiler making itself on a board, by hand; `ends-board.py` how programs end on a board, by hand; `two-board.py` two programs, and four, at once on a board, by hand; `kill-board.py` `kill` for scripts and a card job on a board, by hand; `compare-board.py` the programs of two compilers or two C libraries beside each other on a board, by hand, with `compare-kit.sh`, which builds them, and `compare-standin.sh`, which tries the script without a board; `hard-cases.py` the hardest cases for the compiler, over 500, each against what GCC and clang say, in the emulator and on a board, by hand |
 | `tools/build-cc.sh` | downloads the pinned sources of our compiler and builds it for this PC; in `cc`'s source package it takes those there |
 | `tools/cc.sh` | compiles a program for SOS; with `--libc`, with the library `tools/libc.sh` built |
 | `tools/gcc.sh` | the same with GCC, without the C library: an ELF file ([docs/design/program-file.md](../docs/design/program-file.md)) |
@@ -42,6 +42,12 @@ What it hasn't, it refuses with a message:
 - in assembler `ldr r0, =x` and `adr`; functions marked `naked`;
 - constructors and destructors with a priority;
 - object files for another processor, or that pass floats in registers of the FPU (`-mfloat-abi=hard`).
+
+Atomic operations (`<stdatomic.h>`) are plain loads and stores in programs for SOS: `-mplain-atomics`, which `cc` on a board and `tools/cc.sh`
+turn on. A program's data is in PSRAM, where the processor's own `ldrex` and `strex` never succeed. The plain ones are right as long as a
+program has one thread, no signal handlers and no memory that others write to. The compiler by itself links the real ones, for code whose
+variables are in the chip's SRAM: `-mno-plain-atomics` on a board. GCC puts the real ones into the code; `tools/apart.py`, which
+`tools/gcc.sh` runs, refuses a program that has any, unless told that they are meant (`-with-strex`).
 
 Constructors and destructors run in programs with the C library only (`tools/cc.sh` without `--libc` leaves them out).
 

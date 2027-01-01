@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, aeabi.c, dates.c, more.c, stdio.c, ends.c, numbers.c, walk.c, maths.c, sqrt.c and sqrtf-all.c with the PC's library and, in
+# libc.sh <compiler's directory>: tests/libc/check.c, plain.c, aeabi.c, dates.c, more.c, stdio.c, ends.c, numbers.c, walk.c, maths.c, sqrt.c, sqrtf-all.c and atomics.c with the PC's library and, in
 # the emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours. The outputs must agree.
 # edges.c, ours alone, must print edges.txt; heap.c looks into the heap; connect.c has a connection. starts.c: constructors and destructors.
 # maths.c and sqrt.c run once more there, with a model of the double-precision coprocessor (tools/dcp.py).
@@ -50,6 +50,17 @@ for lib in out/libc.a out/so/library.a; do
     [ "$n" = 12 ] || { echo "$lib: $n of the 12 __aeabi_mem functions"; failed=1; }
 done
 diff "$work/pc" "$work/sos" && echo "aeabi: $(wc -l < "$work/pc") lines agree" || failed=1
+# Atomic operations: in the emulator strex never stores, as in PSRAM. The compiler's own, which use it, are refused in a finished program.
+gcc -w -O1 tests/libc/atomics.c -o "$work/atomics"
+"$work/atomics" > "$work/pc"
+tools/cc.sh "$tcc" --libc -O2 tests/libc/atomics.c -o out/atomics-O2
+timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/atomics-O2 > "$work/sos" || true
+diff "$work/pc" "$work/sos" && python3 -I tools/apart.py out/atomics-O2 && echo "atomics: $(wc -l < "$work/pc") lines agree" || failed=1
+if [ -n "${SOS_SHARED-1}" ]; then
+    tools/cc.sh "$tcc" --libc -O2 tests/libc/atomics.c "$tcc/thumb-libtcc1.a" -o "$work/strex"      # before the plain ones
+    python3 -I tools/apart.py -only-strex "$work/strex" > "$work/said" && { echo "apart.py passes a program with strex"; failed=1; }
+    grep -q ': strex at ' "$work/said" || { echo "apart.py doesn't say where strex is"; failed=1; }
+fi
 # Dates in zones north and south of the equator, without daylight saving time and with one that is behind, and the locale.
 gcc -w -O1 -D_GNU_SOURCE tests/libc/dates.c -o "$work/dates"
 for level in "${levels[@]}"; do

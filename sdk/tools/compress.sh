@@ -42,6 +42,6 @@ mapfile -t names < <(sed 's/#.*//; s/ .*//; /^$/d' compress/offers.txt)
 { echo '{ global:'; printf '%s;\n' "${names[@]}"; echo 'local: *; };'; } > out/compress/names
 "${cc[@]}" -c start/lib_note.c -o out/compress/note.o
 "$tcc/thumb-tcc" "-B$tcc" -nostdlib -shared -Wl,-soname=libcompress.so.1 -Wl,--version-script=out/compress/names "${names[@]/#/-Wl,-u,}" \
-    out/compress/note.o out/libz.a out/libc.so.1 "$tcc/thumb-libtcc1.a" -o out/libcompress.so.1
+    out/compress/note.o out/libz.a out/libc.so.1 "$tcc/thumb-plain-atomics.a" "$tcc/thumb-libtcc1.a" -o out/libcompress.so.1
 chmod 644 out/libcompress.so.1
 python3 tools/lib-hash.py out/libcompress.so.1

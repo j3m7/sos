@@ -110,6 +110,7 @@ typedef struct {
     uint64_t wrote;                 // of it, the current file's
     bool placing;                   // more is to do for the current entry: extract_entry_more()
     extract_stage_t stage;          // and what (while `placing`)
+    bool cleared;                   // something in its way was removed: not a second time
     size_t parent_at;               // and where in dest its directories are known to exist up to
     bool out_open;                  // the current entry's .part is open
     bool replace;                   // and it may replace an existing file at its end

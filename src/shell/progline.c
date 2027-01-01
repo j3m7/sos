@@ -16,6 +16,7 @@
 
 #define ELLIPSIS "..."
 
+#ifndef SOS_PROGRAM                      // a program asks SOS for the line (SOS_CALL_PROGRESS)
 void progline_start(progline_t *p, shell_t *sh, bool want) {
     p->on = want && shell_has_terminal(sh) && !shell_output_piped(sh) && !shell_errors_kept(sh);
     p->drawn = false;
@@ -119,6 +120,8 @@ void progline_clear(progline_t *p, shell_t *sh) {
         shell_term_ctl(sh, "\r\x1b[K");
     p->drawn = false;
 }
+
+#endif
 
 unsigned progline_rate_kbs(uint64_t bytes, uint64_t us) {
     return us ? (unsigned)(bytes * 1000000 / 1024 / us) : 0;
