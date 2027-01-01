@@ -91,11 +91,17 @@ static uint32_t note_at(const uint8_t *head, uint64_t file, uint32_t bytes, cons
 
 uint32_t elf_note_at(const uint8_t *head, uint64_t file, const char **why) { return note_at(head, file, ELF_NOTE, why); }
 
+bool elf_private(const uint8_t *more) {
+    note_t n;
+    memcpy(&n, more, sizeof n);
+    return n.finds & SOS_NOTE_PRIVATE;
+}
+
 static const char *note(note_t *n, const uint8_t *more, bool lib) {
     memcpy(n, more, sizeof *n);
     if (n->name_len != 4 || n->len != (lib ? 44 : 12) || n->type != 1 || memcmp(n->name, "SOS", 4))
         return NOT_OURS;
-    if (n->calls != ELF_CALLS || n->finds)
+    if (n->calls != ELF_CALLS || (n->finds & ~SOS_NOTE_PRIVATE))
         return "the program is built for another version of SOS";
     return NULL;
 }

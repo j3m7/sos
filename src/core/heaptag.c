@@ -339,11 +339,21 @@ void *heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     return heap_alloc_reserved_in(tag, cls, n);
 }
 
+#ifdef SOS_CODE_IN_FLASH
+bool (*heap_psram_short)(void);
+static bool gives_way(void) { return heap_psram_short && heap_psram_short(); }
+#else
+static bool gives_way(void) { return false; }
+#endif
+
 void *heap_alloc_from(heap_tag_t tag, heap_pool_t pool, size_t n) {
     if (pool == HEAP_POOL_SRAM)
         return heap_alloc(tag, n);
     // HEAP_NET never in PSRAM: as allowed() rules for HEAP_BULK (a test build stops).
-    return allowed(tag, HEAP_BULK) == HEAP_BULK ? bulk_ps(tag, n, false) : NULL;
+    if (allowed(tag, HEAP_BULK) != HEAP_BULK)
+        return NULL;
+    void *p = bulk_ps(tag, n, false);
+    return p || !gives_way() ? p : bulk_ps(tag, n, false);
 }
 
 void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n) {
@@ -361,13 +371,15 @@ void *heap_alloc_psram_top(heap_tag_t tag, size_t n) {
     if (allowed(tag, HEAP_BULK) != HEAP_BULK || !ps_ready())
         return NULL;
     void *p = psheap_alloc_top(n);
+    if (!p && gives_way())
+        p = psheap_alloc_top(n);
     if (p)
         grew(tag, HEAP_POOL_PSRAM, psheap_usable(p));
     return p;
 }
 
 bool heap_psram_top_fits(size_t n) {
-    return ps_ready() && psheap_top_fits(n);
+    return ps_ready() && (psheap_top_fits(n) || (gives_way() && psheap_top_fits(n)));
 }
 
 bool heap_pool_ready(heap_pool_t pool) {

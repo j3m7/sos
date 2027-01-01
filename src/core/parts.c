@@ -9,7 +9,7 @@ static part_t parts[PARTS_MAX];
 static uint32_t last_serial;
 
 static bool of_length(const part_t *p, uint64_t file_len) {
-    return p->mem && p->file_len == file_len;
+    return p->mem && !p->retired && p->file_len == file_len;
 }
 
 parts_next_t parts_next(part_ref_t *r, uint64_t file_len) {
@@ -37,9 +37,11 @@ void parts_alone(part_ref_t *r) {
     r->own = true;
 }
 
-static part_t *same(uint64_t file_len, uint32_t code, const uint8_t hash[PARTS_HASH]) {
+// `compared`: the serial of one that will do though it is retired; 0: none.
+static part_t *same(uint64_t file_len, uint32_t code, const uint8_t hash[PARTS_HASH], uint32_t compared) {
     for (part_t *p = parts; p < parts + PARTS_MAX; p++)
-        if (of_length(p, file_len) && p->ready && p->code == code && !memcmp(p->hash, hash, PARTS_HASH))
+        if ((of_length(p, file_len) || (p->mem && p->serial == compared && p->file_len == file_len)) && p->ready && p->code == code &&
+            !memcmp(p->hash, hash, PARTS_HASH))
             return p;
     return NULL;
 }
@@ -58,7 +60,7 @@ static void link_to(part_ref_t *r, part_t *p, uint32_t id) {
 }
 
 bool parts_join(part_ref_t *r, uint32_t id, uint64_t file_len, uint32_t code, const uint8_t hash[PARTS_HASH]) {
-    part_t *p = r->part ? NULL : same(file_len, code, hash);
+    part_t *p = r->part ? NULL : same(file_len, code, hash, r->waits);
     if (p)
         link_to(r, p, id);
     else
@@ -67,7 +69,7 @@ bool parts_join(part_ref_t *r, uint32_t id, uint64_t file_len, uint32_t code, co
 }
 
 bool parts_join_file(part_ref_t *r, uint32_t id, part_t *p) {
-    if (r->part || !p->mem || !p->ready)
+    if (r->part || !p->mem || !p->ready || p->retired)
         return false;
     link_to(r, p, id);
     return true;
@@ -92,7 +94,7 @@ void *parts_loaded(part_ref_t *r, const uint8_t hash[PARTS_HASH]) {
     part_t *p = r->part;
     if (!p || p->ready)
         return NULL;
-    part_t *there = same(p->file_len, p->code, hash);     // not itself: that isn't ready
+    part_t *there = same(p->file_len, p->code, hash, 0);     // not itself: that isn't ready
     if (there) {
         uint32_t id = r->id;
         void *mem = parts_drop(r);
@@ -114,6 +116,10 @@ void *parts_move(part_ref_t *r, void *mem, uint32_t bytes, uint32_t at, const pa
     p->at = at;
     p->file = file;
     return had;
+}
+
+void parts_retire(part_t *p) {
+    p->retired = p->ready;
 }
 
 void *parts_drop(part_ref_t *r) {

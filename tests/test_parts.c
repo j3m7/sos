@@ -294,6 +294,25 @@ TEST(a_part_that_moves) {
     CHECK(parts_join(&two, 2, 1000, 3, hash_of(0)) && !parts_drop(&one) && parts_drop(&two) == b);
 }
 
+// It is retired: who has it keeps it, who was comparing with it gets it, and all others don't see it.
+TEST(a_retired_part) {
+    model_reset();
+    static uint8_t a[8], b[8];
+    static const part_file_t f = { .path = "/var/bin/x" };
+    part_ref_t one = { 0 }, two = { 0 }, three = { 0 };
+    CHECK(parts_new(&one, 1, 1000, a, 8, 4, 3, &f));
+    parts_retire(one.part);
+    CHECK(!one.part->retired);          // not while it is loaded
+    CHECK(!parts_loaded(&one, hash_of(0)));
+    CHECK_EQ(parts_next(&two, 1000), PARTS_COMPARE);
+    parts_retire(one.part);
+    CHECK_EQ(parts_next(&three, 1000), PARTS_LOAD);
+    CHECK(!parts_join_file(&three, 3, one.part));
+    CHECK(parts_join(&two, 2, 1000, 3, hash_of(0)) && two.part == one.part);
+    CHECK(parts_new(&three, 3, 1000, b, 8, 4, 3, &f) && !parts_loaded(&three, hash_of(0)) && three.part != one.part);
+    CHECK(!parts_drop(&one) && parts_drop(&two) == a && parts_drop(&three) == b);
+}
+
 TEST(what_lslib_says) {
     static const part_file_t libc = { .path = "/var/lib/libc.so.1" }, mail = { .path = "/var/bin/mail" }, tool = { .path = "/root/tools/x\ny" };
     static const uint8_t h1[PARTS_HASH] = { 0x3f, 0x9a, 0x0c, 0x21 }, h2[PARTS_HASH] = { 0xb8, 0x1e, 0x44, 0xd7 };
@@ -356,5 +375,6 @@ TEST_MAIN(
     RUN(one_that_is_ready_is_found_first);
     RUN(who_waits_stays_with_that_one);
     RUN(a_part_that_moves);
+    RUN(a_retired_part);
     RUN(what_lslib_says);
 )

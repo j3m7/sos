@@ -64,9 +64,11 @@ our compiler's objects, which checks our linker. It can't share code or leave it
 **Our note**, 28 bytes: name `SOS`, type 1, three words:
 1. the version of the calls ([native.md](native.md) §5), now 1;
 2. the heap the program wants in bytes, 0 for no wish;
-3. how it finds its data: 0, relative to PC. The loader refuses any other value, so §8 can add one.
+3. how it finds its data: 0, relative to PC. The loader refuses any other value but the mark below, so §8 can add one.
    Its highest bit (`SOS_NOTE_OWN_CODE`) is kept for a program whose code is never to be shared with other copies of it
    ([shared-code.md](shared-code.md) §5). Nothing sets or reads it yet, and a file that has it is refused.
+   The next bit (`SOS_NOTE_PRIVATE`), also in a library's note: no copy of this file's code is written to flash. It is for the
+   file's own code only: a marked program with an unmarked library keeps its own part out. Older firmware refuses such a file.
 
 It comes from the start code, not from the compiler: the version belongs to the headers a program was built with. A file without
 it is refused as "not built for SOS". A static Linux program would otherwise start, and fault.

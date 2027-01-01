@@ -114,7 +114,8 @@ static const char *take(codeload_t *c) {
     }
     strcpy(m->path, c->path);
     m->kept = NULL;
-    m->file = (part_file_t){ .ino = c->st.id.ino, .gen = c->st.id.gen, .size = c->st.size, .mtime = c->st.mtime.sec, .path = m->path };
+    m->file = (part_file_t){ .ino = c->st.id.ino, .gen = c->st.id.gen, .size = c->st.size, .mtime = c->st.mtime.sec, .path = m->path,
+                              .stays_out = load_private(c->is.more) };
     c->has->own = m;
     c->has->bytes = n;
     uint8_t *behind = (uint8_t *)m + label_bytes(c->path);
@@ -461,6 +462,7 @@ static codeload_step_t ends(codeload_t *c, const char **why) {
     if (c->what == LOADS || (its && !c->differs)) {
         give_memory(parts_loaded(&has->part, hash));
         keep_with_part(c);
+        codecopy_made();
         return CODELOAD_DONE;
     }
     if (checks(c)) {                    // another file's of the same length, which stays; or damaged

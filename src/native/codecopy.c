@@ -6,11 +6,16 @@
 #include <string.h>
 
 #include "core/codeflash.h"
+#include "core/flashop.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
+#include "core/loopwake.h"
+#include "native/codeload.h"
 #include "pico/time.h"
 
 #define FILES 32u                       // whose keys are remembered
+#define PATIENCE_MS 10000u              // so long the writer waits for its budget before it gives the memory back
+#define NEVER UINT64_MAX
 
 typedef struct {
     uint32_t ino, gen;
@@ -23,12 +28,18 @@ typedef struct {
     codearea_t area;
     seen_t seen[FILES];
     uint32_t uses;
+    codeload_has_t holds;               // the code that is being copied; none: nothing is
+    bool look;                          // there may be a part without a copy
+    uint64_t due_ms;                    // codearea_step()'s next
 } copies_t;
 static copies_t *all;
+static bool rests;
 
 codearea_t *codecopy_area(void) { return all ? &all->area : NULL; }
 
 void codecopy_forget(void) {
+    if (all)
+        codeload_give(&all->holds);
     heap_release(HEAP_NATIVE, all);
     all = NULL;
 }
@@ -41,6 +52,7 @@ static bool begin(void) {
         return false;
     memset(all, 0, sizeof *all);
     codearea_scan(&all->area, &codeflash_chip, time_us_64() / 1000);
+    heap_psram_short = codecopy_give_way;
     return true;
 }
 
@@ -61,12 +73,16 @@ codearea_copy_t *codecopy_take(const fs_stat_t *st, uint32_t code, uint32_t at, 
     return c;
 }
 
-void codecopy_unuse(codearea_copy_t *c) { codearea_unuse(&all->area, c); }
+void codecopy_unuse(codearea_copy_t *c) {
+    codearea_unuse(&all->area, c);
+    all->due_ms = 0;                    // it may have waited for that to go
+}
 
 uint32_t codecopy_at(const codearea_copy_t *c) { return CODEFLASH_WINDOW + codearea_code(c); }
 
 void codecopy_damaged(codearea_copy_t *c) {
     codearea_damaged(&all->area, c);
+    all->due_ms = 0;
 }
 
 uint32_t codecopy_lost(void) { return codeflash_map(); }
@@ -83,4 +99,104 @@ void codecopy_remember(const fs_stat_t *st, const uint8_t key[CODEAREA_HASH]) {
     }
     *s = (seen_t){ .ino = st->id.ino, .gen = st->id.gen, .used = ++all->uses };
     memcpy(s->key, key, sizeof s->key);
+}
+
+// --- the writer -----------------------------------------------------------------------------------------------------------
+
+static void from_part(void *of, uint32_t from, uint8_t *to, uint32_t n) {
+    memcpy(to, (const uint8_t *)(uintptr_t)(((const part_t *)of)->at + from), n);
+}
+
+static bool in_flash(const part_t *p) {
+    return p->at >= CODEFLASH_WINDOW && p->at - CODEFLASH_WINDOW < CODEAREA_BYTES;
+}
+
+// The path has the file yet that the code was read from: else the copy would be for nobody.
+static bool is_there(const part_file_t *f) {
+    fs_stat_t st;
+    return fs_stat(&FS_SYSTEM, f->path, &st) == FS_OK && st.id.ino == f->ino && st.id.gen == f->gen && st.size == f->size &&
+           st.mtime.sec == f->mtime;
+}
+
+// Begins with a part that has no copy, if there is one. The rest waits until that is done.
+static void begin_one(void) {
+    part_t *p;
+    all->look = false;
+    for (unsigned i = 0; (p = parts_at(i)); i++) {
+        if (!p->ready || p->retired || p->file->stays_out || in_flash(p))
+            continue;
+        const char *name = strrchr(p->file->path, '/');
+        codearea_new_t w = { .file_len = p->file_len, .at = p->at % CODEAREA_UNIT, .code = p->code,
+                             .name = name ? name + 1 : p->file->path, .source = from_part, .ctx = p };
+        memcpy(w.hash, p->hash, sizeof w.hash);
+        if (codearea_find(&all->area, w.file_len, w.at, w.code, w.hash) || !is_there(p->file) || !codearea_write(&all->area, &w))
+            continue;
+        if (parts_join_file(&all->holds.part, 0, p)) {
+            all->due_ms = 0;
+            return;
+        }
+        codearea_give_up(&all->area);
+    }
+}
+
+// It is written, or the area has given up.
+static void end_one(void) {
+    part_t *p = all->holds.part.part;
+    if (codearea_find(&all->area, p->file_len, p->at % CODEAREA_UNIT, p->code, p->hash)) {
+        parts_retire(p);
+        all->look = true;               // for the next one
+    }
+    codeload_give(&all->holds);
+}
+
+// What is there of it counts as free. The next start that loads something begins anew.
+static void give_up(void) {
+    codearea_give_up(&all->area);
+    codeload_give(&all->holds);
+}
+
+bool codecopy_give_way(void) {
+    if (!all || !all->holds.part.part || parts_users(all->holds.part.part) > 1)
+        return false;
+    give_up();
+    return true;
+}
+
+void codecopy_made(void) {
+    if (all)
+        all->look = true;
+}
+
+void codecopy_rest(bool rest) {
+    rests = rest;
+    if (!rest)
+        loop_due_now();                 // what was started meanwhile
+}
+
+void codecopy_poll(void) {
+    if (!all)
+        return;
+    const bool rest = rests || flashop_holding();
+    codearea_rest(&all->area, rest);
+    if (rest && all->holds.part.part)
+        give_up();
+    if (!rest && all->look && !all->holds.part.part)
+        begin_one();
+    const uint64_t now = time_us_64() / 1000;
+    if (now >= all->due_ms) {
+        uint8_t *buf = heap_alloc_reserved(HEAP_NATIVE, CODEAREA_SECTOR);      // SRAM: flash can't be read while it is written
+        uint64_t due = now + CODEAREA_PACE_MS;
+        if (buf && !codearea_step(&all->area, now, buf, &due))
+            due = NEVER;
+        heap_release(HEAP_NATIVE, buf);
+        all->due_ms = due;
+        if (all->holds.part.part && !codearea_writing(&all->area))
+            end_one();
+        else if (all->holds.part.part && due != NEVER && due > now + PATIENCE_MS)
+            give_up();
+    }
+    if (all->look && !rest && !all->holds.part.part)
+        loop_due_now();
+    else if (all->due_ms != NEVER)
+        loop_due(all->due_ms * 1000);
 }

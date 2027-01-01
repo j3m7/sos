@@ -33,6 +33,7 @@
 #include "files/sdcard.h"
 #include "files/sha256hw.h"
 #include "fs/fs.h"
+#include "native/codecopy.h"
 #include "shell/progline.h"
 
 #define RECORD_MARK "SOS-UPDATE="
@@ -216,6 +217,7 @@ static bool job_end(job_t *j) {
     put_away(j);
     heap_release(HEAP_FILES, j);
     installing = false;
+    codecopy_rest(false);
     return false;
 }
 
@@ -347,6 +349,7 @@ static const char *not_now(shell_t *sh) {
 
 static void run(shell_t *sh, job_t *j) {
     installing = true;
+    codecopy_rest(true);
     progline_start(&j->line, sh, true);
     shell_run_job(sh, install_step, j);
 }

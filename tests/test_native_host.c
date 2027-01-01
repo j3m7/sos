@@ -15,6 +15,7 @@
 #include "core/core1.h"
 #include "core/core1_box_chip.h"
 #include "core/core1_places.h"
+#include "core/flashop.h"
 #include "core/heap.h"
 #include "core/loopwake.h"
 #include "core/settings.h"
@@ -452,8 +453,12 @@ uint64_t time_us_64(void) { return now += tick; }
 void core0_turn(void) {}
 void loop_wake(uint32_t classes) { (void)classes; }
 static uint64_t due_at;
-void loop_due(uint64_t at) { due_at = at; }
-void loop_due_now(void) {}
+static bool in_loop;                    // main_loop(): what a pass asks for counts as on a board, the earliest
+void loop_due(uint64_t at) { due_at = in_loop && due_at < at ? due_at : at; }
+void loop_due_now(void) {
+    if (in_loop)
+        due_at = 0;
+}
 static char logged[256];
 void log_msg(int pri, const char *fmt, ...) {
     (void)pri;
@@ -613,10 +618,21 @@ static void show(int as) {
         abort();
     window = as;
 }
-static bool f_erase(void *c, uint32_t at) { (void)c; memset(flash + at, 0xff, CODEAREA_SECTOR); return true; }
+static unsigned erases;
+static bool no_program, trial;          // a sector doesn't take; new firmware is on trial
+bool flashop_holding(void) { return trial; }
+static uint64_t erased_at;
+static bool f_erase(void *c, uint32_t at) {
+    (void)c;
+    CHECK(!in_loop || now - erased_at >= 1000000);
+    erased_at = now;
+    erases++;
+    memset(flash + at, 0xff, CODEAREA_SECTOR);
+    return true;
+}
 static bool f_program(void *c, uint32_t at, const uint8_t *from, uint32_t n) {
     (void)c;
-    while (n--)
+    while (n-- && !no_program)
         flash[at++] &= *from++;
     return true;
 }
@@ -632,6 +648,7 @@ uint32_t codeflash_map(void) {
 static uint64_t flash_ms = 1000000;
 static void flash_work(void) {
     static uint8_t buf[CODEAREA_SECTOR];
+    codearea_rest(codecopy_area(), false);
     for (uint64_t due; codearea_step(codecopy_area(), flash_ms, buf, &due);)
         flash_ms = due;
 }
@@ -667,6 +684,8 @@ static void no_copy_used(void) {
     codecopy_forget();
 }
 static void flash_fresh(void) {
+    codecopy_rest(true);                // the writer: most tests make their copies themselves
+    no_program = trial = false;
     memset(flash, 0xff, CODEAREA_BYTES);
     show(UNSET);
 }
@@ -4839,7 +4858,293 @@ TEST(a_library_is_no_program) {
 }
 #endif
 
+// --- the writer -------------------------------------------------------------------------------------------------------------
+
+// Passes of the main loop, each when the last one asked for it, until nothing more is asked for or `seconds` are over. In each at most
+// one sector is erased, and one in a second; and no pass is asked for again and again that does nothing.
+static void main_loop(unsigned seconds) {
+    const uint64_t end = now + seconds * 1000000ull;
+    unsigned idle = 0;
+    while (now < end) {
+        unsigned was = erases;
+        due_at = UINT64_MAX;
+        in_loop = true;
+        native_poll();
+        in_loop = false;
+        CHECK(erases - was <= 1 && heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_SRAM) < 4096);
+        if (due_at == UINT64_MAX)
+            return;
+        idle = due_at <= now ? idle + 1 : 0;
+        CHECK(idle < 50);
+        if (idle >= 50)
+            return;
+        now = due_at > now ? due_at : now;
+    }
+}
+static void writer_fresh(void) {
+    shared_fresh();
+    now = 5000000000;
+    tick = 0;                           // it goes on in main_loop() only
+    codecopy_rest(false);
+}
+
+// A program is over at once, or stays: its code gets a copy, and the next start runs from there. The PSRAM is given back.
+TEST(it_writes_a_copy) {
+    for (int stays = 0; stays < 2; stays++) {
+        writer_fresh();
+        native("native /var/bin/x");
+        load_all();
+        CHECK(is_loaded(0) && parts_users(parts_at(0)) == 2);
+        if (!stays)
+            ends_at(0);
+        CHECK(parts_users(parts_at(0)) == 1u + (unsigned)stays);
+        main_loop(3600);
+        CHECK(now < 5000000000 + 20 * 1000000ull);
+        CHECK(copies_in(CODEAREA_GOOD) == 1 && (parts_at(0) != NULL) == stays);
+        char name[CODEAREA_NAME + 1];
+        codearea_name(codecopy_area(), codearea_list(codecopy_area(), 0), name);
+        CHECK(!strcmp(name, "x"));
+        unsigned i = (unsigned)stays;
+        for (; i < 3; i++)
+            native("native /var/bin/x");
+        load_all();
+        for (i = (unsigned)stays; i < 3; i++)
+            CHECK(from_flash(i) && version_of(i) == 0);
+        if (stays) {
+            CHECK(!from_flash(0) && version_of(0) == 0 && parts_users(parts_at(0)) == 1 && parts_users(parts_at(1)) == 2);
+            ends_at(0);
+        }
+        CHECK(!parts_at(1) && parts_at(0)->bytes < 1024);
+        unsigned was = erases;
+        main_loop(3600);
+        CHECK_EQ(erases, was);
+        all_over();
+    }
+}
+
+// Memory is short: who needs it gets what the writer holds, but only if that frees it. The next start begins the copy anew.
+TEST(the_writer_gives_way) {
+    for (int used = 0; used < 2; used++) {
+        writer_fresh();
+        native("native /var/bin/x");
+        load_all();
+        CHECK(codearea_writing(codecopy_area()));
+        if (!used)
+            ends_at(0);
+        CHECK_EQ(codecopy_give_way(), !used);
+        CHECK(!codecopy_give_way() && codearea_writing(codecopy_area()) == used && (parts_at(0) != NULL) == used);
+        main_loop(3600);
+        CHECK_EQ(copies_in(CODEAREA_GOOD), used);
+        if (!used) {
+            native("native /var/bin/x");
+            load_all();
+            CHECK(!from_flash(0));
+            ends_at(0);
+            void *rest[64] = { 0 };
+            unsigned n = 0;
+            for (size_t b = POOL_BYTES; b > 64; b /= 2)
+                while (n < 64 && (rest[n] = psheap_alloc(b)))
+                    n++;
+            CHECK(parts_at(0) && !heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, POOL_BYTES));   // it tried
+            CHECK(!parts_at(0) && !codearea_writing(codecopy_area()));
+            void *got = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, 4096);
+            CHECK(got != NULL);
+            heap_release(HEAP_HEALTH, got);
+            while (n)
+                psheap_free(rest[--n]);
+        }
+        all_over();
+    }
+}
+
+// New firmware is being installed, or on trial: what is being written is given up, and nothing is erased.
+TEST(the_writer_rests) {
+    for (int how = 0; how < 2; how++)
+        for (unsigned seconds = 0; seconds < 2; seconds++) {
+            writer_fresh();
+            native("native /var/bin/x");
+            load_all();
+            main_loop(seconds);
+            CHECK(codearea_writing(codecopy_area()));
+            trial = how;
+            codecopy_rest(!how);
+            unsigned was = erases;
+            main_loop(100);
+            CHECK(erases == was && parts_users(parts_at(0)) == 1 && !copies_in(CODEAREA_GOOD));
+            ends_at(0);
+            trial = false;
+            codecopy_rest(false);
+            native("native /var/bin/x");
+            load_all();
+            main_loop(100);
+            CHECK_EQ(copies_in(CODEAREA_GOOD), 1);
+            all_over();
+        }
+}
+
+// What gets none: a file that isn't root's alone, one that is no longer there. And none is written twice.
+TEST(what_is_not_copied) {
+    for (int k = 0; k < 4; k++) {
+        writer_fresh();
+        codecopy_rest(true);
+        if (!k)
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/x", 0775), FS_OK);
+        native("native /var/bin/x");
+        load_all();
+        if (k == 1 || k == 2)
+            fs_remove(&FS_SYSTEM, "/var/bin/x");
+        if (k == 1)
+            put_version("/var/bin/x", 1, 0755);
+        if (k == 3)                     // written in place, with as many bytes
+            CHECK_EQ(fs_set_times(&FS_SYSTEM, "/var/bin/x", (fs_time_t){ .sec = 1000000000 }), FS_OK);
+        unsigned was = erases;
+        codecopy_rest(false);
+        main_loop(100);
+        CHECK(erases == was && !copies_in(CODEAREA_GOOD) && (!parts_at(0) || parts_users(parts_at(0)) == 1));
+        all_over();
+    }
+}
+
+// What was started while the writer rested gets its copy afterwards, without another start.
+TEST(it_rested_at_the_start) {
+    writer_fresh();
+    codecopy_rest(true);
+    native("native /var/bin/x");
+    load_all();
+    unsigned was = erases;
+    main_loop(5);
+    CHECK_EQ(erases, was);
+    codecopy_rest(false);
+    main_loop(100);
+    CHECK_EQ(copies_in(CODEAREA_GOOD), 1);
+    all_over();
+}
+
+// The code runs from a copy that turned out damaged: the flash is no source for another one. The next start loads the file, and that is.
+TEST(no_copy_of_a_copy) {
+    writer_fresh();
+    native("native /var/bin/x");
+    load_all();
+    ends_at(0);
+    main_loop(100);
+    native("native /var/bin/x");
+    load_all();
+    CHECK(from_flash(0));
+    codecopy_damaged((codearea_copy_t *)(uintptr_t)codearea_list(codecopy_area(), 0));
+    codecopy_made();
+    main_loop(5);
+    CHECK(!codearea_writing(codecopy_area()) && !copies_in(CODEAREA_GOOD) && parts_users(parts_at(0)) == 1);
+    all_over();
+}
+
+// The file says that its code stays out of flash. Each file's mark is for its own code.
+static void mark_private(uint8_t *f, size_t n) {
+    for (uint32_t at = 52; at < 52 + 32u * f[44]; at += 32) {
+        uint32_t from, bits = SOS_NOTE_PRIVATE;
+        memcpy(&from, f + at + 4, 4);
+        if (f[at] == 4 && !memcmp(f + from + 12, "SOS", 4))
+            memcpy(f + from + 24, &bits, 4);
+    }
+    hash_again(f, n);
+}
+TEST(private_code) {
+    writer_fresh();
+    put_version("/var/bin/x", 0, 0755);
+    mark_private(file, file_len);
+    CHECK_EQ(fs_mem_put("/var/bin/x", file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/x", 0755), FS_OK);
+    unsigned was = erases;
+    native("native /var/bin/x");
+    native("native /var/bin/x");
+    load_all();
+    CHECK(is_loaded(0) && is_loaded(1) && parts_users(parts_at(0)) == 2);       // it is shared in memory as any other
+    main_loop(100);
+    CHECK(erases == was && !copies_in(CODEAREA_GOOD) && parts_users(parts_at(0)) == 2);
+    all_over();
+#ifdef SOS_SHARED_LIBS
+    for (int k = 0; k < 3; k++) {
+        libs_fresh();
+        now = 5000000000;
+        tick = 0;
+        codecopy_rest(false);
+        mark_private(of_lib_file[k], lib_len[k]);
+        put_lib(k, of_lib_file[k], lib_len[k]);
+        native("native /var/bin/use");
+        load_all();
+        CHECK(libs_right(0, of_lib_file));
+        main_loop(3600);
+        CHECK_EQ(copies_in(CODEAREA_GOOD), 2);
+        native("native /var/bin/use");
+        load_all();
+        const box_mem_t *m = &tasks[1]->at.mem;
+        CHECK(libs_right(1, of_lib_file) && from_flash(1) == (k != L_USE));
+        CHECK((m->lib[0].start < BASE) + (m->lib[1].start < BASE) == (k == L_USE ? 2 : 1));
+        all_over();
+    }
+#endif
+}
+
+// The budget is used up, or no sector takes: the memory isn't held for that.
+TEST(it_cannot_be_written) {
+    for (int k = 0; k < 2; k++) {
+        writer_fresh();
+        native("native /var/bin/x");
+        load_all();
+        ends_at(0);
+        if (k)
+            no_program = true;
+        else
+            codecopy_area()->credit = 0;
+        main_loop(15);
+        CHECK(!parts_at(0) && !codearea_writing(codecopy_area()) && !copies_in(CODEAREA_GOOD));
+        CHECK(codearea_off(codecopy_area()) == k);
+        now += 3600 * 1000000ull;
+        for (int again = 0; again < 2; again++) {
+            unsigned was = erases;
+            native("native /var/bin/x");
+            load_all();
+            ends_at(0);
+            main_loop(100);
+            CHECK(k ? erases == was && !parts_at(0) : copies_in(CODEAREA_GOOD) == 1);
+        }
+        nothing_held();
+    }
+}
+
+#ifdef SOS_SHARED_LIBS
+// One start, and all three get a copy, one after the other, while it runs.
+TEST(copies_of_a_program_and_its_libraries) {
+    libs_fresh();
+    now = 5000000000;
+    tick = 0;                           // it goes on in main_loop() only
+    codecopy_rest(false);
+    native("native /var/bin/use");
+    load_all();
+    main_loop(3600);
+    CHECK_EQ(copies_in(CODEAREA_GOOD), 3);
+    native("native /var/bin/use");
+    load_all();
+    const box_mem_t *m = &tasks[1]->at.mem;
+    CHECK(from_flash(1) && m->lib[0].start < BASE && m->lib[1].start < BASE);
+    CHECK(libs_right(0, of_lib_file) && libs_right(1, of_lib_file) && parts_at(5) && !parts_at(6));
+    ends_at(0);
+    CHECK(!parts_at(3) && libs_right(1, of_lib_file));
+    all_over();
+}
+#endif
+
 static void with_copies(void) {
+    RUN(it_writes_a_copy);
+    RUN(the_writer_gives_way);
+    RUN(the_writer_rests);
+    RUN(what_is_not_copied);
+    RUN(it_rested_at_the_start);
+    RUN(no_copy_of_a_copy);
+    RUN(private_code);
+    RUN(it_cannot_be_written);
+#ifdef SOS_SHARED_LIBS
+    RUN(copies_of_a_program_and_its_libraries);
+#endif
     RUN(it_runs_from_flash);
     RUN(a_damaged_copy);
     RUN(the_window_is_lost);
@@ -4897,6 +5202,9 @@ TEST(in_any_order) {
             }
         } else if (what == 7 && x & 2048) {
             copies += copy_all();
+#if CODECOPY
+            codecopy_rest(x & 1024);
+#endif
         } else if (what < 10 && tasks[u]) {
             clears(u);
         } else {
@@ -4917,7 +5225,7 @@ TEST(in_any_order) {
     printf("shared starts: %u loaded, %u steps with a part in use twice\n", loads, shared);
     CHECK(loads > 500 && shared > 500);
     printf("%u copies made, %u starts from flash\n", copies, from_flash);
-    CHECK(!CODECOPY || (copies >= 3 && from_flash > 100));
+    CHECK(!CODECOPY || (copies && from_flash > 100));
     all_over();
 }
 

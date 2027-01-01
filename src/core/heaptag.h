@@ -121,6 +121,11 @@ void *heap_realloc_in(heap_tag_t tag, heap_class_t cls, void *p, size_t n);
 // is heap_alloc()'s (no reserve kept: the caller judges its room); PSRAM is the pool's, NULL on a
 // board without one. Neither counts as a fallback.
 void *heap_alloc_from(heap_tag_t tag, heap_pool_t pool, size_t n);
+#ifdef SOS_CODE_IN_FLASH
+// Asked when the pool has no room for heap_alloc_from(), heap_alloc_psram_top() or heap_psram_top_fits(), which only the main loop
+// calls: true if something was given back, and then it is tried once more. NULL: nobody has anything to spare.
+extern bool (*heap_psram_short)(void);
+#endif
 // From PSRAM only, from the end of the free block found (psheap_alloc_top()): a script's arena.
 void *heap_alloc_psram_top(heap_tag_t tag, size_t n);
 // Whether it would serve n bytes now (psheap_top_fits()).

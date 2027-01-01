@@ -98,6 +98,9 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
 // isn't a program's.
 uint32_t load_code(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t *align);
 
+// Such a file, or a library, is marked: its code is never to be written to flash (SOS_NOTE_PRIVATE).
+bool load_private(const uint8_t more[LOAD_MORE]);
+
 // The layout of such a file with its code at `code`; the arena has the rest, and load_wish() less load_code() is enough for it.
 // Only addresses of the code depend on `code`. NULL, or why not.
 const char *load_layout_apart(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE],
