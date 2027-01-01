@@ -221,6 +221,8 @@ flash: the code finds its data by r9.
 - **While flash is written** nothing can run from it. Core 1 is paused for that, wherever its program lies.
 - **Wear:** the next copy goes behind the last one, round and round, and no more is erased in a day than the whole area, on average, after one area's
   worth at each start of the board. What was used longest ago makes room.
+- **How much each is used** (`progmem -v`, `src/core/codeuse.c`): starts, those from flash and the last use, for 64 files, by the code's key and in PSRAM
+  only. Counted when a program has its code and its libraries, so a start whose file can't be loaded doesn't count.
 - **Firmware updates:** nothing is copied or emptied during `update install` and the trial of new firmware.
 - **Who has the board and a cable can read the copies,** also with an encrypted card. `SOS_NOTE_PRIVATE` (§3) keeps a file out, root's
   `progmem empty` erases all, and so does `shred`. This holds for a secured board too.

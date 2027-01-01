@@ -38,6 +38,7 @@ fake_conn_t *sh_conn(unsigned i);               // the script's connection i (0.
 // application); and the server taken down as it is, connections open, with no checks, as
 // sshd_stop() does (#485). sh_end() must not follow sh_destroy().
 void sh_pass(void);
+extern bool sh_reads_nothing;            // the shell's command leaves its input alone; sh_begin() clears it
 void sh_destroy(void);
 // `ssh host <command>` isn't ended by the application, for a test that writes for it. sh_begin(): off.
 void sh_command_stays(bool stays);

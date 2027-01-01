@@ -704,11 +704,11 @@ static void cmd_load_polls(shell_t *sh) {
     // What ended each sleep (core/loopwake.h): work ready, a wake, a due time, or the cap.
     const loopwake_stats_t *w = loop_stats();
     shell_printf(sh, "sleeps: %lu passes: %lu ready, %lu woken, %lu due, %lu cap; %lu waits; "
-                     "longest awake run %lu; core 1 wakes %lu\n",
+                     "longest awake run %lu; core 1 wakes %lu, for files %lu\n",
                  (unsigned long)w->passes, (unsigned long)w->by_due_now,
                  (unsigned long)w->by_wake, (unsigned long)w->by_due, (unsigned long)w->by_cap,
                  (unsigned long)w->waits, (unsigned long)w->awake_run_max,
-                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CORE1)]);
+                 (unsigned long)w->wakes[__builtin_ctz(WAKE_CORE1)], (unsigned long)w->wakes[__builtin_ctz(WAKE_FILE_CALL)]);
     // Passes that took each class's bit: SSH summed over the slots.
     uint32_t ssh_in = 0, ssh_room = 0;
     for (unsigned i = 0; i < WAKE_SSH_SLOTS; i++) {
@@ -3330,7 +3330,7 @@ static const shell_word_t log_words[] = {
     END};
 #ifdef SOS_CODE_IN_FLASH
 static const shell_word_t progmem_flash_words[] = {W("on"), W("off"), END};
-static const shell_word_t progmem_words[] = {{"empty", NULL, SHELL_ROOT}, {"flash", progmem_flash_words, SHELL_ROOT}, END};
+static const shell_word_t progmem_words[] = {W("-v"), {"empty", NULL, SHELL_ROOT}, {"flash", progmem_flash_words, SHELL_ROOT}, END};
 #define PROGMEM_WORDS progmem_words
 #else
 #define PROGMEM_WORDS NULL

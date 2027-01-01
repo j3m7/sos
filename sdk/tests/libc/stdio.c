@@ -25,6 +25,25 @@ static void said(const char *what) { printf("%s: %08x\n", what, (unsigned)sum); 
 static uint32_t any(void) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; }
 static char out[1200];
 
+// renameat2(): a name that is taken stays, and flags SOS has none of are refused on both.
+static void no_replace(void) {
+    FILE *f = fopen("f", "w");
+    fclose(f);
+    printf("%d", renameat2(AT_FDCWD, "f", AT_FDCWD, "f2", RENAME_NOREPLACE));
+    f = fopen("f", "w");
+    fputs("new", f);
+    fclose(f);
+    errno = 0;
+    printf(" %d", renameat2(AT_FDCWD, "f", AT_FDCWD, "f2", RENAME_NOREPLACE));
+    printf(" %d", errno == EEXIST);
+    printf(" %d", renameat2(AT_FDCWD, "f", AT_FDCWD, "f2", 1u << 9));
+    printf(" %d", errno == EINVAL);
+    printf(" %d", renameat2(AT_FDCWD, "f", AT_FDCWD, "f2", 0));
+    struct stat st;
+    printf(" %d", stat("f2", &st));
+    printf(" %d %d\n", (int)st.st_size, unlink("f2"));
+}
+
 static const char *const FLAGS[] = {"", "-", "0", "+", " ", "#", "-#", "0+", "0 ", "#0", "+-", "'"};
 static const char *const WIDTHS[] = {"", "1", "7", "30", ".0", ".", ".1", ".5", "12.4", "3.12", "25.20"};
 enum { NFLAGS = sizeof FLAGS / sizeof *FLAGS, NWIDTHS = sizeof WIDTHS / sizeof *WIDTHS };
@@ -204,6 +223,6 @@ int main(int argc, char **argv) {
     if (!*part || !strcmp(part, "doubles")) doubles();
     if (!*part || !strcmp(part, "texts")) texts();
     if (!*part || !strcmp(part, "scans")) scans();
-    if (!*part || !strcmp(part, "streams")) streams();
+    if (!*part || !strcmp(part, "streams")) { streams(); no_replace(); }
     return 0;
 }

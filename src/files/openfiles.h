@@ -20,6 +20,7 @@
 
 #define OPENFILES_FILES 6               // of the layer's 16, 12 of them for ordinary users
 #define OPENFILES_DIRS  2
+#define OPENFILES_MARKS 4
 #define OPENFILES_GAP_MAX (1024u * 1024)   // the most a write may leave to fill behind it
 #define OPENFILES_PATH 512                 // a resolved path, as long as the card takes
 
@@ -39,10 +40,19 @@ typedef struct {
 // Paths. Apart from the rest because a program's lie in PSRAM (native/run.h): nothing here says what may be done.
 typedef struct {
     char cwd[OPENFILES_PATH];
-    char path[OPENFILES_PATH], path2[OPENFILES_PATH];     // work, too large for the stack
+    char path[OPENFILES_PATH], path2[OPENFILES_PATH], asked[OPENFILES_PATH];      // work, too large for the stack
 } openfiles_paths_t;
 
 typedef void openfiles_told_t(void *of, const char *path);     // openfiles_t's `changes`
+typedef bool openfiles_busy_t(void *of, const char *path);     // ... and `busy`
+
+// A file made with SOS_O_UNFINISHED. Its path only says where to look, the identity decides.
+typedef struct {
+    fs_id_t id;
+    fs_card_t card;
+    bool on;
+} openfiles_mark_t;
+typedef char openfiles_mark_path_t[OPENFILES_PATH];
 
 // One program's. It must not move while anything is open (fs_file_t).
 typedef struct {
@@ -52,7 +62,11 @@ typedef struct {
     opendir_t dirs[OPENFILES_DIRS];
     fs_err_t err;                       // of the call being served
     openfiles_told_t *changes;    // told before a call changes what is at `path`, or tries to; NULL: nobody
-    void *changes_of;                   // both the caller's to set after openfiles_begin()
+    openfiles_busy_t *busy;       // does somebody work in the directory `path` or below it, so that it can't go or move? NULL: never
+    void *changes_of;                   // of both. These are the caller's to set after openfiles_begin(), and this:
+    openfiles_mark_path_t *mark_paths;  // OPENFILES_MARKS of them, where such paths may lie. NULL: no SOS_O_UNFINISHED
+    openfiles_mark_t marks[OPENFILES_MARKS];
+    const char *left;                   // openfiles_close_one() with an error: the unfinished file that it couldn't remove, or NULL
 } openfiles_t;
 
 // A request as the runner writes it: numbers, and `len` bytes of data (a path, two, or a write's).
@@ -65,6 +79,9 @@ typedef struct {
 //   access    SOS_R_OK...              path         unlink, rmdir, opendir     path
 //   fsync     number                                utimens   seconds, nanoseconds        path
 //   fsetattr  number, mode, seconds, nanoseconds
+//   keep      0 or 1                   path         mkdir_stat    mode, bytes             path
+//   rename_as bytes of the first path, SOS_RENAME_*   both
+//   setattr_if   bytes of the path     the path, a sos_attr_if_t
 typedef struct {
     uint32_t number;                    // SOS_CALL_*
     uint32_t arg[4];
@@ -94,7 +111,8 @@ bool openfiles_begin(openfiles_t *c, openfiles_paths_t *paths, const fs_cred_t *
 // file on a full card (docs/design/ext4.md).
 bool openfiles_serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, openfiles_ans_t *ans);
 
-// Close one thing the program left open, *err its close. False when nothing was open.
+// At the program's end: close one thing it left open, *err its close, then remove one unfinished file (`left`). False when
+// nothing is left to do.
 bool openfiles_close_one(openfiles_t *c, fs_err_t *err);
 
 int32_t openfiles_errno(fs_err_t err);  // 0 for FS_OK, else SOS_E*

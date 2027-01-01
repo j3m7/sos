@@ -24,6 +24,6 @@ view() {
 view "?end_50000 x q" "view: end 50000 bytes, 0 wrong, 2 keys" < "$work/bytes"
 view "q" "view: end 0 bytes, 0 wrong, 1 keys" < /dev/null
 view "?reads_1000 h ?holds_1000 g ?end_2000 q" "view: end 2000 bytes, 0 wrong, 3 keys" \
-    < <(head -c 1000 "$work/bytes"; sleep 1; tail -c +1001 "$work/bytes" | head -c 1000)
+    < <(head -c 1000 "$work/bytes"; sleep 3; tail -c +1001 "$work/bytes" | head -c 1000)
 KEYS=q run view < "$work/bytes" > "$work/said" 2>&1 && { echo "a wait for a pipe that isn't there"; exit 1; } || true
 echo "reads its pipe with the screen open"
