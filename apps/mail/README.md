@@ -45,7 +45,7 @@ whose cron starts programs (`man cron`): `cron add every 15m -- native bin/mail 
 
 **Memory:** it takes 1.2 MB. If that isn't enough, it says so and nothing is lost:
 
-- of a message with more than about 0.45 MB of text (0.55 MB of HTML) it shows the start, and says that;
+- of a message with more than about 0.5 MB of text (a little more as HTML) it shows the start, and says that;
 - a draft of more than about 150 KB in a script that isn't Latin isn't sent ("not enough memory"), and stays. Whatever the editor in
   `mail` can hold (128 KB) goes. `native -m 2M /var/bin/mail send <account> <draft>` gives it more, with the program's own path.
 

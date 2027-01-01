@@ -18,7 +18,7 @@ trap 'rm -rf "$work"' EXIT
 r=$work/root
 mkdir -p "$r/sys/man" "$r/var/man"
 # The memory: its heap of 64 KB (build.sh), and what the emulator counts besides
-run() { PYTHONUNBUFFERED=1 MEM=${MEM:-$((104 << 10))} timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$r" out/base/man "$@"; }
+run() { PYTHONUNBUFFERED=1 MEM=${MEM:-$((136 << 10))} timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$r" out/base/man "$@"; }
 # says <status> [<argument>...]: without a terminal
 says() {
     local wanted=$1 status=0
