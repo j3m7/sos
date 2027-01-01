@@ -11,6 +11,7 @@ sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 app=$sos/apps/irc
 cd "$sos/sdk"
 tools/libc.sh "$tcc" > /dev/null
+tools/screen-so.sh "$tcc"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/root"

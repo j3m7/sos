@@ -18,9 +18,9 @@
 
 #include "irc_client.h"
 #include "irc_view.h"
-#include "shell/keys.h"
 #include "shell/termtext.h"
 
+#include "../uihost.h"
 #include "fuzz.h"
 
 static const uint8_t *in;
@@ -72,12 +72,12 @@ static void check_log(void) {
 static void draw(int pieces) {
     static bool esc;
     char out[48];
-    if (v.behind && screen_drawn(&v.scr)) {
+    if (v.behind && screen_drawn(ui_host_screen)) {
         v.behind = false;
-        screen_changed(&v.scr);
+        ui_screen_changed(v.scr);
     }
-    while (pieces-- && !screen_drawn(&v.scr)) {
-        size_t n = screen_draw(&v.scr, out, sizeof(out));
+    while (pieces-- && !screen_drawn(ui_host_screen)) {
+        size_t n = screen_draw(ui_host_screen, out, sizeof(out));
         if (!n)
             abort();
         for (size_t i = 0; i < n; i++) {
@@ -106,19 +106,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     in = welcome;
     in_len = sizeof(welcome) - 1;
     irc_session_step(&c.s, now);
-    irc_view_init(&v, &c, "irc.example");
-    char *row = malloc(SCREEN_ROW_BYTES_FOR(cols));
-    if (!row)
+    if (!irc_view_init(&v, &c, "irc.example"))
         abort();
-    screen_set_row(&v.scr, row, cols);
-    irc_view_resize(&v, rows, cols);
+    ui_host_screen = NULL;
+    ui_host_size(v.scr, rows, cols);
     while (size) {
         size_t n = fuzz_byte(&data, &size);
         size_t got = n < size ? n : size;
         now += 500;
         // Where a typed line goes: a server moves it only to the channel asked for, and with
         // something typed only from nowhere.
-        c.typing = !ui_line_empty(&v.typed);
+        c.typing = !ui_line_empty(v.typed);
         bool server = !(n & 1);
         int was = c.current;
         char asked[IRC_NAME_MAX];
@@ -162,8 +160,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         draw(3);
     }
     draw(100000);
-    if (!screen_drawn(&v.scr))
+    if (!screen_drawn(ui_host_screen))
         abort();
-    free(row);
+    ui_screen_free(v.scr);
+    ui_line_free(v.typed);
     return 0;
 }

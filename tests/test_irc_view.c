@@ -8,11 +8,11 @@
 #include <string.h>
 
 #include "irc_view.h"
-#include "shell/keys.h"
+#include "line.h"
 
-#include "rowscratch.h"
 #include "termemu.h"
 #include "test.h"
+#include "uihost.h"
 
 #define EQ(a, b) do {                                                       \
         const char *a_ = (a), *b_ = (b);                                    \
@@ -30,10 +30,10 @@ static void draw(void) {
     static char out[SCREEN_ROW_BYTES];
     if (v.behind) {
         v.behind = false;
-        screen_changed(&v.scr);
+        ui_screen_changed(v.scr);
     }
-    while (!screen_drawn(&v.scr)) {
-        size_t n = screen_draw(&v.scr, out, sizeof(out));
+    while (!screen_drawn(ui_host_screen)) {
+        size_t n = screen_draw(ui_host_screen, out, sizeof(out));
         CHECK(n > 0);
         t_feed(out, n);
     }
@@ -41,15 +41,17 @@ static void draw(void) {
 
 static void size(int rows, int cols) {
     t_reset(rows, cols);
-    scratch_for(&v.scr, cols);
-    irc_view_resize(&v, rows, cols);
+    ui_host_size(v.scr, rows, cols);
     draw();
 }
 
 static void begin(int rows, int cols) {
     irc_client_init(&c, logbuf, sizeof(logbuf));
     strcpy(c.s.nick, "me");
-    irc_view_init(&v, &c, "irc.example");
+    ui_screen_free(v.scr);
+    ui_line_free(v.typed);
+    ui_host_screen = NULL;
+    CHECK(irc_view_init(&v, &c, "irc.example"));
     size(rows, cols);
 }
 
@@ -89,8 +91,7 @@ TEST(lines_and_status) {
     irc_view_state(&v, "disconnected");
     draw();
     CHECK(strstr(t_line(6), "disconnected | /help") != NULL);
-    prompt_message(&v.prompt, "a message");
-    screen_changed(&v.scr);
+    irc_view_message(&v, "a message");
     draw();
     EQ(t_line(6), "a message");
     key('x');
@@ -169,8 +170,7 @@ TEST(the_same_size_moves_nothing) {
     while (!v.top.at)
         key(KEY_UP);
     irc_row_t top = v.top;
-    irc_view_resize(&v, 6, 20);
-    draw();
+    size(6, 20);
     CHECK(v.top.line == top.line && v.top.at == top.at);
     EQ(t_line(0), "  fox jumps");
     size(6, 30);
@@ -181,15 +181,15 @@ TEST(the_log_moves_on_under_a_frame) {
     begin(20, 40);
     for (int i = 0; i < 15; i++)
         add("short");
-    screen_changed(&v.scr);
-    screen_invalidate(&v.scr);
+    ui_screen_changed(v.scr);
+    screen_invalidate(ui_host_screen);
     // A few bytes at a time, with lines coming in between that push the oldest out.
     char out[64], big[600];
     memset(big, 'y', sizeof(big) - 1);
     big[sizeof(big) - 1] = '\0';
     int rounds = 0;
-    while (!screen_drawn(&v.scr) && rounds < 2000) {
-        size_t n = screen_draw(&v.scr, out, sizeof(out));
+    while (!screen_drawn(ui_host_screen) && rounds < 2000) {
+        size_t n = screen_draw(ui_host_screen, out, sizeof(out));
         t_feed(out, n);
         irc_client_say(&c, big);
         irc_view_log_changed(&v);

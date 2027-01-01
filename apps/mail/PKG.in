@@ -1,9 +1,9 @@
 name: mail
-version: 1.4.2
+version: 1.5.0
 about: mail: read, write, sync over IMAP, send
-needs: libc >= 1.0
+needs: libc >= 1.0, libscreen >= 1.0
 board: psram
 bin: mail sdk/out/mail
 tree: sdk/out/card/licences
-source: apps/mail apps/mail/README.md=README.md LICENSE sdk/view src/edit src/shell/charwidth.c src/shell/charwidth.h src/shell/charwidth_table.h src/shell/keys.c src/shell/keys.h src/shell/lineedit.h src/shell/termtext.c src/shell/termtext.h src/time/timeconv.c src/time/timeconv.h src/time/tzrule.c src/time/tzrule.h src/files/path.c src/files/path.h src/files/openfiles_abi.h src/core/heaptag.h src/core/memlimit.h src/core/sealer.h src/core/utf8cut.h src/native/abi.h src/net/progconn_abi.h src/net/progress.h
+source: apps/mail apps/mail/README.md=README.md LICENSE sdk/view/libscreen.h src/shell/termtext.c src/shell/termtext.h src/time/timeconv.c src/time/timeconv.h src/time/tzrule.c src/time/tzrule.h src/files/path.c src/files/path.h src/files/openfiles_abi.h src/core/sealer.h src/core/utf8cut.h src/native/abi.h src/net/progconn_abi.h src/net/progress.h
 source-with: cc

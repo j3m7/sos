@@ -1,14 +1,5 @@
 -heap-size=786432
-../../sdk/view/view.o
-../../sdk/view/page.o
-../../src/edit/screen.o
-../../src/edit/prompt.o
-../../src/edit/list.o
-../../src/edit/pager.o
-../../src/edit/editor.o
-../../src/shell/charwidth.o
 ../../src/shell/termtext.o
-../../src/shell/keys.o
 mail.o
 conn.o
 account.o

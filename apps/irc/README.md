@@ -29,7 +29,7 @@ and older lines go.
 
 ## Building it on the board
 
-With the package `cc`, 1.0.1 or later. On a PC, `just packages` makes `apps/out/irc-<version>-source.tgz`; copy it to the
+With the packages `cc`, 1.2.0 or later, and `libscreen`. On a PC, `just packages` makes `apps/out/irc-<version>-source.tgz`; copy it to the
 board, and there:
 
 ```
@@ -88,9 +88,9 @@ the `tls roots add` command. `tests/test.sh` compares them with the firmware's.
 
 ## `irc_view.c`: the screen
 
-The lines wrapped, the newest at the bottom, a status row, and the typed line: the built-in client's, over the full-screen toolkit
-(`src/edit/screen.h`), which `sdk/view` shows. The typed line is the shell's (`src/shell/lineedit.h`), 510 bytes long here
-(`IRC_VIEW_LINE`; `LINEEDIT_MAX` in `compile.opts` is the room for it). The list of conversations is `src/edit/list.h`, shown over it by `irc.c` while the connection goes on. Host tests
+The lines wrapped, the newest at the bottom, a status row, and the typed line: the built-in client's, as a screen of its own over the
+shared library `libscreen` (`sdk/view/libscreen.h`). The typed line is the library's, with the shell's keys, 510 bytes long here
+(`IRC_VIEW_LINE`). The list of conversations is the library's too, shown over it by `irc.c` while the connection goes on. Host tests
 (`tests/test_irc_view.c`) run it on a terminal emulator.
 
 ## `irc_msg.c`: messages

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A typed line and a status row (line.c), which need no screen. libscreen.h offers them to programs; irc has them built in.
+// A typed line and a status row (line.c), which need no screen. libscreen.h offers them to programs.
 
 #ifndef SOS_VIEW_LINE_H
 #define SOS_VIEW_LINE_H
