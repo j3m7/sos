@@ -314,7 +314,7 @@ def real(path):
 
 
 # What a program has beside its code: its heap as it is built (apps/*/link.opts, apps/cc/Makefile) and its stack.
-HEAP = {"mail": 786432, "irc": 16384, "tetris": 16384, "cc": 2097152}
+HEAP = {"mail": 786432, "irc": 24576, "tetris": 16384, "cc": 2097152}
 STACK = {"cc": 262144}
 MIXES = {               # "small": a different program each, with Tetris's figures
     "4, all different": {"mail": 1, "irc": 1, "tetris": 1, "cc": 1},
