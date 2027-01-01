@@ -1,5 +1,5 @@
 name: http
-version: 1.0.0
+version: 1.0.1
 about: http: one HTTPS request (get, head, post), and what the server answers
 needs: libc >= 1.0
 board: psram
