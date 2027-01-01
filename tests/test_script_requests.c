@@ -611,8 +611,14 @@ static void boot(int how) {
     }
     if (how == 3)
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/lua", 0775), FS_OK);
-    char at[64];
-    CHECK(!!script_host_boot_refused(at, sizeof(at)) == (how > 1));
+    char todo[SCRIPT_BOOT_TODO] = "";
+    if (how == 2 || how == 3) {                     // it or its directory can't be looked at: no chown or chmod is the answer
+        fs_mem_fail(FS_MEM_STAT, how, FS_IO);
+        const char *why = script_host_boot_refused(todo, sizeof(todo));
+        fs_mem_fail(FS_MEM_STAT, 0, FS_OK);
+        CHECK(why && strstr(why, "can't be looked at") && !strcmp(todo, "look for the card's errors in the log ('dmesg')"));
+    }
+    CHECK(!!script_host_boot_refused(todo, sizeof(todo)) == (how > 1));
     for (int i = 0; i < 3; i++)
         script_host_poll(true), stub_pass_us(2000000);
     CHECK(script_host_running() == !how);
@@ -621,7 +627,7 @@ static void boot(int how) {
                                            "lua: first 'chown root' and 'chmod go-w' " AUTORUN "\n"));
     CHECK(how != 3 || strstr(stub_log_end, "not started: it is in a directory that isn't root's alone\n"
                                            "lua: first 'chown root' and 'chmod go-w' /var/lua\n"));
-    CHECK(how != 4 || strstr(stub_log_end, "not started: it isn't marked to run\nlua: first look at it and at what it loads, then 'chmod +x' "));
+    CHECK(how != 4 || strstr(stub_log_end, "not started: it isn't marked to run\nlua: first look at it and at what it loads, then 'chmod +x' it\n"));
     if (!how) {
         fake_core1_ask(LR_READ, AUTORUN, 0, 0, NULL, 0);
         script_req.what_for = SCRIPT_READ_TO_RUN;
