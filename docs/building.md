@@ -258,7 +258,8 @@ What is different in such a build:
 
 - A name whose program isn't installed says which package has it: `less is a program now: sudo pkg install base`. `which` says it too.
 - `more` and `<command> | more` stay, and so does `man install`, which fetches the manual's pages for any user.
-- **Scheduled lines** from before that use one of these names don't run any more. They stay in the table, `cron` shows
+- **Scheduled lines** from before that use one of these names don't run any more (a line `sh <file>` does: its script may use
+  them, and starts the programs). They stay in the table, `cron` shows
   each as refused, and the log says so when the table is read and at each run. Once the package is installed, remove the entry and
   add it again: `cron add` then writes the program's path into it.
 - The boot script is a Lua script and can't run a command line, so nothing changes for it.

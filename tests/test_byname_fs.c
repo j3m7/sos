@@ -794,8 +794,22 @@ TEST(which_names_the_package_of_a_ported_command) {
     which_("tar", NULL);
     CHECK(!strncmp(said, "tar: /var/bin/tar (native", 25));
 }
+// `sudo less`: root's rights, and so /var/bin alone, whatever the user has in their own bin.
+TEST(a_sudo_line_takes_a_ported_command_from_var_bin) {
+    bins();
+    put("/home/alice/bin/less", 0755, 1000, "\177ELF\x01");
+    CHECK_EQ(look("less", 1), BYNAME_NATIVE);
+    CHECK(!strcmp(path, "/home/alice/bin/less"));
+    sh.job.elevated = true;
+    CHECK_EQ(look("less", 1), BYNAME_NOT);
+    put("/var/bin/less", 0755, 0, "\177ELF\x01");
+    sh.job.elevated = true;
+    CHECK_EQ(look("less", 1), BYNAME_NATIVE);
+    CHECK(!strcmp(path, "/var/bin/less"));
+    sh.job.elevated = false;
+}
 
-TEST_MAIN(RUN(which_names_the_package_of_a_ported_command);)
+TEST_MAIN(RUN(which_names_the_package_of_a_ported_command); RUN(a_sudo_line_takes_a_ported_command_from_var_bin);)
 #elif !SOS_HAVE_LUA
 // A build without Lua: a script is found, and told from others, but nothing offers it.
 TEST(which_says_that_there_is_no_lua) {

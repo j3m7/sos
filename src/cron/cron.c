@@ -1674,21 +1674,18 @@ static __attribute__((noinline)) bool others_why(const char *path, char *why, si
     return no;
 }
 
-// Does the line run a script by its name: a word no command knows, as its first or after a `|`,
-// that is a name or has a '/' (run-by-name.md §5)? Its own frame: the word is kept for this alone.
-// A word cut by the buffer (over 63 bytes) is taken as a path, which it most likely is.
-static __attribute__((noinline)) bool names_script(const char *what) {
-    char word[64];
-    if (!shell_line_unknown_words(what, word, sizeof(word)))
-        return false;
-    return strchr(word, '/') || byname_name_ok(word) || strlen(word) == sizeof(word) - 1;
+// Has the line a word, as a part's first or after a `|`, that is no command, no filter and no /var/bin/<program>? A file's name or
+// path, a pattern, a `$?` or a mistake: what such a word runs, if anything, can change after the line was added (run-by-name.md §5).
+static bool names_script(const char *what) {
+    char word[2];
+    return shell_line_unknown_words(what, word, sizeof(word)) != 0;
 }
 
 static const char GIVE_PATH[] = "give the path (lua <file>, sh <file>, native <file>, or /var/bin/<program>)";
 
 // Each name of an installed program in `what`, where a command stands, becomes its whole path: the line means the same file for as
 // long as it is in the table, whatever is added to a `bin` or to the commands. What isn't one stays, for add_check() to refuse.
-// A name in quotes stays too. Its own frame, as names_script().
+// A name in quotes stays too. Its own frame: the buffers are kept for this alone.
 static __attribute__((noinline)) void put_paths(char *what, size_t size, const fs_cred_t *who, uint16_t uid) {
     char word[BYNAME_NAME_MAX + 2], longer[SHELL_LINE_MAX + 1];
     const size_t dir = sizeof(BYNAME_SYSTEM_DIR "/") - 1;
@@ -1777,19 +1774,18 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                 return why;
             }
     }
-    // A name, or a word with a '/', where no command is: a script run by its name. A schedule
-    // doesn't change meaning when a file is added to a `bin` (run-by-name.md §5, decision C).
     char name[16];
     const char *package = now_program(what, name, sizeof(name));
     if (package && !probe)
         return NULL;                            // one in the table stays there, as a Lua script's without Lua
-    if (package) {
+    if (package && !cron_port_installed(who, 0, name)) {    // in /var/bin: then the user's own bin has one too, and a path is asked for
         snprintf(why, size, BYNAME_NOW_PROGRAM, name, package);
         return why;
     }
-    if (names_script(what)) {
+    // A word that no table knows, where a command stands. A schedule doesn't change meaning when a
+    // file is added to a `bin` (run-by-name.md §5, decision C).
+    if (names_script(what))
         return GIVE_PATH;
-    }
     // Root's line may be anything root may type over SSH: not the console's own (users.md §8.2);
     // a user's what they may.
     const char *bad = shell_sub_check_as(uid ? 0 : SHELL_ROOT, what, why, size);
@@ -1854,7 +1850,7 @@ static bool others_can_change(const entry_t *e, char *said, size_t size) {
 #define USER_ENTRIES 4              // an ordinary user's entries at most (§8.1)
 #define USERS_ENTRIES 12            // and the ordinary users' together: 4 are always root's
 
-// Is one of the line's parts `reboot`? Its own frame, as names_script().
+// Is one of the line's parts `reboot`? Its own frame: the buffers are kept for this alone.
 static __attribute__((noinline)) bool has_reboot(const char *what) {
     char part[SHELL_LINE_MAX + 1];
     for (size_t at = 0; words_next_part(what, &at, part, sizeof(part));)

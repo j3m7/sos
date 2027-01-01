@@ -2898,6 +2898,24 @@ if (TARGET wolfcrypt_host)
         ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
     target_link_libraries(test_man_install PRIVATE zlib_host wolfcrypt_host)
     add_test(NAME man_install COMMAND test_man_install)
+    # The same with SOS_FEATURE_PROGRAMS_ONLY, which keeps `man install` alone.
+    add_executable(test_man_install_programs_only ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
+        ${SOS_ROOT}/src/files/untrusted.c
+        ${SOS_ROOT}/src/files/untrusted_warn.c
+        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
+        ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
+        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
+        ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
+        ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
+        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/bigjob.c
+        ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
+    target_compile_definitions(test_man_install_programs_only PRIVATE FS_MEM_ENTRIES=256)
+    target_include_directories(test_man_install_programs_only PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    target_link_libraries(test_man_install_programs_only PRIVATE zlib_host wolfcrypt_host)
+    add_test(NAME man_install_programs_only COMMAND test_man_install_programs_only)
+    target_sources(test_man_install_programs_only PRIVATE stub_shell_waits.c)
+    target_compile_options(test_man_install_programs_only PRIVATE -USOS_HAVE_PROGRAMS_ONLY -DSOS_HAVE_PROGRAMS_ONLY=1 -Wno-unused-function -Wno-unused-variable)
 endif()
 # src/time/tzzone.c's install through the file layer over its card in memory (FS_MEM_SRC; over
 # ext4 as its twin), with a scripted HTTP client (#994): the commit's tz/zones.bundle.gz
