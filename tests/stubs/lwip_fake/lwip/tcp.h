@@ -37,7 +37,7 @@ typedef int8_t err_t;
 #define SOS_TCP_WND_SMALL (8 * TCP_MSS)
 #define PICO_SSHD_TCP_WND SOS_TCP_WND_SMALL
 #define PICO_SSHD_TCP_WND_INITIAL (2 * TCP_MSS) // SOS_SSH_TCP_WND_INITIAL_SEGS's default
-typedef u16_t tcpwnd_size_t;
+typedef u32_t tcpwnd_size_t;            // LWIP_WND_SCALE
 #define TCP_SND_BUF      (8 * TCP_MSS)
 #define TCP_SND_QUEUELEN ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define TCP_TMR_INTERVAL 50

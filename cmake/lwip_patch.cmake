@@ -5,7 +5,7 @@
 #                      here, what can still fill the pool, the evidence, and when to revisit: the
 #                      comment at the top of the patch. Every other lwIP sanity check stays.
 #   src/core/tcp_in.c  lwip-tcp-in-window.patch: four fixes from lwIP's master branch, after
-#                      the 2.2.1 release the SDK pins, and two of SOS's own (which, and when to
+#                      the 2.2.1 release the SDK pins, and four of SOS's own (which, and when to
 #                      drop the patch: its comment).
 #   src/core/tcp_out.c lwip-tcp-out-space.patch: how much more data the last segment waiting to be
 #                      sent takes (its comment).
@@ -99,7 +99,9 @@ function(sos_lwip_patched_sources root out_dir init_var tcp_in_var tcp_out_var d
              "u32_t wnd_end = pcb->rcv_nxt \\+ pcb->rcv_wnd - 1;"
              "if \\(optidx >= tcphdr_optlen\\) {"
              "nothing left to send, so nothing to probe for"
-             "pcb->mss = agreed_mss;")
+             "pcb->mss = agreed_mss;"
+             "pcb->snd_wnd = offered_wnd;"
+        GONE "window not at default value" "rcv_ann_wnd = TCP_WND;")
     sos_lwip_patch_file(${root} src/core/tcp_out.c ${SOS_LWIP_TCP_OUT_PATCH}
         ${SOS_LWIP_TCP_OUT_UPSTREAM_SHA256} ${out_dir} tcp_out
         WANT "oversize = LWIP_MIN\\(pcb->unsent_oversize, space\\);"

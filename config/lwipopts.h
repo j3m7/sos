@@ -138,6 +138,18 @@ signed char sos_dns_local(const char *name, size_t n, struct ip4_addr *address);
 #endif
 #define SOS_TCP_WND_SMALL           (8 * TCP_MSS)
 #define TCP_WND                     (SOS_TCP_WND_FETCH_SEGS * TCP_MSS)
+// TCP's window scaling, offered with a shift of 0: our windows fit in 16 bits and go out as they
+// are. Offered all the same, because servers of deb.debian.org (Fastly) leave many connections
+// without the option unanswered: they acknowledge the request, then only probe our window as if it
+// were closed, though every packet of ours states it open (2026-12-31: 4 of 7 without the option
+// failed, none of 8 with it). A peer's own window counts as 64 KB at most, more than
+// TCP_SND_BUF lets us queue. TCP_WND must stay below 64 KB too: our patch counts on it
+// (src/net/patches/lwip-tcp-in-window.patch).
+#define LWIP_WND_SCALE              1
+#define TCP_RCV_SCALE               0
+#if TCP_WND > 0xffff
+#error "TCP_WND needs a shift (TCP_RCV_SCALE), and lwip-tcp-in-window.patch another look"
+#endif
 // When a window update is sent as the application takes data: 2 segments, lwIP's default for an
 // 8-segment TCP_WND (TCP_WND / 4), kept for the small windows now that TCP_WND is larger.
 #define TCP_WND_UPDATE_THRESHOLD    (2 * TCP_MSS)
