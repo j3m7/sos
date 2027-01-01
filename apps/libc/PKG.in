@@ -1,5 +1,5 @@
 name: libc
-version: 1.0.0
+version: 1.0.1
 about: the C library that programs share
 board: psram
 lib: libc.so.1 sdk/out/libc.so.1
