@@ -40,6 +40,7 @@ typedef struct {
     uint64_t look_ms;                   // is_there()'s
 } copies_t;
 static copies_t *all;
+static codeuse_t *use;                  // in PSRAM too, from the first start on, with the switch off as well
 static bool rests;
 
 bool codecopy_off(void) { return settings_unread(SETREC_SYSTEM) || settings()->code_flash_off; }
@@ -50,8 +51,29 @@ void codecopy_forget(void) {
     if (all)
         codeload_give(&all->holds);
     heap_release(HEAP_NATIVE, all);
+    heap_release(HEAP_NATIVE, use);
     all = NULL;
+    use = NULL;
 }
+
+static uint32_t uptime_s(void) { return (uint32_t)(time_us_64() / 1000000); }
+
+void codecopy_started(const part_t *p) {
+    if (!use) {
+        use = heap_alloc_from(HEAP_NATIVE, HEAP_POOL_PSRAM, sizeof *use);
+        if (!use)
+            return;
+        memset(use, 0, sizeof *use);
+    }
+    codeuse_start(use, p->hash, p->file->path, p->code, codecopy_runs(p), uptime_s());
+}
+
+void codecopy_ended(const part_t *p) {
+    if (use)
+        codeuse_end(use, p->hash, uptime_s());
+}
+
+const codeuse_t *codecopy_use(void) { return use; }
 
 static bool begin(void) {
     if (all)

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/sensors.h"
 #include "shell/termtext.h"
 
 #define PATH_SHOWN 95
@@ -113,4 +114,25 @@ void progmem_copies_sum(unsigned n, uint32_t bytes, char line[PROGMEM_LINE]) {
     size_text(bytes, size, sizeof size);
     size_text(CODEAREA_BYTES, of, sizeof of);
     snprintf(line, PROGMEM_LINE, "%u in flash, %s of %s", n, size, of);
+}
+
+void progmem_use(const codeuse_line_t *l, bool lost, const codearea_copy_t *c, unsigned goes, const char *name, uint32_t now_s,
+                 char line[PROGMEM_LINE]) {
+    char starts[12] = "0", flash[12] = "0", last[24] = "-", place[12] = "-", size[16], path[PATH_SHOWN + 1];
+    if (l) {
+        snprintf(starts, sizeof starts, "%lu", (unsigned long)l->starts);
+        snprintf(flash, sizeof flash, "%lu", (unsigned long)l->flash);
+        if (l->running)
+            strcpy(last, "now");
+        else
+            sensors_format_age(last, sizeof last, now_s > l->last_s ? now_s - l->last_s : 0);
+    } else if (lost) {
+        starts[0] = flash[0] = last[0] = '?';
+    }
+    if (c && goes)
+        snprintf(place, sizeof place, "%u", goes);
+    const uint8_t *key = c ? c->hash : l->key;
+    size_text(c ? c->units * CODEAREA_UNIT : l->bytes, size, sizeof size);
+    termtext_line(path, PATH_SHOWN, *name ? name : "?");
+    snprintf(line, PROGMEM_LINE, "%6s %6s %11s %5s %7s  %02x%02x%02x%02x  %s", starts, flash, last, place, size, key[0], key[1], key[2], key[3], path);
 }

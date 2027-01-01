@@ -3,6 +3,7 @@ NAME
 
 SYNOPSIS
     progmem
+    progmem -v
     progmem empty                               (root)
     progmem flash on|off                        (root)
 
@@ -52,11 +53,12 @@ DESCRIPTION
 
 COPIES IN FLASH
     Only on a Pico Plus 2 W, and not in a build with -DSOS_CODE_IN_FLASH=OFF;
-    'progmem empty' and 'progmem flash' too. There the board copies such code
-    from memory to its flash in the background, one second for each 4 KB. The
-    next start runs it from there. In memory it then takes a few hundred bytes,
-    and a library also what its data starts with. When a program starts from a
-    copy that no other runs from yet, the copy is compared with the file first.
+    'progmem -v', 'progmem empty' and 'progmem flash' too. There the board
+    copies such code from memory to its flash in the background, one second for
+    each 4 KB. The next start runs it from there. In memory it then takes a few
+    hundred bytes, and a library also what its data starts with. When a program
+    starts from a copy that no other runs from yet, the copy is compared with
+    the file first.
 
     One program or library is copied at a time, and only that one is kept in
     memory for it. Those that still run then follow. One that has ended
@@ -82,6 +84,33 @@ COPIES IN FLASH
     To spare the flash, no more is erased in a day than the area has, on
     average, and as much again after a start of the board: after much copying,
     the next copy may wait for hours.
+
+    'progmem -v' shows how much each program and library was used since the
+    board started, what runs first and then by the last use, and last the
+    copies of what wasn't started:
+
+        STARTS  FLASH   LAST USED  GOES    SIZE  HASH      FILE
+            12      9         now     -  248 KB  5a82b7c9  cc
+             4      2      12 min     2   64 KB  1a371683  irc
+             0      0           -     1   96 KB  0c11d2aa  foil
+        counted since the board started, 3 h 05 min ago
+        5 copies made, 1 made room
+        220 sectors of flash erased, 1316 of 1536 can be erased now
+
+    STARTS     How often it was started; for a library, by how many starts of
+               programs that use it. Only what is shared is counted.
+    FLASH      How many of these starts ran from flash.
+    LAST USED  How long ago it ended. 'now': it runs. '-': not started yet.
+    GOES       The order in which copies would make room, 1 first. '-': there
+               is no copy, or a program uses it. It is a hint: free room is
+               taken first, a new copy needs a stretch that is long enough,
+               and worn sectors come last. So one further down may go before.
+    SIZE       Of the copy, or of the code if there is none.
+
+    The last line says how much may be erased at once; the rest comes back
+    evenly, a sector of 4 KB in about a minute. All this is kept in memory for
+    64 files and begins anew with each start of the board and with each new
+    version of a file. '?': it isn't known any more.
 
     'progmem empty' erases all copies, in up to 75 seconds, without asking, and
     says how many. Those that programs run from stay until the programs end; if

@@ -36,7 +36,8 @@ void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
 bool shell_job_room(shell_t *sh, int need) { (void)sh; CHECK(need >= PROGMEM_LINE && need <= SHELL_ROOM_MAX); return room; }
 void shell_job_ready(shell_t *sh) { (void)sh; }
 void shell_job_wait_until(shell_t *sh, uint64_t at) { (void)sh; CHECK(at == 1000 + 100000); }
-uint64_t shell_now_us(void) { return 1000; }
+static uint64_t clock_us = 1000;
+uint64_t shell_now_us(void) { return clock_us; }
 void progline_start(progline_t *p, shell_t *sh, bool want) { (void)sh; p->on = want; }
 bool progline_due(progline_t *p, shell_t *sh) { (void)sh; return p->on; }
 void progline_draw(progline_t *p, shell_t *sh, const char *head, const char *tail) { (void)p, (void)sh, (void)tail; snprintf(drawn, sizeof drawn, "%s", head); }
@@ -83,6 +84,9 @@ const sos_config_t *settings(void) { return &conf; }
 const char *settings_unread(unsigned id) { CHECK_EQ(id, SETREC_SYSTEM); return unread; }
 bool codecopy_off(void) { return unread || conf.code_flash_off; }
 void codecopy_switched(void) { switched++; }
+static codeuse_t use;
+static bool counted;
+const codeuse_t *codecopy_use(void) { return counted ? &use : NULL; }
 const char *settings_set_bytes(size_t offset, const void *from, size_t len) {
     CHECK(offset == offsetof(sos_config_t, code_flash_off) && len == sizeof conf.code_flash_off);
     if (unsaved || unread)              // what can't be read isn't written over either
@@ -114,6 +118,9 @@ static void fresh(void) {
     memset(&conf, 0, sizeof conf);
     unread = unsaved = NULL;
     saves = switched = 0;
+    memset(&use, 0, sizeof use);
+    counted = false;
+    clock_us = 1000;
     logged[0] = '\0';
 }
 static void begin(void (*command)(shell_t *)) {
@@ -151,6 +158,78 @@ TEST(the_list) {
     no_memory = true;
     begin(codecopy_cmd_list);
     CHECK(!job && failed == 1 && !strcmp(err, "progmem: out of memory\n"));
+}
+
+static const char *shows(void) {
+    begin(codecopy_cmd_use);
+    while (step(false))
+        ;
+    CHECK(!held);
+    return out;
+}
+static void started(uint8_t id, const char *path, bool flash_, uint32_t s) {
+    uint8_t key[CODEAREA_HASH];
+    memset(key, id, sizeof key);
+    codeuse_start(&use, key, path, 100000, flash_, s);
+}
+static void ended(uint8_t id, uint32_t s) {
+    uint8_t key[CODEAREA_HASH];
+    memset(key, id, sizeof key);
+    codeuse_end(&use, key, s);
+}
+
+// What was started, the latest first and what runs before it, then the copies of what wasn't.
+TEST(how_much_it_is_used) {
+    fresh();
+    clock_us = 59000000;
+    const char *none = "nothing was started; counted since the board started, 59 s ago\n"
+                       "0 copies made, 0 made room\n0 sectors of flash erased, 1536 of 1536 can be erased now\n";
+    CHECK_STR(shows(), none);
+    conf.code_flash_off = 1;
+    CHECK(!strncmp(shows(), none, strlen(none)) && !strcmp(out + strlen(none), "flash: off: nothing is copied, and no program starts from a copy\n"));
+    conf.code_flash_off = 0;
+    copy(0xaa, "foil", 12);
+    codearea_copy_t *cc = copy(0x5a, "cc", 31);
+    copy(0x1a, "irc", 8);
+    clock_us = 10000ull * 1000000;
+    counted = true;
+    started(0x1a, "/var/bin/irc", false, 100);
+    ended(0x1a, 200);
+    started(0x1a, "/var/bin/irc", true, 9000);
+    ended(0x1a, 9280);
+    started(0x77, "/root/se\033cret", false, 9990);         // no copy; only the name, and nothing of it reaches the terminal
+    ended(0x77, 9995);
+    started(0x5a, "/var/bin/cc", true, 50);
+    codearea_use(&area, cc);
+    now = clock_us / 1000;
+    const char *is = shows();
+    CHECK(!strncmp(is, PROGMEM_USE "\n"
+                   "     1      1         now     -  248 KB  5a5a5a5a  cc\n"
+                   "     1      0         5 s     -   98 KB  77777777  se", 160) && !strchr(is, '\033'));
+    CHECK(strstr(is, "\n     2      1      12 min     2   64 KB  1a1a1a1a  irc\n"
+                     "     0      0           -     1   96 KB  aaaaaaaa  foil\n"
+                     "counted since the board started, 2 h 46 min ago\n3 copies made, 0 made room\n"));
+    use.lost = true;
+    CHECK(strstr(shows(), "\n     ?      ?           ?     1   96 KB  aaaaaaaa  foil\n"));
+    // Nothing while there is no room; it can be stopped; no memory.
+    begin(codecopy_cmd_use);
+    room = false;
+    CHECK(step(false) && !out[0]);
+    room = true;
+    CHECK(step(false) && out[0] && !step(true) && !held);
+    no_memory = true;
+    begin(codecopy_cmd_use);
+    CHECK(!job && failed == 1 && !strcmp(err, "progmem: out of memory\n"));
+}
+
+// The widest line still fits its buffer, and its columns stay apart.
+TEST(the_widest_use) {
+    codeuse_line_t l = { .starts = UINT32_MAX, .flash = UINT32_MAX, .bytes = UINT32_MAX };
+    char line[PROGMEM_LINE], name[CODEAREA_NAME + 1];
+    memset(name, 'n', CODEAREA_NAME);
+    name[CODEAREA_NAME] = '\0';
+    progmem_use(&l, false, NULL, 0, name, UINT32_MAX, line);
+    CHECK(strlen(line) < sizeof line - 1 && !strncmp(line, "4294967295 4294967295 ", 22) && strstr(line, "nnn"));
 }
 
 static void on(shell_t *sh) { codecopy_cmd_switch(sh, true); }
@@ -277,4 +356,4 @@ TEST(emptying) {
     CHECK(!step(false) && !failed && !strncmp(out, "erased ", 7));
 }
 
-TEST_MAIN(RUN(the_list); RUN(the_switch); RUN(the_switch_not_saved); RUN(the_longest_list); RUN(emptying);)
+TEST_MAIN(RUN(the_list); RUN(the_switch); RUN(how_much_it_is_used); RUN(the_widest_use); RUN(the_switch_not_saved); RUN(the_longest_list); RUN(emptying);)
