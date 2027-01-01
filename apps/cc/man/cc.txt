@@ -1,0 +1,32 @@
+NAME
+    cc - compile a C program (Pico Plus 2 W; the package cc)
+
+SYNOPSIS
+    cc [<option>...] <file>... [-o <program>]
+    cc.static [<option>...] <file>... [-o <program>]
+
+DESCRIPTION
+    Compiles C and links it with the C library:
+
+        alice$ cc hello.c -o hello
+        alice$ ./hello
+
+    The options are TinyCC's: 'cc -h' and 'cc -hh' list them. Root has to
+    have opened /sys/bin/native for you ('man native').
+
+    Programs share the C library, /var/lib/libc.so.1 from the package libc,
+    which keeps them small. Without that file they don't start, and cc itself
+    doesn't either.
+
+    With -static the library is in the program, which then needs no other
+    file:
+
+        alice$ cc -static hello.c -o hello
+
+    cc.static is the same compiler with the library in it, and so are all the
+    programs it makes. It is there for repairs: it runs whatever happens to
+    the library.
+
+    If the library is missing or damaged, root installs it again:
+
+        pkg install -f libc

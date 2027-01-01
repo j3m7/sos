@@ -1,6 +1,7 @@
 name: mail
-version: 1.3.3
+version: 1.4.1
 about: mail: read, write, sync over IMAP, send
+needs: libc >= 1.0
 board: psram
 bin: mail sdk/out/mail
 tree: sdk/out/card/licences

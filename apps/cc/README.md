@@ -10,6 +10,10 @@ cc hello.c -o hello
 
 `cc` looks for its libraries and headers in the directory it lies in, then in `apps/cc` beside its `bin`, then in `/var/cc`.
 
+Programs share the C library, `/var/lib/libc.so.1` from the package `libc`, and so does `cc`. `cc.static` is the same compiler with the
+library in it, as are the programs it makes: for repairs, when that file is missing or damaged (`man cc`). `cc -static` puts the library
+into one program.
+
 The options are TinyCC's: `cc -h` and `cc -hh` list them. `cc -ar rcs libx.a a.o b.o` makes a library, and `cc -ar r libx.a b.o` puts a new
 `b.o` into it.
 
@@ -33,10 +37,10 @@ everyone and the clock set:
 ```
 tar xf cc-<version>-source.tgz
 pkg build cc-<version>-source/board
-sha256sum /var/bin/cc cc-<version>-source/board/cc
+sha256sum /var/bin/cc /var/bin/cc.static cc-<version>-source/board/cc cc-<version>-source/board/cc.static
 ```
 
-Two files are compiled; the large one is the compiler, and takes nearly all of the time and 3 MB of the PSRAM. The new `cc` is the
+Two files are compiled, and linked twice; the large one is the compiler, and takes nearly all of the time and 3 MB of the PSRAM. The new `cc` is the
 same as the package's, byte for byte. With a `cc` of another version it isn't: that one puts its own headers and library into it.
 
 `cc-<version>.tgz` is then in the working directory. `pkg install --unsigned ./cc-<version>.tgz` installs it for you
@@ -44,13 +48,13 @@ alone; for everyone, root does that, with the file's whole path. `-f` goes befor
 installed there already.
 
 **When it was stopped,** the same `pkg build` line goes on. After a reset or a power cut the last file made may be only half there, and
-`make` can't know: remove `cc.o`, `tcc.o` and `cc` from `board`, and a `cc-<version>.tgz.part` in the working directory.
+`make` can't know: remove `cc.o`, `tcc.o`, `cc` and `cc.static` from `board`, and a `cc-<version>.tgz.part` in the working directory.
 
 **If `cc` is only in your own `~/bin`,** build with its path first; `pkg build` then has only to pack:
 
 ```
 cd cc-<version>-source/board
-make CC="native -m 4M /home/<you>/bin/cc" cc
+make CC="native -m 4M /home/<you>/bin/cc" cc cc.static
 cd ../..
 pkg build cc-<version>-source/board
 ```
