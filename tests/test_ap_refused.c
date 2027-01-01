@@ -175,7 +175,49 @@ TEST(whose_place) {
     }
 }
 
-// One that was sent away keeps its place for the minute, while an entry that is over has one to give.
+// With the table full, one that was sent away keeps its place for the minute, whoever else comes.
+TEST(the_minute_is_kept_whoever_comes) {
+    for (unsigned others = AP_REFUSED_N - 1; others <= 2 * AP_REFUSED_N; others++) {
+        ap_refused_t r = {0};
+        uint8_t m[6];
+        uint32_t t = 1000 + AP_REFUSED_LOGIN_MS;
+        memcpy(m, B, 6);
+        ap_refused_assoc(&r, A, 53, 1000);
+        ap_refused_assoc(&r, A, 0, 1000);
+        CHECK_EQ(due(&r, 1000, AP_REFUSED_LOGIN_MS + 100), AP_REFUSED_LOGIN_MS);
+        for (unsigned i = 0; i < others; i++) {
+            m[5] = (uint8_t)(0x10 + i);
+            ap_refused_assoc(&r, m, 53, t + 1000);
+        }
+        ap_refused_assoc(&r, A, 53, t + 2000);
+        ap_refused_assoc(&r, A, 0, t + 3000);
+        CHECK_EQ(due(&r, t + 3000, 10000), NEVER);
+        ap_refused_assoc(&r, A, 53, t + AP_REFUSED_ONCE_MS);
+        ap_refused_assoc(&r, A, 0, t + AP_REFUSED_ONCE_MS);
+        CHECK_EQ(due(&r, t + AP_REFUSED_ONCE_MS, 10000), AP_REFUSED_LOGIN_MS);
+    }
+}
+
+// As many as fit in a minute, all together; one more is left alone until a place is free.
+TEST(all_wait_for_their_minute) {
+    ap_refused_t r = {0};
+    uint8_t m[6];
+    unsigned n = 0, id = 0;
+    memcpy(m, B, 6);
+    for (uint32_t t = 1000; t < 1000 + 3 * AP_REFUSED_ONCE_MS; t += 1000) {
+        for (unsigned i = 0; i < AP_REFUSED_N && t % 5000 == 1000; i++, id++) {
+            m[4] = (uint8_t)(id >> 8);
+            m[5] = (uint8_t)id;
+            ap_refused_assoc(&r, m, 53, t);
+            ap_refused_assoc(&r, m, 0, t);
+        }
+        while (ap_refused_due(&r, m, t))
+            n++;
+    }
+    CHECK_EQ(n, 3 * AP_REFUSED_N);
+}
+
+// ... while an entry that is over has one to give.
 TEST(the_minute_is_kept_when_full) {
     ap_refused_t r = {0};
     uint8_t m[6];
@@ -197,4 +239,5 @@ TEST(the_minute_is_kept_when_full) {
 TEST_MAIN(RUN(an_sos_client); RUN(the_clock_wraps); RUN(one_that_logs_in_right_after_the_refusal);
           RUN(nobody_else); RUN(a_refusal_of_long_ago); RUN(not_in_circles); RUN(more_than_fit);
           RUN(refused_again_on_the_way); RUN(once_a_minute); RUN(whose_place);
-          RUN(the_minute_is_kept_when_full);)
+          RUN(the_minute_is_kept_whoever_comes);
+          RUN(all_wait_for_their_minute); RUN(the_minute_is_kept_when_full);)
