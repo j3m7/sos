@@ -758,6 +758,8 @@ class Program:
             return 0
         if n in (24, 25) and os.environ.get("SOS_OLD"):
             return -38
+        if n == 25 and a[3] & ~1:
+            return -22
         if n == 25:                     # an unfinished file takes an open one's mode (the owner is the same here)
             mode = os.fstat(self.fd(a[2])).st_mode
             if os.stat(path(a[0], a[1])).st_ino not in self.marks():
