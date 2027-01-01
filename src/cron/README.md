@@ -75,9 +75,9 @@ its output in the log (#673). The design, with the decisions behind it, is
   for root's line, none for a user's) and refuses `sh` with a file the entry's user may not run
   (`cron_port_may_run(who, path)`: read and execute, any path; the same test the run's own open
   makes). A word no command knows, as the first word or after a `|`, that is a name
-  (`byname_name_ok()`) or has a `/` is refused with "give the path to the script (lua <file> or sh
-  <file>)" (`names_script()`, over `shell_line_unknown_word()`), with no lookup: a script run by its
-  name (run-by-name.md §5) would change what an entry means when a file is added to a `bin`. A program or `sh` script of
+  (`byname_name_ok()`) or has a `/` is refused ("give the path", `names_script()` over `shell_line_unknown_words()`): a script run
+  by its name (run-by-name.md §5) would change what an entry means when a file is added to a `bin`. Only the name of a program in `/var/bin` is taken,
+  and `put_paths()` has written its whole path into the line before the check (`cron_port_installed()` looks at the card). A program or `sh` script of
   root's that others can change, or that has a directory above it that they can, is refused
   (`cron_port_untrusted()`, `files_untrusted_why()`). The run asks again where `sh` and `native`
   open their file (`cron_refuses()`), so a script's own lines count too; the log says it once a run, and `cron`

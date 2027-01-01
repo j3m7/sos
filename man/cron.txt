@@ -141,16 +141,27 @@ WHAT RUNS
     beside what others run. The line is that and nothing else: no 'lua -e',
     no 'lua -b', no arguments after the file, and no lua after a '|'. A Lua
     script can't run commands: a task that needs them is a shell script. A
-    script can't be run by its name in a schedule: a word that no command
-    knows, as the first word or after a '|', and that is a name or has a
-    '/', is refused ("give the path"). Write 'lua <file>', 'sh <file>' or
-    'native <file>', so that an entry doesn't change meaning when a file is
-    added to a bin directory. 'native <file>' needs root's permission ('man
-    native'). Without it, put the name of a program that root installed into
-    an 'sh' script. At the limit or 'cron stop' the script is asked to stop
+    script can't be run by its name in a schedule: write 'lua <file>', 'sh
+    <file>' or 'native <file>' ("give the path"), so that an entry doesn't
+    change meaning when a file is added to a bin directory. 'native <file>'
+    needs root's permission ('man native'); an installed program by its name
+    doesn't. At the limit or 'cron stop' the script is asked to stop
     ('cron stop' says "stopping"). One that hasn't stopped 30 s later is
     left to Lua ('ps', 'kill'), the run is logged as failed, and cron goes
     on with other entries.
+
+    A program that is installed in /var/bin is named as at the prompt, first
+    in the line or after a '|'. 'cron add' writes its whole path into the
+    entry, so the entry means that file from then on:
+
+        root@sos# cron add every 15m -- mail sync work
+        cron: entry 1 added: next run 2026-12-03 12:15 CET
+        root@sos# cron
+        1 every 15m on /var/bin/mail sync work
+
+    A program of the same name in the user's own bin comes first at the
+    prompt, so then 'cron add' asks for the path. One that is removed later
+    makes each run fail until it is installed again.
 
     'native [-m <size>] <file> [<arg>...]' runs a compiled program as the
     entry's user (root's with root's rights), also after a '|' (Pico Plus 2 W;
@@ -160,7 +171,7 @@ WHAT RUNS
     the memory has no room for fails and says so. A program that reads what
     is typed finds the end of its input at once.
 
-        cron add every 15m -- native bin/mail sync work
+        cron add every 15m -- native bin/mine
 
     The mail program was 'pmail' until version 1.1.0 of its package. After
     that upgrade an entry that names 'bin/pmail' finds no program: 'cron'

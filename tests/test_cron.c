@@ -258,6 +258,20 @@ const char *cron_port_user_log(const fs_cred_t *who, const char *home, const cha
     snprintf(ulog + n, sizeof(ulog) - n, "%u %s: %s\n", (unsigned)who->uid, home, line);
     return NULL;
 }
+static bool irc_gone;               // it was removed again
+byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path, size_t psize, script_opts_t *opts, char *msg, size_t msize) {
+    (void)sh, (void)nwords, (void)opts, (void)msg, (void)msize;
+    if (strcmp(word, "/var/bin/irc") || irc_gone)
+        return BYNAME_NOT;
+    snprintf(path, psize, "%s", word);
+    return BYNAME_NATIVE;
+}
+static const char *own_bin;         // a name that alice has in her own bin
+// irc and plot-2 are programs in /var/bin; plot is a script there.
+bool cron_port_installed(const fs_cred_t *who, uint16_t uid, const char *name) {
+    (void)who;
+    return (!strcmp(name, "irc") || !strcmp(name, "plot-2")) && !(uid == 1000 && own_bin && !strcmp(own_bin, name));
+}
 const char *cron_port_may_run(const fs_cred_t *who, const char *path) {
     probes++;
     probe_uid = who->uid;
@@ -397,7 +411,7 @@ const char *cron_port_session(const shell_t *s) {
     return s->io->console ? "console" : "ssh test";
 }
 // What cron add says to a line that isn't a Lua task (#1137's options in it).
-#define GIVE_PATH "cron: give the path (lua <file>, sh <file> or native <file>)"
+#define GIVE_PATH "cron: give the path (lua <file>, sh <file>, native <file>, or /var/bin/<program>)"
 #define LUA_USE "cron: a Lua task is 'lua [-p | -s] [-m <size>] [-f] <file>'"
 
 // Lua tasks: what was started, its state, stops asked for.
@@ -1758,7 +1772,7 @@ TEST(a_bad_table_file) {
     log_clear();
     cron_poll();
     CHECK(in_log("cron: /var/conf/cron.tab:1: conf reset: only on the serial console; not loaded"));
-    CHECK(in_log("cron: /var/conf/cron.tab:2: give the path (lua <file>, sh <file> or native <file>); "
+    CHECK(in_log("cron: /var/conf/cron.tab:2: give the path (lua <file>, sh <file>, native <file>, or /var/bin/<program>); "
                  "not loaded"));
     CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua [-p | -s] [-m <size>] [-f] <file>', "
                  "nothing else"));
@@ -2435,6 +2449,73 @@ static void as_user(uint16_t uid) {
 static bool as_says(uint16_t uid, const char *line, const char *expect) {
     as_user(uid);
     return says(&ssh, &ssh_chan, line, expect);
+}
+
+// The name of an installed program where a command stands becomes its path; the same word anywhere else stays.
+TEST(an_installed_program_by_its_name) {
+    static const struct { const char *typed, *kept; } L[] = {
+        {"irc", "/var/bin/irc"},
+        {"irc irc irc", "/var/bin/irc irc irc"},
+        {"'irc -n irc'", "/var/bin/irc -n irc"},
+        {"'say irc | irc irc'", "say irc | /var/bin/irc irc"},
+        {"'irc a; irc b && plot-2|irc'", "/var/bin/irc a; /var/bin/irc b && /var/bin/plot-2|/var/bin/irc"},
+        {"'say \"; irc\"; irc'", "say \"; irc\"; /var/bin/irc"},
+        {"'say xirc ircx; irc > irc'", "say xirc ircx; /var/bin/irc > irc"},
+        {"/var/bin/irc x", "/var/bin/irc x"},
+    };
+    for (unsigned i = 0; i < sizeof(L) / sizeof(*L); i++) {
+        fresh();
+        char line[200], want[200];
+        snprintf(line, sizeof(line), "cron add every 1m -- %s", L[i].typed);
+        CHECK(says(&con, &con_chan, line, "entry 1 added"));
+        snprintf(want, sizeof(want), " on %s\n", L[i].kept);
+        if (!strstr(fs[0].data, want))
+            printf("%s: %s\n", L[i].typed, tab_file);
+        CHECK(strstr(fs[0].data, want));
+    }
+    // It runs as a program, also after the table was read again; and it fails while it isn't there.
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- irc a", "entry 1 added"));
+    native_runs = 0;
+    CHECK(run_now(1));
+    CHECK_EQ(native_runs, 1);
+    card++;
+    pass(60);
+    CHECK_EQ(native_runs, 2);
+    irc_gone = true;
+    log_clear();
+    CHECK(run_now(1));
+    CHECK_EQ(native_runs, 2);
+    CHECK(in_log("cron: entry 1 '/var/bin/irc a' ended: failed"));
+    irc_gone = false;
+    // Not a script there, nor a name that is the user's own first, nor one in quotes.
+    fresh();
+    CHECK(says(&con, &con_chan, "cron add every 1m -- plot", GIVE_PATH));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- /var/bin/plot", GIVE_PATH));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- '\"irc\" x'", GIVE_PATH));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- 'irc; plot'", GIVE_PATH));
+    own_bin = "irc";
+    CHECK(as_says(1000, "cron add every 1h -- irc", GIVE_PATH));
+    CHECK(as_says(1001, "cron add every 1h -- irc", "entry 1 added"));
+    CHECK(says(&con, &con_chan, "cron add -u alice every 1h -- irc", GIVE_PATH));       // the entry's user counts, not who types
+    own_bin = NULL;
+    // One that the user may not start is refused with the reason, and root's that others can change too.
+    fresh();
+    run_refused_why = "permission denied";
+    run_refused_path = "/var/bin/irc";
+    CHECK(says(&con, &con_chan, "cron add every 1m -- irc", "cron: /var/bin/irc: permission denied"));
+    run_refused_why = run_refused_path = NULL;
+    untrusted_path = "/var/bin/irc";
+    untrusted_why = "others can write it";
+    CHECK(says(&con, &con_chan, "cron add every 1m -- irc", "others can write it"));
+    untrusted_path = NULL;
+    // A line that its paths make too long is refused, never cut.
+    fresh();
+    char longest[SHELL_LINE_MAX + 1];
+    int n = snprintf(longest, sizeof(longest), "cron add every 1m -- 'irc;irc;irc;irc;irc;irc ");
+    memset(longest + n, 'a', sizeof(longest) - (size_t)n);
+    snprintf(longest + SHELL_LINE_MAX - 1, 2, "'");
+    CHECK(!says(&con, &con_chan, longest, "added") && tab_len <= 0);
 }
 
 // What a user's own `cron` shows: false when `want` isn't in it.
@@ -3683,6 +3764,7 @@ TEST_MAIN(
     RUN(a_table_loaded_short_of_memory);
     RUN(a_line_with_leading_spaces_keeps_its_marker);
     RUN(a_bad_table_file);
+    RUN(an_installed_program_by_its_name);
     RUN(a_script_is_any_path_the_runner_may_run);
     RUN(a_program);
     RUN(a_lua_task);

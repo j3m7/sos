@@ -68,7 +68,26 @@ static inline const char *byname_left_out(const char *name) {
 
 // Is `word` a name that may be looked for: ASCII letters, digits, '-', '_' and '.', not starting
 // with '-' or '.', 1 to BYNAME_NAME_MAX bytes. An option, a path, `.` and `..` are not.
-bool byname_name_ok(const char *word);
+static inline bool byname_name_ok(const char *word) {
+    if (!word || !*word || *word == '-' || *word == '.')
+        return false;
+    size_t n = 0;
+    for (const char *p = word; *p; p++, n++) {
+        char c = *p;
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                  c == '-' || c == '_' || c == '.';
+        if (!ok)
+            return false;
+    }
+    return n <= BYNAME_NAME_MAX;
+}
+
+// Is `word` the whole path of a name in the system's directory, "/var/bin/<name>"? It means one file, whatever else is added anywhere, so
+// a schedule's line may have it where a command stands.
+static inline bool byname_is_system_path(const char *word) {
+    const size_t n = sizeof(BYNAME_SYSTEM_DIR "/") - 1;
+    return !strncmp(word, BYNAME_SYSTEM_DIR "/", n) && byname_name_ok(word + n);
+}
 
 // What the first `n` bytes of a file say (`n` <= BYNAME_READ_MAX; fewer than BYNAME_READ_MAX means
 // the end of the file was read): BYNAME_NATIVE for either magic; BYNAME_LUA for a first line of `#!`, spaces or tabs,

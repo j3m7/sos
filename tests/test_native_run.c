@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "native/run.h"
 #include "net/progconn_abi.h"
@@ -24,9 +25,50 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 24, 29, 48, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 24, 29, 49, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
+}
+
+// Whatever the call and its words, a call that comes later too: nothing in the gap is named to anybody, nor anything that isn't
+// its own. The words are addresses at the gap's edges and lengths, so that most of them mean something.
+TEST(nothing_in_the_gap) {
+    // The program's memory is there, as lseek's number is read from it, but for the gap: a look there ends this test.
+    uint8_t *mine = (uint8_t *)(uintptr_t)MEM.code.start;
+    const size_t whole = MEM.data.end - MEM.code.start;
+    if (mmap(mine, whole, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != mine ||
+        mprotect(mine + 0x4000, 0x8000, PROT_NONE)) {
+        CHECK(!"the program's memory");
+        return;
+    }
+    box_mem_t m = MEM;
+    m.gap = (core1_span_t){ 0x11204000, 0x1120c000 };
+    unsigned seed = 7, named = 0, refused = 0;
+    for (uint32_t i = 0; i < 1500000; i++) {
+        uint32_t a[4];
+        for (int k = 0; k < 4; k++) {
+            seed = seed * 1103515245u + 12345u;
+            const uint32_t r = seed >> 8, near = (r >> 4) % 64;
+            const uint32_t of[8] = { m.gap.start - near, m.gap.start + near, m.gap.end - near, m.gap.end + near, near, 0x11202000 + near, r % 5000, SOS_HEAP_ASKS };
+            a[k] = of[r % 8];
+        }
+        const native_look_t l = native_look(&m, i % 64, a);
+        const uint32_t n = l.what == NATIVE_PRINT ? l.len : l.what == NATIVE_CLOCK || l.what == NATIVE_HEAP ? 8 : 0;
+        const native_part_t parts[5] = { l.in[0], l.in[1], l.out, { l.at, n }, { l.use, l.use ? SOS_USE_BYTES : 0 } };
+        refused += answers(l, -SOS_EFAULT);
+        for (int k = 0; k < 5; k++) {
+            if (!parts[k].len)
+                continue;
+            named++;
+            const uint32_t at = parts[k].at, to = at + parts[k].len;
+            if (to < at || (at < m.gap.end && to > m.gap.start) || at < m.code.start || to > m.data.end)
+                CHECK(!"a call may name what isn't the program's");
+        }
+    }
+    if (named < 50000 || refused < 50000)
+        printf("%u named, %u refused\n", named, refused);
+    CHECK(named >= 50000 && refused >= 50000);
+    munmap(mine, whole);
 }
 
 // What each call sends core 0: its numbers, what goes along, and where an answer may go.
@@ -168,6 +210,9 @@ TEST(its_own_calls) {
     CHECK(answers(look(SOS_CALL_CLOCK, 0x1120fff9, 0, 0), -SOS_EFAULT));
     l = look(SOS_CALL_HEAP, 0x1120fff8, 0, 0);
     CHECK(l.what == NATIVE_HEAP && l.at == 0x1120fff8 && !l.use);
+    CHECK(!l.value && native_look(&MEM, SOS_CALL_HEAP, (uint32_t[4]){ 0x11202000, 0, 0, SOS_HEAP_ASKS }).value == 1);
+    l = look(SOS_CALL_HEAP_TO, 0xfffffff0, 1, 2);
+    CHECK(l.what == NATIVE_HEAP_TO && l.at == 0xfffffff0);      // checked where it is done
     l = look(SOS_CALL_HEAP, 0x11202000, 0x1120fff4, 12);
     CHECK(l.what == NATIVE_HEAP && l.at == 0x11202000 && l.use == 0x1120fff4);
     l = look(SOS_CALL_HEAP, 0x11202000, 0x11200000, 12);
@@ -313,6 +358,7 @@ TEST(what_is_used) {
 TEST_MAIN(
     RUN(what_is_used);
     RUN(numbers);
+    RUN(nothing_in_the_gap);
     RUN(asks);
     RUN(a_list);
     RUN(asks_with_bad_spans);

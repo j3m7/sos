@@ -519,6 +519,7 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     }
     if (!why) {
         p->args_len = len;
+        p->task->cleared = native_first_clear(&p->task->at);
         native_args((uint8_t *)p->args, p->task->at.stack_top, argc, argv, envc, env);
         p->task->argc = (uint32_t)argc;
         p->task->argv = p->task->at.stack_top;
@@ -664,7 +665,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->gen = runid_next();
         p->job_line = shell_job_owner(sh);
         place->arg = p->task;
-        place->frames = p->task->at.mem.data;
+        place->frames = p->task->at.mem.data;       // with the gap: the fault handler takes no frame that the chip couldn't write
         place->doubles_kept = p->task->doubles;     // zeros: the whole task is
         if (p->load)
             codeload_go(p->load, p->gen);
@@ -763,6 +764,8 @@ static bool load_apart(prog_t *p, uint8_t *buf, uint32_t room) {
         return false;
     // The layout again, now that it is known where all code lies. Core 1 waits, and looks at it after NATIVE_LOADED.
     const char *why = lay_out(p, p->task->at.mem.data, p->args_len);
+    if (!why && p->task->at.heap > p->task->cleared)
+        why = "its data don't lie where they were to (a bug)";       // never: only addresses of code depend on where it is
     return why ? load_failed(p, why) : load_done(p);
 }
 

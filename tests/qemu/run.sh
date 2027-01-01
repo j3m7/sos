@@ -16,7 +16,7 @@ make_programs() {      # <what the names of all it makes begin with>
     local dir=$1.programs c level f name
     mkdir -p "$dir"
     for c in "$root"/sdk/examples/{hello,tables,pointers,doubles,args}.c \
-             "$root"/sdk/tests/hostile/{bad_calls,bad_spans,bad_shared,false_use,stack_in_code,dirty,forged_return,deep_stack,read_sram,write_flash,write_code,write_constant,run_data,loop,flood,record_calls,record_read,record_write,record_read_low,record_write_low}.c; do
+             "$root"/sdk/tests/hostile/{own_stack,own_stack_low,bad_calls,bad_spans,bad_shared,false_use,stack_in_code,dirty,forged_return,deep_stack,read_sram,write_flash,write_code,write_constant,run_data,loop,flood,record_calls,record_read,record_write,record_read_low,record_write_low,gap_read,gap_write_low,gap_calls}.c; do
         name=$(basename "$c" .c)
         for level in -O0 -O2; do
             [ "$name$level" != dirty-O0 ] || continue       # over a minute here

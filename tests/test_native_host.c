@@ -135,7 +135,9 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     CHECK(((const native_task_t *)p->arg)->at.apart ? r->at[0].start == base : m->code.start == base && r->at[0].start == m->code.end);
     CHECK_EQ(r->at[0].end, base + memory.arena_len);
     CHECK_EQ(r->may[0], CORE1_MAY_USER | CORE1_MAY_WRITE);
+    const load_t *l = &((const native_task_t *)p->arg)->at;
     CHECK(p->frames.start == r->at[0].start && p->frames.end == r->at[0].end);
+    CHECK_EQ(((const native_task_t *)p->arg)->cleared, native_first_clear(l));
     kind = k;
     t = p->arg;
     job_of_place = *j;
@@ -5706,6 +5708,26 @@ TEST(who_waited_compares) {
     all_over();
 }
 
+// Were the data to end behind what core 1 has cleared, the program wouldn't start: nobody cleared what lies there.
+TEST(data_behind_what_is_cleared) {
+    for (int k = 0; k < 2; k++) {
+        shared_fresh();
+        native("native /var/bin/x");
+        CHECK(tasks[0]->at.heap <= tasks[0]->cleared);
+        tasks[0]->cleared = tasks[0]->at.heap - (uint32_t)k;
+        load_all();
+        CHECK(is_loaded(0) == !k);
+        if (k) {
+            cur = 0;
+            core1_ends(NATIVE_STOPPED, 0);
+            CHECK(!step(false) && failed && strstr(said, "its data don't lie where they were to (a bug)"));
+        } else {
+            ends_at(0);
+        }
+        all_over();
+    }
+}
+
 // No memory for what belongs to a copy: refused, and the copy isn't in use.
 TEST(no_memory_beside_a_copy) {
     shared_fresh();
@@ -6967,6 +6989,7 @@ static void with_copies(void) {
     RUN(a_damaged_copy);
     RUN(the_window_is_lost);
     RUN(who_waited_compares);
+    RUN(data_behind_what_is_cleared);
     RUN(no_memory_beside_a_copy);
     RUN(a_copy_of_another_file);
     RUN(two_at_a_damaged_copy);
