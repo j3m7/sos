@@ -175,14 +175,19 @@ static int32_t do_info(progconn_one_t *o, uint32_t room, uint8_t *data, openfile
     if (st) {
         i.flags = (uint16_t)((st->tls12 ? SOS_CONN_IS_TLS12 : 0) |
                              (st->dates_unchecked ? SOS_CONN_DATES_UNCHECKED : 0) |
-                             (st->cert_known ? SOS_CONN_CERT_KNOWN : 0));
+                             (st->cert_known ? SOS_CONN_CERT_KNOWN : 0) |
+                             (st->untrusted && !st->roots_unused ? SOS_CONN_UNTRUSTED : 0));
         snprintf(i.subject, sizeof i.subject, "%s", st->cert_subject);
         snprintf(i.issuer, sizeof i.issuer, "%s", st->cert_issuer);
+        i.cert_not_after = st->cert_not_after;
+        i.handshake_ms = (uint32_t)(st->handshake_us / 1000);
+        snprintf(i.untrusted_issuer, sizeof i.untrusted_issuer, "%s", st->untrusted_issuer);
     }
     snprintf(i.error, sizeof i.error, "%s", tls_error(o->c));
     i.bytes = room < sizeof i ? room : (uint32_t)sizeof i;
     memcpy(data, &i, i.bytes);
-    if (i.bytes > offsetof(sos_conn_info_t, error))
+    if ((i.bytes > offsetof(sos_conn_info_t, error) && i.bytes <= offsetof(sos_conn_info_t, cert_not_after)) ||
+        i.bytes > offsetof(sos_conn_info_t, untrusted_issuer))
         data[i.bytes - 1] = 0;                  // a text cut by the room keeps its zero
     ans->len = i.bytes;
     return (int32_t)i.bytes;

@@ -530,6 +530,32 @@ TEST(info) {
     CHECK_EQ(i.flags, SOS_CONN_IS_TLS12 | SOS_CONN_DATES_UNCHECKED | SOS_CONN_CERT_KNOWN);
     CHECK(!strcmp(i.subject, "h") && !strcmp(i.issuer, "/CN=R"));
     CHECK_EQ(strlen(i.error), sizeof i.error - 1);
+    CHECK(!i.cert_not_after && !i.handshake_ms && !i.untrusted_issuer[0] && !i.zero);
+    c->stats.cert_not_after = 0x7fffffffffll;
+    c->stats.handshake_us = 120999;
+    c->stats.untrusted = true;
+    memset(c->stats.untrusted_issuer, 'u', sizeof c->stats.untrusted_issuer - 1);
+    memset(c->stats.cert_issuer, 'i', sizeof c->stats.cert_issuer - 1);
+    CHECK_EQ(call(SOS_CALL_CONN_INFO, (uint32_t)h, 4096, NULL, 0), sizeof i);
+    sos_conn_info_t whole;
+    memcpy(&whole, data, sizeof whole);
+    CHECK_EQ(whole.flags, 15);
+    CHECK_EQ(whole.cert_not_after, 0x7fffffffffll);
+    CHECK_EQ(whole.handshake_ms, 120);
+    CHECK_EQ(strlen(whole.untrusted_issuer), 127);
+    // Any room there is, a program's of 328 bytes among it: the same as far as it goes, and every text has its end.
+    for (uint32_t room = 8; room <= sizeof i + 9; room++) {
+        memset(data, 0xee, sizeof data);
+        uint32_t n = room < sizeof i ? room : (uint32_t)sizeof i;
+        CHECK_EQ(call(SOS_CALL_CONN_INFO, (uint32_t)h, room, NULL, 0), n);
+        CHECK(ans.len == n && data[n] == 0xee);
+        bool text = (n > 8 && n <= 328) || n > offsetof(sos_conn_info_t, untrusted_issuer);
+        CHECK(!memcmp(data + 4, (uint8_t *)&whole + 4, n - 4 - text) && (!text || !data[n - 1]));
+    }
+    c->stats.roots_unused = "no SD card";           // its root may be approved already
+    CHECK_EQ(call(SOS_CALL_CONN_INFO, (uint32_t)h, 4096, NULL, 0), sizeof i);
+    memcpy(&i, data, sizeof i);
+    CHECK_EQ(i.flags, 7);
     CHECK_EQ(call(SOS_CALL_CONN_INFO, (uint32_t)h, 20, NULL, 0), 20);
     CHECK(!memcmp(data + 8, "a reason lo", 12));
     CHECK_EQ(call(SOS_CALL_CONN_INFO, (uint32_t)h, 8, NULL, 0), 8);

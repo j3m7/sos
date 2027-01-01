@@ -60,7 +60,7 @@ change of the compiler's code generator or run time library, or of how SOS loads
 
 ## The slow ext4 sweeps
 
-46 host tests are slow: the sweeps, which cut the power after every write of a workload, fail
+48 host tests are slow: the sweeps, which cut the power after every write of a workload, fail
 every allocation in it, or stop a folder's listing at every step, and the two
 longest ext4 suites (`fs_ext4`, in parts, and `stage_ext4`). They are about 70% of the suite's CPU time, and carry the ctest label `sweep`
 (`tests/CMakeLists.txt`).
@@ -75,7 +75,7 @@ longest ext4 suites (`fs_ext4`, in parts, and `stage_ext4`). They are about 70% 
   merge. A red `main` is fixed or reverted before anything else merges.
 - The ext4 tests without the label run on every change: one sweep, `fs_ext4_cuts_staged`, and
   each command's own tests over ext4 among them.
-- `just test` runs everything; `just test -LE sweep` leaves these 46 out.
+- `just test` runs everything; `just test -LE sweep` leaves these 48 out.
 - A new test that takes over about 20 s of a core needs the user's yes ([Ask first](#ask-first)); one that
   takes it by sweeping then gets the label (`sos_sweep()`).
 
