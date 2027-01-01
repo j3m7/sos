@@ -75,8 +75,11 @@ typedef struct {
     uint32_t serial;                        // of two, the later one written has the higher
     uint32_t last;                          // the higher, the later it was used; 0: not since the boot
     uint64_t file_len;
-    uint8_t hash[CODEAREA_HASH];            // of the whole file
+    uint8_t hash[CODEAREA_HASH];            // of the whole file, as the list of shared code has it: below
 } codearea_copy_t;
+
+// A copy goes by the key its code has in the list of shared code (core/parts.h): a program's is its file's hash, a
+// library's is made from that, so neither is ever taken for the other. Here keys are only compared.
 
 // What is to be written. All of it stays as it is until codearea_writing() says false.
 typedef struct {
