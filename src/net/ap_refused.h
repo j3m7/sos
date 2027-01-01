@@ -18,7 +18,7 @@
 #define AP_REFUSED_N        4u              // clients at once; one more takes the oldest's place
 #define AP_REFUSED_MS       30000u          // a login later than this after the refusal is another matter
 // From the login until it is sent away. An SOS client's first login after the refusal is one without keys,
-// and it associates again 1.7 s later: that one must not count.
+// and it associates again within 2 s: that one must not count.
 #define AP_REFUSED_LOGIN_MS 3000u
 #define AP_REFUSED_ONCE_MS  60000u          // not a second time within this: no client goes round in circles
 
