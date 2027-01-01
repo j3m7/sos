@@ -17,6 +17,7 @@ their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the 
 NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words".
+FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 A program's shared libraries come from <directory>/lib, from LIBS, or without either from sdk/out, and lie behind its arena."""
 import fcntl
@@ -173,6 +174,7 @@ def loader(sos):
 class Program:
     def __init__(self, sos, root, argv):
         self.root, self.files, self.dirs, self.status = os.path.realpath(root), {}, {}, None
+        self.served = {}                # how many of each, for $FAIL
         self.marked = {}                # inode: path, of the unfinished files
         self.calls = self.most = self.use = 0
         with open(argv[0], "rb") as f:
@@ -543,6 +545,10 @@ class Program:
         return self.marked
 
     def serve(self, n, a):
+        self.served[n] = self.served.get(n, 0) + 1
+        for which, nth, err in (f.split(":") for f in os.environ.get("FAIL", "").split()):
+            if n == int(which) and nth in ("*", str(self.served[n])):
+                return -int(err)
         put, path = self.put, self.path
         signed = lambda v: v - (1 << 32) if v >> 31 else v
         if n == 44 and self.piped or self.net and (41 <= n <= 46 or (2 <= n <= 4 and 64 <= a[0] <= 65)):

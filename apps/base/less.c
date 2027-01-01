@@ -20,13 +20,12 @@
 
 #define BLOCK 16384u
 #define KEEP  (256u * 1024u)            // build.sh has the heap for it
-static const char cut[] = "\n[output cut here: less takes 256 KB at most]\n";
 
-// The pipe's text, in blocks that stay where they are: the last one has room for `cut`.
-static char *block[KEEP / BLOCK + 1];
+// The pipe's text, in blocks that stay where they are, and behind it why it isn't all of it.
+static char *block[KEEP / BLOCK];
 static size_t kept;
+static const char *note = "";
 static bool live = true;                // more may come
-static const char *says;                // why no more does, if that has to be said
 
 static int call(int number, uintptr_t a, unsigned b, unsigned c) {
     register int r0 __asm__("r0") = (int)a;
@@ -55,17 +54,20 @@ static size_t from_file(void *ctx, size_t off, char *to, size_t n) {
 
 static size_t from_pipe(void *ctx, size_t off, char *to, size_t n) {
     (void)ctx;
-    size_t had = 0;
-    if (off > kept)
+    size_t had = 0, all = kept + strlen(note);
+    if (off > all)
         return 0;
-    if (n > kept - off)
-        n = kept - off;
-    while (had < n) {
+    if (n > all - off)
+        n = all - off;
+    while (had < n && off + had < kept) {
         size_t in = (off + had) % BLOCK, k = BLOCK - in < n - had ? BLOCK - in : n - had;
+        k = k < kept - off - had ? k : kept - off - had;
         memcpy(to + had, block[(off + had) / BLOCK] + in, k);
         had += k;
     }
-    return had;
+    if (had < n)
+        memcpy(to + had, note + (off + had - kept), n - had);
+    return n;
 }
 
 static bool room(void) {
@@ -75,7 +77,7 @@ static bool room(void) {
 
 static void no_more(const char *why) {
     live = false;
-    says = why;
+    note = why;
 }
 
 // One read of the pipe. It waits if nothing is there.
@@ -83,17 +85,13 @@ static void take(void) {
     char more;
     bool full = kept == KEEP;
     if (!full && !room())
-        return no_more("not enough memory for the rest");
+        return no_more("\n[cut here: not enough memory for the rest]\n");
     ssize_t k = full ? read(STDIN_FILENO, &more, 1) : read(STDIN_FILENO, block[kept / BLOCK] + kept % BLOCK, BLOCK - kept % BLOCK);
     if (k <= 0)
-        return no_more(k ? "the rest didn't come: what was piped in failed" : NULL);
-    if (!full) {
-        kept += (size_t)k;
-        return;
-    }
-    no_more(NULL);
-    for (size_t i = 0; i < sizeof cut - 1 && room(); i++, kept++)
-        block[kept / BLOCK][kept % BLOCK] = cut[i];
+        return no_more(k ? "\n[cut here: the rest couldn't be read]\n" : "");
+    if (full)
+        return no_more("\n[cut here: less takes 256 KB at most]\n");
+    kept += (size_t)k;
 }
 
 // What is there by now, a block's worth at most, so that a command with many short lines isn't drawn at each.
@@ -113,6 +111,7 @@ static int piped_in(void) {
 }
 
 static int shows(ui_pager *p) {
+    bool stopped = false;
     for (;;) {
         int did = ui_pager_next(p, live ? 0 : -1);
         if (did == UI_QUIT)
@@ -122,7 +121,7 @@ static int shows(ui_pager *p) {
         if (did == UI_KEY) {            // Ctrl-C: the command first, then the pager
             if (!live)
                 return 0;
-            no_more("stopped");
+            stopped = true, no_more("");
         } else if (live && did == UI_IDLE && !ui_screen_busy(ui_pager_screen(p))) {
             int n = piped_in();
             if (n < 0)
@@ -130,14 +129,14 @@ static int shows(ui_pager *p) {
             if (!n)
                 continue;
             take_ready();
-            ui_pager_grew(p, kept);
+            ui_pager_grew(p, kept + strlen(note));
         } else {
             continue;
         }
         if (!live) {
             ui_pager_complete(p);
-            if (says)
-                ui_pager_message(p, says);
+            if (stopped)
+                ui_pager_message(p, "stopped");
         }
     }
 }
@@ -162,7 +161,7 @@ static int passes_on(int fd, const char *name) {
         if (writes(block[0], (size_t)k) < 0)
             return fails("output", strerror(errno));
     while ((k = read(fd, block[0], BLOCK)) > 0);
-    return k ? fails(name, strerror(errno)) : 0;
+    return k ? fails(fd ? name : "", strerror(errno)) : 0;
 }
 
 int main(int argc, char **argv) {
@@ -173,9 +172,9 @@ int main(int argc, char **argv) {
     if (argc == 1 && !isatty(STDIN_FILENO)) {
         take();                         // before there is a screen: nothing may come for long, and Ctrl-C is the line's until then
         if (!kept)
-            return says ? fails("", says) : (fputs("less: no output\n", stderr), 0);
+            return *note ? fails("", "what was piped in can't be read") : (fputs("less: no output\n", stderr), 0);
         text.read = from_pipe;
-        text.length = kept;
+        text.length = kept + strlen(note);
         text.growing = live;
     } else {
         struct stat st;

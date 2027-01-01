@@ -10,6 +10,13 @@
 
 #include "libscreen.h"
 
+static size_t reads_up_to(void *ctx, size_t off, char *out, size_t n) {
+    size_t *to = ctx;
+    memset(out, 'a', n);
+    *to = off + n > *to ? off + n : *to;
+    return n;
+}
+
 #define CHECK(what) do { if (!(what)) return printf("line %d: %s (errno %d)\n", __LINE__, #what, errno), 1; } while (0)
 
 // --- structures of other sizes, and what is refused ------------------------------------------------------
@@ -57,16 +64,26 @@ static int sizes(void) {
     CHECK(p && ui_pager_key(p, 'x') == UI_KEY && ui_pager_last_key(p) == 'x' && ui_pager_key(p, UI_KEY_LEFT) == UI_KEY);
     CHECK(ui_pager_key(p, '/') == UI_NONE && ui_pager_key(p, 'x') == UI_NONE);          // the search's now
     CHECK(ui_pager_key(p, 7) == UI_NONE && ui_pager_key(p, 'x') == UI_KEY && ui_pager_key(p, 'q') == UI_QUIT);
-    ui_pager_grew(p, 99);                       // not one that grows: nothing is read past its end
-    CHECK(ui_pager_key(p, 'G') == UI_NONE);
     ui_pager_free(p);
-    t.growing = 1;
-    t.length = 1;
-    CHECK((p = ui_pager_new("p", &t, NULL, NULL)) != NULL);
-    ui_pager_grew(p, 3);
-    ui_pager_complete(p);
-    CHECK(ui_pager_key(p, 'G') == UI_NONE && ui_pager_key(p, 'q') == UI_QUIT);
-    ui_pager_free(p);
+    // A search reads all there is: only a text that grows has more of it later.
+    static size_t read_to;
+    ui_text g = { .size = sizeof g, .length = 1, .read = reads_up_to, .ctx = &read_to };
+    for (g.growing = 0; g.growing < 2; g.growing++) {
+        CHECK((p = ui_pager_new("p", &g, NULL, NULL)) != NULL);
+        read_to = 0;
+        CHECK(ui_pager_key(p, '/') == UI_NONE && ui_pager_key(p, 'x') == UI_NONE && ui_pager_key(p, '\r') == UI_NONE && read_to == 1);
+        ui_pager_grew(p, 3);
+        ui_pager_grew(p, 2);                    // no smaller again
+        read_to = 0;
+        CHECK(ui_pager_key(p, '/') == UI_NONE && ui_pager_key(p, 'x') == UI_NONE && ui_pager_key(p, '\r') == UI_NONE);
+        CHECK(g.growing ? read_to == 3 : read_to <= 1);          // what it has already isn't read again
+        ui_pager_complete(p);
+        ui_pager_grew(p, 5);                    // nothing comes any more
+        read_to = 0;
+        CHECK(ui_pager_key(p, '/') == UI_NONE && ui_pager_key(p, 'x') == UI_NONE && ui_pager_key(p, '\r') == UI_NONE);
+        CHECK(read_to <= (g.growing ? 3 : 1));
+        ui_pager_free(p);
+    }
     struct { ui_text t; int later; } newer = { { .size = sizeof newer, .length = 3, .ctx = "a\nb" }, 0 };
     CHECK((p = ui_pager_new("p", &newer.t, NULL, NULL)) != NULL);
     ui_pager_free(p);

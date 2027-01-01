@@ -87,15 +87,30 @@ has "less: no output"
 # 256 KB are kept: a text of just that is whole, a longer one says it isn't. Found across the blocks it is kept in.
 { seq -f 'line %g of the text' 20000 | head -c 262143 || true; echo; } > "$work/max"
 piped 0 "60x6 F ?/$(wc -l < "$work/max")_END show q" < "$work/max"
-hasnt "output cut here"
+hasnt "cut here"
 last=$(tail -n 2 "$work/max" | head -n 1)
 has "$last"
 cat "$work/max" <(seq 100000) > "$work/more"
-piped 0 "60x6 F ?output_cut show q" < "$work/more"
-has "[output cut here: less takes 256 KB at most]"
+piped 0 "60x6 F ?cut_here show q" < "$work/more"
+has "[cut here: less takes 256 KB at most]"
 at=$(head -c 16384 "$work/max" | wc -l)     # the line that two blocks share
 number=$((at + 1))
 piped 0 "60x6 F ?/$(wc -l < "$work/max")_END g / $(sed 's/./& /g' <<< "$number") space o f space t h e space t e x t enter ?found_on show q" < "$work/max"
 has "line $number of the text"
 has "found on line $number"
+# The pipe fails after its first 20 lines: the text says so at its end, whatever is done meanwhile.
+: > "$work/out"
+FAIL="3:2:5" piped 0 "60x6 ?line_1_ / z enter ?not_found show F ?cut_here show q" < <(lines 1 20; after "not found"; lines 21 45)
+has "line 20 of the text"
+has "[cut here: the rest couldn't be read]"
+hasnt "line 21 of the text"
+FAIL="3:1:5" piped 1 "q" < "$work/root/t"
+has "less: what was piped in can't be read"
+FAIL="3:3:5" keys 0 "60x6 end show q" t
+has "read error"
+# A search while more may come: it goes on by itself, through more than one step's worth of text.
+seq -f 'line %g of the text' 10000 > "$work/much"
+: > "$work/out"
+piped 0 "60x6 F ?line_10000_ g / l i n e space 9 9 9 0 enter ?found_on show q" < <(cat "$work/much"; after "found on"; echo end)
+has "found on line 9990"
 echo "less shows files and pipes"
