@@ -61,6 +61,19 @@ def take_names(tags, needs, library, word, code, rule):
     return symbols
 
 
+def exclusives(code):
+    """Where a strex follows its ldrex, of any size: in PSRAM, where a program's data is, it never stores (RP2350 datasheet, 2.1.6)."""
+    load, found = -99, []
+    for at in range(0, len(code) - 3, 2):
+        one, two = struct.unpack_from("<HH", code, at)
+        sized = two >> 4 & 15 in (4, 5, 7, 12, 13, 14)
+        if one & 0xFFF0 == 0xE850 and two & 0xF00 == 0xF00 or one & 0xFFF0 == 0xE8D0 and two & 0xF00 == 0xF00 and sized:
+            load = at
+        elif (one & 0xFFF0 == 0xE840 and two & 0xF00 != 0xF00 or one & 0xFFF0 == 0xE8C0 and sized and two & 15 < 13) and at - load <= 64:
+            found.append(at)
+    return found
+
+
 def take_apart(name, verbose):
     with open(name, "rb") as f:
         b = f.read()
@@ -109,6 +122,9 @@ def take_apart(name, verbose):
         note = note[:4] + struct.pack("<I", 12) + note[8:28]
     rule(note and len(note) == 28 and note[:16] == struct.pack("<III4s", 4, 12, 1, b"SOS\0")
          and note[24:] in (bytes(4), struct.pack("<I", PRIVATE)), "the note of a program for SOS")
+    for off, at, size, writable in parts:
+        for x in [] if writable else exclusives(b[off:off + size]):
+            rule(False, f"strex at {at + x:#x}: it never stores in PSRAM, and the program hangs there (cc -mplain-atomics)")
     rule(two or not data or data & ~31 >= code, "data in the code's last 32 bytes")
     if wrong:
         return wrong

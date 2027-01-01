@@ -27,6 +27,10 @@ libraries made with `-mno-fdpic`, or by a `cc` that didn't know the form yet, ar
 -mfdpic`. Make them again, with `make -B` where there is a Makefile, as `make` doesn't look at which compiler made a file. A
 program built so needs firmware that knows the form; an older one says `the program isn't built for SOS`.
 
+**Atomic operations** (`<stdatomic.h>`) work, by plain loads and stores: a program here has one thread, and nobody else writes to its
+memory. `-mno-plain-atomics` links the processor's own instead. They succeed only in the chip's SRAM, and a program's data is in
+PSRAM: here such a program hangs.
+
 `examples/` has a few programs to try. What the compiler can do, and the memory it takes, is in
 `sdk/README.md`.
 

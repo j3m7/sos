@@ -142,7 +142,11 @@ flash and write and execute all of the programs' memory: its box is wider than t
 - **No exclusive accesses in PSRAM.** The SDK sends every exclusive access to the chip's global
   monitor, which covers SRAM only; anywhere else they always report failure, and a loop around
   one never ends (datasheet §2.1.6.2). The compiler and the library must not use them for a
-  program's atomics. The fork has a mode for that ("user atomics without exclusives", its #21).
+  program's atomics. Our compiler links plain loads and stores for them, `-mplain-atomics`, which
+  is off in the compiler itself and turned on by `cc` and `sdk/tools/cc.sh`; `sdk/tools/apart.py`
+  refuses a finished program with a `strex`. That relies on one thread, no signal handlers, and no
+  memory that two programs, or SOS and a program, write at the same time. Whoever brings one of
+  these has to give the programs other atomics first.
 - **Stopping it is the hard stop** (lua-arena.md §5.7) after 1 s instead of 10 (§12.4): the
   program holds no lock and no memory but its own. What it left open on core 0 is closed by the
   end-of-task path.
@@ -409,8 +413,8 @@ host like the rest of SOS.
   Non-secure MPU at its first instruction (phase 2). That Non-secure code couldn't reach the flash or
   OTP even so is from the datasheet (§10.6) and the settings read on the board, not from an attempt.
 - **The YAFF loader:** that so little is needed is from the file's tables. None was written.
-- **Atomics:** a search of the compiler, linked with its library, found no exclusive access. What
-  the fork makes of a program's own atomics wasn't tried.
+- **Atomics:** a search of the compiler, linked with its library, found no exclusive access. A
+  program's own atomics hung on the board until they became plain loads and stores (see "No exclusive accesses in PSRAM").
 - **The double coprocessor:** whether anything privileged on core 1 uses it.
 - **Licences** of the library's files, one by one.
 

@@ -73,7 +73,10 @@ for c in "$source"/lib/{thumb*.[cS],stdatomic.c,builtin.c}; do
     ./thumb-tcc -B. -nostdinc -Iinclude "-I$source/lib" -c "$c" -o "$o"
     objects+=("$o")
 done
-rm -f thumb-libtcc1.a
+# Atomic operations by plain loads and stores, for programs whose data is in PSRAM: linked only by -mplain-atomics, or by name.
+./thumb-tcc -B. -nostdinc -Iinclude "-I$source/lib" -DPLAIN_ATOMICS -c "$source/lib/thumb-atomic.S" -o thumb-plain-atomic.o
+rm -f thumb-libtcc1.a thumb-plain-atomics.a
+./thumb-tcc -ar rcs thumb-plain-atomics.a thumb-plain-atomic.o stdatomic.o
 ./thumb-tcc -ar rcs thumb-libtcc1.a "${objects[@]}"
 # for programs without the C library
 ./thumb-tcc -B. -nostdinc -Iinclude -c "$sdk/start/memory.c" -o memory.o

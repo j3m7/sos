@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 #endif
-    char **all = malloc(((size_t)argc + 4) * sizeof *all);
+    char **all = malloc(((size_t)argc + 5) * sizeof *all);
     if (!all) {
         fputs("cc: out of memory\n", stderr);
         return 1;
@@ -127,6 +127,7 @@ int main(int argc, char **argv) {
         if (without_static(argv[0]) < strlen(argv[0]) && !has(argc, argv, "-shared"))
             all[n++] = "-static-pie";
     }
+    all[n++] = "-mplain-atomics";               // a program's data is in PSRAM, where strex never stores; -mno-plain-atomics takes the others
     for (int i = 1; i < argc; i++)
 #ifdef __FDPIC__
         all[n++] = strcmp(argv[i], "-static") ? argv[i] : "-static-pie";
