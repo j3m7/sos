@@ -42,6 +42,7 @@ if [[ $SOS_SHARED ]]; then
     echo 'GROUP ( /var/lib/libcompress.so.1 )' > "$c/lib/libz.so"          # -lz
 fi
 "$tcc/thumb-tcc" -r $start out/note.o -o "$c/lib/crt1.o"           # what every program begins with
+"$tcc/thumb-tcc" -r "${start%.o}-no-dcp.o" out/note.o -o "$c/lib/crt1-no-dcp.o"           # the same with -mno-dcp
 for l in m pthread; do                  # -lm and -pthread, which many Makefiles have: all there is of them is in libc.a
     "$tcc/thumb-tcc" -ar rcs "$c/lib/lib$l.a"
 done

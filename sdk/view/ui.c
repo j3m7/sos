@@ -22,6 +22,7 @@ _Static_assert(UI_FAILED == VIEW_FAILED && (int)UI_IDLE == (int)KEYS_NONE && UI_
 _Static_assert((int)UI_KEY_UP == KEY_UP && (int)UI_KEY_LEFT == KEY_LEFT && (int)UI_KEY_DELETE == KEY_DELETE && (int)UI_KEY_PGDN == KEY_PGDN &&
                (int)UI_KEY_WORD_RIGHT == KEY_WORD_RIGHT && (int)UI_KEY_WORD_BACKSPACE == KEY_WORD_BACKSPACE &&
                (int)UI_KEY_CTRL_END == KEY_CTRL_END && (int)UI_KEY_RESIZED == KEY_RESIZED, "the keys' numbers");
+_Static_assert(sizeof(ui_text) == 5 * sizeof(size_t), "no gap in a structure of a program's: what is in one isn't zero, and a library before it would refuse it");
 _Static_assert(UI_BOLD == LIST_BOLD && UI_DIM == LIST_DIM && UI_UNDERLINE == LIST_UNDERLINE && UI_NO_ROW == LIST_NO_ROW && UI_KEEP == LIST_KEEP,
                "a list's numbers");
 
@@ -188,7 +189,7 @@ ui_pager *ui_pager_new(const char *name, const ui_text *text, const char *keys, 
     ui_pager *p = malloc(sizeof *p);
     if (!p)
         return NULL;
-    pager_source_t from = { .read = t.read ? t.read : pager_read_mem, .ctx = t.ctx, .size = t.length };
+    pager_source_t from = { .read = t.read ? t.read : pager_read_mem, .ctx = t.ctx, .size = t.length, .growing = t.growing != 0 };
     if (!pager_init(&p->p, name, from, 0))
         return free(p), errno = ENOMEM, NULL;
     p->on = (ui_screen){ pager_screen(&p->p), resize_pager, busy_pager, step_pager, &p->p };
@@ -234,6 +235,12 @@ int ui_pager_next(ui_pager *p, int ms) {
 ui_screen *ui_pager_screen(ui_pager *p) { return &p->on; }
 int ui_pager_last_key(const ui_pager *p) { return p->key; }
 void ui_pager_message(ui_pager *p, const char *text) { pager_message(&p->p, text); }
+
+void ui_pager_grew(ui_pager *p, size_t length) {
+    if (p->p.growing)
+        pager_grow(&p->p, length);
+}
+void ui_pager_complete(ui_pager *p) { pager_set_growing(&p->p, false); }
 
 // --- an editor ---------------------------------------------------------------------------------------
 
