@@ -765,6 +765,7 @@ sos_split_test(make test_make projects=projects random=random_projects patterns=
 # ... and the card's side of it, through the file layer over its card in memory (over ext4 as its twin).
 add_executable(test_make_fs test_make_fs.c ${SOS_ROOT}/src/make/make_fs.c ${SOS_ROOT}/src/files/path.c
     ${SOS_ROOT}/src/files/untrusted.c
+    ${SOS_ROOT}/src/files/untrusted_warn.c
     ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
 target_include_directories(test_make_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 add_test(NAME make_fs COMMAND test_make_fs)
@@ -2695,7 +2696,7 @@ add_test(NAME vendor_read COMMAND test_vendor_read)
 # src/script/script_held.c: the file or directory a script reads, held open between requests (#517),
 # through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
 # as its twin).
-add_executable(test_script_held test_script_held.c layer_files.c ${SOS_ROOT}/src/script/script_held.c
+add_executable(test_script_held test_script_held.c layer_files.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c
     ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_script_held PRIVATE ${SOS_ROOT}/src)
 target_compile_definitions(test_script_held PRIVATE FS_MEM_ENTRIES=4096)
@@ -2705,7 +2706,7 @@ add_test(NAME script_held COMMAND test_script_held)
 # a full or failing card, a stop at each call, memory running out, and chance work as Lua's own io does it.
 # And src/lua/lua_os.c, Lua's os, and src/lua/lua_lfs.c, lfs, over the same.
 add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/lua/lua_os.c
-    ${SOS_ROOT}/src/lua/lua_lfs.c ${SOS_ROOT}/src/script/script_held.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
+    ${SOS_ROOT}/src/lua/lua_lfs.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
     ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/datefmt.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
     ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC}
     ${LUA_ROOT}/liolib.c)                       # Lua's own, to compare with
@@ -2782,7 +2783,7 @@ add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logread
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c
     ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
-    ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/tail.c
+    ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c ${SOS_ROOT}/src/files/tail.c
     ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
@@ -2796,6 +2797,7 @@ if (TARGET wolfcrypt_host)
     # against the firmware's (#991). wolfCrypt hashes the download.
     add_executable(test_man_install ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
         ${SOS_ROOT}/src/files/untrusted.c
+        ${SOS_ROOT}/src/files/untrusted_warn.c
         ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
         ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
@@ -2816,6 +2818,7 @@ endif()
 if (TARGET wolfcrypt_host)
     add_executable(test_tz_install ${SOS_ROOT}/src/core/loopwake.c test_tz_install.c
         ${SOS_ROOT}/src/files/untrusted.c
+        ${SOS_ROOT}/src/files/untrusted_warn.c
         ${SOS_ROOT}/src/time/tzzone.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/time/tzbundle.c
         ${SOS_ROOT}/src/time/tzrule.c
         ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
@@ -2898,6 +2901,7 @@ add_test(NAME glob_fs COMMAND test_glob_fs)
 # compares (decision 23), the results its failures are worded from, the shell's cred.
 add_executable(test_script_fs test_script_fs.c ${SOS_ROOT}/src/files/script_fs.c
         ${SOS_ROOT}/src/files/untrusted.c
+        ${SOS_ROOT}/src/files/untrusted_warn.c
     ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
 target_include_directories(test_script_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
@@ -3281,7 +3285,7 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
     sos_fuzz_use(lua_la LINK lua_host)
     if (TARGET wolfcrypt_host)
         # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
-        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_run.c ${SOS_ROOT}/src/script/script_held.c
+        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_run.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c
             ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c

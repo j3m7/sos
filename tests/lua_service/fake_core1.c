@@ -322,7 +322,7 @@ void fake_core1_request(uint8_t type) {
     script_req.len = length();
     script_req.arg = length();
     script_req.place = byte() < 128 ? 0 : (uint64_t)word() << 32 | word();
-    script_req.run = byte() & 1;
+    script_req.what_for = byte() & 3;
     text((char *)script_job.data, SCRIPT_REQ_DATA);
     if (type == LR_FILES) {
         script_req.call.number = byte() % 24;

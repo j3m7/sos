@@ -383,7 +383,7 @@ static bool req_take(job_t *j) {
     j->ans->place = j->req->place;
     j->ans->arg = j->req->arg;
     j->ans->mark = j->req->mark;     // or the call, which is smaller
-    j->ans->run = j->req->run;
+    j->ans->what_for = j->req->what_for;
     j->ans->len = j->req->len;
     if (j->unanswered)                  // one before it wasn't answered: this one is in its place
         req_let_go(j, true);
@@ -502,16 +502,22 @@ static void serve_read(job_t *j) {
         script_held_release(&j->more->held);
         return;
     }
-    j->more->held.run = j->ans->run;                  // the script's own file is read to run (§4)
+    j->more->held.what_for = j->ans->what_for;
     int r = script_held_read_id(&j->more->held, path, j->ans->offset, files_card(), time_us_64(),
                              &j->ans->mark, j->job->data, SCRIPT_REQ_DATA, &n, &j->ans->mark);
-    j->more->held.run = false;
+    j->more->held.what_for = SCRIPT_READ_DATA;
     if (r == SCRIPT_HELD_CARD_CHANGED || r == FS_STALE) {     // the held handle's card, gone
         req_error(j, FILES_CARD_CHANGED);
         return;
     }
     if (r == SCRIPT_HELD_FILE_CHANGED) {
         req_error(j, "the file was replaced or cut while being read");
+        return;
+    }
+    if (r == SCRIPT_HELD_UNTRUSTED) {
+        char why[sizeof(j->ans->error)];
+        snprintf(why, sizeof(why), "it %s: root's scripts don't load it", j->more->held.why);
+        req_error(j, why);
         return;
     }
     if (r != FS_OK) {

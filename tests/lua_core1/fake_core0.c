@@ -280,7 +280,7 @@ static void serve_read(void) {
     uint32_t size = size_of(f), at = script_req.offset, n = at < size ? size - at : 0;
     if (n > SCRIPT_REQ_DATA)
         n = SCRIPT_REQ_DATA;
-    if (script_req.run && n > 16)
+    if (script_req.what_for == SCRIPT_READ_TO_RUN && n > 16)
         n = 16;                             // so that a script comes in several pieces, each with its mark
     for (uint32_t i = 0; i < n; i++)
         script_job.data[i] = card[f].text ? (uint8_t)card[f].text[at + i] : made(at + i);
@@ -557,7 +557,7 @@ static void show(void) {
     case LR_LOG: say("LOG %" PRIu32 " ", script_req.offset); bytes(text, strlen(text)); break;
     case LR_TIME: say("TIME"); break;
     case LR_READ:
-        say("READ %.256s at %" PRIu32 "%s", p, script_req.offset, script_req.run ? " to run" : "");
+        say("READ %.256s at %" PRIu32 "%s", p, script_req.offset, script_req.what_for == SCRIPT_READ_TO_RUN ? " to run" : script_req.what_for == SCRIPT_READ_MODULE ? " module" : "");
         mark(&script_req.mark);
         break;
     case LR_WRITE:

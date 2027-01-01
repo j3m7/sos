@@ -552,6 +552,7 @@ set(SOS_SOURCES_FILES
     src/files/walk.c
     src/files/stage.c
     src/files/untrusted.c
+    src/files/untrusted_warn.c
     src/files/owners.c              # whose the card is, the repair, the homes (permissions.md §6)
     src/files/samepath.c
     src/files/path.c                # path resolution: only the card's commands call it (#1097)

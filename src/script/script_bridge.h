@@ -199,6 +199,16 @@ typedef struct {
 // pieces is not the one that was allowed to run.
 #define SCRIPT_MARK_MODE 0x10000u
 
+// What a read is for (LR_READ).
+enum {
+    SCRIPT_READ_DATA,               // the script's data
+    SCRIPT_READ_TO_RUN,             // the script's own file, opened to run: the starter's read and execute
+                                    // (permissions.md §4)
+    SCRIPT_READ_MODULE,             // a module (Lua's require, Python's import). Root's script gets none that someone
+                                    // else can change (permissions.md §8). Said by the script, which is enough: the
+                                    // rule is for root's honest script, and a hostile one of root's is root already
+};
+
 // Core 1's: the request. The payload is in script_job.data.
 typedef struct {
     volatile uint32_t seq;          // one more than the last answer's: a request is waiting
@@ -212,8 +222,7 @@ typedef struct {
         script_file_mark_t mark;       // LR_READ: the mark an earlier chunk gave (none: all 0)
         script_call_t call;            // LR_FILES
     };
-    uint8_t run;                    // LR_READ: the read is the script's own, opened to run (the
-                                    // starter's read and execute, permissions.md §4)
+    uint8_t what_for;               // LR_READ: SCRIPT_READ_*
     uint32_t len;
 } script_req_t;
 
@@ -231,7 +240,7 @@ typedef struct {
         script_file_mark_t mark;       // LR_READ: this chunk's mark (script_held_read_id(), #698)
         script_call_t call;            // LR_FILES
     };
-    bool run;
+    uint8_t what_for;
     uint32_t len;
     int64_t result;                 // < 0: failed (error has why); SCRIPT_REQ_NOT_FOUND: no such file
     char error[128];                // any message from core 0: see the assert in script_host.c
