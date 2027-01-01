@@ -208,6 +208,7 @@ void wifi_ap_associated(const uint8_t mac[6], uint32_t reason) {
 static void send_away_again(void) {
     uint8_t macs[count_of(again)][6];
     cyw43_arch_lwip_begin();
+    unsigned first = again_n;               // from here on: those that were refused
     while (again_n < count_of(again) &&
            ap_refused_due(&refused, again[again_n], to_ms_since_boot(get_absolute_time())))
         again_n++;
@@ -217,6 +218,12 @@ static void send_away_again(void) {
     cyw43_arch_lwip_end();
     for (unsigned i = 0; i < n; i++) {
         send_away(macs[i], REASON_INVALID);
+        if (i >= first) {                   // once a minute each
+            log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi ap: a client that came with an old key "
+                    "(%02x:%02x:%02x:%02x:%02x:%02x) has to log in once more", macs[i][0], macs[i][1],
+                    macs[i][2], macs[i][3], macs[i][4], macs[i][5]);
+            continue;
+        }
         // Not each time: one that always comes back in this way does so every few seconds.
         if (time_reached(next_said)) {
             log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "wifi ap: a client from before "
@@ -311,6 +318,9 @@ static void poll_clients(void) {
 
 static void take_down(void) {
     cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, cyw43_arch_get_country_code());
+    cyw43_arch_lwip_begin();
+    memset(&refused, 0, sizeof(refused));
+    cyw43_arch_lwip_end();
     ap_dhcp_free();
 }
 
@@ -327,7 +337,6 @@ static void start_again(void) {
     use_dns(false);
     cyw43_arch_lwip_begin();
     again_n = 0;
-    memset(&refused, 0, sizeof(refused));
     cyw43_arch_lwip_end();
     state = A_READY;
     kept = allowed_here(on_channel) ? on_channel : 0;
@@ -349,7 +358,6 @@ bool wifi_ap_stop(void) {
         use_dns(false);
         cyw43_arch_lwip_begin();
         again_n = 0;
-        memset(&refused, 0, sizeof(refused));
         cyw43_arch_lwip_end();
     }
     state = A_OFF;

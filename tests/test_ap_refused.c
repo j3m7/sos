@@ -112,5 +112,89 @@ TEST(more_than_fit) {
     CHECK_EQ(n, AP_REFUSED_N);
 }
 
+TEST(refused_again_on_the_way) {
+    ap_refused_t r = {0};
+    ap_refused_assoc(&r, A, 53, 1000);
+    ap_refused_assoc(&r, A, 30, 2000);      // no login
+    CHECK_EQ(due(&r, 2000, 10000), NEVER);
+    ap_refused_assoc(&r, A, 0, 13000);
+    ap_refused_assoc(&r, A, 53, 14000);     // that login is over
+    CHECK_EQ(due(&r, 14000, 10000), NEVER);
+    ap_refused_assoc(&r, A, 0, 25000);
+    CHECK_EQ(due(&r, 25000, 10000), AP_REFUSED_LOGIN_MS);
+}
+
+// The minute counts from when it was sent away, and nothing that the client does ends it.
+TEST(once_a_minute) {
+    ap_refused_t r = {0};
+    uint32_t t = 1000 + AP_REFUSED_LOGIN_MS;
+    uint8_t m[6];
+    ap_refused_assoc(&r, A, 53, 900);
+    ap_refused_assoc(&r, A, 0, 1000);
+    CHECK(ap_refused_due(&r, m, t));
+    ap_refused_again(&r, A, t + 1000);
+    ap_refused_assoc(&r, A, 0, t + 2000);
+    CHECK_EQ(due(&r, t + 2000, 10000), NEVER);
+    ap_refused_assoc(&r, A, 53, t + AP_REFUSED_ONCE_MS - 1);
+    ap_refused_assoc(&r, A, 0, t + AP_REFUSED_ONCE_MS - 1);
+    CHECK_EQ(due(&r, t + AP_REFUSED_ONCE_MS, 10000), NEVER);
+    ap_refused_assoc(&r, A, 53, t + AP_REFUSED_ONCE_MS + 10000);
+    ap_refused_assoc(&r, A, 0, t + AP_REFUSED_ONCE_MS + 10000);
+    CHECK_EQ(due(&r, t + AP_REFUSED_ONCE_MS + 10000, 10000), AP_REFUSED_LOGIN_MS);
+}
+
+// Full, with times on both sides of the clock's wrap: an entry that is over goes first, else the oldest.
+TEST(whose_place) {
+    for (unsigned stale = 0; stale < 2; stale++) {
+        ap_refused_t r = {0};
+        uint8_t m[6];
+        uint32_t start = 0u - 500;
+        memcpy(m, B, 6);
+        for (unsigned i = 0; i < AP_REFUSED_N; i++) {
+            m[5] = (uint8_t)(0x10 + (i + 3) % AP_REFUSED_N);    // the oldest isn't the first in the table
+            ap_refused_assoc(&r, m, 53, start + 100 * i);
+        }
+        for (unsigned i = 0; i < 3; i++) {                      // the first three: later steps
+            m[5] = (uint8_t)(0x10 + (i + 3) % AP_REFUSED_N);
+            ap_refused_assoc(&r, m, 53, start + 2000 + i);
+        }
+        uint32_t t = start + (stale ? AP_REFUSED_MS + 1000 : 3000);
+        ap_refused_assoc(&r, A, 53, t);
+        ap_refused_assoc(&r, A, 0, t);
+        CHECK_EQ(due(&r, t, 10000), AP_REFUSED_LOGIN_MS);
+        unsigned left = 0;
+        for (unsigned i = 0; i < AP_REFUSED_N; i++) {
+            m[5] = (uint8_t)(0x10 + (i + 3) % AP_REFUSED_N);
+            ap_refused_assoc(&r, m, 0, t);
+        }
+        while (ap_refused_due(&r, m, t + AP_REFUSED_LOGIN_MS)) {
+            CHECK(m[5] != 0x10 + (3 + 3) % AP_REFUSED_N);       // the oldest one
+            left++;
+        }
+        CHECK_EQ(left, stale ? 3 : AP_REFUSED_N - 1);
+    }
+}
+
+// One that was sent away keeps its place for the minute, while an entry that is over has one to give.
+TEST(the_minute_is_kept_when_full) {
+    ap_refused_t r = {0};
+    uint8_t m[6];
+    memcpy(m, B, 6);
+    ap_refused_assoc(&r, A, 53, 1000);
+    ap_refused_assoc(&r, A, 0, 1000);
+    CHECK_EQ(due(&r, 1000, 5000), AP_REFUSED_LOGIN_MS);
+    for (unsigned i = 1; i < AP_REFUSED_N; i++) {
+        m[5] = (uint8_t)(0x10 + i);
+        ap_refused_assoc(&r, m, 53, 10000);
+    }
+    m[5] = 0x40;
+    ap_refused_assoc(&r, m, 53, 10000 + AP_REFUSED_MS);
+    ap_refused_assoc(&r, A, 53, 11000 + AP_REFUSED_MS);
+    ap_refused_assoc(&r, A, 0, 11000 + AP_REFUSED_MS);
+    CHECK_EQ(due(&r, 11000 + AP_REFUSED_MS, 10000), NEVER);
+}
+
 TEST_MAIN(RUN(an_sos_client); RUN(the_clock_wraps); RUN(one_that_logs_in_right_after_the_refusal);
-          RUN(nobody_else); RUN(a_refusal_of_long_ago); RUN(not_in_circles); RUN(more_than_fit);)
+          RUN(nobody_else); RUN(a_refusal_of_long_ago); RUN(not_in_circles); RUN(more_than_fit);
+          RUN(refused_again_on_the_way); RUN(once_a_minute); RUN(whose_place);
+          RUN(the_minute_is_kept_when_full);)

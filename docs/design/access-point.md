@@ -175,8 +175,9 @@ With SOS as the access point (dev-3):
 - **A client refused with an old key is sent away once more, 3 s after its login** (`ap_refused.c`, #1908).
   Without that the access point's chip forgets it at its next clean-up, which comes every 60.3 s by the
   chip's own clock, and tells nobody: the client's packets are answered with reason 7, and it is back after
-  some 11 s. Seen when the network starts anew without a reset of the chip, as from `wpa2` to `wpa3`; after
-  a restart of the board it didn't happen, 4 of 4. Tried 2026-12-31, two Pico 2 W:
+  some 11 s. Seen when the network starts anew without a reset of the chip, as from `wpa2` to `wpa3`. After
+  a restart of the board it didn't happen, 4 of 4: a client that was on the network is refused there in its
+  new association (event 10, not 8), so this leaves it alone. Tried 2026-12-31, two Pico 2 W:
 
   | the client is sent away | dropped at a clean-up |
   |---|---|
@@ -187,6 +188,7 @@ With SOS as the access point (dev-3):
   | 2 s after its login | 0 of 4, each watched past two clean-ups |
 
   It costs such a client one more login, some 6 s. Once a minute at most, so that none goes round in circles.
+  3 s and not 2, as an SOS client's first login after the refusal has no keys and ends within 2 s.
   Not tried: clients other than SOS boards.
 - **A client that comes back in transition mode** finds the access point holding its old, protected
   association, and is told to try later (status 30). The chip doesn't notice there that a client leaves,
