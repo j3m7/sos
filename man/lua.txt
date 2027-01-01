@@ -152,9 +152,11 @@ DESCRIPTION
     until its first 'require' of a module that isn't root's alone is refused.
     So don't start another user's app by its path as root.
 
-    Root's schedule refuses a script that others can change ('man cron'), and
-    so does the boot, for /var/lua/autorun.lua. The log says why, and root's
-    'cron' shows it at the top, with what to do.
+    Root's schedule refuses a script that others can change ('man cron'),
+    and so does the boot, for /var/lua/autorun.lua. The log says why, and
+    root's 'cron' shows it at the top, with what to do. The boot script must
+    be marked to run, as any script ('chmod +x'): one saved with 'edit' or
+    copied over SFTP isn't, and 'cron' says that too.
 
     After a '|', a script reads what the command before writes with
     sos.stdin.read([n]) (up to n bytes, 4096 at most, as soon as there

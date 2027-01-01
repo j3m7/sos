@@ -216,7 +216,9 @@ after boot. After a crash or watchdog reset it's skipped (and that's logged), so
 brings the device down can't do it at every boot. It stays off until the next normal boot
 (`reboot`, or power), even if the reset had nothing to do with it: on an unattended board, check
 the log, or start it by hand with `lua -b /var/lua/autorun.lua`. Remove or rename the file to turn
-autorun off. Timers (`sos.every`, `sos.after`) are how a background script does periodic work:
+autorun off. It must be marked to run
+(`chmod +x`), which a file saved with `edit` or copied over SFTP isn't; without the mark it doesn't start, and the log and
+root's `cron` say so. Timers (`sos.every`, `sos.after`) are how a background script does periodic work:
 
 ```lua
 -- /var/lua/autorun.lua: log how many entries the card's top directory has, every 10 minutes
