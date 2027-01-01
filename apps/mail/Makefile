@@ -7,6 +7,7 @@
 
 OBJS = \
   ../../sdk/view/view.o \
+  ../../sdk/view/page.o \
   ../../src/edit/screen.o \
   ../../src/edit/prompt.o \
   ../../src/edit/list.o \

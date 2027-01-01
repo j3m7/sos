@@ -19,6 +19,7 @@
 #include "edit/list.h"
 #include "edit/pager.h"
 #include "folders.h"
+#include "libscreen.h"
 #include "render.h"
 #include "send.h"
 #include "proto/imap.h"
@@ -337,35 +338,8 @@ static const char *const key_lines[] = {
     "it at once, and Ctrl-Q leaves the editor and asks whether to send it.",
 };
 
-static const char *const *page_line;
-static size_t page_lines;
-static size_t keys_count(void *ctx) { return (void)ctx, page_lines; }
-static void keys_row(void *ctx, size_t i, char *out, size_t cap, size_t cols) {
-    (void)ctx, (void)cols;
-    snprintf(out, cap, "%s", page_line[i]);
-}
-
 static int show_page(const char *title, const char *const *line, size_t n) {
-    static list_t page;
-    static const int back[] = { KEY_LEFT, 0 };
-    page_line = line;
-    page_lines = n;
-    list_init(&page, title, (list_source_t){ .count = keys_count, .row = keys_row }, "h?");
-    list_bind(&page, back);
-    for (;;) {
-        int key = view_key(list_screen(&page), list_busy(&page) ? 0 : -1);
-        if (key == VIEW_FAILED)
-            return trouble = strerror(errno), LEAVE;
-        if (key == KEY_RESIZED) {
-            list_resize(&page, view_rows(), view_cols());
-        } else if (key == KEYS_NONE) {
-            list_step(&page, view_now_us());
-        } else {
-            list_action_t a = list_key(&page, key);
-            if (a == LIST_QUIT || a == LIST_KEY || a == LIST_OPEN)
-                return 0;
-        }
-    }
+    return ui_page(title, line, n) == VIEW_FAILED ? (trouble = strerror(errno), LEAVE) : 0;
 }
 
 static int show_keys(void) { return show_page("keys (q goes back)", key_lines, sizeof key_lines / sizeof *key_lines); }
@@ -502,24 +476,16 @@ static int choose_folder(const char *title, const char *at) {
     else if (folders.more)
         list_message(&page, "not all of them: the server has more than fit");
     for (;;) {
-        int key = view_key(list_screen(&page), list_busy(&page) || counting ? 0 : -1);
-        if (key == VIEW_FAILED)
+        int a = ui_list_next(&page, counting);
+        if (a == VIEW_FAILED)
             return trouble = strerror(errno), LEAVE;
-        if (key == KEY_RESIZED) {
-            list_resize(&page, view_rows(), view_cols());
-        } else if (key == KEYS_NONE) {
-            if (list_busy(&page)) {
-                list_step(&page, view_now_us());
-            } else if (counting) {
-                counting = folders_count(&folders);
-                list_redraw(&page);
-            }
-        } else {
-            list_action_t a = list_key(&page, key);
-            if (a == LIST_OPEN || (a == LIST_KEY && list_last_key(&page) == KEY_RIGHT))
-                return (int)list_cursor(&page);
-            if (a == LIST_QUIT || a == LIST_KEY)
-                return (int)folders.n;
+        if (a == UI_IDLE && counting) {
+            counting = folders_count(&folders);
+            list_redraw(&page);
+        } else if (a == LIST_OPEN || (a == LIST_KEY && list_last_key(&page) == KEY_RIGHT)) {
+            return (int)list_cursor(&page);
+        } else if (a == LIST_QUIT || a == LIST_KEY) {
+            return (int)folders.n;
         }
     }
 }
@@ -957,20 +923,11 @@ const char *reader_run(const char *mail, const char *name) {
     view_ctrl_c_ends();
     for (int go_on = 0; go_on != LEAVE;) {
         show_status();
-        int key = view_key(list_screen(&list), list_busy(&list) ? 0 : -1);
-        if (key == VIEW_FAILED) {
+        int a = ui_list_next(&list, false);
+        if (a == VIEW_FAILED) {
             trouble = strerror(errno);
             break;
         }
-        if (key == KEY_RESIZED) {
-            list_resize(&list, view_rows(), view_cols());
-            continue;
-        }
-        if (key == KEYS_NONE) {
-            list_step(&list, view_now_us());
-            continue;
-        }
-        list_action_t a = list_key(&list, key);
         if (a == LIST_QUIT)
             break;
         if (a == LIST_ANSWER && list_answer(&list)->id == ASK_SEND) {
@@ -986,7 +943,7 @@ const char *reader_run(const char *mail, const char *name) {
             else if (said->choice == 'y')
                 go_on = act_tagged('d', true);
         }
-        key = a == LIST_OPEN ? KEY_RIGHT : a == LIST_KEY ? list_last_key(&list) : 0;
+        int key = a == LIST_OPEN ? KEY_RIGHT : a == LIST_KEY ? list_last_key(&list) : 0;
         if (a == LIST_KEY && list_for_tagged(&list)) {
             go_on = act_tagged(key, false);
         } else if (key == 'l') {

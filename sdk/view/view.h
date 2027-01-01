@@ -6,22 +6,20 @@
 // program's screen and gives them keys. A program that uses it is built with $(sdk/view/files.sh) and -I<sos>/src, and
 // doesn't use the library's screen.h, whose names are others there.
 //
+// libscreen.h has what goes around them: the loop of a list, a page of text, a typed line, a status row.
+//
 //     static list_t list;
 //     list_init(&list, "fruit", source, "");
 //     if (view_open() < 0) { perror("screen"); return 1; }
-//     for (;;) {
-//         int key = view_key(list_screen(&list), list_busy(&list) ? 0 : -1);       // shows it, then waits for a key
-//         if (key == VIEW_FAILED) break;
-//         if (key == KEY_RESIZED) list_resize(&list, view_rows(), view_cols());
-//         else if (key == KEYS_NONE) list_step(&list, view_now_us());     // the time is over
-//         else if (list_key(&list, key) == LIST_QUIT) break;
-//     }
+//     for (int did; (did = ui_list_next(&list, false)) != VIEW_FAILED && did != LIST_QUIT;)
+//         if (did == LIST_OPEN) ...                   // what list_key() says; the rest is done
 //     view_close();
 //
-// One over another (a message over the list) is another screen given to view_key(): it is drawn whole when it changes.
-// The first key for each is KEY_RESIZED, and again after a new size. A row of more than 4,087 bytes (some 400 columns of
-// characters with marks) is cut. Ctrl-C is a key (0x03): in the
-// three it stops a search or copies, and leaves the pager. The program decides what else it does, or takes view_ctrl_c_ends().
+// The pager and the editor have their keys from view_key(): tests/views.c shows it. One over another (a message over the
+// list) is another screen given to view_key(): it is drawn whole when it changes. The first key for each is KEY_RESIZED,
+// and again after a new size. A row of more than 4,087 bytes (some 400 columns of characters with marks) is cut. Ctrl-C is
+// a key (0x03): in the three it stops a search or copies, and leaves the pager. The program decides what else it does, or
+// takes view_ctrl_c_ends().
 
 #ifndef SOS_VIEW_H
 #define SOS_VIEW_H

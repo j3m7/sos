@@ -16,6 +16,7 @@
 #include "account.h"
 #include "edit/editor.h"
 #include "edit/list.h"
+#include "libscreen.h"
 #include "store.h"
 #include "view.h"
 
@@ -206,32 +207,25 @@ int compose_choose(const char *home, const char *account, char name[DRAFTS_NAME]
     if (!n_drafts && !list_has_message(&page))
         chosen = 2;
     while (!chosen) {
-        int key = view_key(list_screen(&page), list_busy(&page) ? 0 : -1);
+        int a = ui_list_next(&page, false);
         size_t i = list_cursor(&page);
-        if (key == VIEW_FAILED) {
+        if (a == VIEW_FAILED) {
             chosen = -1;
-        } else if (key == KEY_RESIZED) {
-            list_resize(&page, view_rows(), view_cols());
-        } else if (key == KEYS_NONE) {
-            list_step(&page, view_now_us());
-        } else {
-            list_action_t a = list_key(&page, key);
-            if (a == LIST_OPEN || (a == LIST_KEY && list_last_key(&page) == KEY_RIGHT)) {
-                chosen = i ? 1 : 2;
-                if (i)
-                    strcpy(name, drafts[i - 1].name);
-            } else if (a == LIST_KEY && list_last_key(&page) == 'd' && i) {
-                list_choose(&page, 1, "delete this draft for good? (y/N)", "yn");
-            } else if (a == LIST_ANSWER && !list_answer(&page)->cancelled && list_answer(&page)->choice == 'y' && i) {
-                char path[STORE_PATH];
-                drafts_path(home, account, drafts[i - 1].name, path, sizeof path);
-                if (!drafts_remove(path))
-                    list_message(&page, strerror(errno));
-                read_drafts(home, account, &page);
-                list_changed(&page, LIST_KEEP);
-            } else if (a == LIST_QUIT || (a == LIST_KEY && list_last_key(&page) == KEY_LEFT)) {
-                break;
-            }
+        } else if (a == LIST_OPEN || (a == LIST_KEY && list_last_key(&page) == KEY_RIGHT)) {
+            chosen = i ? 1 : 2;
+            if (i)
+                strcpy(name, drafts[i - 1].name);
+        } else if (a == LIST_KEY && list_last_key(&page) == 'd' && i) {
+            list_choose(&page, 1, "delete this draft for good? (y/N)", "yn");
+        } else if (a == LIST_ANSWER && !list_answer(&page)->cancelled && list_answer(&page)->choice == 'y' && i) {
+            char path[STORE_PATH];
+            drafts_path(home, account, drafts[i - 1].name, path, sizeof path);
+            if (!drafts_remove(path))
+                list_message(&page, strerror(errno));
+            read_drafts(home, account, &page);
+            list_changed(&page, LIST_KEEP);
+        } else if (a == LIST_QUIT || (a == LIST_KEY && list_last_key(&page) == KEY_LEFT)) {
+            break;
         }
     }
     int e = errno;

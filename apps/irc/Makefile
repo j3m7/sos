@@ -14,6 +14,7 @@ OBJS = \
   irc_session.o \
   irc_msg.o \
   ../../sdk/view/view.o \
+  ../../sdk/view/line.o \
   ../../src/edit/screen.o \
   ../../src/edit/prompt.o \
   ../../src/edit/list.o \

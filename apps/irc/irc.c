@@ -361,7 +361,7 @@ int main(int argc, char **argv) {
     login.handle = conn;
     while (go) {
         stamp();
-        client.typing = view.edit.len != 0;
+        client.typing = !ui_line_empty(&view.typed);
         if (!step(&started, &ready))
             break;
         if (picking && list_busy(&list))

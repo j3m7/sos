@@ -12,6 +12,7 @@
 #include "edit/editor.h"
 #include "edit/list.h"
 #include "edit/pager.h"
+#include "libscreen.h"
 #include "view.h"
 
 static const char *name;
@@ -146,25 +147,19 @@ int main(int argc, char **argv) {
     if (!load())
         return perror(name), 1;
     list_source_t src = { .count = count, .row = row, .attr = attr };
-    list_init(&list, name, src, "e");
+    list_init(&list, name, src, "eh");
     if (view_open() < 0)
         return perror("screen"), 1;
-    int key;
-    while ((key = view_key(list_screen(&list), list_busy(&list) ? 0 : -1)) != VIEW_FAILED) {
-        if (key == KEY_RESIZED) {
-            list_resize(&list, view_rows(), view_cols());
-            continue;
-        }
-        if (key == KEYS_NONE) {
-            list_step(&list, view_now_us());
-            continue;
-        }
-        list_action_t a = list_key(&list, key);
+    static const char *const help[] = { "Enter shows the file", "e edits it", "q leaves" };
+    int a;
+    while ((a = ui_list_next(&list, false)) != VIEW_FAILED) {
         if (a == LIST_QUIT)
             break;
-        if ((a == LIST_OPEN ? page() : a == LIST_KEY ? edit() : 0) == VIEW_FAILED)
+        if ((a == LIST_OPEN ? page() : a != LIST_KEY ? 0 : list_last_key(&list) == 'e' ? edit() : ui_page("help", help, 3)) == VIEW_FAILED) {
+            a = VIEW_FAILED;
             break;
+        }
     }
     view_close();
-    return key == VIEW_FAILED ? perror("screen"), 1 : 0;
+    return a == VIEW_FAILED ? perror("screen"), 1 : 0;
 }

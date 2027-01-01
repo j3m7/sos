@@ -118,7 +118,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         now += 500;
         // Where a typed line goes: a server moves it only to the channel asked for, and with
         // something typed only from nowhere.
-        c.typing = v.edit.len != 0;
+        c.typing = !ui_line_empty(&v.typed);
         bool server = !(n & 1);
         int was = c.current;
         char asked[IRC_NAME_MAX];
