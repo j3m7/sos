@@ -298,7 +298,8 @@ Unix's, cut down to what the board has.
   (§2.2): the card is made in this shape by `sd format`. On a card that isn't adopted (§6)
   it does nothing. **A gate is the exception**: a missing one is made, but an existing one's
   owner and mode are not put right, since they are root's choice (groups.md §5.2); `sd adopt`
-  (§6) is what resets them.
+  (§6) is what resets them. **`/var/bin` and `/var/lib` are half of one**: root, or `sd adopt`, may have closed them, since everybody may
+  start the programs there (native.md §8). So bits are taken from them where there are too many, never given back.
 - **A user's directory is the user's or not there.** It is made and given its owner in
   `/var/conf/tmp`, which only root enters, and renamed into place: a reset between leaves no
   directory of root's where the user's should be.

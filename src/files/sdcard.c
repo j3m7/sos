@@ -1620,14 +1620,25 @@ static void adopt_now(shell_t *sh, bool lost) {
                          rep.staging_emptied == 1 ? "y" : "ies", rep.files_removed, rep.loose,
                          rep.loose == 1 ? "y" : "ies");
         shell_log_change(sh, "sd: adopt: %u mail director%s kept, %u given to root; %u scheduled "
-                             "entr%s of users removed; %u runtime gate%s reset%s", rep.mail_kept,
+                             "entr%s of users removed; %u runtime gate%s reset%s%s%s%s", rep.mail_kept,
                          rep.mail_kept == 1 ? "y" : "ies", rep.mail_taken, rep.entries_removed,
                          rep.entries_removed == 1 ? "y" : "ies", rep.gates_reset,
-                         rep.gates_reset == 1 ? "" : "s", rep.boot_off ? "; the boot script switched off" : "");
+                         rep.gates_reset == 1 ? "" : "s", rep.boot_off ? "; the boot script switched off" : "",
+                         rep.programs_closed ? "; /var/bin closed" : "", rep.libraries_closed ? "; /var/lib closed" : "",
+                         rep.set_aside ? "; an unfinished change of a package set aside" : "");
         shell_printf(sh, "the card is adopted. Hand each home given to root out with chown -R "
                          "(or remove it), and mv each mail directory too,\n");
         shell_printf(sh, "look at the entries 'cron' lists before 'cron enable', and hand out or "
                          "remove what 'sd adopt' named at the top of the card\n");
+        if (rep.programs_closed || rep.libraries_closed)
+            shell_printf(sh, "%s%s%s closed to other users: what is there came with the card, and everybody could start it. "
+                             "Look at it, or install the packages again; then 'chmod 755 %s%s%s'\n",
+                         rep.programs_closed ? CARD_BIN : "", rep.programs_closed && rep.libraries_closed ? " and " : "",
+                         rep.libraries_closed ? CARD_LIB : "", rep.programs_closed ? CARD_BIN : "",
+                         rep.programs_closed && rep.libraries_closed ? " " : "", rep.libraries_closed ? CARD_LIB : "");
+        if (rep.set_aside)
+            shell_printf(sh, "a package's install, update or removal wasn't finished: it stays so, in " CARD_APPS " ('ls -a'). Install the "
+                             "package again, then remove what was renamed\n");
         if (rep.boot_off)
             shell_printf(sh, "the boot script is off: look at %s and what it loads before 'chmod +x'\n", CARD_AUTORUN);
         return;

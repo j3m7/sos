@@ -11,8 +11,9 @@ DESCRIPTION
         alice$ cc hello.c -o hello
         alice$ ./hello
 
-    The options are TinyCC's: 'cc -h' and 'cc -hh' list them. Root has to
-    have opened /sys/bin/native for you ('man native').
+    The options are TinyCC's: 'cc -h' and 'cc -hh' list them. To start what
+    you compiled, root has to have opened /sys/bin/native for you ('man
+    native'), and for cc too if you installed it at home.
 
     Programs share the C library, /var/lib/libc.so.1 from the package libc,
     which keeps them small. Without that file they don't start, and cc itself

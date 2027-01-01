@@ -32,6 +32,7 @@ static int stats, heads;            // calls: a name that isn't one never touche
 static char heads_of[8][BYNAME_PATH_MAX];
 static const char *gate_no;         // why Lua may not be started, or NULL
 static const char *native_no;       // why a native program may not be started, or NULL
+static const char *installed;       // a native program that needs no gate
 static bool lua_noexec;             // a Lua script may not run, though the caller's own could
 
 static void reset(void) {
@@ -41,6 +42,7 @@ static void reset(void) {
     cwd = "/home/alice";
     gate_no = native_no = NULL;
     lua_noexec = false;
+    installed = NULL;
 }
 
 static void file(const char *path, const char *text) {
@@ -140,10 +142,12 @@ static bool may_exec(void *ctx, const char *path_, byname_kind_t kind) {
 }
 
 static int gates;                           // times a gate was asked
-static const char *gate(void *ctx, byname_kind_t kind) {
+static const char *gate(void *ctx, byname_kind_t kind, const char *path) {
     (void)ctx;
     gates++;
     CHECK(byname_is_app(kind));             // a shell script has none
+    if (kind == BYNAME_NATIVE && path && installed && !strcmp(path, installed))
+        return NULL;
     return kind == BYNAME_NATIVE ? native_no : gate_no;
 }
 
@@ -826,8 +830,18 @@ TEST(each_kind_has_its_own_gate_asked_once) {
     native_no = "ls -l /sys/bin/native";
     gates = 0;
     CHECK_EQ(names("", NULL), 3);
-    CHECK_EQ(gates, 2);
+    CHECK_EQ(gates, 4);                                 // closed: each program in /var/bin may be one that needs none
     CHECK(has("plot") && has("draw") && has("back"));
+    installed = "/var/bin/ld";
+    CHECK_EQ(names("", NULL), 4);
+    CHECK(has("ld") && !has("cc"));
+    CHECK(which("ld", NULL) && !strcmp(out, "/var/bin/ld (native)"));
+    file("/home/alice/bin/mine", NATIVE_FILE);          // her own isn't root's: not asked again
+    gates = 0;
+    CHECK_EQ(names("m", "alice"), 0);
+    CHECK_EQ(gates, 1);
+    plain("/var/bin/off", NATIVE_FILE);                 // the mark first: a start asks it first
+    CHECK(which("off", NULL) && !strcmp(out, "/var/bin/off (not marked to run)"));
     CHECK(which("cc", NULL) && !strcmp(out, "/var/bin/cc (native, not allowed: ls -l /sys/bin/native)"));
     CHECK(which("plot", NULL) && !strcmp(out, "/var/bin/plot (lua)"));
     native_no = NULL;

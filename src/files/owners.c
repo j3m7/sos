@@ -150,6 +150,20 @@ static void repair_gates(stage_say_fn fn, void *arg) {
     }
 }
 
+// What everybody may start, and what that loads: root may have closed it, as `sd adopt` does.
+static bool may_be_closed(const char *path) {
+    return !strcmp(path, CARD_BIN) || !strcmp(path, CARD_LIB);
+}
+
+// `mode` without what the directory hasn't. Its own frame: the fs_stat_t is 296 bytes.
+static __attribute__((noinline)) fs_err_t no_wider(const char *path, unsigned *mode) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(&FS_SYSTEM, path, &st);
+    if (err == FS_OK && st.kind == FS_KIND_DIR)
+        *mode &= st.mode;
+    return err;
+}
+
 // Each directory of the layout, root's at its mode: made if missing (the top and lost+found
 // aren't), put right where it differs. Said for each change.
 static void repair_layout(stage_say_fn fn, void *arg) {
@@ -157,7 +171,10 @@ static void repair_layout(stage_say_fn fn, void *arg) {
     const stage_layout_t *l = stage_layout(&n);
     for (size_t i = 0; i < n; i++) {
         bool changed = false;
-        fs_err_t err = stage_put_right(&FS_SYSTEM, l[i].path, l[i].mode, 0, &changed);
+        unsigned mode = l[i].mode;
+        fs_err_t err = may_be_closed(l[i].path) ? no_wider(l[i].path, &mode) : FS_OK;
+        if (err == FS_OK)                       // one that can't be looked at is left: it isn't opened by mistake
+            err = stage_put_right(&FS_SYSTEM, l[i].path, mode, 0, &changed);
         if (missing(err) && l[i].made) {
             err = fs_mkdir(&FS_SYSTEM, l[i].path);
             if (err == FS_OK)
@@ -165,7 +182,7 @@ static void repair_layout(stage_say_fn fn, void *arg) {
             if (err == FS_OK)
                 say(fn, arg, "owners: %s was missing: made, root's, %04o", l[i].path, l[i].mode);
         } else if (changed) {
-            say(fn, arg, "owners: %s put right: root's, %04o", l[i].path, l[i].mode);
+            say(fn, arg, "owners: %s put right: root's, %04o", l[i].path, mode);
         }
         if (err == FS_EXIST)
             say(fn, arg, "owners: %s is a file where the layout has a directory: left", l[i].path);
@@ -615,6 +632,57 @@ static fs_err_t adopt_gates(stage_say_fn fn, void *arg, owners_adopt_report_t *r
     return FS_OK;
 }
 
+// A change of a package that wasn't finished: the next `pkg` would put its programs and libraries in place, when root has looked
+// already. It gets a name that `pkg` doesn't know, and root has it all.
+static fs_err_t set_aside(const char *name, stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
+    char from[sizeof CARD_APPS + 16], to[sizeof from + 8];
+    fs_err_t err = FS_EXIST;
+    snprintf(from, sizeof from, "%s/%s", CARD_APPS, name);
+    for (unsigned k = 1; err == FS_EXIST && k < 100; k++) {
+        snprintf(to, sizeof to, "%s-%u", from, k);
+        err = fs_rename(&FS_SYSTEM, from, to, 0);
+    }
+    if (missing(err))
+        return FS_OK;
+    if (err == FS_OK) {
+        rep->set_aside++;
+        say(fn, arg, "adopt: %s is now %s: 'pkg' doesn't finish it", from, to);
+    } else {
+        say(fn, arg, "adopt: %s can't be renamed: %s; the id is not written, so the card stays not adopted: root looks at it and "
+                     "runs 'sd adopt' again", from, fs_strerror(err));
+    }
+    return err;
+}
+
+// Closed to all but root if anything is in it. The mount leaves it so (repair_layout()).
+static fs_err_t close_dir(adopt_t *a, const char *dir, stage_say_fn fn, void *arg, bool *closed) {
+    uint64_t pos = 0;
+    fs_err_t err = next_entry(a, dir, &pos);
+    if (err == FS_OK && !a->ent.name[0])
+        return FS_OK;
+    if (err == FS_OK || err == FS_INVAL)        // a name that is none is something in it, too
+        err = stage_put_right(&FS_SYSTEM, dir, FS_MODE_DIR_PRIVATE, 0, NULL);
+    if (err != FS_OK) {
+        say(fn, arg, "adopt: %s can't be closed: %s; the id is not written, so the card stays not adopted: "
+                     "root looks at it and runs 'sd adopt' again", dir, fs_strerror(err));
+        return err;
+    }
+    *closed = true;
+    say(fn, arg, "adopt: %s closed to all but root, 0700", dir);
+    return FS_OK;
+}
+
+// Everybody may start what root installed in /var/bin, with the libraries in /var/lib (files/maystart.h), and the card's root was
+// another one: closed until root has looked.
+static fs_err_t adopt_programs(adopt_t *a, stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
+    fs_err_t err = set_aside(".ready", fn, arg, rep);
+    if (err == FS_OK)
+        err = set_aside(".old", fn, arg, rep);
+    if (err == FS_OK)
+        err = close_dir(a, CARD_BIN, fn, arg, &rep->programs_closed);
+    return err == FS_OK ? close_dir(a, CARD_LIB, fn, arg, &rep->libraries_closed) : err;
+}
+
 // The boot script: not marked to run any more, as root's entries are switched off. It runs as root with nobody there,
 // and a card written elsewhere can have it as root's. What isn't a file never starts.
 static fs_err_t adopt_boot(stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
@@ -793,6 +861,8 @@ static owners_adopt_result_t adopt(const fs_cred_t *who, const uint8_t *ours, bo
         err = adopt_boot(fn, arg, rep);
     if (err == FS_OK)
         err = adopt_gates(fn, arg, rep);
+    if (err == FS_OK)
+        err = adopt_programs(a, fn, arg, rep);
     if (err == FS_OK)
         err = adopt_staging(a, fn, arg, rep);
     if (err == FS_OK) {
