@@ -2508,13 +2508,13 @@ TEST(an_installed_program_by_its_name) {
     untrusted_why = "others can write it";
     CHECK(says(&con, &con_chan, "cron add every 1m -- irc", "others can write it"));
     untrusted_path = NULL;
-    // A line that the path makes too long is refused, never cut.
+    // A line that its paths make too long is refused, never cut.
     fresh();
-    char longest[SHELL_LINE_MAX + 40];
-    int n = snprintf(longest, sizeof(longest), "cron add every 1m -- 'irc ");
+    char longest[SHELL_LINE_MAX + 1];
+    int n = snprintf(longest, sizeof(longest), "cron add every 1m -- 'irc;irc;irc;irc;irc;irc ");
     memset(longest + n, 'a', sizeof(longest) - (size_t)n);
-    snprintf(longest + SHELL_LINE_MAX - 2, 3, "'");
-    CHECK(!says(&con, &con_chan, longest, "added") || strstr(fs[0].data, "/var/bin/irc a"));
+    snprintf(longest + SHELL_LINE_MAX - 1, 2, "'");
+    CHECK(!says(&con, &con_chan, longest, "added") && tab_len <= 0);
 }
 
 // What a user's own `cron` shows: false when `want` isn't in it.
