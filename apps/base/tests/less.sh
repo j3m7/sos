@@ -17,7 +17,7 @@ mkdir -p out/base
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/root/dir"
-run() { PYTHONUNBUFFERED=1 MEM=$((400 << 10)) timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/base/less "$@"; }
+run() { PYTHONUNBUFFERED=1 MEM=${ARENA:-$((400 << 10))} timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "${PROGRAM:-out/base/less}" "$@"; }
 # keys <status> <keys> [<file>]: with a screen. piped: the same, and its input is a pipe.
 keys() {
     local wanted=$1 status=0
@@ -98,6 +98,12 @@ number=$((at + 1))
 piped 0 "60x6 F ?/$(wc -l < "$work/max")_END g / $(sed 's/./& /g' <<< "$number") space o f space t h e space t e x t enter ?found_on show q" < "$work/max"
 has "line $number of the text"
 has "found on line $number"
+# Less memory than that: what fitted stays and is shown, and the text says why it ends.
+mkdir -p "$work/small"
+HEAP=150000 ../apps/base/build.sh "$tcc" -O2 "$work/small"
+PROGRAM=$work/small/less ARENA=$((200 << 10)) piped 0 "60x6 ?line_1_ show F ?cut_here show q" < "$work/max"
+has "line 1 of the text"
+has "[cut here: not enough memory for the rest]"
 # The pipe fails after its first 20 lines: the text says so at its end, whatever is done meanwhile.
 : > "$work/out"
 FAIL="3:2:5" piped 0 "60x6 ?line_1_ / z enter ?not_found show F ?cut_here show q" < <(lines 1 20; after "not found"; lines 21 45)
@@ -113,4 +119,12 @@ seq -f 'line %g of the text' 10000 > "$work/much"
 : > "$work/out"
 piped 0 "60x6 F ?line_10000_ g / l i n e space 9 9 9 0 enter ?found_on show q" < <(cat "$work/much"; after "found on"; echo end)
 has "found on line 9990"
+# With a library from before the pager could grow (the real one, with that name changed) it is refused, and the missing name is said.
+mkdir -p "$work/older"
+cp out/libc.so.1 "$work/older/"
+sed 's/ui_pager_grew/ui_pager_none/g' out/libscreen.so.1 > "$work/older/libscreen.so.1"
+if cmp -s out/libscreen.so.1 "$work/older/libscreen.so.1"; then echo "the older library is the same"; exit 1; fi
+"${PYTHON:-python3}" tools/lib-hash.py "$work/older/libscreen.so.1"
+LIBS=$work/older keys 1 "q" t
+has "'ui_pager_grew'"
 echo "less shows files and pipes"
