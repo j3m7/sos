@@ -67,7 +67,7 @@ int ui_screen_cols(const ui_screen *s);
 // Shows `s` and waits for a key, `ms` at most, below 0 for ever: the key, UI_IDLE or UI_FAILED. For programs that look at keys
 // before the list, pager or editor does, which then gets them from ui_list_key() and the like; ui_list_next() and the others do
 // both. One screen over another is just another `s`. The new size is in it already when UI_KEY_RESIZED comes.
-// A search under way in `s` goes on in here: with `ms` from 0 on it is one step of it, then UI_IDLE. Keys typed meanwhile wait
+// A search under way in `s` goes on in here: with `ms` from 0 on it is one step of it, then UI_IDLE while it isn't over. Keys typed meanwhile wait
 // for its end, 256 of them, but Ctrl-C and Ctrl-G stop it at once and drop what was typed before; q when it is the next key.
 int ui_key(ui_screen *s, int ms);
 // A search is under way: a program that waits for something else too (a connection) doesn't, and calls with 0 again.

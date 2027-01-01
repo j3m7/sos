@@ -121,7 +121,7 @@ grep -q '^<9>2 *<0>$' "$work/out" || { echo "$level: a stop among keys typed ahe
 keys "60x6 [ / z z enter j*250 ] !j*70 !ctrl-g show q" n
 has "stopped"
 keys "60x6 [ / z z enter j*250 ] !j*70 !ctrl-c show q" n end
-[ "$(grep -c "not found" "$work/out")" = 0 ]
+has "searching: 64 of 5000 rows (Ctrl-G stops)"                 # the last that was shown: it went no further
 keys "60x6 [ / 4 0 0 0 enter j q ] .500" n          # the pause: keys that haven't come yet, not the end of all
 [ $status = 0 ]
 grep -qx 4000 "$work/out"                            # the search had ended, and j q came together: not drawn between
@@ -216,4 +216,10 @@ calls "60x6 / 4 9 9 9 enter j q" ask
 has "row 5000, at once"
 calls "60x6 / 4 9 9 9 enter j q" askpoll
 has "row 5000, in steps"
+calls "60x6 [ / 4 9 9 9 enter j ] show q" askpoll
+has "4999"                                              # the search is over: what it found is shown, and j was taken
+has "row 5000, in steps"
+# A key of the program's own, typed ahead of a search, isn't lost: Q is no key of the list's.
+calls "60x6 [ / 4 9 9 9 enter Q ] q" ask
+has "own key Q"
 echo "$level: the library's other calls do what they say"

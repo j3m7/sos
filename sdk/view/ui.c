@@ -90,7 +90,7 @@ int ui_key(ui_screen *s, int ms) {
         if (!busy || key != KEYS_NONE)
             break;
         s->step(s->of, view_now_us());
-        if (ms >= 0)
+        if (ms >= 0 && ui_screen_busy(s))       // its last step: what it found is shown, and keys that waited are there
             return UI_IDLE;
     }
     if (key == KEY_RESIZED)

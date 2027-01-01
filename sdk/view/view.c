@@ -338,7 +338,7 @@ int view_key_stop(screen_t *s) {
         return (int)stop;
     if (resized)
         return KEY_RESIZED;
-    if (!n_keys || n_rest || (keys[0] != 'q' && keys[0] != 'Q' && keys[0] != 0x11 && keys[0] != 0x18))
+    if (!n_keys || n_rest || (keys[0] != 'q' && keys[0] != 0x11 && keys[0] != 0x18))
         return KEYS_NONE;
     return (int)keys[next_key++];
 }

@@ -175,20 +175,35 @@ static void number(void *ctx, size_t i, char *out, size_t cap, size_t cols) { (v
 
 // With `poll` it never waits in ui_key() while something else could come, as a program with a connection.
 static int ask(bool poll) {
+    int forgotten = 0, own_one = 0;
     ui_rows r = { .size = sizeof r, .count = many, .row = number };
-    ui_list *l = ui_list_new("keys", &r, NULL, NULL);
+    ui_list *l = ui_list_new("keys", &r, "Q", NULL);
     if (!l || ui_open() < 0)
         return perror("ask"), 1;
     int key, steps = 0;
+    bool waits = false;             // it was told that nothing is left to do: what comes at once now was forgotten
     for (;;) {
         bool busy = ui_screen_busy(ui_list_screen(l));
-        key = ui_key(ui_list_screen(l), poll && busy ? 0 : -1);
-        if (key == UI_IDLE)
-            steps++;
-        else if (key == UI_FAILED || ui_list_key(l, key) == UI_QUIT)
+        key = ui_key(ui_list_screen(l), poll && (busy || waits) ? 0 : -1);
+        if (key == UI_IDLE) {
+            steps += busy;
+            waits = poll && busy && !ui_screen_busy(ui_list_screen(l));
+            continue;
+        }
+        if (waits && key != UI_FAILED)
+            forgotten = key;
+        waits = false;
+        int did = key == UI_FAILED ? UI_QUIT : ui_list_key(l, key);
+        if (did == UI_KEY)
+            own_one = ui_list_last_key(l);
+        if (did == UI_QUIT)
             break;
     }
     ui_close();
+    if (forgotten)
+        return printf("key %d was left behind\n", forgotten), 1;
+    if (own_one)
+        printf("own key %c\n", own_one);
     return printf("row %d, %s\n", (int)ui_list_cursor(l) + 1, steps ? "in steps" : "at once"), key == UI_FAILED;
 }
 

@@ -34,7 +34,7 @@ def declared(header, inside=False):
         elif on and (more := re.match(r'#\s*include "(.*)"', line)):
             if (header.parent / more[1]).exists():
                 words |= declared(header.parent / more[1], True)
-        elif on and not line.startswith("#"):
+        elif on and not line.lstrip().startswith("#"):
             words |= set(re.findall(r"\b[A-Za-z_]\w*\b", line))
     if on and not inside:
         sys.exit(f"{header}: a mark without an end")
