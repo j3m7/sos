@@ -145,7 +145,10 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     p->state = CORE1_RUNNING;
     return NULL;
 }
+static bool line_said;                  // about refused memory, at the time a program's memory came back
+static bool has_line(void);
 void core1_place_give(core1_place_t *p) {
+    line_said = has_line();
     unsigned n = no(p);
     CHECK(p->state != CORE1_RUNNING && p->state != CORE1_START);
     ends += p->state == CORE1_DONE;
@@ -254,6 +257,7 @@ static bool failed_cut;                 // ... and not by shell_job_failed_whole
 void shell_job_failed(shell_t *s) { failed = true; failed_cut |= !s->job.whole; }
 
 static char said[4096], out[8192];
+static bool has_line(void) { return strstr(said, "was refused memory") != NULL; }
 static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
 static void in_part(shell_sub_t *s) { sh.job.route = s; }
 static shell_job_fn jobs[CORE1_PLACES];
@@ -4508,6 +4512,7 @@ TEST(refused_memory_beside_code) {
             said[0] = '\0';
             core1_ends(NATIVE_EXITED, 1);
             CHECK(!step(false));
+            CHECK(has_line() && !line_said);                    // its own memory is free when the line says what is
             const bool alone = heap_psram_top_fits(piece), both = heap_psram_top_fits(piece + code);
             const bool fits = others ? alone : both, says_no = strstr(said, "isn't free now") != NULL, says_yes = strstr(said, "native -m 256K") != NULL;
             CHECK(says_yes == fits && says_no != alone);
