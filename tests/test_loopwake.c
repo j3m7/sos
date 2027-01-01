@@ -446,6 +446,23 @@ TEST(only_the_polls_after_it_count_from_the_last_pass) {
     CHECK(loop_wanted(WAKE_FILE_CALL, 1));
 }
 
+TEST(a_wake_from_outside_is_told_apart) {
+    start(1000);
+    (void)loop_pass_begin();
+    loop_wake(WAKE_CORE1 | WAKE_LOOP | WAKE_FILE_CALL);
+    CHECK(!loop_woken_by(WAKE_OUTSIDE));
+    const uint32_t outside[] = { WAKE_CONSOLE, WAKE_CONSOLE_ROOM, WAKE_SSH_PRE, WAKE_SSH_SFTP, WAKE_SSH_IN(0), WAKE_SSH_IN(WAKE_SSH_SLOTS - 1),
+                                 WAKE_SSH_ROOM(0), WAKE_SSH_ROOM(WAKE_SSH_SLOTS - 1), WAKE_NET, WAKE_HTTPD };
+    for (unsigned i = 0; i < sizeof outside / sizeof *outside; i++) {
+        loop_wake(outside[i]);
+        CHECK(loop_woken_by(WAKE_OUTSIDE));     // since the pass began
+        (void)loop_pass_begin();
+        CHECK(loop_woken_by(WAKE_OUTSIDE));     // it began the pass
+        (void)loop_pass_begin();
+        CHECK(!loop_woken_by(WAKE_OUTSIDE));
+    }
+}
+
 TEST(taken_bits_start_no_pass_and_the_others_stay) {
     start(1000);
     loop_wake(WAKE_FILE_CALL | WAKE_NET);
@@ -464,6 +481,7 @@ TEST_MAIN(
     RUN(the_loop_is_wanted_for_anything_but_its_own);
     RUN(the_loop_is_wanted_when_a_time_is_due);
     RUN(only_the_polls_after_it_count_from_the_last_pass);
+    RUN(a_wake_from_outside_is_told_apart);
     RUN(taken_bits_start_no_pass_and_the_others_stay);
     RUN(an_idle_pass_sleeps_to_the_cap);
     RUN(work_ready_skips_the_sleep_and_the_next_pass_clears_it);

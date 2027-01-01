@@ -87,8 +87,12 @@ uint32_t loop_pass_begin(void) {
     return bits;
 }
 
+bool loop_woken_by(uint32_t classes) {
+    return (pass_bits | __atomic_load_n(&wake.bits, __ATOMIC_RELAXED)) & classes;
+}
+
 bool loop_wanted(uint32_t own, uint64_t now_us) {
-    return ((pass_bits | __atomic_load_n(&wake.bits, __ATOMIC_RELAXED)) & ~own) || due_before_us <= now_us || due_us <= now_us;
+    return loop_woken_by(~own) || due_before_us <= now_us || due_us <= now_us;
 }
 
 void loop_rest_follows(void) {

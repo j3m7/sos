@@ -215,7 +215,8 @@ standard three.
 - **A request costs a pass of core 0's loop**, about 1 ms, so small reads and writes are what makes a program
   slow. The library buffers in blocks of 4 KB. Requests for files that follow one another are served in one pass,
   the programs in turns, for 10 ms at most and only while nothing else wants the loop: a wake of any other kind
-  (typing, the network, a script, output, a program's end), a time that is due, or work that is ready ends it
+  (typing, the network, a script, output, a program's end), a time that is due, or work that is ready ends it, and
+  for 50 ms after typing or the network it is one call per pass as before, so a transfer or an echo isn't slowed
   (`serve_following()`, `loop_wanted()`).
 - **The numbers and structures are a promise**: programs on the card outlive a firmware update.
   Numbers are never reused, structures carry their size, and an unknown call returns an error.

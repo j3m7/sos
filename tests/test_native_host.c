@@ -486,6 +486,8 @@ bool loop_wanted(uint32_t own, uint64_t at) {
     CHECK_EQ(own, WAKE_FILE_CALL);
     return !following || !following(at);
 }
+static bool from_outside;
+bool loop_woken_by(uint32_t classes) { CHECK_EQ(classes, WAKE_OUTSIDE); return from_outside; }
 void loop_take(uint32_t classes) { woken &= ~classes; }
 static unsigned rests;
 void loop_rest_follows(void) { rests++; }
@@ -3350,6 +3352,20 @@ TEST(file_calls_follow_in_one_pass) {
     want_after = 0;
     native_poll();
     CHECK_EQ(tasks[0]->mail, NATIVE_NO_MAIL);
+
+    // After a wake from outside it is one call a pass, until it has been quiet for 50 ms.
+    for (unsigned i = 0; i < 4; i++) {
+        follow_begins(1, 0);
+        from_outside = i == 0;
+        now += i < 2 ? 0 : i == 2 ? 49000 : 1000;
+        ask_size(0);
+        native_poll();
+        CHECK_EQ(answers[0], i < 3 ? 0 : 2);
+        if (i == 3)
+            break;
+        CHECK(!looked && tasks[0]->mail == NATIVE_ANSWERED);
+        tasks[0]->mail = NATIVE_NO_MAIL;
+    }
 
     // A program that takes long to ask again isn't waited for.
     follow_begins(0, 0);

@@ -59,6 +59,9 @@
 #define WAKE_FILE_CALL (1u << (8 + 2 * WAKE_SSH_SLOTS))
 #define WAKE_CLASSES (9 + 2 * WAKE_SSH_SLOTS)   // bits in use (the counters' wakes by class)
 
+// Somebody outside: who types, and every connection.
+#define WAKE_OUTSIDE (((1u << WAKE_CLASSES) - 1) & ~(WAKE_CORE1 | WAKE_LOOP | WAKE_FILE_CALL))
+
 #define LOOP_GAP_US 1000u               // decision 5's gap
 
 // Any context, either core: work of these classes has arrived for the loop. Sets the bits with
@@ -86,6 +89,8 @@ void loop_sleep(uint64_t (*clock)(void), void (*wait)(uint64_t until_us));
 // another class than `own` began this pass or came since, or when a time asked for in this pass is over, or one that the polls
 // after this one asked for in the last pass (work that was ready counts as that): they haven't had their turn yet.
 bool loop_wanted(uint32_t own, uint64_t now_us);
+// Did a wake of `classes` begin this pass, or come since?
+bool loop_woken_by(uint32_t classes);
 // That poll is done: who asks for a time from here on in this pass comes after it. Without this call everybody does.
 void loop_rest_follows(void);
 // Takes the bits of `classes` before their pass. Whoever calls it looks for their work after it, and wakes the loop again if
