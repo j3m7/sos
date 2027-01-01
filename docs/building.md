@@ -247,7 +247,7 @@ Make them on a PC and install them from the card; with the built-in commands sti
 
 ```sh
 just packages                                         # on the PC: apps/out/<name>-<version>.tgz, not signed
-scp apps/out/{libc,libcompress,libscreen,tar,base}-*.tgz <user>@<board>:
+scp apps/out/{libc,libcompress,libscreen,tar,base}-*[0-9].tgz <user>@<board>:        # without the -source ones
 ```
 
 ```
