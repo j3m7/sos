@@ -443,6 +443,8 @@ Wi-Fi starts. Its longest is 848 bytes of 4,036 (`NETWORK_LONGEST`, `src/net/net
   address that collides, keeps the channel it was on, and a start that fails and is tried again the one chosen.
 - With another network joined its channel is used, and nothing is scanned for it.
 - A channel that root set stays, 6 included.
+- **On a board** (Pico 2 W, 2026-12-31), with strong neighbours on 1 to 8: 11 in all five starts. At boot the
+  network was up 4.3 s after power-on, and 3.5 s with a channel set. With a network joined: its channel, no scan.
 
 **Commands, under `wifi ap`** (root):
 
