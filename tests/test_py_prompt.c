@@ -362,15 +362,18 @@ TEST(tab_has_room) {
 // What ended the line is looked at too, which for a class with several bases takes a while.
 TEST(a_stop_while_an_error_is_looked_at) {
     static const char *const bases[] = {"Exception", "A, Exception", "A, B, SystemExit"};
+    // The last: an exit whose own text raises e, so that the look is at a second error, while the first is shown.
+    static const char *const lines[] = {STOP "raise e", STOP "raise SystemExit(V())"};
     unsigned stops = 0;
     for (int kind = 0; kind < 2; kind++) {
         stop_is = kind ? PY_ABORT : PY_INTERRUPT;
-        for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); i++) {
+        for (size_t i = 0; i < 4; i++) {
             char class[80];
-            snprintf(class, sizeof(class), "class E(%s): pass", bases[i]);
+            snprintf(class, sizeof(class), "class E(%s): pass", bases[i < 3 ? i : 1]);
             for (stop_at = 1; stop_at < 100; stop_at++) {
-                CHECK_EQ(type_in(LINES("class A: pass", "", "class B(A): pass", "", class, "", "e = E()", STOP "raise e",
-                                       CTRL_C "'after'"), HEAP), PY_DONE);
+                py_result_t r = type_in(LINES("class A: pass", "", "class B(A): pass", "", class, "", "e = E()", "class V:",
+                                              "  def __str__(s): raise e", "", lines[i == 3], CTRL_C "'after'"), HEAP);
+                CHECK_EQ(r, !stopped && i == 3 ? PY_FAILED : PY_DONE);
                 if (!stopped) {
                     break;
                 }
