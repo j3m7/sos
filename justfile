@@ -273,8 +273,10 @@ clean-all:
     #!/usr/bin/env bash
     set -euo pipefail
     for dir in build build-*; do
-        [[ -d $dir ]] || continue
-        if [[ -L $dir ]]; then
+        [[ -d $dir || -L $dir ]] || continue
+        if [[ -L $dir && ! -e $dir ]]; then
+            echo "$dir: removing the symlink; what it points to isn't on this computer"
+        elif [[ -L $dir ]]; then
             if target=$(tools/build-dir.sh --owned "$dir"); then
                 rm -rf "$target"
             else

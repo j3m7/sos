@@ -300,7 +300,7 @@ The password is wiped as soon as the check has started.
   (§5.4).
 - **Not a stolen root key** (§4.1).
 - **Not a computer someone else controls:** it sees the password typed. The console password is then
-  known to them too. Today it is typed at the console, and elsewhere only for `shred` (special builds)
+  known to them too. Today it is typed at the console, and elsewhere only for `shred`
   or in `provision.conf`. That is the price of using it here.
 - **Not a program that imitates the question.** Someone with `alice`'s key can leave one in her home
   that prints `Console password:`. The question comes only after a line that starts with `sudo`.
