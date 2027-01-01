@@ -979,14 +979,14 @@ is in it (cmake/no-box.cmake).
 
 The same image has `core1 user`: what the last script cost in its box (docs/design/script-box.md §3:
 on the Plus 2 W a script's interpreter runs without privilege in every image): its calls to the
-runner, its ticks, the time to clear its arena. `core1 arena <bytes>` sets where in the cache's 8 KB the next
-arenas in PSRAM start (`core1_mem.h`). `core1 aside sram` keeps the large part of a program's
-record in SRAM from the next start on, `core1 aside psram` as it is otherwise, to compare. `core1 places` lists the memory of what runs, a line for each part
-(`<ID> <part> <start> <end>`, the ID as in `ps`), for tools/board/beside.py. `core1 user <program>`
-runs one small program in that box and prints `OK` when it ended as it must, `core1 user list` names
-them: the box's own checks, and the ways out of it, `core1 box`'s where the two boxes agree. They
-provoke faults on core 1 on purpose too, each of which the `core1` health check counts until the next
-boot.
+runner, its ticks, the time to clear its arena. `core1 arena <bytes>` sets where in the cache's 8 KB
+the next arenas in PSRAM start (`core1_mem.h`). `core1 aside sram` keeps the large part of a
+program's record in SRAM from the next start on, `core1 aside psram` as it is otherwise, to compare.
+`core1 places` lists the memory of what runs, a line for each part (`<ID> <part> <start> <end>`, the
+ID as in `ps`), for tools/board/beside.py. `core1 user <program>` runs one small program in that box
+and prints `OK` when it ended as it must, `core1 user list` names them: the box's own checks, and
+the ways out of it, `core1 box`'s where the two boxes agree. They provoke faults on core 1 on
+purpose too, each of which the `core1` health check counts until the next boot.
 
 ## Test command: what a firmware signature costs
 
