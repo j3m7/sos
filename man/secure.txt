@@ -1,13 +1,13 @@
 NAME
-    secure - make an open board a secured one, for good (special builds only)
+    secure - make an open board a secured one, for good
 
 SYNOPSIS
     secure plan
     secure                 (console only)
 
 DESCRIPTION
-    Only in a build with -DSOS_PERMANENT_COMMANDS=ON: no board has run it yet,
-    and what it writes is for good. 'version' says whether this build has it.
+    What it writes is for good, and no board has run it yet. The release builds
+    have it; 'version' says whether this one does.
 
     A secured board starts only firmware signed with a key it trusts, keeps
     its root secret where nobody with a cable can read it, and takes its

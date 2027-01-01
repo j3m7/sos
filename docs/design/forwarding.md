@@ -1,6 +1,6 @@
 # Passing packets on between the board's own network and the joined one: design note
 
-Status (2026-12-29): built (#1811), as an option that is off by default. It is stage 3 of
+Status (2026-12-29): built (#1811), as an option, on in the release builds since 2027-01-01. It is stage 3 of
 [access-point.md](access-point.md) §13, whose questions it answers, and needs both networks at once
 ([ap-and-station.md](ap-and-station.md)). The choices are in §10.
 
@@ -124,7 +124,7 @@ servers (`dns_relay.c`): the clients know no other server, and only the board kn
 
 ## 8. Option and setting
 
-- **`SOS_FEATURE_FORWARD`**, off by default, needs `SOS_FEATURE_AP`. Without it `IP_FORWARD` is 0, and none of
+- **`SOS_FEATURE_FORWARD`**, on in the release presets and off elsewhere, needs `SOS_FEATURE_AP`. Without it `IP_FORWARD` is 0, and none of
   this is in the image.
 - **`wifi ap set forward on|off`**, off by default, from the network's next start on. It works with `join on`
   only. Refused while the address is one that boards have by default, typed in or not, and it can't become one while
