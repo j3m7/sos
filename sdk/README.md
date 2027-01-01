@@ -49,6 +49,21 @@ program has one thread, no signal handlers and no memory that others write to. T
 variables are in the chip's SRAM: `-mno-plain-atomics` on a board. GCC puts the real ones into the code; `tools/apart.py`, which
 `tools/gcc.sh` runs, refuses a program that has any, unless told that they are meant (`-with-strex`).
 
+### What is for this board only
+
+**The rule:** what the toolchain (the compiler, its run time library, the C library, the SDK) does only because of this board or of SOS is
+off in the compiler by itself, turned on by `cc` and the SDK's build lines, can be turned off in a build, and stands in cc's manual
+([apps/cc/man/cc.txt](../apps/cc/man/cc.txt), "What is special here"): what, why, what it relies on, and how to turn it off. A test shows
+that turning it off really does. Where no other form makes sense, the manual says so. The compiler is meant for code without SOS too, in the
+chip's SRAM for instance, and what is right for a program in PSRAM can be wrong there without a message.
+
+| | turned on by | turned off by | tested in |
+|---|---|---|---|
+| atomic operations by plain loads and stores | `-mplain-atomics` | `-mno-plain-atomics`; with `tools/cc.sh`, which links by hand, `thumb-libtcc1.a` among the arguments | `tests/libc.sh`, `tests/self.sh` |
+| doubles by the RP2350's coprocessor | the start file | `-mno-dcp` | `tests/libc.sh`, `tests/self.sh` |
+| code and data apart, by r9 | `SOS_CC_FORM`, as `tools/build-cc.sh` is run | `-mno-fdpic` for object files; `SOS_CC_FORM=one` for all | `tests/self.sh` |
+| a C library for one thread | always | no other form | |
+
 Constructors and destructors run in programs with the C library only (`tools/cc.sh` without `--libc` leaves them out).
 
 A computed `goto` out of the scope of an array of variable length doesn't give the array's memory back before the function returns, as with GCC.

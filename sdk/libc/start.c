@@ -31,6 +31,9 @@ static void end_all(void) {
 extern void __thumb_has(unsigned what) __attribute__((weak));
 
 void _start(int argc, char **argv, char **envp, unsigned has) {
+#ifdef SOS_NO_DCP                          // -mno-dcp: neither the program nor the library learns of the coprocessor
+    has &= ~1u;
+#endif
     if (__thumb_has)
         __thumb_has(has);
     const struct __sos_start program = { sizeof program, main, argc, argv, envp, has, begin_all, end_all };

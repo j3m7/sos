@@ -32,6 +32,39 @@ DESCRIPTION
     zlib's functions for files (gzopen() and so on) and inflateBack() aren't
     there. With -static it needs no package.
 
+  What is special here
+    Some of what cc does is for programs of SOS on this board, and would be
+    wrong or useless elsewhere. The compiler by itself does none of it: cc
+    turns it on.
+
+    Atomic operations (<stdatomic.h>) are plain loads and stores. A program's
+    data is in PSRAM, where the processor's own (ldrex, strex) never succeed.
+    Plain ones are right only because a program has one thread, no signal
+    handlers, and no memory that others write to.
+        -mno-plain-atomics    the processor's own. For variables in the
+                              chip's SRAM; in a program of SOS they hang.
+
+    Sums, products, quotients and square roots of doubles use the RP2350's
+    coprocessor, which the start of the program turns on. SOS keeps its state
+    when it interrupts a program. Code without SOS has to do that itself.
+        -mno-dcp              by software: slower, the same results. That
+                              goes for the C library in this program too.
+
+    Code and data lie apart, and register r9 leads to the data: so copies of
+    a program share its code, and it can run from flash. SOS sets r9 at the
+    start; nothing else may change it.
+        -mno-fdpic            in one part, without r9. For object files only
+                              (-c): the C library here is for the other form,
+                              so cc refuses to link them.
+        -private-code         this program's code is never copied to flash
+                              ('man progmem').
+
+    The C library is for one thread: its files, heap and locks don't wait for
+    anybody. There is no option for that, as it has no other form: don't call
+    it from two cores at once, or from an interrupt.
+
+    Say these options when linking too, not only with -c.
+
     cc.static is the same compiler with the library in it, and so are all the
     programs it makes. It is there for repairs: it runs whatever happens to
     the library.

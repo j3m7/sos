@@ -53,11 +53,11 @@ diff "$work/pc" "$work/sos" && echo "aeabi: $(wc -l < "$work/pc") lines agree" |
 # Atomic operations: in the emulator strex never stores, as in PSRAM. The compiler's own, which use it, are refused in a finished program.
 gcc -w -O1 tests/libc/atomics.c -o "$work/atomics"
 "$work/atomics" > "$work/pc"
-tools/cc.sh "$tcc" --libc -O2 tests/libc/atomics.c -o out/atomics-O2
+tools/cc.sh "$tcc" --libc -w -O2 tests/libc/atomics.c -o out/atomics-O2
 timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/atomics-O2 > "$work/sos" || true
 diff "$work/pc" "$work/sos" && python3 -I tools/apart.py out/atomics-O2 && echo "atomics: $(wc -l < "$work/pc") lines agree" || failed=1
 if [ -n "${SOS_SHARED-1}" ]; then
-    tools/cc.sh "$tcc" --libc -O2 tests/libc/atomics.c "$tcc/thumb-libtcc1.a" -o "$work/strex"      # before the plain ones
+    tools/cc.sh "$tcc" --libc -w -O2 tests/libc/atomics.c "$tcc/thumb-libtcc1.a" -o "$work/strex"      # before the plain ones
     python3 -I tools/apart.py -only-strex "$work/strex" > "$work/said" && { echo "apart.py passes a program with strex"; failed=1; }
     grep -q ': strex at ' "$work/said" || { echo "apart.py doesn't say where strex is"; failed=1; }
 fi
@@ -262,6 +262,14 @@ for level in "${levels[@]}"; do
         DCP=1 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/$c$level" > "$work/sos$level" 2> "$work/used" || true
         if diff "$work/pc-$c" "$work/sos$level" && grep '^[1-9][0-9]* instructions for the coprocessor$' "$work/used" > "$work/how-many"; then
             echo "$c, $level: $(wc -l < "$work/pc-$c") lines agree, $(cat "$work/how-many")"
+        else
+            cat "$work/used"; failed=1
+        fi
+        # -mno-dcp: the same numbers, and the coprocessor isn't touched, by the library either.
+        tools/cc.sh "$tcc" --libc "$level" -mno-dcp "tests/libc/$c.c" -o "out/$c$level-no-dcp"
+        DCP=1 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/$c$level-no-dcp" > "$work/sos$level" 2> "$work/used" || true
+        if diff "$work/pc-$c" "$work/sos$level" && grep -qx '0 instructions for the coprocessor' "$work/used"; then
+            echo "$c, $level, -mno-dcp: the same without the coprocessor"
         else
             cat "$work/used"; failed=1
         fi

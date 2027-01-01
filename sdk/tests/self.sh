@@ -77,6 +77,23 @@ cc $small -private-code w/hello.c -o w/marked
 grep -qi hello said || fail "a program with -private-code: $(cat said)"
 echo "cc: compiles, links and says errors"
 
+# What is for this board only can be turned off, and the last of two options counts. In the emulator strex never stores, as in PSRAM.
+printf '#include <stdatomic.h>\n#include <stdio.h>\n#include <stdlib.h>\nint main(int n, char **v) { static atomic_int a; volatile double x = n; atomic_fetch_add(&a, 41 + n); printf("%%d %%.17g %%.17g\\n", a, x / 3 * 7 + 0.1, strtod("1.7e5", 0)); return 0; }\n' > w/special.c
+for o in "" -static; do
+    cc $small $o w/special.c -o w/special
+    DCP=1 "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . w/special > said 2> used
+    if ! grep -q '^42 2.43333' said || ! grep -q '^[1-9][0-9]* instructions for the coprocessor$' used; then fail "atomics and doubles $o: $(cat said used)"; fi
+    python3 -I "$sdk/tools/apart.py" w/special || fail "apart.py refuses it, $o"
+    cc $small $o -mno-dcp w/special.c -o w/without
+    DCP=1 "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . w/without > said2 2> used
+    if ! cmp said said2 || ! grep -qx '0 instructions for the coprocessor' used; then fail "-mno-dcp $o: $(cat said2 used)"; fi
+    cc $small $o -mno-plain-atomics w/special.c -o w/real
+    if python3 -I "$sdk/tools/apart.py" -only-strex w/real > said; then fail "-mno-plain-atomics $o: no strex in it"; fi
+    cc $small $o -mno-dcp -mdcp -mno-plain-atomics -mplain-atomics w/special.c -o w/last
+    cmp w/special w/last
+done
+echo "cc: what is for this board only can be turned off"
+
 # Whether a program is made is for the whole command to say: options in a file, a source from the input, one of another name.
 mkdir w/new
 echo '-c' > w/c.opts
