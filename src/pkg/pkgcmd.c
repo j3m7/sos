@@ -1172,8 +1172,8 @@ static bool judge_files(shell_t *sh, job_t *j, const coming_t *c) {
         j->file_n++;
     } while (!outside(j, &f));
     unsigned n = j->file_n - 1;
-    if (!strncmp(f.path, "bin/", 4) && shell_is_builtin(f.path + 4)) {
-        FAULT(name, ": ", f.path + 4, " is a command of SOS");
+    if (!strncmp(f.path, "bin/", 4) && byname_is_sos_only(f.path + 4)) {
+        FAULT(name, ": ", f.path + 4, " is a command that only SOS itself may have");
         return true;
     }
     fs_err_t err = kind_of(j, pkgarea_path(&j->area, j->path, f.path, ""), &kind);
@@ -1619,7 +1619,8 @@ static __attribute__((noinline)) bool show_programs(shell_t *sh, job_t *j) {
         (void)fs_close(&j->out);
     }
     byname_kind_t kind = err == FS_OK ? byname_first_line(head, n, NULL, shown, sizeof(shown)) : BYNAME_REFUSED;
-    pkg_say(sh, 1, "  ", f.path + 4, " (", kind == BYNAME_REFUSED ? "can't run" : byname_runner(kind), ")", NULL);
+    pkg_say(sh, 1, "  ", f.path + 4, " (", kind == BYNAME_REFUSED ? "can't run" : byname_runner(kind), ")",
+            shell_is_builtin(f.path + 4) ? ": the built-in command of that name comes first, until a firmware without it" : "", NULL);
     return true;
 }
 

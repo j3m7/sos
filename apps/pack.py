@@ -8,7 +8,7 @@
 Each app's PKG.in says what its package is. The first lines are PKG's own (name, version, about, needs, board); then
     files: <pattern>...       of the app's directory, into apps/<name>/; its bin/ and man/ go to bin/ and man/
     not: <pattern>...         left out: what is for a workstation only
-    bin: <name> <file>        a program built before (sdk/README.md), from the repository's top; or two: bin: <name> <file> <name> <file>
+    bin: <name> <file>        a program built before (sdk/README.md), from the repository's top; or up to three: bin: <name> <file> <name> <file> ...
     lib: <name> <file>        a shared library built before, for /var/lib (shared-code.md §11). A package has one exactly when its
                               name begins with "lib": so a need says that root has to install it
     tree: <directory>         all of it, built too, into apps/<name>/
@@ -85,7 +85,7 @@ def recipe(app):
         raise Bad(f"{path}: bad needs")
     if "source-with" in r and ("source" not in r or r["source-with"] == app):
         raise Bad(f"{path}: bad source-with")
-    for kind, most in (("bin", 2), ("lib", 1)):
+    for kind, most in (("bin", 3), ("lib", 1)):
         words = r.get(kind, "").split()
         names = words[::2]
         if len(words) % 2 or len(names) > most or len(set(names)) < len(names):

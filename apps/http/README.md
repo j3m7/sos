@@ -4,7 +4,8 @@ The `http` that SOS has as a command of its own, made from the same source ([`sr
 Pico Plus 2 W. Words, messages and results are the same, so `man http` holds, but for what is below. It runs without privilege, with the
 rights of whoever starts it: what a server sends is read there. Names, TCP, TLS and the check of the certificate stay SOS's.
 
-SOS's own `http` comes first for now. The program is started by its path, `/var/bin/http`. It needs the package `libc`.
+As long as the firmware has an `http` of its own, that comes first, which `pkg install` says too, and the program is started by its path,
+`/var/bin/http`. It needs the package `libc`.
 
 **What is different**
 

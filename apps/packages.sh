@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# packages.sh [<key> <directory>]: builds the programs in C (Tetris, mail, irc, cc, tar, http) and the shared libraries and makes every app's package (pack.py), then
+# packages.sh [<key> <directory>]: builds the programs in C (Tetris, mail, irc, cc, tar, http, less, edit, man) and the shared libraries and makes every app's package (pack.py), then
 # says where the new ones are. `just packages`.
 #   without arguments: not signed, in apps/out, in place of the ones there: to try on a board
 #   <key> <directory>: signed, beside the ones there: to publish, a checkout of the branch `packages` (README.md)
@@ -29,7 +29,7 @@ fi
 tcc=${SOS_CC_DIR-$top/build-cc}
 
 cd "$top"
-echo "building Tetris, mail, irc, cc, tar and http"
+echo "building Tetris, mail, irc, cc, tar, http, less, edit and man"
 sdk/tools/build-cc.sh "$tcc"
 sdk/tools/libc.sh "$tcc"
 sdk/tools/screen-so.sh "$tcc"
@@ -37,6 +37,8 @@ sdk/tools/cc.sh "$tcc" --libc -O2 -heap-size=16384 apps/tetris/rules.c apps/tetr
 python3 -I sdk/tools/apart.py sdk/out/tetris
 apps/mail/build.sh "$tcc" -O2 sdk/out/mail
 apps/irc/build.sh "$tcc" -O2 sdk/out/irc
+mkdir -p sdk/out/base
+apps/base/build.sh "$tcc" -O2 sdk/out/base
 sdk/tools/build-self.sh "$tcc"
 apps/tar/build.sh "$tcc" -O2 sdk/out       # with the library that build-self.sh makes
 apps/http/build.sh "$tcc" -O2 sdk/out

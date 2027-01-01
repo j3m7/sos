@@ -4,7 +4,7 @@ The `tar` and `unzip` that SOS has as commands of its own, made from the same so
 Pico Plus 2 W. Words, options, messages and results are the same, so `man tar` and `man unzip` hold, but for what is below. They run
 without privilege on the second core, with the rights of whoever starts them, and take their memory from PSRAM for as long as they run.
 
-They need a firmware without the two commands: with them, `pkg` refuses this package. They share `/var/lib/libc.so.1` and
+With a firmware that has the two commands these come first, and the programs run by their paths, `/var/bin/tar` and `/var/bin/unzip`. They share `/var/lib/libc.so.1` and
 `/var/lib/libcompress.so.1`, which only root installs (`pkg install libcompress`).
 
 **What is different**
