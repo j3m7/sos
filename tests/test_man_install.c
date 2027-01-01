@@ -1641,9 +1641,11 @@ TEST_MAIN(
     RUN(a_from_file_past_the_cap_is_refused);
     RUN(many_refused_entries_are_counted);
     RUN(a_stop_or_card_change_stops_the_removal);
+#if !SOS_HAVE_PROGRAMS_ONLY         // there the program `man` shows the pages
     RUN(user_pages_in_var_man);
     RUN(the_list_has_room_for_each_directory);
     RUN(a_page_in_capitals_is_no_page);
     RUN(the_calls_go_as_the_shell_or_the_system);
+#endif
     free(pages.data);
 )

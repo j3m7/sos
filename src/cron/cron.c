@@ -56,6 +56,7 @@ typedef enum {
     NOTE_NO_START,                  // refused: its Lua script didn't start
     NOTE_OTHERS,                    // refused: root's, and someone else can change what it runs
     NOTE_CORE1,                     // its program had no core 1 to run on: skipped
+    NOTE_PROGRAM,                   // refused: a command in it is a program now
     NOTE_USER_LOG,                  // its output couldn't be written to cron.log
 } note_t;
 
@@ -70,6 +71,7 @@ static const char *const note_texts[] = {
     "refused: its Lua script didn't start (the log says why)",
     "refused: someone other than root could change what it runs (the log says which file)",
     "skipped: another program or script was running on core 1 ('ps')",
+    "refused: a command in it is a program now: once that is installed, add the entry again",
     "its output couldn't be written to cron.log in the home",
 };
 
@@ -181,6 +183,14 @@ static const char *user_log(const fs_cred_t *cred, const char *home, const char 
 }
 
 // What the owner's list says of entry n: a note, if there is one.
+// Does the line have a command that this build leaves to a program (byname_package())? Then the first such in `name` and the package.
+// Such an entry stays in the table, and each run is refused: a name there doesn't come to mean a file (run-by-name.md §5), and its
+// owner sees it in their list. Its own frame, as names_script().
+static __attribute__((noinline)) const char *now_program(const char *what, char *name, size_t size) {
+    return shell_line_unknown_words(what, name, size) ? byname_package(name) : NULL;
+}
+#define NOW_PROGRAM_ENTRY "%s is a program now: once its package, %s, is installed, add the entry again"
+
 static void note_set(entry_t *e, note_t note) {
     e->note = (uint8_t)note;
 }
@@ -421,8 +431,13 @@ static void table_load(void) {
                 memmove(buf + kept, line, n);
                 kept += n;
                 buf[kept++] = '\n';
-            } else if (!gone)
+            } else if (!gone) {
+                char name[16];
+                const char *package = now_program(l.what, name, sizeof(name));
+                if (package && !(retry && st.lines_said))
+                    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u won't run: " NOW_PROGRAM_ENTRY, l.num, name, package);
                 loaded++;
+            }
         }
         if (!end)
             break;
@@ -911,6 +926,19 @@ static void task_start(unsigned n) {
         }
         cron_port_set_marker(marker_of(n));
         log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u%s '%s' started", n, of, shown);
+        return;
+    }
+    char name[16];
+    const char *package = now_program(r->what, name, sizeof(name));
+    if (package) {
+        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u%s '%s' refused: " NOW_PROGRAM_ENTRY, n, of, shown, name, package);
+        e->last = LAST_REFUSED;
+        e->last_at = r->start_at;
+        e->last_secs = 0;
+        note_set(e, NOTE_PROGRAM);
+        if (e->uid)
+            user_log(cred, home, "cron %u: refused: " NOW_PROGRAM_ENTRY, n, name, package);
+        runner_free();
         return;
     }
     shell_bind(&r->sh, &cron_io, r);
@@ -1466,6 +1494,12 @@ static void list(shell_t *sh) {
                          last_names[e->last], secs);
         } else
             shell_printf(sh, "    next: %s\n", next);
+        char name[16];
+        const char *package = now_program(e->what, name, sizeof(name));
+        if (package) {
+            shell_printf(sh, "    refused: " NOW_PROGRAM_ENTRY "\n", name, package);
+            continue;
+        }
         char *said = e->uid ? NULL : heap_alloc(HEAP_SHELL, OTHERS_SAID);
         if (said && others_can_change(e, said, OTHERS_SAID))
             shell_printf(sh, "    refused: %s\n", said);
@@ -1739,6 +1773,14 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
                 snprintf(why, size, "%s", LUA_TASK_USE);
                 return why;
             }
+    }
+    char name[16];
+    const char *package = now_program(what, name, sizeof(name));
+    if (package && !probe)
+        return NULL;                            // one in the table stays there, as a Lua script's without Lua
+    if (package && !cron_port_installed(who, 0, name)) {    // in /var/bin: then the user's own bin has one too, and a path is asked for
+        snprintf(why, size, BYNAME_NOW_PROGRAM, name, package);
+        return why;
     }
     // A word that no table knows, where a command stands. A schedule doesn't change meaning when a
     // file is added to a `bin` (run-by-name.md §5, decision C).
