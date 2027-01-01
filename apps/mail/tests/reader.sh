@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# reader.sh <compiler's directory>: the reader at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package), over mail
+# reader.sh <compiler's directory>: the reader, in the emulator ($PYTHON has the `unicorn` package), over mail
 # that server.py gave: what each key shows, and what it makes of the files. A folder and its changes in every case are
 # tests/test_mail_app_box.c's.
 set -euo pipefail
+levels=(-O2)            # -O0 only leaves out what our compiler does for speed
 export LC_ALL=C.UTF-8
 tcc=$(cd "${1:?usage: reader.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -28,7 +29,7 @@ has() { grep -qF -- "$1" "$at/out" || { echo "$level: no '$1' in:"; cat "$at/out
 hasnt() { ! grep -qF -- "$1" "$at/out" || { echo "$level: there is '$1' in:"; cat "$at/out"; exit 1; }; }
 file() { [ -e "$cur/$1" ] || { echo "$level: no file $1:"; ls "$cur"; exit 1; }; }
 
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     at=$work/$level
     mail=$at/root/var/mail/$(id -u)
     cur=$mail/work/cur

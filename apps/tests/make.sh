@@ -28,8 +28,8 @@ for what in "${source[@]}"; do
         (cd "$sos" && find "$what" -type f ! -name '*.[od]' -print0)
     fi
 done | (cd "$sos" && xargs -0 cp --parents -t "$work/src")
-if [ -x "$tcc/thumb-tcc" ]; then            # what apps/cc/cc.c adds
-    cat > "$work/cc" <<END
+# What apps/cc/cc.c adds.
+cat > "$work/cc" <<END
 #!/usr/bin/env bash
 t=$tcc s=$sos/sdk
 first=(-B\$t -nostdlib -nostdinc -I\$s/libc/include -I\$s/libc/musl/include -I\$t/include)
@@ -38,18 +38,6 @@ case " \$* " in
 *) exec \$t/thumb-tcc "\${first[@]}" \$s/out/start.o \$s/out/note.o "\$@" \$s/out/libc.a \$t/thumb-libtcc1.a ;;
 esac
 END
-else                                        # the old compiler
-cat > "$work/cc" <<END
-#!/usr/bin/env bash
-t=$tcc s=$sos/sdk
-first=(-B\$t/lib -L\$t -L\$t/lib/fp -ccompat -fvisibility=hidden -mcpu=cortex-m33 -mfloat-abi=softfp -mfpu=fpv5-sp-d16
-       -nostdlib -nostdinc -I\$s/libc/include -I\$s/libc/musl/include -I\$t/include)
-case " \$* " in
-*' -c '*) exec \$t/armv8m-tcc "\${first[@]}" "\$@" ;;
-*) exec \$t/armv8m-tcc "\${first[@]}" \$s/out/start.o "\$@" \$s/out/libc.a \$s/out/libtcc1.a \$t/lib/fp/libtcc1-fp-vfpv4-sp-armv8m.a ;;
-esac
-END
-fi
 chmod +x "$work/cc"
 cd "$work/src/apps/$app"
 make -r -s -j8 CC="$work/cc"

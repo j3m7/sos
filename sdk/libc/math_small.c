@@ -42,7 +42,6 @@ float modff(float x, float *whole) {
     return f;
 }
 
-// The runtime of the compiler before ours has these two as well, with floor(-0.0) as -1; this library is searched first.
 double floor(double x) {
     double t = trunc(x);
     return t > x ? t - 1 : t;

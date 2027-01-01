@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# sync.sh <compiler's directory>: `mail sync` at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
+# sync.sh <compiler's directory>: `mail sync`, in the emulator ($PYTHON has the `unicorn` package) with
 # server.py on this PC. What a sync does in every case is tests/test_mail_app_sync.c's; this is the program around it.
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -149,9 +149,4 @@ one() (
     mail 2 nonsense
     echo "$level: the program syncs, and says what is wrong"
 )
-[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
-one -O2 & second=$!
-failed=
-wait "$first" || failed=1
-wait "$second" || failed=1
-[ -z "$failed" ]
+one -O2

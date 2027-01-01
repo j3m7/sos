@@ -244,7 +244,7 @@ repairs)
     w the-routines-answer run_core1.c $'if (bad)\n        return bad == 2' $'if (0)\n        return bad == 2'
     w the-answer-about-libraries run_core1.c 'if (bad == LINK_MISSING)' 'if (0)' run_core1.c $'if (bad)\n        return bad == LINK' $'if (0)\n        return bad == LINK'
     w the-heap-it-reports run_core1.c 'l->heap = heap;' ''
-    w the-routines-r9 run_core1.c 'uint32_t r9 = f->r9;' 'uint32_t r9 = l->table_at;'
+    w the-routines-r9 run_core1.c 'uint32_t r9 = f->r9;' 'uint32_t r9 = 0;'
     w a-librarys-code-not-for-writing box_check.c 'm->lib[i], CORE1_MAY_USER | CORE1_MAY_RUN' 'm->lib[i], CORE1_MAY_USER | CORE1_MAY_WRITE'
     w a-librarys-region box_check.c 'core1_regions_add(t, m->lib[i], CORE1_MAY_USER | CORE1_MAY_RUN);' '(void)i;'
     w a-missing-functions-name run_core1.c 'name + n, 1, false)' 'name + n, 1, true)'

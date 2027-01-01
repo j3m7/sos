@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# test.sh <compiler's directory>: the client, at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
+# test.sh <compiler's directory>: the client, in the emulator ($PYTHON has the `unicorn` package) with
 # server.py on this PC, in the memory a board gives it: a login by a secret, a channel, what is said there, and leaving; logins that fail; and the saved settings.
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -195,9 +195,4 @@ $(spell 'later')ctrl-n ?_zed_| ctrl-o ?new show q w o r d ctrl-w ctrl-y ctrl-y e
     wait "$rest"
     echo "$l: the sessions and the settings are as they should be"
 }
-[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
-one -O2 & second=$!
-failed=
-wait "$first" || failed=1
-wait "$second" || failed=1
-[ -z "$failed" ]
+one -O2

@@ -4,7 +4,7 @@
 #
 # test.sh <compiler's directory>: messages as text (check.c: the MIME fixtures, the fuzzers' corpus for mail and MIME, and
 # messages made at random) with the PC's compiler and library and, in the emulator ($PYTHON has the `unicorn`
-# package), with ours at -O0 and -O2. The texts must agree. Then the viewer itself, on the fixtures.
+# package), with ours. The texts must agree. Then the viewer itself, on the fixtures.
 # MADE: how many are made at random (100).
 set -euo pipefail
 tcc=$(cd "${1:?usage: test.sh <compiler\'s directory>}" && pwd)
@@ -48,9 +48,4 @@ one() {
     cmp "$work/views" "$work/views$level" || { echo "$level: the viewer's text differs"; return 1; }
     echo "$level: the viewer, $(wc -l < "$work/fixtures") fixtures agree"
 }
-[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
-one -O2 & second=$!
-failed=
-wait "$first" || failed=1
-wait "$second" || failed=1
-[ -z "$failed" ]
+one -O2

@@ -875,8 +875,6 @@ for v in BOTH:
         sys.exit(f"{v}: not all programs were built (--partial leaves them out):\n{gone}")
     if gone:
         print(f"LEFT OUT of {v}: " + ", ".join(x.split(":")[0] for x in gone.splitlines()))
-    with open(f"{KIT}/{v}/hello", "rb") as f:
-        print(f"{v}: " + ("ELF" if f.read(4) == b"\x7fELF" else "YAFF") + " files")
 
 ran, end = [], ""
 try:

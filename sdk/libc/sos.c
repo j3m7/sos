@@ -702,19 +702,6 @@ __attribute__((noreturn)) void exit(int status) {
 
 __attribute__((noreturn)) void abort(void) { _exit(134); }       // what a shell shows for SIGABRT elsewhere
 
-#ifndef SOS_ELF
-// For the compiler before ours. A counter of its own tests, weak and visible in its runtime library: ours, hidden, takes its
-// place, or the program file would have a name in it.
-volatile int chk_calls;
-
-// It puts checks around copies whose room it knows; one that fails ends here.
-__attribute__((noreturn)) void __chk_fail(void) {
-    static const char said[] = "a copy larger than its room: stopped\n";
-    call(SOS_CALL_WRITE, 2, (int)said, sizeof said - 1, 0);
-    abort();
-}
-#endif
-
 void __sos_start(const struct __sos_start *p) {
     __environ = p->envp;
     started_at = since_start();

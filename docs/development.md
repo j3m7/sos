@@ -1536,8 +1536,7 @@ fails here fails locally too. Its jobs, side by side:
 
 - **apps** and **C programs:** `just test-apps` (the apps in Lua) and `just test-sdk` (`sdk/` and the apps in
   C), for a pull request that touches `apps/` or `sdk/` (and what of `src/` C programs or their emulator use). Files there start no
-  other job's work but lint. The compiler makes itself there, in the emulator (`sdk/tests/self.sh`). `just test-sdk-old` is for the
-  compiler before ours, which stays for comparisons.
+  other job's work but lint. The compiler makes itself there, in the emulator (`sdk/tests/self.sh`).
 
 - **host tests and lint:** `just test` and `just lint`. On a pull request the slow ext4 sweeps
   run only when it touches what they are built from (`tools/test-changed.py`,

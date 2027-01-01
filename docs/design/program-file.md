@@ -1,8 +1,8 @@
 # The file of a native program: ELF
 
 Status (2026-12-30): **the loader and GCC's programs are built (steps 1 and 2 of §7), and ran on a Pico Plus 2 W.** Decided: a standard
-format and none of our own; plain ELF first; then shared libraries, shared code and code in flash, with the FDPIC ABI (§8). It replaces YAFF ([native.md](native.md)
-§6, §12.1), which the loader still takes, so that programs of the compiler before can be compared with ours.
+format and none of our own; plain ELF first; then shared libraries, shared code and code in flash, with the FDPIC ABI (§8). It replaced YAFF, the format of the
+compiler before ours ([native.md](native.md) §6, §12.1), whose loader went on 2026-12-31.
 
 ## 1. In short
 
@@ -150,9 +150,7 @@ These programs are the tests' input, and the check of what our compiler writes (
 
 - **Only builds with native programs** pay: the Plus 2 W by default. In the Pico 2 W's image only the look at a file's first bytes grows, so
   that it says of an ELF file that it can't run it, too.
-- **YAFF's loader:** 1,520 bytes of layout and 216 of fix-up routine (-Os), and both fall away at the switch. **ELF's:** 1,912 and
-  about 240 more in the routine, which has both formats now. With -O2, as the image is built, the two formats together take 2,777 bytes
-  more than YAFF alone did, and 1,850 go with it. No static RAM.
+- **The loader:** about 1,900 bytes of layout (-Os) and 462 of fix-up routine in the Plus 2 W's image. YAFF's half, 1,664 bytes, went on 2026-12-31. No static RAM.
 - **In a program's memory:** its relocations stay, 8 bytes each. The compiler, the largest, has about 900.
 
 **Tests:**
@@ -163,14 +161,14 @@ These programs are the tests' input, and the check of what our compiler writes (
 - **what tells on a bad file:** relocations at the routine, the heap, the stack, the arguments, the table itself, and near 2^32; an entry
   without its Thumb bit or between two parts; a hole in the code region, over memory that was used before. Each check was taken
   out once, and a test failed;
-- four examples and eleven hostile programs of the box (`sdk/tests/hostile`) in the emulator (`tests/qemu/test_programs.c`), from GCC's ELF
-  files, and from YAFF's when the compiler is there;
+- four examples and eleven hostile programs of the box (`sdk/tests/hostile`) in the emulator (`tests/qemu/test_programs.c`), from GCC's
+  files and from our compiler's when it is there;
 - **on dev-4, 2026-12-30:** examples, the hostile programs, files spoiled in six ways, a program that wants more memory than there is, an ELF
   program beside a YAFF one, Ctrl-C and `kill` during a start; a program of 1.6 MB with 100,000 addresses took about a second to start and run.
   The memory came back each time. `mail`, `irc` and `cc`, YAFF files, start as before.
 
 **Steps:** (1) the loader with its tests; (2) the start code's note and GCC's `hello`; (3) the switch, with our compiler (done);
-(4) YAFF goes.
+(4) YAFF goes (done).
 
 ## 8. The next step: shared code, and code in flash
 
@@ -257,7 +255,7 @@ Our compiler makes one unless `-mno-fdpic` is given. The file has OS/ABI 65 and 
 
 ### 9.1 What they save
 
-Code and constants in bytes, -O2, of the programs as built today with the YAFF compiler. The linker takes a library's files whole, and
+Code and constants in bytes, -O2, of the programs as the compiler before ours built them. The linker takes a library's files whole, and
 the compiler's runtime (`rt_builtin`) is one large file: a runtime cut finer would save part of this without any sharing.
 
 | | its own | SOS's code | C library, start and calls | compiler's runtime | all |
