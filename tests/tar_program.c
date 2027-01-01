@@ -24,7 +24,7 @@
 
 unsigned tar_program_calls, tar_program_lines;
 bool (*tar_program_before)(int number, const char *path);
-bool tar_program_terminal, tar_program_write_fails;
+bool tar_program_terminal, tar_program_write_fails, tar_program_cut;
 
 // The program's random numbers, for the tests the predictable ones (stubs/pico/rand.h).
 #define get_rand_64 stub_rand_64
@@ -69,7 +69,8 @@ static int32_t serve(int number, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t
 int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     const char *path = (const char *)a;
     bool by_path = number == SOS_CALL_OPEN || (number >= SOS_CALL_STAT && number <= SOS_CALL_CHMOD) || number == SOS_CALL_UTIMENS ||
-                   (number >= SOS_CALL_KEEP && number <= SOS_CALL_OPENDIR) || number == SOS_CALL_MKDIR_STAT;
+                   (number >= SOS_CALL_KEEP && number <= SOS_CALL_OPENDIR) || number == SOS_CALL_MKDIR_STAT ||
+                   number == SOS_CALL_UNLINK_IF;
     tar_program_calls++;
     if (tar_program_before) {
         char name[SOS_PATH_LONG + 1] = "";
@@ -124,6 +125,7 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     case SOS_CALL_MKDIR_STAT:
         return serve(number, (uint32_t)c & 0xffff, (uint32_t)c >> 16, 0, 0, path, b, NULL, 0, (void *)d);
     case SOS_CALL_SETATTR_IF:
+    case SOS_CALL_UNLINK_IF:
         return serve(number, (uint32_t)b, 0, 0, 0, path, b, (const void *)c, d, NULL);
     case SOS_CALL_RENAME_AS:
         return serve(number, (uint32_t)b, (uint32_t)d & ~0xffffu, 0, 0, path, b, (const void *)c, (d & 0xffff) + (uint32_t)d / (1u << 24), NULL);
@@ -143,6 +145,9 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     case SOS_CALL_CLOCK:
     case SOS_CALL_TIME:
         *(int64_t *)a = (int64_t)time_us_64();
+        return 0;
+    case SOS_CALL_OUTPUT_CUT:
+        tar_program_cut = true;
         return 0;
     case SOS_CALL_PROGRESS:
         tar_program_lines += tar_program_terminal && b;
@@ -170,6 +175,7 @@ int tar_program_run(const char *module, shell_t *sh, int argc, char **argv) {
     }
     shell = sh;
     tar_program_calls = 0;
+    tar_program_cut = false;
     if (!openfiles_begin(&files, &paths, files_cred(sh), sh->cwd))
         abort();
     files.mark_paths = marks;

@@ -206,6 +206,7 @@ class Program:
         self.served = {}                # how many of each, for $FAIL
         self.card = 1
         self.marked = {}                # inode: path, of the unfinished files
+        self.cut_output = False
         self.calls = self.most = self.use = 0
         with open(argv[0], "rb") as f:
             image = f.read()
@@ -755,6 +756,17 @@ class Program:
             if mode != 0xffffffff:
                 os.chmod(at, mode & (s.st_mode if flags else 0o777) & 0o777)
             return 0
+        if n == 24:                     # a file goes, if it is still that one
+            at = path(a[0], a[1])
+            ino, gen, card = struct.unpack("<3I", self.uc.mem_read(a[2], 12)) if a[3] == 12 else (0,) * 3
+            if not card:
+                return -22
+            if (ino, gen, card) != (os.stat(at).st_ino & 0xffffffff, 0, self.card):
+                return -116
+            if any(self.same(fd, at) for fd in self.files.values()):
+                return -16
+            os.unlink(at)
+            return 0
         if n == 23:
             os.mkdir(path(a[0], a[1]), a[2] & 0xffff)
             self.stat(os.stat(path(a[0], a[1])), a[3], a[2] >> 16)
@@ -816,6 +828,9 @@ class Program:
         if n == 48 and not os.environ.get("SOS_OLD"):
             self.asked += 1
             return self.opened(a[0]) if a[0] <= self.low else -12
+        if n == 49 and not os.environ.get("SOS_OLD"):       # its output is cut: said at the end
+            self.cut_output = True
+            return 0
         return -38
 
     EXIT = 30
@@ -828,6 +843,8 @@ if __name__ == "__main__":
     ended = program.run()
     for unfinished in program.marks().values():
         os.unlink(unfinished)
+    if ended and program.cut_output:
+        print("its output is cut", file=sys.stderr)
     if program.dcp:
         print(f"{program.dcp.used} instructions for the coprocessor", file=sys.stderr)
     sys.exit(ended)

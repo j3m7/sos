@@ -569,7 +569,7 @@ TEST(hostile_requests) {
     CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_RDONLY, 0, 0, 0, SOS_PATH_MAX), 3);
     CHECK_EQ(serve(SOS_CALL_READ, 3, 0xFFFFFFFFu, 0, 0, 0), SOS_IO_MAX);
     CHECK_EQ(serve(SOS_CALL_NONE, 0, 0, 0, 0, 0), -SOS_ENOSYS);
-    CHECK_EQ(serve(24, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(25, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(29, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(0xFFFFFFFFu, 0, 0, 0, 0, 0), -SOS_ENOSYS);
 }
@@ -1176,6 +1176,75 @@ TEST(a_directory_is_finished_only_if_it_is_still_that_one) {
     }
 }
 
+static int32_t unlink_if(const char *path, sos_file_is_t is) {
+    size_t n = strlen(path);
+    memcpy(data, path, n);
+    memcpy(data + n, &is, sizeof is);
+    return serve(SOS_CALL_UNLINK_IF, (uint32_t)n, 0, 0, 0, (uint32_t)(n + sizeof is));
+}
+
+TEST(a_file_goes_only_if_it_is_still_that_one) {
+    for (int what = 0; what < 9; what++) {
+        setup_pub(&ALICE);
+        CHECK_EQ(c_open("f", SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL, 0600), 3);
+        sos_stat_t st = { 0 };
+        CHECK_EQ(serve(SOS_CALL_FSTAT, 3, sizeof st, 0, 0, 0), sizeof st);
+        memcpy(&st, data, sizeof st);
+        sos_file_is_t is = { st.ino, st.gen, st.card };
+        if (what != 6)
+            CHECK_EQ(c_close(3), 0);
+        int32_t want = 0;
+        switch (what) {
+        case 1:                                 // another's file in its place
+            CHECK_EQ(fs_rename(&FS_ROOT, "/pub/f", "/pub/away", 0), FS_OK);
+            CHECK_EQ(fs_mem_put("/pub/f", "theirs", 6), FS_OK);
+            want = -SOS_ESTALE;
+            break;
+        case 2:
+            CHECK_EQ(fs_rename(&FS_ROOT, "/pub/f", "/pub/away", 0), FS_OK);
+            want = -SOS_ENOENT;
+            break;
+        case 3:
+            fs_mem_card_change(true);
+            want = -SOS_ESTALE;
+            break;
+        case 4:
+            is.card = 0;
+            want = -SOS_EINVAL;
+            break;
+        case 5:
+            is.gen++;
+            want = -SOS_ESTALE;
+            break;
+        case 6:                                 // open: as UNLINK
+            want = -SOS_EBUSY;
+            break;
+        case 7:                                 // no more rights than UNLINK has
+            CHECK_EQ(fs_set_mode(&FS_ROOT, "/pub", 0755), FS_OK);
+            want = -SOS_EACCES;
+            break;
+        case 8:                                 // "f/" is no file
+            want = -SOS_ENOTDIR;
+            break;
+        }
+        n_told = 0;
+        CHECK_EQ(unlink_if(what == 8 ? "f/" : "f", is), want);
+        CHECK_EQ(n_told, want == 0 || want == -SOS_EBUSY || want == -SOS_EACCES);
+        CHECK_EQ(is_there("/pub/f"), want != 0 && what != 2);
+        ends();
+    }
+    setup_pub(&ALICE);
+    sos_stat_t st = made("d", 0700);            // nor a directory
+    sos_file_is_t is = { st.ino, st.gen, st.card };
+    CHECK_EQ(unlink_if("d", is), -SOS_EISDIR);
+    CHECK(is_there("/pub/d"));
+    CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 2, 0, 0, 0, 1), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 0xFFFFFFF0u, 0, 0, 0, 12), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 1, 0, 0, 0, sizeof is), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 1, 0, 0, 0, sizeof is + 2), -SOS_EINVAL);
+    CHECK_EQ(unlink_if("", is), -SOS_ENOENT);
+}
+
 TEST(a_mode_that_only_loses_bits) {
     setup_pub(&ALICE);
     sos_stat_t st = made("d", 0755);
@@ -1296,6 +1365,7 @@ TEST_MAIN(
     RUN(a_rename_that_takes_care);
     RUN(a_rename_that_takes_the_permissions_of_a_file);
     RUN(a_directory_is_finished_only_if_it_is_still_that_one);
+    RUN(a_file_goes_only_if_it_is_still_that_one);
     RUN(a_mode_that_only_loses_bits);
     RUN(hostile_looks_and_changes);
     RUN(a_directory_that_somebody_works_in);

@@ -388,6 +388,28 @@ static int32_t do_remove(openfiles_t *c, ending_t end, bool dir) {
     return answer(c, err);
 }
 
+// SOS_CALL_UNLINK_IF: the look and the removal are one pass.
+static int32_t do_unlink_if(openfiles_t *c, uint32_t first, uint32_t len, const uint8_t *data) {
+    sos_file_is_t is;
+    ending_t end;
+    fs_stat_t st;
+    if (first > len || len - first != sizeof is)
+        return -SOS_EINVAL;
+    memcpy(&is, data + first, sizeof is);
+    if (!is.card)
+        return -SOS_EINVAL;
+    int32_t e = path_in(c, data, first, c->paths->path, &end);
+    if (e)
+        return -e;
+    fs_err_t err = stat_as(c, end, &st);
+    if (err != FS_OK)
+        return answer(c, err);
+    if (is.card != fs_card_id() || is.ino != st.id.ino || is.gen != st.id.gen)
+        return -SOS_ESTALE;
+    tell(c, c->paths->path);
+    return do_remove(c, end, false);
+}
+
 static int32_t do_chmod(openfiles_t *c, ending_t end, uint32_t mode) {
     fs_stat_t st;
     fs_err_t err = stat_as(c, end, &st);
@@ -687,6 +709,9 @@ static bool serve(openfiles_t *c, const openfiles_req_t *req, uint8_t *data, ope
         return true;
     case SOS_CALL_SETATTR_IF:
         ans->value = do_setattr_if(c, req->arg[0], req->len, data);
+        return true;
+    case SOS_CALL_UNLINK_IF:
+        ans->value = do_unlink_if(c, req->arg[0], req->len, data);
         return true;
     case SOS_CALL_WRITE: {
         openfile_t *n = file_of(c, req->arg[0]);

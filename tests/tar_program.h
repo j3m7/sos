@@ -19,6 +19,7 @@ extern unsigned tar_program_calls;              // it has made, or with the last
 extern bool (*tar_program_before)(int number, const char *path);
 extern bool tar_program_write_fails;            // nobody reads its output any more
 extern bool tar_program_terminal;               // it has one for a progress line
+extern bool tar_program_cut;                    // it said that its output isn't whole
 extern unsigned tar_program_lines;              // progress lines drawn
 
 #endif

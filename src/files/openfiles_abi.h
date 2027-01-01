@@ -44,6 +44,7 @@ enum {
     SOS_CALL_READDIR = 21,              // directory, to, bytes: how many, 0 at the end
     SOS_CALL_CLOSEDIR = 22,             // directory
     SOS_CALL_MKDIR_STAT = 23,           // path, mode | bytes << 16, to: as MKDIR, and the new directory's sos_stat_t; how many bytes
+    SOS_CALL_UNLINK_IF = 24,            // path of a file, sos_file_is_t; its bytes in r3: as UNLINK, if the name still leads to that file
     // From 30 on: native/abi.h.
 };
 
@@ -113,6 +114,11 @@ typedef struct {
 
 #define SOS_ATTR_NARROW 1u              // the mode only loses bits: what it is now and `mode`; -SOS_EACCES, also for root, if
                                         // it isn't the caller's own
+
+// SOS_CALL_UNLINK_IF: which file a stat, or an fstat of it while it was open, gave; any other at that name stays, and -SOS_ESTALE.
+typedef struct {
+    uint32_t ino, gen, card;            // a card of 0 is refused
+} sos_file_is_t;
 
 // What a readdir gives: entries one after another, each `bytes` long (a multiple of 4), its name
 // with a zero byte `name_at` bytes from its start (new fields come before the name). There is no

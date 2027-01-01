@@ -255,6 +255,9 @@ static native_end_t run_program(core1_place_t *p, native_task_t *t, uint32_t r9)
             stopped = !open_up(p, t, w.at);
             w.value = (int32_t)(l->mem.gap.start ? l->mem.gap.start : l->stack_low);
             break;
+        case NATIVE_SAYS_CUT:
+            t->output_cut = true;
+            break;
         case NATIVE_SLEEP:
             stopped = !nap(p, w.us);
             break;
