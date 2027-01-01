@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/shell/codecopy_cmd.c over the real src/core/codearea.c: the copies of programs' code that `lslib` lists, and `lslib empty`.
+// src/shell/codecopy_cmd.c over the real src/core/codearea.c: the copies of programs' code that `lslib` lists, `lslib empty`,
+// and the setting `lslib flash`.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -9,6 +10,7 @@
 #include <string.h>
 
 #include "core/heaptag.h"
+#include "core/settings.h"
 #include "native/codecopy.h"
 #include "shell/codecopy_cmd.h"
 #include "shell/lslib_text.h"
@@ -73,6 +75,23 @@ const char *codecopy_empty(void) {
         codearea_empty(&area);
     return not_now;
 }
+static sos_config_t conf;
+static const char *unread, *unsaved;
+static unsigned saves, switched;
+static char logged[64];
+const sos_config_t *settings(void) { return &conf; }
+const char *settings_unread(unsigned id) { CHECK_EQ(id, SETREC_SYSTEM); return unread; }
+bool codecopy_off(void) { return unread || conf.code_flash_off; }
+void codecopy_switched(void) { switched++; }
+const char *settings_set_bytes(size_t offset, const void *from, size_t len) {
+    CHECK(offset == offsetof(sos_config_t, code_flash_off) && len == sizeof conf.code_flash_off);
+    if (unsaved || unread)              // what can't be read isn't written over either
+        return unsaved ? unsaved : unread;
+    memcpy((uint8_t *)&conf + offset, from, len);
+    saves++;
+    return NULL;
+}
+void shell_log_change(const shell_t *sh, const char *fmt, ...) { (void)sh; va_list ap; va_start(ap, fmt); vsnprintf(logged, sizeof logged, fmt, ap); va_end(ap); }
 static void steps(unsigned most) {
     for (uint64_t due; most-- && codearea_step(&area, now, buf, &due);)
         now = due > now ? due : now;
@@ -92,6 +111,10 @@ static void fresh(void) {
     not_now = NULL;
     no_memory = false;
     me.login_uid = 0;
+    memset(&conf, 0, sizeof conf);
+    unread = unsaved = NULL;
+    saves = switched = 0;
+    logged[0] = '\0';
 }
 static void begin(void (*command)(shell_t *)) {
     out[0] = err[0] = drawn[0] = '\0';
@@ -128,6 +151,65 @@ TEST(the_list) {
     no_memory = true;
     begin(codecopy_cmd_list);
     CHECK(!job && failed == 1 && !strcmp(err, "lslib: out of memory\n"));
+}
+
+static void on(shell_t *sh) { codecopy_cmd_switch(sh, true); }
+static void off(shell_t *sh) { codecopy_cmd_switch(sh, false); }
+
+#define OFF "flash: off: nothing is copied any more, and no program starts from a copy\n"
+#define OFF_LISTED "flash: off: nothing is copied, and no program starts from a copy\n"
+
+// On when never set. Off says what is in flash and how to erase it; the list says that it is off. Saved once, and first.
+TEST(the_switch) {
+    fresh();
+    CHECK(!strstr(list(), "flash:"));
+    begin(on);
+    CHECK(!saves && !switched && !failed && !logged[0]);
+    CHECK_STR(out, "flash: on: programs are copied to flash, and start from there\n");
+    begin(off);
+    CHECK(saves == 1 && switched == 1 && conf.code_flash_off == 1 && !failed);
+    CHECK_STR(logged, "lslib: flash off");
+    CHECK_STR(out, OFF "no copy is in flash, but parts of one may be, where whoever has the board can read them: 'lslib empty' erases those\n");
+    CHECK_STR(list(), OFF_LISTED);
+    copy(1, "mail", 32);
+    begin(off);                         // as it is: not written again, and it says the same
+    CHECK(saves == 1 && switched == 1);
+    CHECK_STR(out, OFF "1 copy is still in flash, 256 KB, where whoever has the board can read it: 'lslib empty' erases it\n");
+    copy(2, "irc", 16);
+    begin(off);
+    CHECK_STR(out, OFF "2 copies are still in flash, 384 KB, where whoever has the board can read them: 'lslib empty' erases them\n");
+    CHECK(strstr(list(), "\n2 in flash, 384 KB of 6.0 MB\n" OFF_LISTED));
+    no_memory = true;                   // what is there can't be counted
+    begin(off);
+    CHECK_STR(out, OFF "what is in flash already stays there, where whoever has the board can read it: 'lslib empty' erases it\n");
+    no_memory = false;
+    begin(on);
+    CHECK(saves == 2 && switched == 2 && !conf.code_flash_off && !failed);
+    CHECK_STR(logged, "lslib: flash on");
+    CHECK(!strstr(list(), "flash: off"));
+}
+
+// It can't be saved: nothing changes, and it says why. Nor without root. The stored one can't be read: it is off, and the list says why.
+// Neither word can be saved then; "off" says all the same what is in flash.
+TEST(the_switch_not_saved) {
+    fresh();
+    unsaved = "new firmware is on trial";
+    begin(off);
+    CHECK(!conf.code_flash_off && !switched && failed == 1 && !out[0] && !logged[0]);
+    CHECK_STR(err, "not changed: new firmware is on trial\n");
+    unsaved = NULL;
+    me.login_uid = 1000;
+    begin(off);
+    CHECK(!conf.code_flash_off && !saves && !switched && failed == 1 && !out[0]);
+    me.login_uid = 0;
+    for (int k = 0; k < 2; k++) {
+        unread = "damaged";
+        CHECK_STR(list(), "flash: off, as the setting can't be read (dmesg says why): nothing is copied, and no program starts from a copy\n");
+        begin(k ? on : off);
+        CHECK(!saves && !switched && failed == 1 && !logged[0]);
+        CHECK_STR(err, "not changed: damaged\n");
+        CHECK(k ? !out[0] : !strncmp(out, OFF, strlen(OFF)) && strstr(out, "'lslib empty'"));
+    }
 }
 
 // As many as the list holds, with the longest names.
@@ -195,4 +277,4 @@ TEST(emptying) {
     CHECK(!step(false) && !failed && !strncmp(out, "erased ", 7));
 }
 
-TEST_MAIN(RUN(the_list); RUN(the_longest_list); RUN(emptying);)
+TEST_MAIN(RUN(the_list); RUN(the_switch); RUN(the_switch_not_saved); RUN(the_longest_list); RUN(emptying);)

@@ -87,9 +87,9 @@ typedef struct { int32_t handle; uint16_t want, got; } sos_poll_t;   // 8 at mos
 ```
 
 `want` is readable, writable or both; `got` adds failed. To know that something is readable, core 0 reads up to 512 bytes
-ahead: TLS can't say it otherwise. `SOS_POLL_KEYS` stands
+ahead: TLS can't say it otherwise. `SOS_POLL_INPUT` stands for the pipe on the program's input, and `SOS_POLL_KEYS` stands
 for the open screen's keys, which `SCREEN_KEY` then gives: so a full-screen client waits for a key, the server and a time
-in one call. File 0 isn't taken: no program needs it yet. A stop (Ctrl-C, `core1 stop`) ends the wait as it does every other.
+in one call. File 0 is taken only with a pipe; a line from the person isn't waited for. A stop (Ctrl-C, `core1 stop`) ends the wait as it does every other.
 
 Core 0 sleeps meanwhile: the wait takes the wake events that jobs have now
 ([wake-on-event.md](wake-on-event.md)).

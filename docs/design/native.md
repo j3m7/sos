@@ -300,8 +300,7 @@ yasos_libc is left. The heap is SOS's own, by TLSF's method (`sdk/libc/heap/heap
   (As built, a file in the working directory also runs as `./hello`, like any word with a `/`.)
 - **Like a script otherwise:** Ctrl-C, `&`, pipes, `>` and `time`; `core1` shows it and `core1 stop`
   stops it, as whatever core 1 runs (question 5). A program's exit status other than 0 fails the
-  command. A pipe joins a program and a built-in command, not two programs or a program and a
-  script: core 1 runs one of them.
+  command. A pipe joins a program and a built-in command, and two programs (each has a place of its own).
 - **The `core1` health check** warns today when a task shows no progress. A native program shows
   none outside its system calls, so its kind says that this is normal.
 - **The compiler** is then nothing special: `cc` is a program in `/var/bin`. Building something of
@@ -701,11 +700,25 @@ shell after `core1 stop` belongs to that shell until its next step, as today; th
 
 | | |
 |---|---|
-| Input or output is a pipe or a file; a line of a shell script; started with `&` | `SCREEN_OPEN` gives `ENOTTY` (25, new) |
-| A second open; reading file 0 while the screen is open, as its question would be under it | `EBUSY` |
+| Output is a pipe or a file; a line of a shell script; started with `&` | `SCREEN_OPEN` gives `ENOTTY` (25, new) |
+| A second open; reading file 0 without a pipe while the screen is open, as its question would be under it | `EBUSY` |
 | No memory for it, or for a row | `ENOMEM`; for a row the screen stays open, and the rows before it are applied |
 | A draw or a key without an open screen; a draw cut short or over 4 KB; room for no key, or not for the size | `EINVAL` |
 | A shell that is detached | the calls go on: rows are kept, no key comes, and attaching draws the whole screen (ssh-detach.md §6) |
+
+**With a pipe on its input** the last program of a line may open the screen, as a pager does. The screen's host is then
+the shell's job, and in each of its steps it steps the commands before this one (`shell_line_feed()`). The program reads file 0 while
+the screen is open, and waits for the pipe, keys and connections together with `SOS_CALL_POLL` (`SOS_POLL_INPUT`). It may also
+leave the pipe full and wait for a key alone: the writer then waits for room.
+
+| What ends | What follows |
+|---|---|
+| A command before it | The program reads the end, or `EIO` if that one's output was cut: it was stopped or crashed. An exit status other than 0 alone cuts nothing. The screen stays |
+| The program, by itself | The commands before it are stopped without a word; a `tee` file between them still gets everything |
+| The program, by `kill` or a crash | The commands before it are stopped without a word, and a `tee` file between them says that it is incomplete ([binary-pipes.md](binary-pipes.md) §6) |
+| Ctrl-\, or the session | The whole line |
+
+What the other commands say while the screen is open is held, 1 KB of it, and shown once the screen has gone.
 
 ### 13.3 Safety
 

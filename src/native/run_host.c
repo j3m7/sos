@@ -97,7 +97,6 @@ typedef struct {
     meter_id_t meter;                   // `time`'s of its line: core 0's work for it counts there
     uint32_t gen;                       // the job's argument, and `ps`'s number: which program it is of (core/runid.h)
     const void *job_line;               // shell_job_owner() of its line, for `ps`
-    const void *line;                   // the pipeline it is part of, only to compare; NULL: none
     bool stop_elsewhere;                // `kill` was asked
     uint64_t stop_free_at;
     uint16_t starter_uid;
@@ -119,6 +118,7 @@ typedef struct {
     progline_t progress;                // SOS_CALL_PROGRESS
     // Its standard input.
     bool piped;                         // a pipe comes into its line
+    bool input;                         // ... and has something for it: only its job's step can see that
     bool asking;                        // its shell waits for a line from the person; no step runs then
     bool over_told;                     // it has had the end because the shell's input is over
     uint32_t line_len, line_at;         // of aside->line: typed, and read of it
@@ -570,9 +570,6 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         return why;
     if (!box_chip_ok(NULL))
         return "the chip's settings would let Non-secure code reach flash or OTP";
-    for (const prog_t *q = progs; q < progs + PROGS; q++)
-        if (q->task && q->owner == sh && sh->job.chain && q->line == sh->job.chain)
-            return "a program can't be piped into another";
     why = core1_places_refusal(false);
     if (why)
         return why;
@@ -638,7 +635,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->load_error[0] = p->cut_why[0] = p->close_error[0] = '\0';
         p->left = 0;
         p->progress = (progline_t){ 0 };
-        p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = false;
+        p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = p->input = false;
         p->line_len = p->line_at = p->tail_len = p->last_len = p->stack_seen = 0;
         p->tail_ok = true;
         p->piped = shell_input_piped(sh);
@@ -653,7 +650,6 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         snprintf(p->starter_name, sizeof p->starter_name, "%s", shell_user(sh));
         utf8_copy(p->desc, sizeof p->desc, path);
         p->name_at = (uint8_t)path_name_at(path, strlen(p->desc));
-        p->line = sh->job.chain;
         p->owner = sh;
         p->meter = meter_enter(0, 0);   // the one entered: a script's line has none of its own
         p->gen = runid_next();
@@ -876,7 +872,7 @@ static void answered(prog_t *p, int32_t value, uint32_t len) {
     core1_place_news(p->place);
 }
 
-static bool reads_input(prog_t *p) {
+static bool reads_input(const prog_t *p) {
     return p->serving && p->req.number == SOS_CALL_READ && p->req.arg[0] == 0;
 }
 
@@ -949,6 +945,7 @@ static bool serve_conns(prog_t *p) {
         answered(p, p->req.number == SOS_CALL_CONNECT || p->req.number == SOS_CALL_POLL ? -SOS_ENOMEM : -SOS_EBADF, 0);
         return true;
     }
+    p->conns->input = !p->piped ? PROGCONN_NO_PIPE : p->input ? PROGCONN_INPUT : PROGCONN_NO_INPUT;
     p->conns->keys = !taskscreen_is_open(job_of(p)) ? PROGCONN_NO_SCREEN : taskscreen_has_keys(job_of(p)) ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
     openfiles_ans_t ans;
     uint64_t due;
@@ -972,7 +969,7 @@ static bool serve_own(prog_t *p) {
     case SOS_CALL_READ:
         if (!reads_input(p))
             return false;
-        if (taskscreen_is_open(job_of(p)))
+        if (!p->piped && taskscreen_is_open(job_of(p)))
             answered(p, -SOS_EBUSY, 0);    // its question would be under the screen
         else if (!p->req.arg[1])
             answered(p, 0, 0);
@@ -1364,33 +1361,72 @@ static void show_last(prog_t *p, shell_t *sh) {
 
 static bool screen_then(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
+    const bool line = shell_line_has_screen(sh);        // others run before it: they end with it, or go on
     if (!p)
-        return job_step(sh, arg, cancel);       // says so. A Ctrl-C may be the next program's
+        return line ? shell_line_goes_on(sh, cancel) : job_step(sh, arg, cancel);       // says so. A Ctrl-C may be the next program's
     int key = taskscreen_ended_by(arg);
     if (cancel || key) {
         if (key)
             shell_printf(sh, "^%c\n", key + '@');
         shell_drop_rest(sh);
-        return job_step(sh, arg, true);
+        return line ? shell_line_goes_on(sh, true) : job_step(sh, arg, true);
     }
     if (p->words_due && p->last_len)
         show_last(p, sh);
     p->words_due = false;
     p->last_len = 0;
     p->last_cut = false;
+    if (line)
+        return shell_line_goes_on(sh, false);
     shell_run_job(sh, job_step, arg);
     return true;
 }
 
-// A wait on connections and keys: poll_task() serves it in every pass, and a key's step here.
+// A wait on connections, keys and the pipe: poll_task() serves it in every pass, and a key's step here. A read of the pipe has
+// screen_beside() for its next step.
 static bool screen_waits(void *job) {
     const prog_t *p = prog_of(job);
-    return p && p->serving && p->req.number == SOS_CALL_POLL;
+    return p && p->serving && (p->req.number == SOS_CALL_POLL || reads_input(p));
 }
 
 static uint64_t screen_served_us(void *job) {
     const prog_t *p = prog_of(job);
     return p ? p->served_us + (p->served_from ? time_us_64() - p->served_from : 0) : 0;
+}
+
+// For its wait (SOS_POLL_INPUT): only here does the shell say which line it is.
+static void look_at_pipe(prog_t *p, shell_t *sh) {
+    const bool was = p->input;
+    p->input = p->piped && shell_input_ready(sh);
+    if (p->input && !was)
+        loop_due_now();
+}
+
+static void read_pipe(prog_t *p, shell_t *sh) {
+    uint32_t want = p->req.arg[1] < sizeof p->aside->data ? p->req.arg[1] : sizeof p->aside->data;
+    int n = shell_read_in(sh, p->aside->data, want);
+    if (n > 0)
+        answered(p, n, (uint32_t)n);
+    else if (n == SHELL_IN_END)
+        answered(p, 0, 0);
+    else if (n < 0)
+        answered(p, -SOS_EIO, 0);      // what came is incomplete
+    look_ends(p, false);
+    look_at_pipe(p, sh);
+}
+
+// With its screen open its job is the screen's: the pipe's bytes, and a step of the commands before it.
+static uint64_t screen_beside(void *job, uint32_t *wake_on) {
+    prog_t *p = prog_of(job);
+    if (!p || !p->piped || !p->owner || !runs(p) || stopping(p))
+        return FSHOST_NONE;
+    if (reads_input(p)) {
+        look_begins(p);
+        read_pipe(p, p->owner);
+    }
+    uint64_t due = shell_line_feed(p->owner, wake_on);
+    look_at_pipe(p, p->owner);
+    return reads_input(p) && p->input ? FSHOST_NOW : due;
 }
 
 static const taskscreen_ops_t screen_ops = {
@@ -1403,6 +1439,7 @@ static const taskscreen_ops_t screen_ops = {
     .shows_dropped = screen_failed,
     .waits = screen_waits,
     .served_us = screen_served_us,
+    .beside = screen_beside,
     .then = screen_then,
 };
 
@@ -1413,7 +1450,7 @@ static bool screen_step(prog_t *p, shell_t *sh) {
         stopping(p))
         return false;
     look_begins(p);
-    if (p->piped || shell_output_piped(sh) || shell_in_background(sh) || sh->io->unattended) {      // (cron's, ssh's command)
+    if (shell_output_piped(sh) || shell_in_background(sh) || sh->io->unattended) {      // (cron's, ssh's command)
         answered(p, -SOS_ENOTTY, 0);
         return false;
     }
@@ -1422,8 +1459,12 @@ static bool screen_step(prog_t *p, shell_t *sh) {
     progline_clear(&p->progress, sh);
     p->last_len = 0;
     p->last_cut = p->words_due = false;
+    if (p->piped)
+        shell_line_screen(sh, true);
     if (taskscreen_start(sh, &screen_ops, job_of(p), "native"))
         return p->had_screen = true;
+    if (p->piped)
+        shell_line_screen(sh, false);
     answered(p, -SOS_ENOMEM, 0);
     return false;
 }
@@ -1433,15 +1474,7 @@ static bool screen_step(prog_t *p, shell_t *sh) {
 static bool input_step(prog_t *p, shell_t *sh) {
     look_begins(p);
     if (p->piped) {
-        uint32_t want = p->req.arg[1] < sizeof p->aside->data ? p->req.arg[1] : sizeof p->aside->data;
-        int n = shell_read_in(sh, p->aside->data, want);
-        if (n > 0)
-            answered(p, n, (uint32_t)n);
-        else if (n == SHELL_IN_END)
-            answered(p, 0, 0);
-        else if (n < 0)
-            answered(p, -SOS_EIO, 0);      // what came is incomplete
-        look_ends(p, false);
+        read_pipe(p, sh);
         return false;
     }
     if ((shell_output_piped(sh) && !shell_part_asks(sh)) || sh->io->unattended) {     // in a pipe, a line of a shell script, cron's: nobody to ask
@@ -1544,6 +1577,7 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     drain(p, sh);
+    look_at_pipe(p, sh);
     if (screen_step(p, sh))
         return true;
     if (shows_progress(p) && runs(p) && !stopping(p) && !out_waiting(p))

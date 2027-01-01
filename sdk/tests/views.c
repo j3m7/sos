@@ -12,7 +12,7 @@
 #include "edit/editor.h"
 #include "edit/list.h"
 #include "edit/pager.h"
-#include "libscreen.h"
+#include "page.h"
 #include "view.h"
 
 static const char *name;
@@ -152,7 +152,7 @@ int main(int argc, char **argv) {
         return perror("screen"), 1;
     static const char *const help[] = { "Enter shows the file", "e edits it", "q leaves" };
     int a;
-    while ((a = ui_list_next(&list, false)) != VIEW_FAILED) {
+    while ((a = list_next(&list, -1)) != VIEW_FAILED) {
         if (a == LIST_QUIT)
             break;
         if ((a == LIST_OPEN ? page() : a != LIST_KEY ? 0 : list_last_key(&list) == 'e' ? edit() : ui_page("help", help, 3)) == VIEW_FAILED) {

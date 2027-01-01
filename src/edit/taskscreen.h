@@ -53,6 +53,9 @@ typedef struct {
     // time) isn't that. A task that hasn't taken a Ctrl-C after TASKSCREEN_CTRL_C_US without that time is ended by it.
     // NULL: Ctrl-C ends the task, at once.
     uint64_t (*served_us)(void *job);
+    // Work that goes on beside the screen, in each step: when it is next due, FSHOST_NOW to FSHOST_NONE, and what may bring that
+    // earlier (fshost_wake_on()). NULL: none.
+    uint64_t (*beside)(void *job, uint32_t *wake_on);
     fshost_then_fn then;                // the screen has closed (fshost_then()), with the job as its argument
 } taskscreen_ops_t;
 

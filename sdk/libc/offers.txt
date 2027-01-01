@@ -191,7 +191,7 @@ realloc 1.0
 realpath 1.0
 remove 1.0
 rename 1.0
-renameat2 1.0
+renameat2 1.1
 rewind 1.0
 rmdir 1.0
 sbrk 1.0

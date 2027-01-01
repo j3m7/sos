@@ -428,7 +428,7 @@ Programs keep the old rule.
 
 **Where the code lies in the cache:** 1984 bytes into each 8 KB, not at the programs' place, or the beginnings of both would push each other out.
 
-**What another source of code will need** (#2153) is prepared: a part has its code's address as a field of its own, two parts are compared by the size of their
+**The other source of code is flash** (program-file.md §8): a part has its code's address as a field of its own, two parts are compared by the size of their
 code, and one function (`next()` in `codeload.c`) decides where code comes from.
 
 **Tested** on the PC: two small libraries of which one needs the other, each of their bytes damaged in turn, kills after each step, every read and look failing in turn, short
@@ -459,5 +459,18 @@ firmware has, unchanged.
   length 64 bits in every program (`z_off_t`), as it is in the library.
 - **`cc -lz`** finds `lib/libz.so`, a linker script that names `/var/lib/libcompress.so.1`; `cc -static` and `cc.static` take `lib/libz.a`. Both come with `cc`,
   which doesn't need the package `libcompress` itself: without it `-lz` says which file is missing.
+
+**The full screen** is `libscreen.so.1`, in the package `libscreen` (`apps/libscreen`), made by `sdk/tools/screen-so.sh`: the list, pager and editor of
+`src/edit`, with a typed line and rows of a program's own. Programs see `sdk/view/libscreen.h` alone.
+
+- **The sources stay the firmware's,** with their names. `sdk/view/ui.c` has a small function for each that is offered, all beginning with `ui_`. Only the list
+  `sdk/view/offers.txt` is visible, so a program can have a `screen_text()` of its own, or the C library's.
+- **Nothing of the insides is promised.** A list, a pager and an editor are made by the library, in the program's heap; programs have only their address. A
+  structure that a program fills in begins with its size: one from before a field existed is read as zeros there, and zero means what was done before. One
+  with a field that the library doesn't know is refused (`ENOSYS`).
+- **It needs `libc.so.1`,** so there is one heap. `apps/pack.py` refuses a program that has one of these libraries without `libc.so.1`.
+- **Keys typed during a search wait for its end.** Ctrl-C and Ctrl-G stop it at once, and drop what was typed before them.
+- **Its data, 15 KB, is each program's own:** the frame being sent and one row at its widest, mostly.
+- **Not for other people's programs yet:** `cc` on a board doesn't bring the header. What is offered can't be taken back, so our own programs use it first.
 
 **Nothing here takes core 1 for granted,** as §5 says for programs.
