@@ -102,6 +102,7 @@ typedef struct {
     uint32_t behind;                        // the unit behind the last sector erased: the next place to try
     uint64_t now, credit, erased;           // ms: the clock, the budget, the last erase
     uint32_t erases, failures;              // since the boot
+    uint32_t made, went;                    // since then too: copies written, and those that made room for one
     uint8_t *buf;                           // codearea_step()'s, while it runs
     bool resting;
     enum { CODEAREA_NO_JOB, CODEAREA_PLACE, CODEAREA_HEADERS, CODEAREA_ERASE, CODEAREA_PROGRAM, CODEAREA_HEADER } job;
@@ -132,6 +133,11 @@ void codearea_damaged(codearea_t *a, codearea_copy_t *c);
 // is anybody's text: termtext_line() before it is printed. "" while it is being erased.
 const codearea_copy_t *codearea_list(const codearea_t *a, unsigned i);
 void codearea_name(const codearea_t *a, const codearea_copy_t *c, char name[CODEAREA_NAME + 1]);
+// The how manieth it would be to make room, from 1; 0: it can't now. By what each is worth, so a hint: free room is taken first, and a new
+// copy needs a stretch that is long enough, in sectors that haven't had more than their turns of erases.
+unsigned codearea_goes(const codearea_t *a, const codearea_copy_t *c);
+// So many sectors the budget covers at this moment, of CODEAREA_SECTORS.
+uint32_t codearea_budget(const codearea_t *a, uint64_t now_ms);
 
 // Write a copy, by codearea_step(). False: one is being written, there is one already, it doesn't fit, or nothing
 // is written any more until the next boot.

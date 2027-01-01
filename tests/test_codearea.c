@@ -357,6 +357,50 @@ TEST(the_least_used_goes) {
     CHECK(put(2, CODEAREA_BYTES - AT) && sound() == 1);
 }
 
+// Who goes first is who was said to, where nothing else counts: copies of one size, and no sector at the end of its turns. What is in use
+// or can't go has no number; a damaged one is the first. And what was made and went is counted, and the budget told.
+TEST(the_order_they_go_in) {
+    fresh();
+    const uint32_t units = 48, n = CODEAREA_UNITS / units;
+    CHECK(!a.made && !a.went && codearea_budget(&a, now) == CODEAREA_SECTORS);
+    for (uint32_t id = 1; id <= n; id++)
+        CHECK(put(id, in_units(units)));
+    CHECK(a.made == n && !a.went);
+    codearea_copy_t *c[32];
+    for (uint32_t id = 1; id <= n; id++) {
+        codearea_new_t w = prog(id, in_units(units));
+        c[id] = found(&w);
+        CHECK(c[id] && codearea_goes(&a, c[id]) == id);
+    }
+    codearea_use(&a, c[1]);
+    CHECK(!codearea_goes(&a, c[1]) && codearea_goes(&a, c[2]) == 1);
+    codearea_unuse(&a, c[1]);
+    CHECK(codearea_goes(&a, c[1]) == n && codearea_goes(&a, c[2]) == 1);
+    codearea_use(&a, c[5]);
+    codearea_damaged(&a, c[5]);
+    codearea_unuse(&a, c[5]);
+    CHECK(codearea_goes(&a, c[5]) == 1 && codearea_goes(&a, c[2]) == 2);
+    c[5]->state = CODEAREA_STUCK;
+    CHECK(!codearea_goes(&a, c[5]) && codearea_goes(&a, c[2]) == 1);
+    c[5]->state = CODEAREA_GOOD;
+    for (uint32_t k = 0; k < 3; k++) {
+        codearea_copy_t *first = NULL;
+        for (uint32_t i = 1; i <= n; i++)
+            first = codearea_goes(&a, c[i]) == 1 ? c[i] : first;
+        CHECK(first != NULL);
+        uint16_t unit = first ? first->unit : 0;
+        CHECK(put(100 + k, in_units(units)) && a.went == k + 1 && a.made == n + k + 1);
+        codearea_new_t w = prog(100 + k, in_units(units));
+        CHECK(found(&w)->unit == unit);
+    }
+    a.credit = 0;
+    a.now = now;
+    CHECK(codearea_budget(&a, now) == 0 && codearea_budget(&a, now - 1) == 0);
+    CHECK(codearea_budget(&a, now + CODEAREA_DAY_MS / CODEAREA_SECTORS * 7) == 7);
+    CHECK_EQ(codearea_budget(&a, now + 3ull * CODEAREA_DAY_MS), CODEAREA_SECTORS);
+    CHECK(a.credit == 0);
+}
+
 // Between choosing its place and writing it no launch takes a copy that is about to go.
 TEST(none_is_taken_that_goes) {
     fill_up();
@@ -961,7 +1005,7 @@ TEST(anything) {
 }
 
 TEST_MAIN(RUN(one_copy); RUN(sizes_and_places); RUN(names); RUN(power_cut_while_writing); RUN(power_cut_while_emptying);
-          RUN(the_least_used_goes); RUN(none_is_taken_that_goes); RUN(wear_is_even); RUN(wear_is_even_when_full);
+          RUN(the_least_used_goes); RUN(the_order_they_go_in); RUN(none_is_taken_that_goes); RUN(wear_is_even); RUN(wear_is_even_when_full);
           RUN(turns_come_first); RUN(goes_on_after_a_boot); RUN(the_budget);
           RUN(sectors_that_do_not_take); RUN(headers_made_by_hand); RUN(more_than_the_list_holds); RUN(emptying);
           RUN(it_ends_while_emptying); RUN(a_late_one_that_stays_in_part);

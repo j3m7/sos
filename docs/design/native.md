@@ -216,9 +216,12 @@ standard three.
   `x` bit. So `open` takes the mode of the file it makes, under the fixed mask of 022 that every new
   file and directory gets (permissions.md §3; `mkdir` too). `chmod` changes a mode later, and does
   what the shell's `chmod` lets the program's user do, no more and no less (question 7).
-- **A request costs a pass of core 0's loop**, so small reads and writes are what makes a program
-  slow. The library buffers in blocks of 4 KB. What a call costs is measured before anything is
-  tuned.
+- **A request costs a pass of core 0's loop**, about 1 ms, so small reads and writes are what makes a program
+  slow. The library buffers in blocks of 4 KB. Requests for files that follow one another are served in one pass,
+  the programs in turns, for 10 ms at most and only while nothing else wants the loop: a wake of any other kind
+  (typing, the network, a script, output, a program's end), a time that is due, or work that is ready ends it, and
+  for 50 ms after typing or the network it is one call per pass as before, so a transfer or an echo isn't slowed
+  (`serve_following()`, `loop_wanted()`).
 - **The numbers and structures are a promise**: programs on the card outlive a firmware update.
   Numbers are never reused, structures carry their size, and an unknown call returns an error.
 - **Not offered:** starting a program, running a shell line (the user decided the same for Lua,
@@ -806,7 +809,7 @@ script doesn't: there it ends the script, as before.
 - **Time:** a frame is one draw and one wait for a key, so two passes of core 0's loop. Nobody has measured that for
   a program. Joining the two calls would save one pass; it is not done before the figures ask for it.
 - **A program that draws without a pause** keeps core 0 as busy as one that writes without a pause. Each
-  request is at most 4 KB, one is served per pass, and rows go out only as the connection takes them, so
+  request is at most 4 KB, one for the screen is served per pass, and rows go out only as the connection takes them, so
   frames in between are skipped.
 
 ### 13.7 The steps
