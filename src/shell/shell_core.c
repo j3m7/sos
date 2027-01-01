@@ -6449,6 +6449,7 @@ static void process_input(shell_t *sh, const char *buf, size_t n) {
                     return;
                 continue;
             }
+            sh->in.beheaded = false;            // that one was erased: this is another
             memcpy(sh->line, sh->le.text, sh->le.len);
             sh->line[sh->le.len] = '\0';
             lineedit_clear(&sh->le);

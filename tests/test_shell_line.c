@@ -3105,6 +3105,16 @@ TEST(who_types_after_the_program_is_heard) {
     CHECK(n_executed > before);
     for (int i = before; i < n_executed && i < 16; i++)
         CHECK(!strcmp(executed[i], "rrrrrrrrrrrrrrrrrrr"));
+    drop_then("raw\r", 1000);               // erased while the job goes on: those behind it run, though one starts a job
+    typed("echo ", 60000);
+    fake_now_us += 100000;
+    typed("k\x7fjob\rl7\r", 60000);
+    after_steps = 0;
+    before = n_executed;
+    for (int i = 0; i < 40; i++)
+        shell_poll(&sh);
+    CHECK_EQ(n_executed, before + 2);
+    CHECK(!strstr(fake.out, "not run"));
     drop_then("raw\r", 0);                  // left by Ctrl-C: a later line that is too long is called that
     typed("echo ", 60000);
     fake_now_us += 100000;
