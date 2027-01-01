@@ -52,6 +52,8 @@ there first, for a program in C (`man pkg`).
 | `just packages` | not signed, in `apps/out`, in place of the ones there: to try |
 | `just packages <key> <directory>` | signed, beside the ones there: to publish |
 
+If `$PYTHON` has the package `unicorn`, it also says whether mail, irc or cc would be slow by their place in the cache (`sdk/tools/places.py`); that takes one to two minutes.
+
 **To publish:** the repository is the branch `packages`, which has only the archives and their `index`. These start at
 the repository's top, up to date and with everything committed.
 

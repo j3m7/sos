@@ -37,6 +37,19 @@ python3 -I sdk/tools/apart.py sdk/out/tetris
 apps/mail/build.sh "$tcc" -O2 sdk/out/mail
 apps/irc/build.sh "$tcc" -O2 sdk/out/irc
 sdk/tools/build-self.sh "$tcc"
+# Code and data at a bad place in the cache: said, no reason to stop.
+if "${PYTHON:-python3}" -c 'import unicorn' 2> /dev/null; then
+    echo "where mail, irc and cc lie in the cache, one to two minutes:"
+    places=0
+    sdk/tools/places.py "$tcc" || places=$?
+    case $places in
+    0) ;;
+    3) echo "packages.sh: a program is slow by its place in the cache: see above. The packages are made all the same" >&2 ;;
+    *) echo "packages.sh: no answer about the cache; the packages don't need it" >&2 ;;
+    esac
+else
+    echo "no look at the cache (sdk/tools/places.py): \$PYTHON has no package \`unicorn\`"
+fi
 
 if ((!$#)); then                    # an app that changed has the same version: pack.py would refuse it
     for recipe in apps/*/PKG.in; do
