@@ -2442,6 +2442,17 @@ static int both_got(void) {
 }
 
 // Ctrl-C is the program's key. One it doesn't take ends it, 5 s of its own time later.
+TEST(ctrl_backslash_is_the_end_key) {
+    fresh();
+    screen_open();
+    CHECK(fs.ops->end_key == 0x1c && !fs.ops->ctrl_c_first);
+    key(0x1c);
+    CHECK(!view());
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    nothing_held();
+}
+
 static bool ctrl_c_ends(void) {
     if (view())
         return false;
@@ -4464,6 +4475,7 @@ TEST_MAIN(
     RUN(last_words_and_the_line_before);
     RUN(a_forgotten_screen_and_the_next);
     RUN(screen_stops);
+    RUN(ctrl_backslash_is_the_end_key);
     RUN(ctrl_c_is_a_key);
     RUN(a_paste_waits_for_the_program);
     RUN(a_slow_program_does_not_hold_ctrl_backslash_back);

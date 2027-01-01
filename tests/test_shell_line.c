@@ -3005,6 +3005,20 @@ TEST(a_paste_with_pauses) {
     CHECK_EQ(after_a_pause(90000), 0);
     CHECK_EQ(after_a_pause(250000), 0);
     CHECK_EQ(after_a_pause(350000), 2);     // longer than it waits: typed, for all it knows
+    // What was typed ahead by then goes too.
+    start(&io_plain);
+    type("raw\r");
+    raw_drops = true;
+    raw_key_us = 200000;                    // one key a pass: the rest waits in the type-ahead
+    int ran = n_executed;
+    type("\x11l1\rl1\r");
+    raw_drops = false;
+    raw_key_us = 0;
+    CHECK(!shell_job_running(&sh) && !sh.ahead.len);
+    fake_now_us += 400000;
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, ran);
+    CHECK(strstr(fake.out, "was dropped (6 bytes)"));
     // It ends within a sequence, whose end is dropped: the next key is itself.
     start(&io_plain);
     type("raw\r");
