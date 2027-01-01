@@ -118,6 +118,47 @@ DO="echo mine > x.~edit" keys 0 "N do $S ctrl-q ctrl-q" x
 has "not saved: x.~edit is in the way"
 is x old 640; is x.~edit mine; files x x.~edit
 
+# While a save writes: asked as well, and again for each later change.
+fresh
+DO="echo theirs > x" FAIL=14:1:do keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: the file changed just now"
+is x theirs; files x x.~edit; is x.~edit Nold
+fresh
+DO="echo theirs > x" FAIL=14:1:do keys 0 "N $S $S do M $S ctrl-q ctrl-q" x
+has "saved, 5 bytes"; has "the file changed since it was opened"
+is x theirs; files x
+fresh; rm "$r/x"
+DO="echo theirs > x" FAIL=14:1:do keys 0 "N $S ctrl-q ctrl-q" x
+is x theirs
+fresh; put x.~edit whole 600 10
+DO="echo mine > x.~edit" FAIL=14:1:do keys 0 "N $S ctrl-q ctrl-q" x
+has "not saved: x.~edit is in the way"
+is x old; is x.~edit mine; files x x.~edit
+# ... and just after its last step: not taken for ours.
+fresh
+DO="echo theirs > x" FAIL=7:19:do keys 0 "N $S M $S ctrl-q ctrl-q" x       # its look at the file after the rename
+has "saved, 5 bytes"; has "the file changed since it was opened"
+is x theirs; files x
+# The copy is its owner's alone until it is whole.
+fresh; chmod 644 "$r/x"
+DO='stat -c %a x.~save > seen' FAIL=14:1:do keys 0 "N $S ctrl-q" x
+is seen 600; is x Nold 644
+# The directory goes, or comes: no word of a card.
+fresh; mkdir "$r/d"; echo old > "$r/d/y"
+DO="mv d e" keys 0 "N do $S ctrl-q ctrl-q" d/y
+has "not saved: No such file or directory"; ! grep -q "card was" "$work/out" || fail "a card"
+fresh
+DO="mkdir d" keys 0 "N $S do $S ctrl-q" d/y
+has "saved, 1 bytes"; is d/y N 644; ! grep -q "card was" "$work/out" || fail "a card"
+# The screen fails: what was written stays beside the file.
+fresh
+FAIL=38:4:12 keys 1 "N e w ctrl-q ctrl-q" x
+has "what you wrote is in x.~save"
+is x old 640; files x x.~save; grep -qE '^Ne?w?old$' "$r/x.~save" || fail "the text is gone"
+fresh
+FAIL=38:2:12 keys 1 "ctrl-q" x
+files x
+
 # A card that is too full to replace a file: the old one goes first. And one that renames nothing: the text stays where it is.
 fresh
 FAIL=18:2:28 keys 0 "N $S ctrl-q" x
@@ -125,6 +166,9 @@ is x Nold 640; files x
 fresh; rm "$r/x"; put x.~edit old 644 10
 FAIL=18:1:28 keys 0 "N $S ctrl-q" x
 is x Nold 644; files x
+fresh
+FAIL="18:2:5 18:3:28" keys 0 "N $S $S ctrl-q" n
+is n N 644; files n x
 fresh
 FAIL="18:*:5" keys 0 "N $S M $S ctrl-q ctrl-q" x
 has "only saved as x.~save: I/O error"; has "only saved as x.~save2"

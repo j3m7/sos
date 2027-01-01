@@ -26,11 +26,13 @@ It has the keys and the search of the built-in `more` (`man more`), as its pager
 
 It has the keys of the built-in `edit` (`man edit`), as its editor is the same source, and saves in the same steps: the text goes to `<file>.~save`, is
 named `<file>.~edit` once it is whole and on the card, and then replaces the file. So whenever the power goes, the last text saved is whole under one name or another,
-and the next start opens it and says so. What differs from the built-in:
+and the next start opens it or, if it is in a `.~save`, names it. What differs from the built-in:
 
 - **The text may grow to 128 KB,** whatever its size was when it was opened.
 - **It opens every file that its user may read,** also those under `/sys` and `/var/conf`. The text is then in the PSRAM while it is edited, where the built-in keeps those in the chip's own memory.
 - **A program that is ended in the middle of a save** leaves no half `.~save`: SOS removes it. After a power cut it stays, as with the built-in.
+- **Ctrl-\ ends it at once,** as every program, and so do `kill` and `core1 stop`: what wasn't saved is gone. The built-in ignores that key.
+- **If SOS has no memory left for the screen,** `edit` ends, and what wasn't saved is in `<file>.~save`. It says so.
 - **A file that was deleted while root edited it** comes back as root's, with its old mode. `edit` says so when the file's owner has changed.
 
 ## Building them

@@ -17,7 +17,7 @@ their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the 
 NAME is the program's argv[0], as typed on a board, if not its bare name.
 NET_ERROR is what a connection that is refused is said to have failed for,
 and `?some_words` among the keys waits until the screen shows "some words".
-FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an open to write. CUT=<n>: the power goes before the n-th call that changes files, status 99.
+FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an open to write, and "14:1:do" runs $DO before that call. CUT=<n>: the power goes before the n-th call that changes files, status 99.
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 A program's shared libraries come from <directory>/lib, from LIBS, or without either from sdk/out, and lie behind its arena."""
@@ -580,7 +580,9 @@ class Program:
         self.served[name] = self.served.get(name, 0) + 1
         for which, nth, err in (f.split(":") for f in os.environ.get("FAIL", "").split()):
             if which == name and nth in ("*", str(self.served[name])):
-                return -int(err)
+                if err != "do":
+                    return -int(err)
+                subprocess.run(["sh", "-c", os.environ["DO"]], cwd=self.root, check=True)
         if name == "1w" or n in (9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 23) or n == 4 and a[0] > 2:
             self.changes += 1
             if self.changes == int(os.environ.get("CUT", 0)):

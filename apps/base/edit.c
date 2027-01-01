@@ -22,6 +22,7 @@
 
 #define SAVES 9             // .~save, .~save2 ... .~save9: the first that is free
 #define NEW_MODE 0644u
+#define PRIVATE  UINT32_MAX
 
 typedef struct {            // a file as it was: known again by its size and date
     bool there;
@@ -98,13 +99,15 @@ static const char *half_name(int n) {
     return half;
 }
 
-// Which card is in: that of the file's directory. Another number after each mount.
-static uint32_t card_now(void) {
+// Which card is in: that of the file's directory. Another number after each mount. 0 or -errno; *in is 0 without the directory.
+static int card_now(uint32_t *in) {
     sos_stat_t st;
     size_t n = (size_t)(base - name);
     memcpy(buf, n ? name : ".", n ? n : 1);
     buf[n ? n : 1] = '\0';
-    return look(buf, &st) ? 0 : st.card;
+    int r = look(buf, &st);
+    *in = r ? 0 : st.card;
+    return r;
 }
 
 static int removes(const char *path) { return sos_call(SOS_CALL_UNLINK, (int)path, (int)strlen(path), 0, 0); }
@@ -119,7 +122,7 @@ static int renames(const char *from, const char *to, bool is_new, const char *li
                     (int)(n | (is_new ? SOS_RENAME_NEW : 0) | SOS_RENAME_PERM(more)));
 }
 
-// The text, whole and on the card, in a new file at `path`; `as`: its mode, or 0 for one that only its owner reads. 0 or -errno,
+// The text, whole and on the card, in a new file at `path`; `as`: its mode, or PRIVATE: only its owner reads it. 0 or -errno,
 // and then it is gone again.
 static int writes(const ui_edit *e, const char *path, uint32_t as, seen_t *is) {
     int fd = sos_call(SOS_CALL_OPEN, (int)path, (int)strlen(path), (int)(SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL | SOS_O_UNFINISHED), 0600);
@@ -131,7 +134,7 @@ static int writes(const ui_edit *e, const char *path, uint32_t as, seen_t *is) {
         for (size_t done = 0; r >= 0 && done < n; done += (size_t)r)
             if (!(r = sos_call(SOS_CALL_WRITE, fd, (int)buf + (int)done, (int)(n - done), 0)))
                 r = -ENOSPC;
-    if (r >= 0 && as)
+    if (r >= 0 && as != PRIVATE)
         r = sos_call(SOS_CALL_FSETATTR, fd, (int)as, 0, (int)SOS_UTIME_OMIT);
     if (r >= 0)
         r = sos_call(SOS_CALL_FSYNC, fd, 0, 0, 0);
@@ -157,7 +160,9 @@ static int installs(const char *from, const char *to, const char *like) {
     if (r != -ENOSPC)
         return r;
     if (like && !strcmp(like, last_of(to))) {           // it would go with `to`
-        r = sos_call(SOS_CALL_CHMOD, (int)from, (int)strlen(from), (int)mode, 0);
+        sos_stat_t st;
+        if (!(r = look(to, &st)))
+            r = sos_call(SOS_CALL_CHMOD, (int)from, (int)strlen(from), (int)(st.mode & 0777), 0);
         like = NULL;
         if (r < 0)
             return r;
@@ -174,29 +179,40 @@ static void drop_left(void) {
         left.there = false;
 }
 
+// What is under the file's name, for a later save that finds none: never what is on another card than the text came from.
+static void remember(const sos_stat_t *st) {
+    had = true;
+    mode = st->mode & 0777;
+    uid = st->uid;
+}
+
 static void save(ui_edit *e) {
     sos_stat_t st;
-    uint32_t in = card_now();
+    uint32_t in;
+    int r = card_now(&in);
+    if (r)
+        return ui_edit_saved(e, false, words("not saved: %s", strerror(-r)));
+    if (!card)                          // there was no such directory when it was opened
+        card = in;
     if (in != card && in != asked_card) {
         asked_card = in;
         return ui_edit_saved(e, false, "not saved: the card was changed; Ctrl-S again saves onto the card now in");
     }
-    int r = look(name, &st);
+    r = look(name, &st);
     if (r && r != -ENOENT)
         return ui_edit_saved(e, false, words("not saved: %s", strerror(-r)));
     bool there = !r;
     if (there && !is_file(&st))
         return ui_edit_saved(e, false, "not saved: there is a directory of that name now");
-    seen_t is = as_seen(&st);
+    seen_t is = as_seen(&st), before = there ? is : (seen_t){ 0 };
     if (there && !over_ok && (!file.there || !same(&is, &file))) {
         over_ok = true;
         return ui_edit_saved(e, false, "not saved: the file changed since it was opened; Ctrl-S again saves over it");
     }
-    if (there) {
-        had = true;
-        mode = st.mode & 0777;
-        uid = st.uid;
-    }
+    const uint32_t owner = there ? st.uid : uid;
+    const bool owned = there || had;
+    if (there && in == card)
+        remember(&st);
     if (kept.there) {                   // ours only while it is as we left it
         r = look(whole, &st);
         if (r && r != -ENOENT)
@@ -207,12 +223,17 @@ static void save(ui_edit *e) {
     const char *like = there ? base : kept.there ? last_of(whole) : NULL;
     int n = 0;
     do
-        r = writes(e, half_name(++n), like ? 0 : had ? mode : NEW_MODE, &is);
+        r = writes(e, half_name(++n), like ? PRIVATE : had ? mode : NEW_MODE, &is);
     while (r == -EEXIST && n < SAVES);
     if (r == -EEXIST)
         return ui_edit_saved(e, false, words("not saved: %s is in the way (move or remove it)", last_of(half)));
     if (r)
         return ui_edit_saved(e, false, words("not saved: %s", strerror(-r)));
+    // The writing took its time: what somebody else did meanwhile isn't replaced unasked.
+    if (kept.there) {
+        seen_t now = now_at(whole);
+        kept.there = now.there && same(&now, &kept);
+    }
     if (left.there && left_n == n)      // that one had gone: the name is this save's
         left.there = false;
     r = kept.there ? installs(half, whole, like) : renames(half, whole, true, like);
@@ -229,6 +250,12 @@ static void save(ui_edit *e) {
         return ui_edit_saved(e, false, words("only saved as %s: %s", last_of(half_name(n)), strerror(-r)));
     }
     drop_left();
+    seen_t now = now_at(name);
+    if (now.there && (!before.there || !same(&now, &before))) {
+        kept = is;
+        over_ok = true;
+        return ui_edit_saved(e, false, "not saved: the file changed just now; Ctrl-S again saves over it");
+    }
     r = installs(whole, name, NULL);
     if (r < 0) {
         kept = is;
@@ -236,14 +263,11 @@ static void save(ui_edit *e) {
     }
     kept.there = over_ok = false;
     card = in;
+    file = is;                          // and not what is there by now: that may be somebody else's
     r = look(name, &st);
-    file = r ? (seen_t){ 0 } : as_seen(&st);
-    bool other = !r && had && st.uid != uid;
-    if (!r) {
-        had = true;
-        mode = st.mode & 0777;
-        uid = st.uid;
-    }
+    bool other = !r && owned && st.uid != owner;
+    if (!r)
+        remember(&st);
     ui_edit_saved(e, true, words("saved, %lu bytes%s", (unsigned long)ui_edit_length(e), other ? "; the file is yours now, it was another user's" : ""));
 }
 
@@ -260,6 +284,18 @@ static int reads(const char *path, char *to, size_t size) {
     int e = errno;
     close(fd);
     return k < 0 ? fails(strerror(e)) : k ? 0 : fails("changed while opening, try again");
+}
+
+// The screen failed (SOS may have no memory for its rows) and nobody can be asked: what isn't saved stays beside the file.
+static int rescues(const ui_edit *e, int why) {
+    if (!ui_edit_modified(e))
+        return fails(strerror(why));
+    seen_t is;
+    int n = 0, r;
+    do
+        r = writes(e, half_name(++n), PRIVATE, &is);
+    while (r == -EEXIST && n < SAVES);
+    return fails(r ? words("%s; the text couldn't be kept: %s", strerror(why), strerror(-r)) : words("%s; what you wrote is in %s", strerror(why), half));
 }
 
 int main(int argc, char **argv) {
@@ -305,13 +341,10 @@ int main(int argc, char **argv) {
     if (!is_new && reads(recovered ? whole : name, text, (size_t)size))
         return 1;
     ui_edit_start(e);
-    card = asked_card = card_now();
-    if (!is_new) {
-        const sos_stat_t *like = r ? &tmp : &st;
-        had = true;
-        mode = like->mode & 0777;
-        uid = like->uid;
-    }
+    card_now(&card);
+    asked_card = card;
+    if (!is_new)
+        remember(r ? &tmp : &st);
     if (recovered) {
         kept = of_tmp;
         ui_edit_changed(e);             // a save puts it under the file's name
@@ -336,5 +369,5 @@ int main(int argc, char **argv) {
             save(e);
     int why = errno;
     ui_close();
-    return did == UI_FAILED ? fails(strerror(why)) : 0;
+    return did == UI_FAILED ? rescues(e, why) : 0;
 }
