@@ -28,6 +28,9 @@ instructions from the Raspberry Pi Pico SDK (https://github.com/raspberrypi/pico
 its text has to go with every program that has that code: it is in each package as `LICENCE.pico-sdk`. Whoever passes on `out/cc` has to
 pass on those sources as well: `cc-<version>-source.tgz` has them in `sdk/tinycc`, and those a board compiles in `board/tinycc`, unchanged.
 
+`tests/hard-cases.py` also compiles that repository's tests, TinyCC's among them, from the sources fetched there. None of them is copied into
+this repository: `tests/hard/expected.json` has only what they print.
+
 Programs and packages of before 2026-12-30 were made by another compiler, the TinyCC fork https://github.com/matgla/tinycc, commit
 c79fd485c2daab3c70707d5b20f49447d809d3e0, with changes of ours, under the same licence. Nothing here comes from it any more; what such a package has to go with it is in its
 own `cc-<version>-source.tgz`.
