@@ -40,13 +40,15 @@ root=$PWD                       # the checkout's top, whatever the caller's dire
 # the debug preset)
 combos=(
     "full:"
-    "no-lua:-DSOS_FEATURE_LUA=OFF"
     "no-httpd:-DSOS_FEATURE_HTTPD=OFF"
     "no-wireguard:-DSOS_FEATURE_WIREGUARD=OFF"
     "ap:-DSOS_FEATURE_AP=ON"
     "forward:-DSOS_FEATURE_AP=ON -DSOS_FEATURE_FORWARD=ON"
-    "full-test:-DSOS_TEST_COMMANDS=ON"
+    "full-test:-DSOS_FEATURE_LUA=ON -DSOS_TEST_COMMANDS=ON"
     "release:--preset release"
+    # Lua is off by default, on both boards. These keep the Pico 2 W's build of it compiling: `full-test` above in
+    # Debug with the test commands, this as Release, and `pico2w-none-lua` below without a card.
+    "lua-release:--preset release -DSOS_FEATURE_LUA=ON"
     # The release presets have the access point, forwarding and the permanent commands; the Debug images above have none.
     # Without them as Release, which is also what our shared boards run as far as the permanent commands go:
     "release-plain:--preset release -DSOS_FEATURE_AP=OFF -DSOS_FEATURE_FORWARD=OFF -DSOS_PERMANENT_COMMANDS=OFF"
@@ -68,8 +70,11 @@ combos=(
     "plus2w-python-no-native:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON -DSOS_FEATURE_NATIVE=OFF"
     "plus2w-no-libs-test:--features-of plus2w -DSOS_SHARED_LIBS=OFF -DSOS_TEST_COMMANDS=ON"     # without shared libraries (shared-code.md §11)
     "plus2w-no-code-in-flash-test:--features-of plus2w -DSOS_CODE_IN_FLASH=OFF -DSOS_TEST_COMMANDS=ON"     # programs run from PSRAM alone (program-file.md §8)
-    # Lua and Python are off there by default, until each is a program of its own. These keep what the firmware has of
-    # them building: Lua alone, and both, as the image that somebody makes with them and with the test commands.
+    # Without the commands that are programs too (docs/building.md), as somebody who tries those builds it:
+    "plus2w-programs-only-release:--preset release --features-of plus2w -DSOS_FEATURE_PROGRAMS_ONLY=ON"
+    # Lua and Python are off by default, until each is a program of its own. These keep what the firmware has of
+    # them building on the Plus 2 W: Lua alone, and both, as the image that somebody makes with them and with the test
+    # commands.
     "plus2w-lua-release:--preset release --features-of plus2w -DSOS_FEATURE_LUA=ON"
     "plus2w-python-release:--preset release --features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON"
     "plus2w-python-test:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON -DSOS_TEST_COMMANDS=ON"
@@ -84,14 +89,14 @@ combos=(
     "permanent-none:--features-of pico2w-none -DSOS_PERMANENT_COMMANDS=ON"
     "burn:-DSOS_BURN_IMAGE=ON"      # built only, too
     # Each board with no carrier (docs/design/build-targets.md §3), Debug and Release: no card
-    # code, HTTPD off. Then the joints of no card with Lua off and with the test
+    # code, HTTPD off. Then the joints of no card with Lua and with the test
     # commands.
     "pico2w-none:--features-of pico2w-none"
     "pico2w-none-release:--preset release --features-of pico2w-none"
     "plus2w-none:--features-of plus2w-none"
     "plus2w-none-release:--preset release --features-of plus2w-none"
-    "pico2w-none-no-lua:--features-of pico2w-none -DSOS_FEATURE_LUA=OFF"
-    "pico2w-none-test:--features-of pico2w-none -DSOS_TEST_COMMANDS=ON"
+    "pico2w-none-lua:--features-of pico2w-none -DSOS_FEATURE_LUA=ON"
+    "pico2w-none-test:--features-of pico2w-none -DSOS_FEATURE_LUA=ON -DSOS_TEST_COMMANDS=ON"
     # `psram` (docs/design/psram.md §8, SOS_PSRAM_TEST) is in Plus 2 W test builds only: with the
     # card and Lua, and with neither (its M2 and core 1 guard compiled both ways).
     "plus2w-psram-test:--features-of plus2w -DSOS_FEATURE_LUA=ON -DSOS_TEST_COMMANDS=ON -DSOS_PSRAM_TEST=ON"

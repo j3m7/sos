@@ -65,6 +65,8 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
                                 .use = a[2] == SOS_USE_BYTES && a[1] % 4 == 0 && box_may(mem, a[1], a[2], true) ? a[1] : 0 };
     case SOS_CALL_HEAP_TO:
         return (native_look_t){ .what = NATIVE_HEAP_TO, .at = a[0] };
+    case SOS_CALL_OUTPUT_CUT:
+        return (native_look_t){ .what = NATIVE_SAYS_CUT };
     case SOS_CALL_SLEEP:
         return (native_look_t){ .what = NATIVE_SLEEP, .us = (uint64_t)a[1] << 32 | a[0] };
     case SOS_CALL_WRITE:
@@ -98,6 +100,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         l.req.arg[3] = a[3];
         return l;
     case SOS_CALL_UTIMENS:
+    case SOS_CALL_TAKE_PERM:
     case SOS_CALL_OPEN:
         return with_path(mem, number, a, a[2], a[3]);
     case SOS_CALL_ACCESS:
@@ -123,6 +126,17 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         if (l.what != NATIVE_ASK)
             return l;
         if (a[3] != sizeof(sos_attr_if_t))
+            return answer(-SOS_EINVAL);
+        if (!box_may(mem, a[2], a[3], false))
+            return answer(-SOS_EFAULT);
+        l.in[1] = (native_part_t){ a[2], a[3] };
+        l.req.len += a[3];
+        return l;
+    case SOS_CALL_UNLINK_IF:
+        l = with_path(mem, number, a, a[1], 0);
+        if (l.what != NATIVE_ASK)
+            return l;
+        if (a[3] != sizeof(sos_file_is_t))
             return answer(-SOS_EINVAL);
         if (!box_may(mem, a[2], a[3], false))
             return answer(-SOS_EFAULT);

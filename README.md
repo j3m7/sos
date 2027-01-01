@@ -8,7 +8,7 @@ headless computer you use over Wi-Fi. You log in with SSH, and from the shell yo
 - talk to the other people logged in, and on IRC (also a program);
 - log in to other machines and copy files to and from them;
 - publish web pages from the card;
-- run Lua scripts (on the Pico 2 W), and schedule commands and scripts;
+- schedule commands and scripts;
 - write, compile and run C programs (on the Pico Plus 2 W).
 
 A board has a root user and up to 7 others, each with their own SSH keys, home directory and
@@ -89,10 +89,9 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   with `native`, up to four at once. Each has a memory of its own that the processor keeps it to.
   Everybody may start those that root installed, others only whom root allows to. The compiler, `cc`, is itself such a program,
   and `make` builds from a Makefile, so a program can be written, built and packed on the board.
-- **Lua 5.5 on the second core (Pico 2 W):** scripts run on core 1 with their own memory limit, in the
-  foreground, in the background (`lua -b`), from `cron` or at boot. The Pico Plus 2 W's image is built
-  without Lua until it is a program of its own; [an option](docs/building.md#build-features) puts it back. The `sos`
-  library lets a script:
+- **Lua 5.5 on the second core (an [option](docs/building.md#build-features), off by default):** scripts run on core 1
+  with their own memory limit, in the foreground, in the background (`lua -b`), from `cron` or at boot. Lua is to become
+  a program of its own on the Pico Plus 2 W; the Pico 2 W's image doesn't keep it. The `sos` library lets a script:
   - read, write and list files, and read what is piped into it;
   - make HTTPS requests, resolve and ping hosts, and scan for Wi-Fi networks;
   - ask questions and draw a full screen with keys;
@@ -138,14 +137,14 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - Users are kept apart: each user's files, mail and scripts are their own, and a Lua script
     never runs with root's rights.
 - **Small:**
-  - The firmware image takes 2.2 to 2.3 MB of the Pico 2 W's 4 MB flash.
+  - The firmware image takes 1.8 to 2.2 MB of the Pico 2 W's 4 MB flash.
   - The shared heap is about 370 KB. Each subsystem's share is shown by `mem` and documented in
     [system.md](docs/system.md). On a Pico Plus 2 W, programs, archives
     and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.
-  - A build names a board and a carrier (the Adalogger, or none: no card or RTC). Lua,
-    the web server, WireGuard and C programs can be left out, and the board's own Wi-Fi network
-    and Python can be added; everything else is always built
+  - A build names a board and a carrier (the Adalogger, or none: no card or RTC). The web
+    server, WireGuard and C programs can be left out, and Lua, Python and the board's own Wi-Fi
+    network can be added; everything else is always built
     ([build features](docs/building.md#build-features)).
 - **Headless:** set up and recovered from the USB serial console. Everything else happens over
   the network.

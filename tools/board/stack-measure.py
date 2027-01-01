@@ -59,7 +59,7 @@ class Scenario:
         self.name = name
         self.lines = lines or []
         self.where = where          # "ssh" or "console"
-        self.needs = needs          # "cert_host": skipped without that option
+        self.needs = needs          # "cert_host": skipped without that option; "lua": without Lua in the image
         self.keys = keys            # keys typed after the last line (Ctrl-Q leaves the editor)
         self.timeout = timeout
         self.expect = expect        # a regex the output must hold, or None
@@ -136,7 +136,7 @@ SCENARIOS = [
     Scenario("Lua sos.http.get",
              ["lua -e 'local r, e = sos.http.get(\"https://letsencrypt.org/robots.txt\") "
               "print(r and r.status or e)'"],
-             timeout=90, expect=r"\b(200|301|302)\b"),
+             needs="lua", timeout=90, expect=r"\b(200|301|302)\b"),
     Scenario("tar czf and tar cf of the man pages",
              [f"tar czf {TMP}/m.tgz {MAN}", f"tar cf {TMP}/t2.tar {MAN}"], timeout=180),
     Scenario("timectl zone install (download)", ["timectl zone install"], timeout=120,
@@ -247,6 +247,8 @@ def main():
     if a.list:
         for i, s in enumerate(SCENARIOS, 1):
             needs = f", needs --{s.needs.replace('_', '-')}" if s.needs else ""
+            if s.needs == "lua":
+                needs = ", needs an image with Lua"
             print(f"{i:2}  {s.name}  ({s.where}{needs})")
         return 0
     password = os.environ.get("SOS_CONSOLE_PASSWORD")
@@ -273,6 +275,7 @@ def main():
     reset(con)          # refuses early on an image without the test commands
     ssh = boardio.Ssh(host, a.user)
     ssh.login()
+    a.lua = "this image has no Lua" not in ssh.run("lua -e 'print(1)'", timeout=30)
     # The setup must have worked, or the scenarios below measure commands that fail at once.
     out = boardio.clean(ssh.run(f"mkdir {TMP}", timeout=10)).strip()
     if not out:
@@ -297,7 +300,8 @@ def main():
             if only and i not in only:
                 continue
             if s.needs and not getattr(a, s.needs):
-                print(f"{i:2} {s.name}: skipped (needs --{s.needs.replace('_', '-')})")
+                want = "an image with Lua" if s.needs == "lua" else "--" + s.needs.replace("_", "-")
+                print(f"{i:2} {s.name}: skipped (needs {want})")
                 continue
             ch = con if s.where == "console" else ssh
             out = ""

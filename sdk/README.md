@@ -88,10 +88,10 @@ Install its package (../apps/README.md), or copy `out/card/var` of `tools/build-
     cc hello.c -o hello
     ./hello
 
-`cc` asks for a heap of 2 MB (`-heap-size` when it is linked), about 2.5 MB in all. For a very large source file more
+`cc` asks for a heap of 1.5 MB (`-heap-size` when it is linked), about 2 MB in all. For a very large source file more
 is needed: `native -m 4M /var/bin/cc ...`.
 
-A program that says what heap it needs gets that and its code, data and stack, however small; one that doesn't gets 2 MB:
+A program that says what heap it needs gets that and its code, data and stack, however small; one that doesn't gets a heap of 1 MB, and the rest on top:
 `cc -heap-size=16384 hello.c -o hello`. Past that heap `malloc()` returns NULL, so leave some room.
 
 A program's own stacks, for coroutines say, have to lie inside the stack it was given: take a larger `-stack-size`. Elsewhere, in the heap or among
@@ -115,6 +115,8 @@ again: on a Pico Plus 2 W, work with 15 KB of code took 0.09 ms on its own, 0.5 
 The C library is musl, without threads, wide-character streams, networks, processes and locales other than "C". What differs from Linux:
 
 - A file opened by `sos_call(SOS_CALL_OPEN, ...)` with `SOS_O_UNFINISHED` goes when the program ends, however that is, unless it was renamed or kept first (`src/files/openfiles_abi.h`).
+- A program that fails with half its output written says so by `sos_call(SOS_CALL_OUTPUT_CUT, 0, 0, 0, 0)` before it ends with a status other than 0: the next command of the line then gets a read error in place of an end, and a file is said to be incomplete. Without it a status such as `grep`'s 1 tells them nothing.
+- `SOS_CALL_UNLINK_IF` removes a file only if it is still the one that a `stat()` or `fstat()` gave.
 - A directory that a shell or a script works in can't be removed or moved: `EBUSY`.
 - `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted, 16 files each time. Without `$HOME` both fail.
 - SOS opens no file twice while it is being written: the second `open()` fails with `EBUSY`. `freopen()` of a stream's own file works, as the stream closes it first; when it then can't be opened, the file is closed all the same.

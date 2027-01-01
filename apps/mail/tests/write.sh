@@ -10,7 +10,7 @@ tcc=$(cd "${1:?usage: write.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 app=$sos/apps/mail
 cd "$sos/sdk"
-mem=$((1376 << 10))            # what a board gives it for the heap it states (build.sh)
+mem=$((1184 << 10))            # with its code, which the emulator counts: the heap is as on a board (build.sh)
 tools/libc.sh "$tcc" > /dev/null
 tools/screen-so.sh "$tcc"
 work=$(mktemp -d)
@@ -177,6 +177,18 @@ one() (
     has "draft-1 kept, not sent (m shows it): without the last changes"
     in_file "$drafts/draft-1" "older"
     if grep -q newer "$drafts/draft-1"; then echo "$level: it was saved"; return 1; fi
+    # The longest that the editor holds, 128 KB, in scripts whose message is the largest, goes from the reader too, beside its list.
+    much() {
+        python3 -c 'import sys; h = "To: bo@example.org\nSubject: Much\n\n"; l = sys.argv[1] + "\n"; print(h + l * ((127 * 1024 - len(h)) // len(l.encode())), end="")' "$1" > "$drafts/draft-1"
+        rm -f "$at"/smtp.[0-9]*
+        keys 0 "m ?write: down enter ?Ctrl-Q_leaves ctrl-q ?Send? y ?Sent_to_1 show q"
+        [ -n "$(find "$at" -name 'smtp.[0-9]*' -size +170000c)" ] || { echo "$level: the long draft isn't all there"; ls -l "$at"; return 1; }
+        none
+    }
+    touch "$at/smtp.much"
+    much "你好你好你好你好你好你好"
+    much "Привет из Мюнхена, до скорого свидания"
+    rm "$at/smtp.much"
     echo "$level: messages are written, answered and passed on"
 )
 one -O2

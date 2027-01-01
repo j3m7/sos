@@ -22,9 +22,9 @@ uint32_t load_more_at(const uint8_t head[LOAD_HEAD], uint64_t file, uint32_t *le
     return 0;
 }
 
-uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t args,
-                   uint32_t most) {
-    return elf_is(head) ? elf_wish(head, more, file, args, most) : 0;
+uint32_t load_wish(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t unsaid,
+                   uint32_t args, uint32_t most) {
+    return elf_is(head) ? elf_wish(head, more, file, unsaid, args, most) : 0;
 }
 
 static const char *layout(load_t *l, const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t code, core1_span_t arena,

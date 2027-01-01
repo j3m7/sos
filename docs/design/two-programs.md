@@ -152,7 +152,7 @@ change to the file system, for the four programs' step if it is needed then. Con
 
 **Memory:**
 
-- **PSRAM.** The pool is a little under 8 MiB. A program gets what its file asks for, or 2 MiB if it doesn't say. The compiler takes about 4.6 MB. The mail program asks for 1.4 MB in all, the IRC client for 180 KB.
+- **PSRAM.** The pool is a little under 8 MiB. When this was written a program got what its file asked for, or 2 MiB if it didn't say, the compiler took about 4.6 MB, the mail program 1.4 MB and the IRC client 180 KB. (Since 2027-01-01: a heap of 1 MB if it doesn't say; the compiler takes 1.9 MB with its code, mail 1.2.)
   With what the file system holds, that is close to all there is. **It may fit, and may not:** the free memory also has to be in one piece. It is tried on dev-3 before anyone relies on it.
 - When there isn't enough: `native: cc: not enough memory: 1.2 MB is free in one piece, it needs 4.6 MB (native -m <size> asks for less)`.
 - **SRAM.** About 7 KB more for the second one's mailbox and output, a few KB for its table of files and its arguments, and what its connection takes when it has one.
@@ -266,7 +266,7 @@ order goes by the time each has had (`had`):
 
 **What sets the limit in practice** isn't the number of places:
 
-- **PSRAM:** about 8 MB in one piece. A program whose file doesn't say what heap it needs takes 2 MB, so three of those fit.
+- **PSRAM:** about 8 MB in one piece. A program whose file doesn't say what heap it needs took 2 MB when this was written, so three of those fitted. Since 2027-01-01 it has a heap of 1 MB, and four fit (*board*).
 - **Connections:** two for the whole board, as before.
 - **Files:** 6 for each program and 12 for all ordinary users, as before (§9, 3).
 

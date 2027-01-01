@@ -186,17 +186,20 @@ static const char *parts(parts_t *p, const elf_t *h, const uint8_t *head, uint64
 
 static uint32_t region_of(uint32_t at) { return at & ~(CORE1_REGION_STEP - 1); }
 
-uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t args, uint32_t most) {
+uint32_t elf_wish(const uint8_t *head, const uint8_t *more, uint64_t file, uint32_t unsaid, uint32_t args, uint32_t most) {
     elf_t h;
     note_t n;
     parts_t p;
-    if (header(&h, head, file) || note(&n, more, false) || parts(&p, &h, head, file, false) || !n.heap)
+    if (header(&h, head, file) || note(&n, more, false) || parts(&p, &h, head, file, false))
+        return 0;
+    const uint32_t heap = n.heap ? n.heap : unsaid;
+    if (!heap)
         return 0;
     // elf_layout()'s parts, and what the alignment can cost.
     uint64_t program = p.data_end;
     if (h.abi == FDPIC)
         program = up(p.text, CORE1_REGION_STEP) + LOAD_APART + p.align + (p.data_end - region_of(p.data));
-    uint64_t all = p.align + program + n.heap + p.stack + args + 64;
+    uint64_t all = p.align + program + heap + p.stack + args + 64;
     all = up(all, 4096);
     return all < most ? (uint32_t)all : most;
 }

@@ -339,6 +339,11 @@ fs_err_t fs_set_owner(const fs_cred_t *who, const char *path, uint16_t uid, uint
 // `path` must be a regular file (else FS_ISDIR, or FS_INVAL, and nothing is changed). Whether it
 // is the caller's is the caller's to ask (files_not_made()).
 fs_err_t fs_take_mode(const fs_cred_t *who, const char *path, const char *dest, unsigned fresh);
+// The same step for a file made from one input (gzip, gunzip), whose mode, owner and group these are: `path`, private until here,
+// takes the mode under the mask, and for root the owner and group first. Anybody else's `path` is their own; where the
+// input's group isn't their own gid, its group gets no more than others. `same`: the mode as it is, for a copy that is to replace
+// that file, as fs_take_mode() gives it.
+fs_err_t fs_take_perm(const fs_cred_t *who, const char *path, unsigned mode, uint16_t uid, uint16_t gid, bool same);
 // Whether `who` passes as root (FS_CRED_ROOT or FS_CRED_SYSTEM): never by its uid.
 bool fs_cred_is_root(const fs_cred_t *who);
 

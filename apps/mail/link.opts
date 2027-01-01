@@ -1,4 +1,4 @@
--heap-size=786432
+-heap-size=655360
 mail.o
 conn.o
 account.o

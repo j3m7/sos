@@ -404,6 +404,16 @@ TEST(a_run) {
     code_apart = false;
 }
 
+// What it says of its output is kept with its status.
+TEST(says_its_output_is_cut) {
+    fresh();
+    CHECK_EQ(go("hello.elf", (call_t[]){ EXIT(1) }, 1), NATIVE_EXITED);
+    CHECK(t.status == 1 && !t.output_cut);
+    CHECK_EQ(go("hello.elf", (call_t[]){ { .number = SOS_CALL_OUTPUT_CUT }, EXIT(1) }, 2), NATIVE_EXITED);
+    CHECK_EQ(answers[0], 0);
+    CHECK(t.status == 1 && t.output_cut);
+}
+
 // A stack of the file's choice, which the routine may have written all over: zeros at the program's start, and a turn for
 // the others after each step. A stop is taken between two.
 TEST(large_stack) {
@@ -834,6 +844,7 @@ TEST_MAIN(
     RUN(how_far_it_is_cleared_first);
     RUN(how_deep_a_stack_is);
     RUN(a_run);
+    RUN(says_its_output_is_cut);
     RUN(large_stack);
     RUN(output);
     RUN(file_calls);

@@ -58,6 +58,11 @@ enum {
     // For a program that said SOS_HEAP_ASKS. What lies between the last answer and its stack may hold what another one left: it can't
     // be touched, and a call with an address there gives -SOS_EFAULT.
     SOS_CALL_HEAP_TO = 48,              // the address up to which it wants to go. How far it may, which can be further; -SOS_ENOMEM
+    // What the program printed isn't all there should have been: a file it unpacks is damaged, an archive isn't whole. If it then ends with a
+    // status other than 0, the command behind it reads -SOS_EIO in place of an end, and a file of the line is said to be incomplete.
+    // Without this such a status says only that it failed (`grep` that finds nothing). One that is stopped or crashes counts as
+    // cut by itself. No words; 0. An older SOS: -SOS_ENOSYS, and nobody is told.
+    SOS_CALL_OUTPUT_CUT = 49,
 };
 #define SOS_HEAP_ASKS 0xc1ea20adu       // no address in any memory, so that nobody says it by chance
 #define SOS_PROGRESS_MAX 160u

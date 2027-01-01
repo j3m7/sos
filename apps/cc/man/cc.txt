@@ -33,6 +33,20 @@ DESCRIPTION
     zlib's functions for files (gzopen() and so on) and inflateBack() aren't
     there. With -static it needs no package.
 
+  Memory
+    A program has a heap of 1 MB for malloc(), unless you say another size in
+    bytes when you link it:
+
+        alice$ cc -heap-size=4000000 sort.c -o sort
+
+    When the heap is used up, malloc() returns NULL. If a program says "out
+    of memory", give it a larger one, or try one with 'native -m 4M ./sort'.
+    A smaller one leaves more room for other programs. 'time ./sort' shows
+    what it used. The stack is 32 KB (-stack-size=<bytes>).
+
+    cc itself has a heap of 1.5 MB. For a very large source file, root gives
+    it more: 'native -m 4M /var/bin/cc big.c -o big'.
+
   What is special here
     Some of what cc does is for programs of SOS on this board, and would be
     wrong or useless elsewhere. The compiler by itself does none of it: cc

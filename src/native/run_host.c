@@ -50,8 +50,8 @@
 #include "shell/termtext.h"
 #include "time/timesync.h"
 
-#define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program says what heap it needs
-#define NATIVE_LEAST (64u * 1024)       // ... and at least so much, if its code takes the most of that
+#define NATIVE_HEAP (1024u * 1024)      // of a program that doesn't say what heap it needs; its code, data and stack come on top
+#define NATIVE_LEAST (64u * 1024)       // the smallest arena without -m
 #define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
 #define LOAD_ROOM (8 * 1024u)           // read at once, if the SRAM has it to spare: a start is about a sixth shorter than with 4 KB
 #define LOAD_LEAVES HEAP_RESERVE        // ... so much then stays free beyond what is kept for SSH and TLS
@@ -338,12 +338,10 @@ static bool read_at(fs_file_t *f, uint32_t at, void *to, uint32_t n) {
 }
 
 // The arena without -m. What is wrong with the file is prepare()'s to say.
-// `code`: what of it lies beside the arena, so that a program that says nothing takes no more memory for that.
+// `code`: what of it lies beside the arena.
 static uint32_t own_size(const prog_t *p, const codeload_heads_t *is, uint32_t code) {
-    uint32_t n = load_wish(is->head, is->more, fs_size(&p->file), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
-    if (!n)
-        n = NATIVE_MEM;
-    return n - code >= NATIVE_LEAST && n > code ? n - code : NATIVE_LEAST;
+    uint32_t n = load_wish(is->head, is->more, fs_size(&p->file), NATIVE_HEAP, NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
+    return n > code && n - code >= NATIVE_LEAST ? n - code : NATIVE_LEAST;
 }
 
 // What of a program's or a library's file its layout needs. NULL, or why it can't be run.
@@ -822,6 +820,7 @@ static const char *call_name(prog_t *p) {
         [SOS_CALL_RMDIR] = "rmdir", [SOS_CALL_CHMOD] = "chmod", [SOS_CALL_FSYNC] = "fsync",
         [SOS_CALL_UTIMENS] = "utimens", [SOS_CALL_FSETATTR] = "fsetattr",
         [SOS_CALL_KEEP] = "keep", [SOS_CALL_RENAME_AS] = "rename as", [SOS_CALL_SETATTR_IF] = "setattr if",
+        [SOS_CALL_UNLINK_IF] = "unlink if", [SOS_CALL_TAKE_PERM] = "take perm",
         [SOS_CALL_MKDIR_STAT] = "mkdir stat", [SOS_CALL_PROGRESS] = "progress",
         [SOS_CALL_OPENDIR] = "opendir", [SOS_CALL_READDIR] = "readdir", [SOS_CALL_CLOSEDIR] = "closedir",
         [SOS_CALL_GETCWD] = "getcwd", [SOS_CALL_TIME] = "time", [SOS_CALL_SCREEN_OPEN] = "screen open",
@@ -1320,7 +1319,9 @@ static void report(prog_t *p, shell_t *sh) {
     } else if (p->load_error[0]) {
         shell_eprintf(sh, "native: %s: %s\n", p->desc, p->load_error);
     } else if (p->task->end == NATIVE_EXITED) {
-        if (p->task->status)                    // it ran to its own end
+        if (p->task->status && p->task->output_cut)
+            shell_job_failed(sh);
+        else if (p->task->status)               // it ran to its own end
             shell_job_failed_whole(sh);
         if (p->task->status == 130 && p->had_screen)    // as a program ends that answers a Ctrl-C by it
             shell_drop_rest(sh);

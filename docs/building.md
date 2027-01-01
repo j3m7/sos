@@ -192,24 +192,26 @@ Which number a release bumps:
 
 Four parts of SOS can be left out of the image at compile time
 ([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
-default (`NATIVE` on the Pico Plus 2 W with a card only, `LUA` on the Pico 2 W only):
+default but `LUA` (and `NATIVE` on the Pico Plus 2 W with a card only):
 
 | Option | What it is |
 |---|---|
-| `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua`: off by default on the Pico Plus 2 W, see below |
+| `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua`: off by default, see below |
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
 | `SOS_FEATURE_NATIVE` | programs compiled from C, `native` ([design/native.md](design/native.md) §12): the Pico Plus 2 W with a card only, refused elsewhere |
 
-**Lua and Python on the Pico Plus 2 W:** both are to become programs of their own, and until then its image has
-neither. That leaves 265 KB more of an update slot and 2.2 KB more SRAM than an image with Lua. What stops: `lua`, the
+**Lua and Python:** both are to become programs of their own on the Pico Plus 2 W, and neither board's image has them by
+default. The Pico 2 W runs no programs, and its image doesn't keep Lua. Without Lua an image of the Pico Plus 2 W is
+265 KB and 2.2 KB of SRAM smaller, one of the Pico 2 W 273 KB and 4.6 KB (Release). What stops: `lua`, the
 apps in Lua (`web`, `vlm`, `foil`, `geom`, `airfoils`, `vpnconf`), `lua` entries of `cron`, and `/var/lua/autorun.lua` after boot;
 nothing on the card changes. Programs in C, `sh`, `make`, `watch` and `httpd` need neither. To have them:
 
 ```sh
-cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON                            # Lua
-cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON    # both
-cmake --build --preset plus2w-release
+cmake --preset release -DSOS_FEATURE_LUA=ON                                   # a Pico 2 W with Lua
+cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON                            # a Pico Plus 2 W with Lua
+cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON    # with both
+cmake --build --preset plus2w-release                                         # or --preset release
 ```
 
 A build directory from before 2027-01-01 keeps Lua on, until it is configured with `-DSOS_FEATURE_LUA=OFF` or made again.
@@ -232,14 +234,50 @@ A build directory from before 2027-01-01 keeps all three off, and `just build` d
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
 
+**Only the programs, without the commands they replace:** `tar`, `unzip`, `less`, `edit`, `man` and `http` are in the firmware and
+are also programs that a Pico Plus 2 W starts from the card. The built-in ones come first, so the programs are only used in
+a build that leaves those out. `SOS_FEATURE_PROGRAMS_ONLY` is that build. It is there to try the programs before the built-in
+commands go, off by default and in no preset, and needs `SOS_FEATURE_NATIVE`:
+
+```sh
+cmake --preset plus2w-release -DSOS_FEATURE_PROGRAMS_ONLY=ON
+cmake --build --preset plus2w-release
+```
+
+The programs are in the packages `tar` (`tar`, `unzip`), `base` (`less`, `edit`, `man`) and `http`, which aren't published yet.
+Install them first, then flash, and the board is never without an editor. Make them on a PC and install them from the card:
+
+```sh
+just packages                                         # on the PC: apps/out/<name>-<version>.tgz, not signed
+scp apps/out/{libc,libcompress,libscreen,tar,base,http}-*[0-9].tgz <user>@<board>:        # without the -source ones
+```
+
+```
+sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz base-<version>.tgz http-<version>.tgz
+```
+
+`pkg` says of each of the six that the built-in command comes first, until a firmware without it. Then flash the image. A firmware from
+before 1 January 2027 has a `pkg` that refuses these names: there, flash first and install then.
+
+What is different in such a build:
+
+- A name whose program isn't installed says which package has it: `less is a program now: sudo pkg install base`. `which` says it too.
+- `more` and `<command> | more` stay, and so does `man install`, which fetches the manual's pages for any user.
+- **Scheduled lines** from before that use one of these names don't run any more (a line `sh <file>` does: its script may use
+  them, and starts the programs). They stay in the table, `cron` shows
+  each as refused, and the log says so when the table is read and at each run. Once the package is installed, remove the entry and
+  add it again: `cron add` then writes the program's path into it.
+- The boot script is a Lua script and can't run a command line, so nothing changes for it.
+- `mem limit tar` and `mem limit edit` are still there and change nothing: a program has memory of its own.
+
 `SOS_FAST_FLASH` isn't a feature but how the Pico Plus 2 W reads its flash: at half the system clock, on by
 default ([design/clocks.md](design/clocks.md) §10). `-DSOS_FAST_FLASH=OFF` goes back to the boot ROM's slower
 way. The Pico 2 W always has that one.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager, the editor, `man`, and `gzip`/`tar`/`unzip`.
-Nothing needs another option, so any mix configures. A build directory configured before the
+commands, `who`/`wall`/`chat`, the pager, `gzip`, and, without `SOS_FEATURE_PROGRAMS_ONLY`, the editor, `man`, `tar`, `unzip` and the command `http`.
+Nothing else needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 
 The card's file system is ext4 in every image with a card, the release images included
@@ -274,19 +312,19 @@ from the Adalogger build, and configure refuses it. Use a fresh directory, or ad
 
 `PICO_BOARD` must be one of the boards in `cmake/board.cmake`: `pico2_w` (the default) or
 `pimoroni_pico_plus2_w_rp2350`, and `SOS_CARRIER` `adalogger` or `none`; any other is refused
-at configure time. The Plus 2 W has programs in C in place of Lua ([above](#build-features)), and its own pin table (GPIO40-43, 45 and 47 are the board's) and
+at configure time. The Plus 2 W has programs in C, and its own pin table (GPIO40-43, 45 and 47 are the board's) and
 VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just build <preset>`
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: LUA HTTPD WIREGUARD AP FORWARD (off: NATIVE PYTHON)` on a Pico 2 W, release preset), and
+On the board, `version` and `health` show the features line (`features: HTTPD WIREGUARD AP FORWARD (off: LUA NATIVE PYTHON)` on a Pico 2 W, release preset), and
 Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
-the sizes; any warning fails it. Besides each option off on the debug preset, it builds `release` and
+the sizes; any warning fails it. Besides the debug preset as it is and with each option that is on by default turned off, it builds `release` and
 `minsize` (those presets; `minsize` with the test commands too), the Plus 2 W's two presets, the burn image and Debug images with the
-permanent commands (built only). `just features-fast` builds eight of them (`full`, `no-lua`,
+permanent commands (built only). `just features-fast` builds eight of them (`full`, `lua-release`,
 `plus2w`, `full-test` for the code only the test commands compile, the optimised
 `release`, `minsize` and `plus2w-release`, and `pico2w-none`: without a card most of `src/files/` isn't in
 the image, and a call into that code from elsewhere fails only there): `just pr-ready` runs it when firmware changed. CI builds every combination on each pull request
