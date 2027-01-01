@@ -11,7 +11,7 @@
 // promise that what was synced is on the card. As there, the workload runs once with its writes
 // recorded, and each cut is the formatted image plus the first k writes.
 //
-//   test_fs_ext4_cuts [--appends | --rewrites | --soak] [--mode off|close|sync] [--kb N] [--blocks N]
+//   test_fs_ext4_cuts [--appends | --rewrites | --replaces [--full KB] | --soak] [--mode off|close|sync] [--kb N] [--blocks N]
 //                     [--stride S --offset O]
 //
 // Without --appends, the staged workload: files written under a .part name in pieces, closed and
@@ -38,6 +38,18 @@
 // Checked at each cut: a file holds the whole content a sync covered, or a prefix (empty too)
 // of a content written after that sync; never one content's size over another's bytes.
 //
+// With --replaces: saves over a file that is there, as a program makes them: written under a .part
+// name, closed, renamed over the old one (FS_RENAME_REPLACE). Old files of one block and of several,
+// one over a truncation step (it goes to the background), one with a second name, one a reader
+// that gives way has open, and one a reader holds (the save is refused). Between them other files
+// are written, in the same group and into the blocks a replaced file freed. --full KB: the card has
+// only that much room left, so that saves are refused for it. Checked at each cut:
+//   - each file is there, whole: the last save whose rename returned, or a later one whose rename
+//     was called; never neither, and never a save that was refused;
+//   - a .part file holds a prefix of a save;
+//   - the second name still has its content, and the other files a prefix of theirs.
+// (src/files/stage.c's own replace is cut in test_stage.c.)
+//
 // With --soak: the 64 KB budget of a board without PSRAM (the allocator refuses past it, the
 // cache gives back its clean and its checkpoint-waiting blocks to make room; docs/design/ext4.md
 // decision 33), through a mix of calls: files written in pieces and closed, files rewritten in
@@ -57,6 +69,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <ext4.h>
 
 #include "ext4_ramdisk.h"
 #include "fs/ext4_format.h"
@@ -613,10 +627,173 @@ static void soak_check(size_t k) {
     }
 }
 
+// --- The replaces workload -------------------------------------------------------------------
+
+enum { RP_SHORT, RP_SOME, RP_LINKED, RP_READ, RP_LONG, RP_HELD, NP };
+#define NP_SAVES 18
+static const struct {
+    const char *name;
+    size_t size[2];                     // of the first file and every second save; of the others
+} rp[NP] = {
+    [RP_SHORT] = { "/short", { 600, 900 } },   [RP_SOME] = { "/some", { 40000, 20000 } },
+    [RP_LINKED] = { "/linked", { 9000, 5000 } }, [RP_READ] = { "/read", { 3000, 12000 } },
+    [RP_LONG] = { "/long", { FS_EXT4_STEP + 5000, 2000 } }, [RP_HELD] = { "/held", { 5000, 6000 } },
+};
+// The saves, the first files among them: `called` and `back` as the staged workload's. A save is
+// the number of its content.
+static struct {
+    int file;
+    size_t size, called, back;
+    bool refused;
+} saves[NP + NP_SAVES];
+static int n_saves;
+static size_t rp_ready;                 // the first files and the second name are on the card
+static size_t rp_room;                  // --full
+static unsigned seen_full, seen_busy, seen_revoked, seen_last, seen_later;
+
+static void rp_side(int i, char *name, size_t len) {
+    snprintf(name, len, "/side%02d", i);
+}
+
+static fs_err_t rp_put(const char *path, int content, size_t size) {
+    static uint8_t buf[FS_EXT4_STEP + 5000];
+    fs_file_t h;
+    size_t put = 0;
+    for (size_t i = 0; i < size; i++) buf[i] = pat(content, (uint32_t)i);
+    fs_err_t err = fs_open(&h, &FS_USER, path, FS_O_WRITE | FS_O_CREATE | FS_O_EXCL);
+    if (err != FS_OK) return err;
+    for (size_t o = 0; err == FS_OK && o < size; o += put)
+        err = fs_write(&h, buf + o, size - o > 4096 ? 4096 : size - o, &put);
+    fs_err_t closed = fs_close(&h);
+    return err == FS_OK ? closed : err;
+}
+
+// The save that stands.
+static int rp_stands(int file) {
+    int s = n_saves - 1;
+    while (saves[s].file != file || saves[s].refused) s--;
+    return s;
+}
+
+static bool rp_fill(void) {
+    static const uint8_t zeros[65536];
+    fs_file_t f;
+    uint64_t total_, left;
+    size_t put;
+    STEP(4, fs_open(&f, &FS_SYSTEM, "/filler", FS_O_WRITE | FS_O_CREATE) == FS_OK);
+    while (fs_space(&total_, &left) == FS_OK && left > rp_room) {
+        size_t n = left - rp_room < sizeof zeros ? (size_t)(left - rp_room) : sizeof zeros;
+        STEP(5, fs_write(&f, zeros, n, &put) == FS_OK);
+    }
+    STEP(6, fs_close(&f) == FS_OK);
+    return true;
+}
+
+static bool replaces_workload(void) {
+    bool more;
+    for (int f = 0; f < NP; f++) {
+        saves[n_saves].file = f;
+        saves[n_saves].size = rp[f].size[0];
+        STEP(1, rp_put(rp[f].name, n_saves++, rp[f].size[0]) == FS_OK);
+    }
+    STEP(2, fs_sync_all() == FS_OK);
+    STEP(3, ext4_flink(rp[RP_LINKED].name, "/second") == EOK);
+    if (rp_room && !rp_fill()) return false;
+    STEP(7, fs_sync_all() == FS_OK);
+    for (int s = 0; s < NP; s++) saves[s].called = saves[s].back = writes;
+    rp_ready = writes;
+    fs_file_t holder, reader;
+    STEP(8, fs_open(&holder, &FS_USER, rp[RP_HELD].name, FS_O_READ) == FS_OK);
+    for (int i = 0; i < NP_SAVES; i++) {
+        const int f = i % NP;
+        const size_t size = rp[f].size[f == RP_LONG || (i / NP) % 2 == 0];
+        char part[24], side[24];
+        if (i % 3 == 1) {               // another file in the group that is open
+            rp_side(i, side, sizeof side);
+            fs_err_t err = rp_put(side, 100 + i, 7000);
+            STEP(9, err == FS_OK || (rp_room && err == FS_NOSPC));
+            if (err != FS_OK) (void)fs_remove(&FS_USER, side);
+        }
+        snprintf(part, sizeof part, "%s.part", rp[f].name);
+        const int s = n_saves++;
+        saves[s].file = f;
+        saves[s].size = size;
+        saves[s].called = saves[s].back = NEVER;
+        saves[s].refused = true;
+        fs_err_t err = rp_put(part, s, size);
+        if (err == FS_OK) {
+            if (f == RP_READ)
+                STEP(10, fs_open(&reader, &FS_USER, rp[f].name, FS_O_READ | FS_O_YIELD) == FS_OK);
+            saves[s].called = writes;
+            err = fs_rename(&FS_USER, part, rp[f].name, FS_RENAME_REPLACE);
+            if (err == FS_OK) {
+                saves[s].back = writes;
+                saves[s].refused = false;
+            }
+            if (f == RP_READ) {
+                uint8_t b[10];
+                size_t got;
+                seen_revoked += fs_read(&reader, b, sizeof b, &got) != FS_OK;
+                (void)fs_close(&reader);
+            }
+        }
+        if (err != FS_OK) {
+            STEP(11, (rp_room && err == FS_NOSPC) || (f == RP_HELD && err == FS_BUSY));
+            *(err == FS_BUSY ? &seen_busy : &seen_full) += 1;
+            (void)fs_remove(&FS_USER, part);
+        }
+        const int is = rp_stands(f);
+        STEP(12, content_ok(rp[f].name, is, saves[is].size));
+        if (i % 7 == 6) STEP(13, fs_background(&more) == FS_OK);
+    }
+    STEP(14, fs_close(&holder) == FS_OK);
+    for (more = true; more;) STEP(15, fs_background(&more) == FS_OK);
+    STEP(16, fs_sync_all() == FS_OK);
+    STEP(17, seen_busy && (rp_room ? seen_full > 0 : !seen_full && seen_revoked));
+    return true;
+}
+
+static void replaces_check(size_t k) {
+    fs_stat_t st;
+    for (int f = 0; f < NP; f++) {
+        int last = f, is = -1;
+        for (int s = NP; s < n_saves; s++)
+            if (saves[s].file == f && !saves[s].refused && saves[s].back <= k) last = s;
+        for (int s = last; s < n_saves && is < 0; s++)
+            if (saves[s].file == f && !saves[s].refused && (s == last || saves[s].called < k) &&
+                content_ok(rp[f].name, s, saves[s].size))
+                is = s;
+        if (is < 0)
+            damage(k, "%s is neither save %d, which had returned, nor a later one, whole",
+                   rp[f].name, last);
+        else if (is == last)
+            seen_last++;
+        else
+            seen_later++;
+        char part[24];
+        snprintf(part, sizeof part, "%s.part", rp[f].name);
+        bool fits = fs_stat(&FS_USER, part, &st) != FS_OK;
+        for (int s = NP; s < n_saves && !fits; s++)
+            fits = saves[s].file == f && st.size <= saves[s].size &&
+                   content_ok(part, s, (size_t)st.size);
+        if (!fits)
+            damage(k, "%s has %llu bytes that are no save's", part, (unsigned long long)st.size);
+    }
+    if (!content_ok("/second", RP_LINKED, rp[RP_LINKED].size[0]))
+        damage(k, "the second name lost its content");
+    for (int i = 0; i < NP_SAVES; i++) {
+        char side[24];
+        rp_side(i, side, sizeof side);
+        if (fs_stat(&FS_USER, side, &st) == FS_OK &&
+            !content_ok(side, 100 + i, (size_t)st.size))
+            damage(k, "%s has wrong content at %llu bytes", side, (unsigned long long)st.size);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 
 int main(int argc, char **argv) {
-    bool appends = false, rewrites = false, soak = false;
+    bool appends = false, rewrites = false, soak = false, replaces = false;
     size_t stride = 1, offset = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -626,6 +803,10 @@ int main(int argc, char **argv) {
             rewrites = true;
         } else if (!strcmp(a, "--soak")) {
             soak = true;
+        } else if (!strcmp(a, "--replaces")) {
+            replaces = true;
+        } else if (!strcmp(a, "--full") && v) {
+            rp_room = strtoul(argv[++i], NULL, 10) * 1024;
         } else if (!strcmp(a, "--small")) {
             small = true;
         } else if (!strcmp(a, "--mode") && v) {
@@ -646,7 +827,9 @@ int main(int argc, char **argv) {
             goto usage;
         }
     }
-    if (!stride || offset >= stride || (appends + rewrites + soak > 1)) goto usage;
+    if (!stride || offset >= stride || (appends + rewrites + replaces + soak > 1) ||
+        (rp_room && !replaces))
+        goto usage;
     if (!ramdisk_have_e2fsck()) {
         fprintf(stderr, "e2fsck not found (e2fsprogs)\n");
         return 1;
@@ -666,7 +849,7 @@ int main(int argc, char **argv) {
     if (soak || small) ext4_mem_set_budget(SOAK_BUDGET);
     if (!mount_()) return 2;
     if (!(appends ? appends_workload() : rewrites ? rewrites_workload() :
-          soak ? soak_workload() : staged_workload()))
+          replaces ? replaces_workload() : soak ? soak_workload() : staged_workload()))
         return 2;
     size_t before_unmount = writes;
     uint32_t commits = fs_ext4_group_stats().commits;
@@ -680,13 +863,15 @@ int main(int argc, char **argv) {
            "%u groups committed\n",
            small ? "SMALL " : "", (size_t)ms.peak, (unsigned)ms.refused,
            appends ? "appends" : rewrites ? "rewrites in place" : soak ? "soak mix under 64 KB" :
+           replaces ? "saves over a file" :
            "staged files and deletes",
            modes[group.mode], (unsigned)group.kb, (unsigned)group.blocks, writes, before_unmount,
            (unsigned)commits);
 
     unsigned cuts = 0;
     static char out[4096];
-    for (size_t k = offset; k <= writes; k += stride) {
+    // Of the replaces only from their first files on: before, it is the staged workload's ground.
+    for (size_t k = rp_ready + offset; k <= writes; k += stride) {
         memcpy(rd.image, base, IMAGE_BYTES);
         for (size_t i = 0; i < k; i++)
             memcpy(rd.image + record[i].sector * 512, record[i].data, record[i].count * 512u);
@@ -699,6 +884,7 @@ int main(int argc, char **argv) {
         }
         if (appends) appends_check(k);
         else if (rewrites) rewrites_check(k);
+        else if (replaces) replaces_check(k);
         else if (soak) soak_check(k);
         else staged_check(k);
         fs_unmount();
@@ -719,17 +905,22 @@ int main(int argc, char **argv) {
     else if (rewrites)
         printf("%u cuts, %u bad (file states seen: %u synced content, %u empty, %u newer "
                "content)\n", cuts, bad, seen_old, seen_empty, seen_new);
+    else if (replaces)
+        printf("%u cuts, %u bad (files seen: %u the last save that had returned, %u a later one; "
+               "saves refused: %u no room, %u held open)\n", cuts, bad, seen_last, seen_later,
+               seen_full, seen_busy);
     else
         printf("%u cuts, %u bad (file states seen: %u final name, %u .part, %u absent; %u closed "
                "with a mode)\n", cuts, bad, seen_bin, seen_part, seen_none, seen_as);
-    if (!appends && !soak && !rewrites && !seen_as) {
+    if (!appends && !soak && !rewrites && !replaces && !seen_as) {
         printf("no file closed with a date and a mode was seen\n");
         bad++;
     }
     return bad != 0;
 
 usage:
-    fprintf(stderr, "usage: test_fs_ext4_cuts [--appends | --rewrites | --soak] [--small] "
+    fprintf(stderr, "usage: test_fs_ext4_cuts [--appends | --rewrites | --replaces [--full KB] | "
+                    "--soak] [--small] "
                     "[--mode off|close|sync] "
                     "[--kb N] [--blocks N] [--stride S --offset O]\n");
     return 2;

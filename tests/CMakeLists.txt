@@ -4033,6 +4033,9 @@ add_test(NAME fs_ext4_cuts_rewrites COMMAND test_fs_ext4_cuts --rewrites)
 add_test(NAME fs_ext4_cuts_rewrites_close COMMAND test_fs_ext4_cuts --rewrites --mode close)
 add_test(NAME fs_ext4_cuts_rewrites_smallest
     COMMAND test_fs_ext4_cuts --rewrites --kb 16 --blocks 4)
+# Saves over a file that is there, with room on the card and without.
+add_test(NAME fs_ext4_cuts_replaces COMMAND test_fs_ext4_cuts --replaces)
+add_test(NAME fs_ext4_cuts_replaces_full COMMAND test_fs_ext4_cuts --replaces --full 160)
 # The mix of calls under the 64 KB budget of a board without PSRAM, with the cache's clean and
 # checkpoint-waiting blocks given back to make room: cut at every write, so also between a
 # trim's write of a block to its place and the journal's superblock update.
@@ -4535,7 +4538,7 @@ endif()
 # fs_ext4_cuts_staged stays unlabelled: one power-cut sweep runs on every change. The last three
 # are the longest suites over ext4 without their sweeps.
 sos_sweep("^ext4_cuts_4k_" "^ext4_journal_nomem$" "^fs_ext4_cuts_staged_"
-    "^fs_ext4_cuts_(appends|rewrites|soak)" "^stage_ext4_replace_cuts$"
+    "^fs_ext4_cuts_(appends|rewrites|replaces|soak)" "^stage_ext4_replace_cuts$"
     "^fs_ext4(_part_[0-9]+)?$" "^fs_ext4_(small_)?(grouped_)?failures$" "^stage_ext4$")
 
 # Nothing is compiled before the libraries' pins are checked against the ones CMake resolved
