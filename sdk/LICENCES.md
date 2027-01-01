@@ -25,8 +25,9 @@ instructions from the Raspberry Pi Pico SDK (https://github.com/raspberrypi/pico
 its text has to go with every program that has that code: it is in each package as `LICENCE.pico-sdk`. Whoever passes on `out/cc` has to
 pass on those sources as well: `cc-<version>-source.tgz` has them in `sdk/tinycc`, and those a board compiles in `board/tinycc`, unchanged.
 
-The compiler before ours, for comparisons only, is fetched by `tools/build-tcc.sh` from https://github.com/j3m7/tinycc-matgla: the TinyCC fork
-https://github.com/matgla/tinycc, commit c79fd485c2daab3c70707d5b20f49447d809d3e0, under the same licence, as are the changes in `patches/`. No program in a package has anything of it; `cc-<version>-source.tgz` has the script and `patches/`, as all of this directory.
+Programs and packages of before 2026-12-30 were made by another compiler, the TinyCC fork https://github.com/matgla/tinycc, commit
+c79fd485c2daab3c70707d5b20f49447d809d3e0, with changes of ours, under the same licence. Nothing here comes from it any more; what such a package has to go with it is in its
+own `cc-<version>-source.tgz`.
 
 The packages `cc`, `tetris`, `mail` and `irc` (../apps/README.md) have theirs in the repository they come from, beside them: all of this
 in `cc-<version>-source.tgz`, Tetris in `tetris-<version>-source.tgz` and mail in

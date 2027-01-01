@@ -401,9 +401,9 @@ const char *cron_port_session(const shell_t *s) {
 #define LUA_USE "cron: a Lua task is 'lua [-p | -s] [-m <size>] [-f] <file>'"
 
 // Lua tasks: what was started, its state, stops asked for.
-static const char *boot_why, *boot_at = "";
-const char *cron_port_boot_refused(char *at, size_t size) {
-    snprintf(at, size, "%s", boot_at);
+static const char *boot_why, *boot_todo = "";
+const char *cron_port_boot_refused(char *todo, size_t size) {
+    snprintf(todo, size, "%s", boot_todo);
     return boot_why;
 }
 static const char *lua_refuse;
@@ -2984,16 +2984,12 @@ TEST(roots_lua_task_runs_nothing_others_can_change) {
 TEST(the_list_says_that_the_boot_script_is_refused) {
     fresh();
     boot_why = "is in a directory that isn't root's alone";
-    boot_at = "/var/lua";
-    CHECK(as_says(0, "cron", "the boot script is refused: /var/lua/autorun.lua is in a directory that isn't root's alone. "
+    boot_todo = "'chown root' and 'chmod go-w' /var/lua";
+    CHECK(as_says(0, "cron", "the boot script doesn't start: /var/lua/autorun.lua is in a directory that isn't root's alone. "
                              "First 'chown root' and 'chmod go-w' /var/lua\n"));
     CHECK(as_says(0, "cron", "no entries"));
     as_user(1000);
     CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));
-    boot_why = "isn't marked to run";
-    boot_at = "";
-    CHECK(as_says(0, "cron", "the boot script is off: /var/lua/autorun.lua isn't marked to run. "
-                             "First look at it and at what it loads, then 'chmod +x' /var/lua/autorun.lua\n"));
     boot_why = NULL;
     as_user(0);
     CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));

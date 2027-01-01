@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# send.sh <compiler's directory>: `mail send` at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
+# send.sh <compiler's directory>: `mail send`, in the emulator ($PYTHON has the `unicorn` package) with
 # smtp.py and server.py on this PC: what goes out, and what becomes of the draft however it ends.
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -252,9 +252,4 @@ assert m.get_payload(decode=True).decode().replace("\r\n", "\n") == "Übergröß
     [ ! -s "$at/smtp.log" ]
     echo "$level: the program sends, and keeps what wasn't sent"
 )
-[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
-one -O2 & second=$!
-failed=
-wait "$first" || failed=1
-wait "$second" || failed=1
-[ -z "$failed" ]
+one -O2

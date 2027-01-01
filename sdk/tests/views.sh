@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# views.sh <compiler's directory>: the firmware's list, pager and editor in a program (view/view.h, tests/views.c), at -O0
-# and -O2, in the emulator ($PYTHON has the `unicorn` package). What each of them does is tested in tests/ of SOS; here it
+# views.sh <compiler's directory>: the firmware's list, pager and editor in a program (view/view.h, tests/views.c),
+# in the emulator ($PYTHON has the `unicorn` package). What each of them does is tested in tests/ of SOS; here it
 # is what they show and the keys they get.
 set -euo pipefail
+levels=(-O2)            # -O0 only leaves out what our compiler does for speed
 trap 'echo "views.sh: line $LINENO"' ERR
 export LC_ALL=C.UTF-8
 tcc=$(cd "${1:?usage: views.sh <compiler\'s directory>}" && pwd)
@@ -24,7 +25,7 @@ keys() {
 is() { diff <(cat) "$work/out" || { echo "$level: another screen"; exit 1; }; }
 has() { grep -qxF -- "$1" "$work/out" || { echo "$level: no line '$1':"; cat "$work/out"; exit 1; }; }
 
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" "${files[@]}" tests/views.c -o "out/views$level"
     python3 -I tools/apart.py "out/views$level" > /dev/null
     seq -f 'line %g of the text' 60 > "$work/root/t"

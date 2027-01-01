@@ -639,9 +639,9 @@ TEST(a_lua_app_runs_as_root_for_root_so_which_and_tab_ask_for_root) {
 // With root's rights nothing from a user's own bin may run: `sudo tar` is /var/bin's, whatever ~/bin/tar is.
 TEST(sudo_looks_where_root_does) {
     bins();
-    put("/var/bin/x", 0755, 0, "YAFF\x06");
-    put("/home/alice/bin/x", 0755, 1000, "YAFF\x06");
-    put("/home/alice/bin/y", 0755, 1000, "YAFF\x06");
+    put("/var/bin/x", 0755, 0, "\177ELF\x01");
+    put("/home/alice/bin/x", 0755, 1000, "\177ELF\x01");
+    put("/home/alice/bin/y", 0755, 1000, "\177ELF\x01");
     CHECK_EQ(look("x", 1), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/home/alice/bin/x"));
     sh.job.elevated = SHELL_ELEVATED;
@@ -651,10 +651,18 @@ TEST(sudo_looks_where_root_does) {
     sh.job.elevated = 0;
 }
 
+// The format before ELF: `native` says what is wrong with such a file, and `sh` never gets it.
+TEST(a_program_in_the_old_format_is_no_script) {
+    bins();
+    put("/var/bin/old", 0755, 0, "YAFF\x06");
+    CHECK_EQ(look("old", 1), BYNAME_NATIVE);
+    CHECK(!strcmp(path, "/var/bin/old"));
+}
+
 TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     bins();
-    put("/var/bin/cc", 0755, 0, "YAFF\x06");
-    put("/var/bin/closed", 0750, 0, "YAFF\x06");
+    put("/var/bin/cc", 0755, 0, "\177ELF\x01");
+    put("/var/bin/closed", 0750, 0, "\177ELF\x01");
     put("/var/bin/plot", 0755, 0, LUA);
     CHECK_EQ(look("cc", 3), BYNAME_NATIVE);             // in every build: never a shell script
     CHECK(!strcmp(path, "/var/bin/cc"));
@@ -668,7 +676,7 @@ TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     which_("closed", NULL);
     CHECK(!strcmp(said, "closed: /var/bin/closed (native)\n"));
     CHECK_EQ(names(""), 3);
-    put("/var/bin/closed", 0640, 0, "YAFF\x06");         // but not without a mark, as on Linux
+    put("/var/bin/closed", 0640, 0, "\177ELF\x01");         // but not without a mark, as on Linux
     which_("closed", NULL);
     CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\n"));
     CHECK_EQ(names(""), 2);
@@ -748,6 +756,7 @@ TEST_MAIN(
     RUN(a_big_directory_gives_64_names_and_says_more);
     RUN(only_the_entries_with_the_prefix_cost_a_read);
     RUN(a_lua_app_runs_as_root_for_root_so_which_and_tab_ask_for_root);
+    RUN(a_program_in_the_old_format_is_no_script);
     RUN(sudo_looks_where_root_does); RUN(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate);
     RUN(which_gives_the_gate_before_the_mark_as_a_run_does);
     RUN(which_shows_a_long_path_whole);

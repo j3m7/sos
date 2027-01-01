@@ -1427,13 +1427,10 @@ static void secs_shown(uint32_t s, char *buf, size_t size) {
 
 // The boot script isn't an entry, but root looks here for what the board runs by itself, and wouldn't look in the log.
 static __attribute__((noinline)) void list_boot(shell_t *sh) {
-    char at[SHELL_PATH_MAX];
-    const char *why = cron_port_boot_refused(at, sizeof(at));
-    if (why && !at[0])
-        shell_printf(sh, "the boot script is off: %s %s. First look at it and at what it loads, then 'chmod +x' %s\n", CARD_AUTORUN, why,
-                     CARD_AUTORUN);
-    else if (why)
-        shell_printf(sh, "the boot script is refused: %s %s. First 'chown root' and 'chmod go-w' %s\n", CARD_AUTORUN, why, at);
+    char todo[CRON_BOOT_TODO];
+    const char *why = cron_port_boot_refused(todo, sizeof(todo));
+    if (why)
+        shell_printf(sh, "the boot script doesn't start: %s %s. First %s\n", CARD_AUTORUN, why, todo);
 }
 
 static void list(shell_t *sh) {

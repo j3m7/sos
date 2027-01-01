@@ -58,6 +58,8 @@ bool elf_is(const uint8_t *head) { return !memcmp(head, "\177ELF", 4); }
 // The header's own numbers. NULL, or why not.
 static const char *header(elf_t *h, const uint8_t *head, uint64_t file) {
     memcpy(h, head, sizeof *h);
+    if (file < sizeof *h)
+        return "not a program file";
     if (file > UINT32_MAX)
         return "the program file is too large";
     if (h->bits != 1 || h->order != 1 || h->machine != ARM || (h->flags & EABI) != EABI5)
@@ -271,7 +273,7 @@ const char *elf_layout(load_t *l, const uint8_t *head, const uint8_t *more, uint
 enum { NEEDED = 1, STRINGS = 5, STRING_BYTES = 10, OWN_NAME = 14 };     // of the dynamic section
 
 uint32_t load_lib_more_at(const uint8_t head[LOAD_HEAD], uint64_t file, const char **why) {
-    if (file >= LOAD_HEAD_YAFF && elf_is(head))
+    if (elf_is(head))
         return note_at(head, file, LOAD_LIB_MORE, why);
     *why = NOT_OURS;
     return 0;

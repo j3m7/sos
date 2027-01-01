@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A native program's file: ELF (docs/design/program-file.md; load_elf.c), or YAFF version 6, as the pinned compiler
-// writes it (docs/design/native.md §12.1), until our own compiler has taken over.
+// A native program's file, ELF (docs/design/program-file.md; load_elf.c).
 // Two parts, so that a hostile file meets as little privileged code as possible:
 //   - load_layout() reads the header and says what goes where in the arena, or why the file is refused.
 //     The runner's, privileged.
@@ -19,8 +18,7 @@
 
 #include "native/box_check.h"
 
-#define LOAD_HEAD      436u             // the file's first bytes, zeros after its end: ELF's header and program headers
-#define LOAD_HEAD_YAFF 144u             // YAFF's header, the shortest file there is
+#define LOAD_HEAD      436u             // the file's first bytes, zeros after its end: its header and program headers
 #define LOAD_MORE      28u              // the most that load_more_at() asks for
 #define LOAD_STACK      (32u * 1024)    // for a file that asks for nothing
 #define LOAD_STACK_MIN  (4u * 1024)
@@ -28,7 +26,7 @@
 #define LOAD_APART      0u              // a test's: so many bytes more between the two parts of a program that has two
 #endif
 
-// ELF: `base` is where its address 0 lies, the others are addresses from there. A file of OS/ABI 65 (FDPIC) is in two
+// `base` is where the file's address 0 lies, the others are addresses from there. A file of OS/ABI 65 (FDPIC) is in two
 // parts that lie at any distance: what can be written has a base of its own, `data_base`, which may be less than 0
 // (the sums wrap). For the others it is `base` again.
 typedef struct {
@@ -39,19 +37,13 @@ typedef struct {
     uint32_t data, data_file, data_end; // what can: its start, the end of what is in the file, its end
 } load_elf_t;
 
-// What load_fix() needs and says. The addresses are the program's; the pointers are the same places (apart on a
-// host only). Offsets count from the start of the code, or of the data, whose constants come first.
+// What load_fix() needs and says. The addresses in `elf` are the program's; the pointers are the same places (apart on a
+// host only).
 typedef struct {
-    uint8_t *image;                     // ELF: where its address 0 is, `elf` and `data`; NULL: YAFF, and all the rest
+    uint8_t *image;                     // where the file's address 0 is
     load_elf_t elf;
     uint32_t r9;                        // for the program's start: load_fix() writes it for a file in two parts
-    uint32_t *table;                    // the table of addresses (the GOT)
-    uint8_t *data;                      // ELF: where what can be written starts
-    uint32_t *relocs;                   // the file's tables; zero when load_fix() returns 0
-    uint32_t entries;                   // of the table, two words each
-    uint32_t locals, datas;             // relocations of each kind, two words each
-    uint32_t text, data_len, region;    // bytes of code; of data; of data and .bss
-    uint32_t text_at, data_at;
+    uint8_t *data;                      // where what can be written starts
 } load_fix_t;
 
 // Why a file in two parts isn't taken when another compiler made it: GCC's relocations don't say with which part an address
@@ -65,7 +57,7 @@ typedef struct {
     uint32_t from, len, to;             // in the file; bytes; in the arena, an address
 } load_piece_t;
 
-enum { LOAD_TEXT, LOAD_DATA, LOAD_TABLE, LOAD_RELOCS, LOAD_PIECES };
+enum { LOAD_PIECES = 4 };               // the most parts of a file that are loaded
 
 // The caller clears the arena, reads the pieces (one that comes short ends it), runs load_fix(), then the entry, with the
 // stack at stack_top.
@@ -74,10 +66,8 @@ typedef struct {
     bool apart;                         // its code isn't in the arena: load_layout_apart()
     box_mem_t mem;
     uint32_t entry;                     // with its Thumb bit
-    uint32_t table_at;                  // r9; 0 for ELF (load_fixes() and load_fix() know it)
-    load_elf_t elf;                     // no `base`: YAFF
+    load_elf_t elf;
     uint32_t heap, stack_low, stack_top;    // [heap, stack_low) is free once the program runs
-    uint32_t locals, datas, region;     // for load_fixes()
 } load_t;
 
 // The second piece of the file to read before its layout: where it is and *len bytes, LOAD_MORE at most. 0 when `head`

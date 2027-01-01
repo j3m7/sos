@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# write.sh <compiler's directory>: writing in `mail read` at -O0 and -O2, in the emulator ($PYTHON has the `unicorn` package) with
+# write.sh <compiler's directory>: writing in `mail read`, in the emulator ($PYTHON has the `unicorn` package) with
 # smtp.py and server.py on this PC: a new message, a reply, one passed on, and what is on the card however it ends.
 set -euo pipefail
 export LC_ALL=C.UTF-8
@@ -178,9 +178,4 @@ one() (
     if grep -q newer "$drafts/draft-1"; then echo "$level: it was saved"; return 1; fi
     echo "$level: messages are written, answered and passed on"
 )
-[ "$(tools/levels.sh "$tcc")" = -O2 ] || one -O0 & first=$!     # our compiler has one level
-one -O2 & second=$!
-failed=
-wait "$first" || failed=1
-wait "$second" || failed=1
-[ -z "$failed" ]
+one -O2

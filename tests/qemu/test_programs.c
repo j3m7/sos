@@ -169,16 +169,14 @@ static void load(void) {
             memcpy((void *)(uintptr_t)libs[k].piece[i].to, lib_file[k] + libs[k].piece[i].from, libs[k].piece[i].len);
     memcpy((void *)(uintptr_t)l->stack_top, words, words_n);
     uint32_t *dynamic = (uint32_t *)(uintptr_t)(l->elf.base + l->elf.dynamic), rel = 0;
-    if (damage == 1 && l->elf.base) {   // the dynamic section asks for a library
+    if (damage == 1) {                  // the dynamic section asks for a library
         *dynamic = 1;
-    } else if (l->elf.base) {           // the last relocation is of another kind
+    } else {                            // the last relocation is of another kind
         for (uint32_t i = 0; damage && i < l->elf.dynamic_len / 4 && dynamic[i]; i += 2)
             rel += dynamic[i] == 17 ? dynamic[i + 1] : dynamic[i] == 18 ? dynamic[i + 1] - 4 : 0;
         if (damage)
             *(uint32_t *)(uintptr_t)(l->elf.base + rel) = damage == 2 ? 2 : l->elf.two ? 23 : 114;     // 3: the other sort of file's
     }
-    if (damage && !l->elf.base)
-        *(uint32_t *)(uintptr_t)l->piece[LOAD_RELOCS].to = 2;
     if (cut_off) {
         REG(0xe000e014) = 200000;
         REG(0xe000e018) = 0;
@@ -389,10 +387,10 @@ int tests(void) {
         damage = 1;
         if (is(g->name, "dirty"))
             continue;
-        if (!task.at.elf.base ? task.at.piece[LOAD_RELOCS].len : task.at.elf.dynamic_len) {
+        if (task.at.elf.dynamic_len) {
             CHECK(!run(g, false));
             CHECK(task.end == NATIVE_DAMAGED && !said_n);
-            if (task.at.elf.base && is(g->name, "tables")) {
+            if (is(g->name, "tables")) {
                 for (damage = 2; damage <= 3; damage++) {
                     CHECK(!run(g, false));
                     CHECK(task.end == (damage == 3 && task.at.elf.two ? NATIVE_NOT_OUR_TWO : NATIVE_DAMAGED) && !said_n);

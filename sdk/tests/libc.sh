@@ -3,10 +3,11 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # libc.sh <compiler's directory>: tests/libc/check.c, plain.c, dates.c, more.c, stdio.c, ends.c, numbers.c, walk.c, maths.c, sqrt.c and sqrtf-all.c with the PC's library and, in
-# the emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours, at each of the compiler's levels (tools/levels.sh). The outputs must agree.
-# edges.c, ours alone, must print edges.txt; heap.c looks into the heap; connect.c has a connection. starts.c, with our own compiler: constructors and destructors.
+# the emulator (tools/run.py; $PYTHON has the `unicorn` package), with ours. The outputs must agree.
+# edges.c, ours alone, must print edges.txt; heap.c looks into the heap; connect.c has a connection. starts.c: constructors and destructors.
 # maths.c and sqrt.c run once more there, with a model of the double-precision coprocessor (tools/dcp.py).
 set -euo pipefail
+levels=(-O2)            # -O0 only leaves out what our compiler does for speed
 tcc=$(cd "${1:?usage: libc.sh <compiler\'s directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -18,7 +19,7 @@ mkdir -p "$work/root/var/tmp/$(id -u)"            # tmpfile()'s: the emulator's 
 status=0
 (cd "$work/root" && USER=ann "$work/check" arg) > "$work/pc" || status=$?
 [ "$status" = 3 ]
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/check.c -o "out/check$level"
     status=0
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/check$level" arg > "$work/sos$level" || status=$?
@@ -32,14 +33,14 @@ done
 # compiler calls helpers of its own runtime for many of them.
 gcc -w -O1 -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "$work/plain"
 "$work/plain" > "$work/pc"
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" -fno-builtin -D_GNU_SOURCE tests/libc/plain.c -o "out/plain$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/plain$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "plain, $level: $(wc -l < "$work/pc") lines agree" || failed=1
 done
 # Dates in zones north and south of the equator, without daylight saving time and with one that is behind, and the locale.
 gcc -w -O1 -D_GNU_SOURCE tests/libc/dates.c -o "$work/dates"
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/dates.c -o "out/dates$level"
     for zone in UTC0 PST8PDT,M3.2.0,M11.1.0 "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0" CET-1CEST,M3.5.0,M10.5.0/3 "<-03>3" IST-1GMT0,M10.5.0,M3.5.0/1; do
         hours=(hours)
@@ -50,7 +51,7 @@ for level in $(tools/levels.sh "$tcc"); do
     done
 done
 gcc -w -std=gnu11 -O1 tests/libc/more.c -o "$work/more" -lm
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/more.c -o "out/more$level"
     for zone in UTC0 PST8PDT,M3.2.0,M11.1.0 "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0"; do
         (cd "$work/root" && TZ=$zone "$work/more") > "$work/pc"
@@ -66,12 +67,12 @@ for level in $(tools/levels.sh "$tcc"); do
 done
 # SOS says nothing of the file opened first: the others are put aside all the same.
 (cd "$work/root" && TZ=UTC0 "$work/more") > "$work/pc"
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     TAKEN=3 ZONE=UTC0 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/more$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "more, $level, a file that was taken over: $(wc -l < "$work/pc") lines agree" || failed=1
 done
 # A connection by read(), write() and close(): what is sent comes back.
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" -I../src tests/libc/connect.c -o "out/connect$level"
     rm -f "$work/port"
     timeout 60 python3 -I tests/libc/connect.py "$work/port" &
@@ -83,7 +84,7 @@ done
 # File numbers: which are given, and what copies share.
 gcc -w -O1 tests/libc/numbers.c -o "$work/numbers"
 (cd "$work/root" && ulimit -n 64 && "$work/numbers" < /dev/null && cat last) > "$work/pc"
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/numbers.c -o "out/numbers$level"
     rm -f "$work/root/last"
     ("${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/numbers$level" < /dev/null && cat "$work/root/last") > "$work/sos$level" || true
@@ -92,7 +93,7 @@ done
 # Many of these calls, one after another.
 gcc -w -O1 tests/libc/walk.c -o "$work/walk"
 (cd "$work/root" && ulimit -n 64 && "$work/walk" < /dev/null) > "$work/pc"
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/walk.c -o "out/walk$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/walk$level" < /dev/null > "$work/sos$level" || true
     if diff "$work/pc" "$work/sos$level" > "$work/differ"; then
@@ -102,7 +103,7 @@ for level in $(tools/levels.sh "$tcc"); do
     fi
 done
 # What only our library is asked.
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/edges.c -o "out/edges$level"
     truncate -s 3G "$work/root/big"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/edges$level" > "$work/sos$level" || true
@@ -110,7 +111,7 @@ for level in $(tools/levels.sh "$tcc"); do
         echo "edges, $level: $(wc -l < tests/libc/edges.txt) lines agree" || failed=1
 done
 # The heap, with every block looked at after each call.
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/heap.c -o "out/heap$level"
     MEM_SHOW=1 MEM=$((40 << 20)) "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/heap$level" > "$work/sos$level" 2> "$work/said" || true
     grep -q '^it says: 0 in use, 3670040 at most, heap 24[0-9]*$' "$work/said" || { echo "heap, $level: what SOS is told:"; cat "$work/said"; failed=1; }
@@ -126,7 +127,7 @@ for level in $(tools/levels.sh "$tcc"); do
 done
 # printf(), scanf() and the streams.
 gcc -w -O1 -fno-builtin -funsigned-char tests/libc/stdio.c -lm -o "$work/stdio"
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/stdio.c -o "out/stdio$level"
     for part in whole doubles texts scans streams; do
         (cd "$work/root" && "$work/stdio" "$part") > "$work/pc"
@@ -152,7 +153,7 @@ ends() {    # <part> <command...>: what it prints, its status, and the files it 
     (cd "$work/root" && for f in a b c d gone pieces; do [ ! -e "$f" ] || cksum "$f"; done)
 }
 seq -f %02g 0 99 > "$work/all"
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/ends.c -o "out/ends$level"
     for part in return exit reopen closed rest attributes grow0 grow16 grow100000 grow240000 grow300000; do
         ends "$part" "$work/ends" > "$work/pc"
@@ -188,18 +189,16 @@ for level in $(tools/levels.sh "$tcc"); do
     card "fwrite 0 $now" "true" CARD_FREE=0 CARD_AGAIN=1 piece
     for free in 50 100; do card "fwrite 200 $fine" "cat '$work/all'" CARD_FREE=$free CARD_AGAIN=1 half; done
 done
-# Constructors and destructors, which the compiler before ours has no lists for.
-if [ -x "$tcc/thumb-tcc" ]; then
-    gcc -w tests/libc/starts.c tests/libc/starts2.c -o "$work/starts"
-    tools/cc.sh "$tcc" --libc tests/libc/starts.c tests/libc/starts2.c -o out/starts
-    for how in return exit now early many; do
-        status=0; (cd "$work/root" && USER=ann "$work/starts" "$how") > "$work/pc" || status=$?
-        echo "status $status" >> "$work/pc"
-        status=0; "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/starts "$how" > "$work/sos" || status=$?
-        echo "status $status" >> "$work/sos"
-        diff "$work/pc" "$work/sos" && echo "starts, $how: $(wc -l < "$work/pc") lines agree" || failed=1
-    done
-fi
+# Constructors and destructors.
+gcc -w tests/libc/starts.c tests/libc/starts2.c -o "$work/starts"
+tools/cc.sh "$tcc" --libc tests/libc/starts.c tests/libc/starts2.c -o out/starts
+for how in return exit now early many; do
+    status=0; (cd "$work/root" && USER=ann "$work/starts" "$how") > "$work/pc" || status=$?
+    echo "status $status" >> "$work/pc"
+    status=0; "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" out/starts "$how" > "$work/sos" || status=$?
+    echo "status $status" >> "$work/sos"
+    diff "$work/pc" "$work/sos" && echo "starts, $how: $(wc -l < "$work/pc") lines agree" || failed=1
+done
 # The math functions: the same sources with the PC's compiler, bit for bit.
 mkdir "$work/inc" "$work/m"
 cp libc/musl/private/fenv.h "$work/inc/"
@@ -213,7 +212,7 @@ for c in libc/musl/*.c libc/math_small.c; do echo "$c"; done |
     xargs -P "${JOBS:-6}" -I{} sh -c 'o=$1/$(basename "$2" .c).o; shift 2; "$@" -o "$o"' - "$work/m" {} "${pc[@]}" -c {}
 "${pc[@]}" -o "$work/maths" tests/libc/maths.c "$work"/m/*.o -lm
 "$work/maths" > "$work/pc"
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/maths.c -o "out/maths$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/maths$level" > "$work/sos$level" || true
     diff "$work/pc" "$work/sos$level" && echo "maths, $level: $(wc -l < "$work/pc") lines agree" || failed=1
@@ -225,7 +224,7 @@ gcc -O1 -fno-builtin -ffp-contract=off tests/libc/sqrtf-all.c -o "$work/sqrtf" -
 # Blocks of 4096 floats: 0 and subnormal, around 1, up to infinity and NaN, -0 and below, NaN to the end.
 sqrtf_parts() { "$@" 0 4 12 && "$@" 0x3f7ff 3 12 && "$@" 0x7f7ff 2 12 && "$@" 0x80000 2 12 && "$@" 0xfffff 1 12; }
 sqrtf_parts "$work/sqrtf" > "$work/pc-sqrtf"
-for level in $(tools/levels.sh "$tcc"); do
+for level in "${levels[@]}"; do
     tools/cc.sh "$tcc" --libc "$level" tests/libc/sqrt.c -o "out/sqrt$level"
     "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/sqrt$level" > "$work/sos$level" || true
     diff "$work/pc-sqrt" "$work/sos$level" && echo "sqrt, $level: $(wc -l < "$work/pc-sqrt") lines agree" || failed=1
@@ -236,7 +235,6 @@ for level in $(tools/levels.sh "$tcc"); do
     else
         failed=1
     fi
-    [ -x "$tcc/thumb-tcc" ] || continue             # no program of the compiler before ours uses the coprocessor
     for c in maths sqrt; do
         DCP=1 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "out/$c$level" > "$work/sos$level" 2> "$work/used" || true
         if diff "$work/pc-$c" "$work/sos$level" && grep '^[1-9][0-9]* instructions for the coprocessor$' "$work/used" > "$work/how-many"; then
