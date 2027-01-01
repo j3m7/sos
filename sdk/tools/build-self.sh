@@ -7,9 +7,9 @@
 #              (apps/cc/README.md): the front end, the compiler's files that are read, the libraries and headers, a Makefile
 #   var/cc     what cc needs beside it on a card: libraries (lib), headers (include, lib/include), examples, licences
 #   var/bin/cc, and out/cc: made in a copy of `board` with its Makefile, by GNU make and the PC's build of the compiler
-#   var/bin/cc.static, out/cc.static and var/lib, the shared C library: only with SOS_SHARED (shared-default.sh)
+#   var/bin/cc.static, out/cc.static and var/lib, the shared libraries: only with SOS_SHARED (shared-default.sh)
 #   pc-cc      that build, taking the same options as cc on a board (tools/pc-cc.c)
-#   licences   what has to go with every program made here (LICENCES.md)
+#   licences   what has to go with every program made here (LICENCES.md); licences-compress: with libcompress.so.1 too
 #   tinycc     the compiler's sources, for the source package
 set -euo pipefail
 export LC_ALL=C
@@ -20,6 +20,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 sos=$(cd .. && pwd)
 # shellcheck source=sdk/tools/shared-default.sh
 . tools/shared-default.sh
+tools/compress.sh "$tcc"
 made=(cc)
 [[ ! $SOS_SHARED ]] || made+=(cc.static)
 rm -rf out/card out/cc.static
@@ -28,15 +29,17 @@ mkdir -p out/card/var/bin out/card/tinycc "$c/lib/include" "$c/include" "$c/exam
 
 cp -R libc/musl/include/* libc/include/*.h "$c/include/"
 cp -R "$tcc"/include/* "$c/lib/include/"
-cp out/libc.a "$tcc/thumb-libtcc1.a" "$c/lib/"
+cp out/libc.a out/libz.a "$tcc/thumb-libtcc1.a" "$c/lib/"
+cp -R out/compress/include/* "$c/include/"
 start=out/start.o
 if [[ $SOS_SHARED ]]; then
     mkdir out/card/var/lib
     start=out/start-so.o                    # right for both kinds of programs
-    cp out/libc.so.1 out/card/var/lib/
+    cp out/libc.so.1 out/libcompress.so.1 out/card/var/lib/
     cp out/libc-local.a "$c/lib/"           # what each program has for itself of the library
     # This file decides: with it `cc` makes programs that share the library, and is one itself; without it, none is.
     echo 'GROUP ( /var/lib/libc.so.1 libc-local.a )' > "$c/lib/libc.so"
+    echo 'GROUP ( /var/lib/libcompress.so.1 )' > "$c/lib/libz.so"          # -lz
 fi
 "$tcc/thumb-tcc" -r $start out/note.o -o "$c/lib/crt1.o"           # what every program begins with
 for l in m pthread; do                  # -lm and -pthread, which many Makefiles have: all there is of them is in libc.a
@@ -51,7 +54,9 @@ cp "$tcc/source/COPYING" "$l/LICENCE.tinycc"
 # The Pico SDK's, from the file of the runtime that has some of it: from its copyright line to the end of that comment.
 sed -n '/^ *Copyright 2020 (c) 2020 Raspberry Pi/,/\*\//{s, \*/$,,;s,^   ,,;p}' "$tcc/source/lib/thumb-dcp.S" > "$l/LICENCE.pico-sdk"
 grep -q 'POSSIBILITY OF SUCH DAMAGE' "$l/LICENCE.pico-sdk"
-cp "$l"/* "$c/"
+cp -R "$l" "$l-compress"
+cp out/compress/zlib/LICENSE "$l-compress/LICENCE.zlib"
+cp "$l-compress"/* "$c/"
 (cd "$tcc/source" && find . -maxdepth 1 -type f ! -name '.*' -print0 && find include lib -type f ! -name '*.[oa]' -print0) |
     (cd "$tcc/source" && xargs -0 cp --parents -t "$sos/sdk/out/card/tinycc")
 
@@ -59,8 +64,9 @@ files=$c
 if [[ $SOS_SHARED ]]; then                  # the same files for pc-cc, and the library beside them, as there is no /var/lib here
     files=out/card/pc
     cp -R "$c" "$files"
-    cp out/libc.so.1 "$files/lib/"
+    cp out/libc.so.1 out/libcompress.so.1 "$files/lib/"
     echo 'GROUP ( libc.so.1 libc-local.a )' > "$files/lib/libc.so"
+    echo 'GROUP ( libcompress.so.1 )' > "$files/lib/libz.so"
 fi
 gcc -O1 "-DTCC=\"$tcc/thumb-tcc\"" "-DSOS_CC=\"$sos/sdk/$files\"" ../apps/cc/cc.c tools/pc-cc.c -o out/card/pc-cc
 

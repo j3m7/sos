@@ -74,6 +74,7 @@ test-sdk cc="build-cc":
     SOS_SHARED= apps/tetris/tests/test.sh {{ quote(cc) }}
     SOS_SHARED= apps/irc/tests/test.sh {{ quote(cc) }}
     sdk/tests/self.sh {{ quote(cc) }}
+    sdk/tests/compress.sh {{ quote(cc) }}
     apps/tetris/tests/test.sh {{ quote(cc) }}
     apps/mail/tests/test.sh {{ quote(cc) }}
     apps/mail/tests/sync.sh {{ quote(cc) }}
