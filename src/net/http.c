@@ -625,6 +625,20 @@ static void write_text(shell_t *sh, const char *s, size_t len, bool msg) {
     put(sh, out, termtext_flush(&t, out));
 }
 
+// Not when the approved list wasn't used: the error has said so and why, and the root may be in it.
+void http_root_hint(shell_t *sh, const char *command, const http_req_t *r) {
+    const tls_stats_t *ts = http_tls_stats(r);
+    if (!ts || !ts->untrusted || ts->roots_unused)
+        return;
+    if (ts->untrusted_issuer[0]) {
+        shell_eprintf(sh, "%s: no trusted root for ", command);
+        write_text(sh, ts->untrusted_issuer, strlen(ts->untrusted_issuer), true);
+        shell_ewrite(sh, "\n", 1);
+    }
+    // The host whose chain failed (the last hop's).
+    shell_eprintf(sh, "%s: to trust its root, run 'tls roots add %s' as root (man tls)\n", command, r->url.host);
+}
+
 static void print_headers(shell_t *sh, const http_resp_t *p) {
     const char *s = p->hdr, *end = p->hdr + p->hdr_len;
     while (s < end) {
@@ -660,6 +674,7 @@ static bool http_job_end(shell_t *sh, http_job_t *j) {
     // The ending is a message: with `get`/`post` only the body goes down a pipe or into a file.
     if (r->state == HTTP_FAILED) {
         shell_eprintf(sh, "http: %s\n", http_error(r));
+        http_root_hint(sh, "http", r);
         shell_job_failed(sh);
     } else {
         const tls_stats_t *ts = http_tls_stats(r);

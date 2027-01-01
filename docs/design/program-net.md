@@ -76,7 +76,8 @@ a write's answer says that it was taken, not that it was sent. `CLOSE` waits up 
 doesn't.
 
 **`CONN_INFO`** gives the state (opening, clear, handshake, ready, ended, failed), `tls_error()`'s text,
-whether it is TLS 1.2, whether the dates went unchecked, and the server certificate's names. These
+whether it is TLS 1.2, whether the dates went unchecked, and the server certificate's names. Since 2027-01 also until
+when that is valid, how long the handshake took, and, when it failed for want of a trusted root, whose. These
 are texts from outside, already made one line by `tls_name_text()`; a program filters what it shows as
 it does the server's.
 
@@ -249,7 +250,7 @@ Every board run is asked for before, as [testing.md](../testing.md) has it.
   (`fshost_wake_on()`), so that core 0 sleeps while the program waits.
 - The session got a hook for a login that somebody else sends (`irc_io_t.login`). The mail program's needs the same.
 - While a connection opens, `POLL` for writing says when it is open or has failed. That is enough.
-- **Missing:** the board's time zone (the program shows UTC), and, for a certificate without a trusted root, whose it is:
+- **Missing** then: the board's time zone (the program shows UTC), and, for a certificate without a trusted root, whose it is (there since 2027-01):
   the built-in `irc` named it and said how to trust it, while `CONN_INFO` has only the error's words.
 
 **On a board** (dev-3, 2026-12-27, commit eb7340137, against a test server with a Let's Encrypt certificate; single runs): logged in with a stored

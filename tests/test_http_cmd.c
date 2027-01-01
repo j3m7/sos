@@ -369,6 +369,17 @@ TEST(no_connection) {
     run("get https://a/");
     expect("refused", "", "http: TLS handshake: the server's certificate has expired (or this board's clock is ahead) (-151)\n", true);
     CHECK_EQ(asked_len, 0);
+    stats.untrusted = true;
+    strcpy(stats.untrusted_issuer, "/CN=R\033[2J\xc2\x9b");       // the filter is the command's too
+    run("get https://a:8443/");
+    expect("no root", "", "http: TLS handshake: the server's certificate has expired (or this board's clock is ahead) (-151)\n"
+           "http: no trusted root for /CN=R.[2J.\nhttp: to trust its root, run 'tls roots add a' as root (man tls)\n", true);
+    stats.untrusted_issuer[0] = '\0';
+    run("get https://a/");
+    CHECK(strstr(err.text, "http: to trust its root") && !strstr(err.text, "no trusted root for"));
+    stats.roots_unused = "no SD card";
+    run("get https://a/");
+    CHECK(!strstr(err.text, "tls roots add"));
     serves(OK "\r\n", "");
     server.no_memory = true;
     run("head https://a/");
