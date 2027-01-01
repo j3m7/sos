@@ -14,3 +14,4 @@ Editor: edit
 Pager and pipes: more watch grep head tail tee wc
 Manual pages: man
 Lua: lua
+Python: python
