@@ -5083,6 +5083,61 @@ TEST(root_empties_the_area) {
     }
 }
 
+// A copy that is to go loses its last program while the writer rests, for an update or a trial: it is erased after that.
+TEST(erased_after_the_rest) {
+    for (int how = 0; how < 4; how++) {
+        writer_fresh();
+        native("native /var/bin/x");
+        load_all();
+        ends_at(0);
+        main_loop(100);
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(0));
+        if (how & 1)
+            codecopy_damaged((codearea_copy_t *)(uintptr_t)codearea_list(codecopy_area(), 0));
+        else
+            CHECK(!codecopy_empty());
+        main_loop(200);
+        CHECK(codearea_list(codecopy_area(), 0) != NULL);
+        trial = how & 2;
+        codecopy_rest(!trial);
+        ends_at(0);
+        unsigned was = erases;
+        main_loop(100);
+        CHECK(erases == was && codearea_list(codecopy_area(), 0));
+        if (trial)
+            trial = false;              // nobody says so
+        else
+            codecopy_rest(false);
+        main_loop(100);
+        CHECK(!codearea_list(codecopy_area(), 0));
+        nothing_held();
+    }
+}
+
+// The file is replaced while its code is copied: the writer stops, and the memory is free.
+TEST(replaced_while_it_is_copied) {
+    writer_fresh();
+    native("native /var/bin/x");
+    load_all();
+    ends_at(0);
+    CHECK(codearea_writing(codecopy_area()));
+    fs_remove(&FS_SYSTEM, "/var/bin/x");
+    put_version("/var/bin/x", 1, 0755);
+    now += 1000000;
+    native_poll();
+    CHECK(!codearea_writing(codecopy_area()) && !parts_at(0));
+    main_loop(100);
+    CHECK_EQ(copies_in(CODEAREA_GOOD), 0);
+    native("native /var/bin/x");
+    load_all();
+    CHECK_EQ(version_of(0), 1);
+    main_loop(100);
+    CHECK_EQ(copies_in(CODEAREA_GOOD), 1);
+    all_over();
+}
+
 // What was loaded right before that gets its copy afterwards, without another start.
 TEST(loaded_before_it_is_emptied) {
     writer_fresh();
@@ -5202,6 +5257,8 @@ static void with_copies(void) {
     RUN(private_code);
     RUN(root_empties_the_area);
     RUN(loaded_before_it_is_emptied);
+    RUN(erased_after_the_rest);
+    RUN(replaced_while_it_is_copied);
     RUN(it_cannot_be_written);
 #ifdef SOS_SHARED_LIBS
     RUN(copies_of_a_program_and_its_libraries);

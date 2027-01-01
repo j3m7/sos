@@ -38,9 +38,7 @@
 #include "core/settings.h"
 #include "core/shredrun.h"
 #include "core/wdog.h"
-#ifdef SOS_CODE_IN_FLASH
 #include "core/codeflash.h"
-#endif
 #ifdef SOS_UPDATE_INSTALL
 #include "core/updrun.h"
 #endif
@@ -147,10 +145,11 @@ static bool erase_at(uint32_t offset) {
     return flashslot_write(FLASHOP_SHRED, offset, NULL, 0) && is_blank(offset);
 }
 
-// The copies of programs' code: by what is in the flash, not by any list. Up to 75 s.
+// The copies of programs' code: by what is in the flash, not by any list. Up to 75 s. Also in an image that makes none: the one
+// before it may have.
 static bool erase_code(void) {
     bool all = true;
-#ifdef SOS_CODE_IN_FLASH
+#if PICO_FLASH_SIZE_BYTES >= CODEFLASH_END
     for (uint32_t at = CODEFLASH_OFFSET; at < CODEFLASH_END; at += FLASH_SECTOR_SIZE) {
         wdog_feed();
         if (!is_blank(at) && !erase_at(at))

@@ -15,6 +15,7 @@
 
 #define FILES 32u                       // whose keys are remembered
 #define PATIENCE_MS 10000u              // so long the writer waits for its budget before it gives the memory back
+#define LOOK_MS 1000u                   // how often it looks whether the path still has the file
 #define NEVER UINT64_MAX
 
 typedef struct {
@@ -31,6 +32,7 @@ typedef struct {
     codeload_has_t holds;               // the code that is being copied; none: nothing is
     bool look;                          // there may be a part without a copy
     uint64_t due_ms;                    // codearea_step()'s next
+    uint64_t look_ms;                   // is_there()'s
 } copies_t;
 static copies_t *all;
 static bool rests;
@@ -205,11 +207,20 @@ void codecopy_poll(void) {
         return;
     const bool rest = rests || flashop_holding();
     codearea_rest(&all->area, rest);
-    if (rest && all->holds.part.part)
-        give_up();
-    if (!rest && all->look && !all->holds.part.part && !codearea_emptying(&all->area))
+    if (rest) {
+        if (all->holds.part.part)
+            give_up();
+        all->due_ms = 0;                // what is to be erased may have become so meanwhile
+        return;
+    }
+    if (all->look && !all->holds.part.part && !codearea_emptying(&all->area))
         begin_one();
     const uint64_t now = time_us_64() / 1000;
+    if (all->holds.part.part && now >= all->look_ms) {
+        all->look_ms = now + LOOK_MS;
+        if (!is_there(all->holds.part.part->file))
+            give_up();                  // replaced, or the card is gone: nobody would start from this copy
+    }
     if (now >= all->due_ms) {
         uint8_t *buf = heap_alloc_reserved(HEAP_NATIVE, CODEAREA_SECTOR);      // SRAM: flash can't be read while it is written
         uint64_t due = now + CODEAREA_PACE_MS;
@@ -222,7 +233,7 @@ void codecopy_poll(void) {
         else if (all->holds.part.part && due != NEVER && due > now + PATIENCE_MS)
             give_up();
     }
-    if (all->look && !rest && !all->holds.part.part)
+    if (all->look && !all->holds.part.part)
         loop_due_now();
     else if (all->due_ms != NEVER)
         loop_due(all->due_ms * 1000);
