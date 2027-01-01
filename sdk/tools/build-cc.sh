@@ -12,7 +12,7 @@
 # in one part. The linker doesn't mix them, and what is made here has the default's. For comparisons SOS_CC_FORM=one makes a
 # compiler, in a directory of its own, whose default is one part; libc.sh and all the rest follow it.
 set -euo pipefail
-commit=3f89318573d88e32138ab246fb78f1339771b76a
+commit=3e2c51654924f9e0b8a9d7399e38c71722aed1da
 dir=${1:?usage: build-cc.sh <directory>}
 sdk=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 from=${SOS_TINYCC:-}
