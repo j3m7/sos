@@ -1,6 +1,6 @@
 SOS's own change, not from upstream: wolfSSH_ChannelGrowWindow(), which grows an open channel's
 receive window and its input buffer, carried as a patch to src/internal.c by
-cmake/wolfssh_patch.cmake (after wolfssh-kex-key-init.patch, whose lines it follows).
+cmake/wolfssh_patch.cmake.
 
 Why: wolfSSH gives every channel the context's window (wolfSSH_CTX_SetWindowPacketSize) and an
 input buffer of that size, fixed for the channel's life. SOS opens channels with a 4 KB window,
@@ -14,7 +14,7 @@ patched here. A candidate for upstream as it is.
 
 --- src/internal.c
 +++ src/internal.c
-@@ -9091,6 +9091,53 @@
+@@ -9980,6 +9980,53 @@
  }
  
  

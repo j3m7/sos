@@ -163,7 +163,7 @@ request's name and key; that callback can refuse the login. So:
 - `session_start()` and the SFTP start check the recorded user and key once more, and end the
   session if either is missing.
 
-wolfSSH (1.6.0, the pinned version) fixes the name at a connection's first request and
+wolfSSH (1.7.0, the pinned version) fixes the name at a connection's first request and
 disconnects a client that sends another, so the name can't change between the question and the
 signature. The design doesn't depend on that.
 
