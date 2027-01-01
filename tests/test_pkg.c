@@ -99,6 +99,7 @@ TEST(files_refused) {
 #define F(path) HEAD "file: " H0 " " path "\n"
     WHY(F("apps/foil/x/y.lua"), "");
     WHY(F("apps/foil/../geom/x"), "unsafe path");
+    WHY(F("lib/libfoil.so.1"), "a shared library in a package whose name doesn't begin with 'lib'");
     WHY(F("apps/foil//x"), "unsafe path");
     WHY(F("apps/foil/"), "unsafe path");
     WHY(F("/apps/foil/x"), "unsafe path");
@@ -113,6 +114,21 @@ TEST(files_refused) {
     WHY(F("man/a/b.txt"), "not a manual page's name");
     WHY(F("apps/foil/PKG"), "PKG lists itself");
     WHY(F("apps/foil/PKG.sig"), "PKG lists itself");
+#define L(name, file) "name: " name "\nversion: 1\nfile: " H0 " " file "\n"
+    WHY(L("libc", "lib/libc.so.1"), "");
+    WHY(L("libc", "lib/x86-64_2.so.10"), "");
+    WHY(L("libc", "lib/abcdefghijklmnopqrstuvwxyz.so.1"), "");
+    WHY(L("libc", "lib/abcdefghijklmnopqrstuvwxyza.so.1"), "not a shared library's name");
+    WHY(L("libc", "lib/libc.so"), "not a shared library's name");
+    WHY(L("libc", "lib/libc.so."), "not a shared library's name");
+    WHY(L("libc", "lib/libc.so.0"), "not a shared library's name");
+    WHY(L("libc", "lib/libc.so.01"), "not a shared library's name");
+    WHY(L("libc", "lib/libc.so.1.2"), "not a shared library's name");
+    WHY(L("libc", "lib/Libc.so.1"), "not a shared library's name");
+    WHY(L("libc", "lib/.so.1"), "not a shared library's name");
+    WHY(L("libc", "lib/a/libc.so.1"), "not a shared library's name");
+    WHY(L("libc", "lib/../libc.so.1"), "unsafe path");
+    WHY(L("libc", "apps/libc/x"), "a name with 'lib' in front is for a package with a shared library");
     WHY(HEAD ONE ONE, "files not in order");
     WHY(HEAD "file: " H0 " bin/foil\n" ONE, "files not in order");
     WHY(HEAD "file: 00 apps/foil/x\n", "bad file line");
@@ -386,7 +402,7 @@ TEST(a_recipe) {
     size_t n = pkgrecipe_head(&recipe, head);
     static const char want[] = "name: foil\nversion: 1.2\nabout: a: b\nneeds: files, tui >= 1.2\nboard: psram\n";
     CHECK(n == sizeof(want) - 1 && !memcmp(head, want, n));
-    CHECK(!strcmp(recipe.version, "1.2") && recipe.pkg.needs_n == 2 && !recipe.program[0] && !recipe.licences);
+    CHECK(!strcmp(recipe.version, "1.2") && recipe.pkg.needs_n == 2 && !recipe.programs && !recipe.licences);
     CHECK_EQ(pkgrecipe_takes(&recipe, "a.lua"), RECIPE_APP);
     CHECK_EQ(pkgrecipe_takes(&recipe, "sub/a.lua"), RECIPE_LEFT);
     CHECK_EQ(pkgrecipe_takes(&recipe, "ex1/a.json"), RECIPE_APP);
@@ -404,7 +420,7 @@ TEST(a_recipe) {
     CHECK(!pkgrecipe_unmet(&recipe, word));
     RECIPE("name: tetris\nversion: 1.0.0\nbin: tetris sdk/out/tetris\ntree: sdk/out/card/licences\n"
            "source: apps/tetris=. LICENSE\nsource-with: cc", "");
-    CHECK(!strcmp(recipe.program, "tetris") && recipe.licences);
+    CHECK(recipe.programs == 1 && !strcmp(recipe.program[0], "tetris") && recipe.licences);
 }
 
 TEST(recipes_refused) {
@@ -424,7 +440,15 @@ TEST(recipes_refused) {
     RECIPE("name: foil\nversion: 1\nfiles: *\nnot: *.c\n", "'not' takes names, without wildcards");
     RECIPE("name: foil\nversion: 1\nbin: -x a\n", "bin: not a name that can be typed");
     RECIPE("name: foil\nversion: 1\nbin: x\n", "bin: not a name and a file");
+    RECIPE("name: libfoil\nversion: 1\n", "a name with 'lib' in front is for a package with a shared library");
     RECIPE("name: foil\nversion: 1\nbin: x a b\n", "bin: not a name and a file");
+    RECIPE("name: foil\nversion: 1\nbin: x a -y b\n", "bin: not a name that can be typed");
+    RECIPE("name: foil\nversion: 1\nbin: x a x b\n", "bin: the same name twice");
+    RECIPE("name: foil\nversion: 1\nbin: x a y b z c\n", "bin: more than two programs");
+    static const char two[] = "name: cc\nversion: 1\nbin: cc sdk/out/cc  cc.static sdk/out/cc.static\n";
+    unsigned line;
+    CHECK(!pkgrecipe_read(two, sizeof two - 1, &recipe, &line));
+    CHECK(recipe.programs == 2 && !strcmp(recipe.program[0], "cc") && !strcmp(recipe.program[1], "cc.static"));
     RECIPE("name: foil\nversion: 1\ntree: sdk/out/card/var/cc\n",
            "its tree is made by a build on a computer: pack it there");
     char big[PKGRECIPE_MAX + 2];

@@ -45,6 +45,8 @@ static const char *read_line(pkgrecipe_t *r, const char *s, size_t n) {
     unsigned key = 0;
     while (key < RECIPE_KEYS && (strlen(keys[key]) != k || memcmp(keys[key], s, k) != 0))
         key++;
+    if (k == 3 && !memcmp(s, "lib", 3))
+        return "a shared library is made by a build on a computer: pack it there";
     if (key == RECIPE_KEYS || n < k + 2 || s[k + 1] != ' ')
         return "unknown line";
     if (r->value[key])
@@ -62,17 +64,22 @@ static const char *read_line(pkgrecipe_t *r, const char *s, size_t n) {
     return NULL;
 }
 
-// "<name to type> <file>": where a computer's build puts the file is of no use here.
+// "<name to type> <file>", once or twice: where a computer's build puts the file is of no use here.
 static const char *read_program(pkgrecipe_t *r) {
     char word[PKG_PATH_MAX + 1];
     size_t at = 0;
-    if (!next_word(r, RECIPE_BIN, &at, word))
-        return NULL;
-    if (strlen(word) >= sizeof(r->program) || !byname_name_ok(word))
-        return "bin: not a name that can be typed";
-    strcpy(r->program, word);
-    return next_word(r, RECIPE_BIN, &at, word) && !next_word(r, RECIPE_BIN, &at, word) ? NULL
-                                                                                      : "bin: not a name and a file";
+    while (next_word(r, RECIPE_BIN, &at, word)) {
+        if (r->programs == PKGRECIPE_PROGRAMS)
+            return "bin: more than two programs";
+        if (strlen(word) >= sizeof(r->program[0]) || !byname_name_ok(word))
+            return "bin: not a name that can be typed";
+        if (r->programs && !strcmp(r->program[0], word))
+            return "bin: the same name twice";
+        strcpy(r->program[r->programs++], word);
+        if (!next_word(r, RECIPE_BIN, &at, word))
+            return "bin: not a name and a file";
+    }
+    return NULL;
 }
 
 size_t pkgrecipe_head(const pkgrecipe_t *r, char *out) {
@@ -114,6 +121,8 @@ const char *pkgrecipe_read(const char *text, size_t len, pkgrecipe_t *r, unsigne
         return "about or needs is too long";
     unsigned at_line, words = 0;                    // at_line: of r->head, which nobody has
     const char *why = pkg_read_head(r->head, pkgrecipe_head(r, r->head), &r->pkg, &at_line);
+    if (!why && pkg_name_library(r->pkg.name))      // a recipe has no line for a library: what it makes could never be installed
+        why = "a name with 'lib' in front is for a package with a shared library";
     if (!why && r->len[RECIPE_VERSION] >= sizeof(r->version))
         why = "bad version";
     if (!why)

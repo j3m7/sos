@@ -72,19 +72,19 @@ grep -q 'raise the version' "$d/err"
 # Source packages (source, source-with), with two small apps in a repository of their own: what is in them, and that the
 # one that leans on the other's is refused without it, or with another one than it was built from.
 top=$d/top
-mkdir -p "$top"/apps/{lib,game} "$top/sdk" "$top/made"
+mkdir -p "$top"/apps/{base,game} "$top/sdk" "$top/made"
 cp "$pack" "$top/apps/pack.py"
-echo 'int lib;' > "$top/sdk/lib.c"
+echo 'int base;' > "$top/sdk/base.c"
 echo 'int game;' > "$top/apps/game/game.c"
-echo 'lib' > "$top/apps/lib/README.md"
+echo 'base' > "$top/apps/base/README.md"
 echo 'game' > "$top/apps/game/README.md"
-printf '%s\n' 'name: lib' 'version: 1.2.0' 'bin: lib made/lib' 'source: apps/lib/README.md=README.md sdk made/tree/=sdk/tree' > "$top/apps/lib/PKG.in"
-printf '%s\n' 'name: game' 'version: 1.0.0' 'bin: game made/game' 'source: apps/game=.' 'source-with: lib' > "$top/apps/game/PKG.in"
+printf '%s\n' 'name: base' 'version: 1.2.0' 'bin: base made/base' 'source: apps/base/README.md=README.md sdk made/tree/=sdk/tree' > "$top/apps/base/PKG.in"
+printf '%s\n' 'name: game' 'version: 1.0.0' 'bin: game made/game' 'source: apps/game=.' 'source-with: base' > "$top/apps/game/PKG.in"
 git -C "$top" init -q
 git -C "$top" add apps sdk
 mkdir "$top/made/tree"
 echo 'made' > "$top/made/tree/t.c"
-echo 'a program' | tee "$top/made/lib" > "$top/made/game"
+echo 'a program' | tee "$top/made/base" > "$top/made/game"
 small() { "$top/apps/pack.py" --out "$d/small" "$@"; }
 refused() {     # <what it says> <app>...
     local says=$1
@@ -95,17 +95,43 @@ refused() {     # <what it says> <app>...
         exit 1
     fi
 }
-refused 'pack lib first' game
+refused 'pack base first' game
 [[ ! -e $d/small/game-1.0.0.tgz ]] || { echo "packed without the rest of its source"; exit 1; }
 small > /dev/null
 [[ $(tar tzf "$d/small/game-1.0.0-source.tgz" | LC_ALL=C sort | xargs) == \
    'game-1.0.0-source/PKG.in game-1.0.0-source/README.md game-1.0.0-source/game.c' ]]
-[[ $(tar tzf "$d/small/lib-1.2.0-source.tgz" | LC_ALL=C sort | xargs) == \
-   'lib-1.2.0-source/README.md lib-1.2.0-source/sdk/lib.c lib-1.2.0-source/sdk/tree/t.c' ]]
+[[ $(tar tzf "$d/small/base-1.2.0-source.tgz" | LC_ALL=C sort | xargs) == \
+   'base-1.2.0-source/README.md base-1.2.0-source/sdk/base.c base-1.2.0-source/sdk/tree/t.c' ]]
 [[ $(tar xzOf "$d/small/game-1.0.0-source.tgz" game-1.0.0-source/README.md) == \
-   *'This is game-1.0.0-source.'*' in lib-1.2.0-source.tgz,'* ]]
-echo 'int lib = 1;' > "$top/sdk/lib.c"
-touch "$top/made/lib" "$top/made/game"
+   *'This is game-1.0.0-source.'*' in base-1.2.0-source.tgz,'* ]]
+echo 'int base = 1;' > "$top/sdk/base.c"
+touch "$top/made/base" "$top/made/game"
 small game > /dev/null                          # there already: its source is what it was built from
 rm "$d"/small/game-*
 refused 'raise the version' game
+
+# A shared library: in lib/, in a package whose name begins with "lib", and in no other.
+# two programs, each with its file
+cp "$top/apps/base/PKG.in" "$d/base.in"
+echo 'another' > "$top/made/base.static"
+rm -rf "$d/small"
+sed -i 's,^bin: .*,bin: base made/base base.static made/base.static,' "$top/apps/base/PKG.in"
+small base > /dev/null
+[[ $(tar tzf "$d/small/base-1.2.0.tgz" | xargs) == 'apps/base/PKG bin/base bin/base.static' && \
+   $(tar xzOf "$d/small/base-1.2.0.tgz" bin/base.static) == another ]]
+for bad in 'base made/base base.static' 'base made/base base made/base' 'a made/base b made/base c made/base'; do
+    sed -i "s,^bin: .*,bin: $bad," "$top/apps/base/PKG.in"
+    refused 'bad bin' base
+done
+cp "$d/base.in" "$top/apps/base/PKG.in"
+
+mkdir "$top"/apps/{libbase,libnone}
+echo 'code' > "$top/made/libbase.so.1"
+printf '%s\n' 'name: libbase' 'version: 1.0.0' 'lib: libbase.so.1 made/libbase.so.1' > "$top/apps/libbase/PKG.in"
+printf '%s\n' 'name: libnone' 'version: 1.0.0' 'bin: none made/base' > "$top/apps/libnone/PKG.in"
+git -C "$top" add apps
+small libbase > /dev/null
+[[ $(tar tzf "$d/small/libbase-1.0.0.tgz" | xargs) == 'apps/libbase/PKG lib/libbase.so.1' ]]
+refused "begins with 'lib' exactly when" libnone
+sed -i 's/^lib: libbase.so.1/lib: libbase.so/' "$top/apps/libbase/PKG.in"
+refused "not a shared library's name" libbase

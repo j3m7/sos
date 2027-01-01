@@ -36,11 +36,13 @@ typedef struct {
     uint8_t needs_n;
     pkg_need_t needs[PKG_NEEDS_MAX];
     unsigned files;                 // "file:" lines, at least 1
+    bool library;                   // one of them is in lib/: pkg_read() makes sure that the name says so too
 } pkg_t;
 
 typedef struct {
     uint8_t sha256[32];
-    char path[PKG_PATH_MAX + 1];    // "apps/<name>/...", "bin/<name to type>" or "man/<topic>.txt"
+    char path[PKG_PATH_MAX + 1];    // "apps/<name>/...", "bin/<name to type>", "man/<topic>.txt"
+                                    // or "lib/<name>.so.<number>"
 } pkg_file_t;
 
 // Read the PKG file `text`. NULL, or why it can't be used (static text), with *line the line it is in.
@@ -66,6 +68,9 @@ bool pkg_next_offer(const char *text, size_t len, size_t *at, unsigned *line, pk
                     const char **why);
 
 bool pkg_name_ok(const char *name);
+// Whether a package of this name has a shared library (docs/design/packages.md §4): its name begins with "lib", and no other's
+// does. So a need says it too, and the index, and root alone installs it.
+bool pkg_name_library(const char *name);
 bool pkg_version_read(const char *s, size_t n, pkg_version_t *v);
 int pkg_version_cmp(const pkg_version_t *a, const pkg_version_t *b);     // < 0, 0, > 0
 const char *pkg_version_text(const pkg_version_t *v, char buf[PKG_VERSION_TEXT]);

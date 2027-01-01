@@ -192,8 +192,9 @@ static bool begin_look(shell_t *sh, job_t *j) {
 }
 
 static bool make(shell_t *sh, job_t *j) {
-    char line[sizeof("make ") + PKG_NAME_MAX];  // by its name: the Makefile's first target may be another
-    snprintf(line, sizeof(line), "make %s", j->recipe.program);
+    char line[sizeof("make") + PKGRECIPE_PROGRAMS * (PKG_NAME_MAX + 1)] = "make";     // by name: the Makefile's first target may be another
+    for (unsigned i = 0; i < j->recipe.programs; i++)
+        strcat(strcat(line, " "), j->recipe.program[i]);
     const char *bad = NULL;
     shell_sub_result_t r;
     if (!j->line_runs) {
@@ -301,13 +302,13 @@ static bool looked(shell_t *sh, job_t *j) {
     j->walking = false;
     if (pkgrecipe_unmet(&j->recipe, j->from))
         return give_up(sh, j, j->from, "PKG.in names it, and there is no such file");
-    if (j->recipe.program[0]) {
-        snprintf(j->from, sizeof(j->from), "%s/%s", j->dir, j->recipe.program);
+    for (unsigned i = 0; i < j->recipe.programs; i++) {
+        snprintf(j->from, sizeof(j->from), "%s/%s", j->dir, j->recipe.program[i]);
         fs_err_t err = fs_stat(j->who, j->from, &j->st);
         if (err == FS_NOENT)
             return give_up(sh, j, j->from, "not built yet ('make' in that directory)");
         const char *why = err != FS_OK ? fs_strerror(err) : j->st.kind != FS_KIND_FILE ? "not a file"
-                                                          : add(j, "bin/", j->recipe.program, false);
+                                                          : add(j, "bin/", j->recipe.program[i], false);
         if (why)
             return give_up(sh, j, j->from, why);
         if (!j->sub && j->newest_name[0] && fs_time_after(j->newest, j->st.mtime)) {     // sub: make has judged
@@ -595,7 +596,7 @@ static bool write_files(shell_t *sh, job_t *j) {
 
 // What comes after the key: make, or the first look. False: it has ended.
 static bool begin_work(shell_t *sh, job_t *j) {
-    if (!j->build || !j->recipe.program[0])
+    if (!j->build || !j->recipe.programs)
         return begin_look(sh, j);
     if (strlen(j->dir) >= sizeof(j->line_cwd))
         return give_up(sh, j, j->dir, "path too long to work in");

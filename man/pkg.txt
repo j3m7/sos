@@ -51,6 +51,14 @@ WHERE
     don't mix: what a package needs must be in the same place. 'pkg list'
     shows yours, then the system's.
 
+    Shared libraries are the exception: native programs find them in
+    /var/lib, whoever starts them. A package whose name begins with 'lib'
+    has one, and only root installs it, for everybody. If a package of yours
+    needs one that isn't there or is too old, pkg says so and installs
+    nothing. An update never takes a library away. Removing one is refused
+    while a package of the system needs it; programs in homes that need it
+    won't start any more.
+
     An app keeps no data in its directory: an update or a removal deletes
     all of it.
 
@@ -118,6 +126,8 @@ MAKING ONE
     packs, on a board that has 'make'. <file> is where a computer's build has
     it. 'pkg pack' takes the program as it is, but refuses one that is older
     than a .c, .h or .S file there.
+    Two programs are one line, 'bin: <name> <file> <name> <file>', and one
+    'make' of both.
     'tree: sdk/out/card/licences' adds the licences that have to go with the
     program, from the package cc, which has to be installed.
 
@@ -156,7 +166,9 @@ REMOVING
 
 STOPPED HALFWAY
     Up to the last step, an error, Ctrl-C or a power cut leaves the version
-    before as it was; packages the same run had finished stay installed. In
+    before as it was; packages the same run had finished stay installed.
+    A program or library that is in use is waited for, 5 seconds, and then
+    nothing is changed: end what uses it, and try again. In
     the last step, a few renames, the old version may be out and the new one
     not all in: the next 'pkg install', 'update' or 'remove' finishes that
     first, or throws the new one away if the old one is in use, and says so.
