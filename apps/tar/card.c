@@ -17,6 +17,7 @@
 #include "files/openfiles_abi.h"
 #include "fs/fs.h"
 
+#ifdef __arm__                          // the host tests have their own (tests/tar_program.c)
 int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     register uintptr_t r0 __asm__("r0") = a;
     register uintptr_t r1 __asm__("r1") = b;
@@ -26,6 +27,7 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     __asm__ volatile("svc #0" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r12) : "memory");
     return (int)r0;
 }
+#endif
 
 static int on(int number, const char *path, uintptr_t c, uintptr_t d) {
     return sos(number, (uintptr_t)path, strlen(path), c, d);
@@ -43,6 +45,16 @@ static bool same_card(uint32_t now) {
     return !other_card;
 }
 
+// What was open before a change of the card answers afterwards as on a card that fails: asked whether it is that.
+static bool moved_card(void) {
+    sos_stat_t st;
+    return other_card || (sos(SOS_CALL_STAT, (uintptr_t)"/", 1, (uintptr_t)&st, sizeof st) >= 0 && !same_card(st.card));
+}
+
+// Before anything is opened: what is opened later and answers without naming its card is on this one or fails.
+void card_begin(void) { (void)moved_card(); }
+
+// FS_NOCARD: another card than it began on.
 static fs_err_t err_of(int answer) {
     static const struct { int16_t number; uint8_t err; } ERRORS[] = {
         { SOS_ENOENT, FS_NOENT }, { SOS_EEXIST, FS_EXIST }, { SOS_ENOTDIR, FS_NOTDIR }, { SOS_EISDIR, FS_ISDIR },
@@ -52,6 +64,8 @@ static fs_err_t err_of(int answer) {
     };
     if (answer >= 0)
         return FS_OK;
+    if ((answer == -SOS_EIO || answer == -SOS_ESTALE || answer == -SOS_EBADF) && moved_card())
+        return FS_NOCARD;
     for (size_t i = 0; i < sizeof ERRORS / sizeof *ERRORS; i++)
         if (ERRORS[i].number == -answer)
             return ERRORS[i].err;
@@ -66,6 +80,7 @@ const char *fs_strerror(fs_err_t err) {
         [FS_ACCES] = "permission denied", [FS_BUSY] = "in use by another command", [FS_NOSPC] = "the card is full",
         [FS_NFILE] = "too many files open at once", [FS_NAMETOOLONG] = "name too long", [FS_INVAL] = "invalid name",
         [FS_IO] = "the card failed a read or write (sd shows the counts)",
+        [FS_NOCARD] = FILES_CARD_CHANGED,
         [FS_NOMEM] = "not enough memory for the file system", [FS_STALE] = "The file/directory object is invalid",
         [FS_REVOKED] = "the file was changed or removed meanwhile: open it again",
         [FS_ROFS] = "the card is read-only after an error: sd unmount, then sd mount",
@@ -87,7 +102,7 @@ static fs_err_t status(int number, uintptr_t what, uintptr_t len, sos_stat_t *st
                                      : sos(number, what, len, (uintptr_t)st, sizeof *st);
     if (n < 0)
         return err_of(n);
-    return st->bytes == sizeof *st && same_card(st->card) ? FS_OK : FS_STALE;
+    return st->bytes == sizeof *st && same_card(st->card) ? FS_OK : FS_NOCARD;
 }
 
 static fs_err_t stat_at(const char *path, sos_stat_t *st) {
@@ -103,11 +118,24 @@ static uint8_t kind_of(uint32_t mode) {
     }
 }
 
+// The calls have one number for a file that isn't there and for a directory on the way.
+static bool parent_missing(const char *path) {
+    const char *slash = strrchr(path, '/');
+    sos_stat_t st;
+    return slash && slash > path && sos(SOS_CALL_STAT, (uintptr_t)path, (uintptr_t)(slash - path), (uintptr_t)&st, sizeof st) == -SOS_ENOENT;
+}
+
 static fs_err_t open_as(fs_file_t *f, const char *path, uint32_t flags) {
     int n = on(SOS_CALL_OPEN, path, flags, FS_MODE_FILE_PRIVATE);
     memset(f, 0, sizeof *f);
     f->part.cookie = n < 0 ? 0 : (uint32_t)n + 1;
-    return err_of(n);
+    fs_err_t err = err_of(n);
+    return err == FS_NOENT && parent_missing(path) ? FS_NOPATH : err;
+}
+
+// The calls take seconds of 32 bits: a date outside them must not become another one. The card holds fewer still, and says so.
+static const fs_time_t *sayable(const fs_time_t *date) {
+    return date && date->sec >= 0 && date->sec <= UINT32_MAX ? date : NULL;
 }
 
 // Only to read: what these programs write, files_open_new() makes.
@@ -115,15 +143,7 @@ fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned 
     (void)who;
     if (flags != FS_O_READ)
         return FS_INVAL;
-    fs_err_t err = open_as(f, path, SOS_O_RDONLY);
-    // The call has one number for a file and for a directory on the way that isn't there.
-    const char *slash = strrchr(path, '/');
-    if (err == FS_NOENT && slash && slash > path) {
-        sos_stat_t st;
-        if (err_of(sos(SOS_CALL_STAT, (uintptr_t)path, (uintptr_t)(slash - path), (uintptr_t)&st, sizeof st)) == FS_NOENT)
-            err = FS_NOPATH;
-    }
-    return err;
+    return open_as(f, path, SOS_O_RDONLY);
 }
 
 fs_err_t fs_read(fs_file_t *f, void *buf, size_t n, size_t *got) {
@@ -185,6 +205,7 @@ static fs_err_t close_as(fs_file_t *f, const fs_time_t *date, uint32_t mode) {
         return FS_STALE;
     uintptr_t n = (uintptr_t)number_of(f);
     fs_err_t err = FS_OK, closed;
+    date = sayable(date);
     if ((f->flags & MADE) && mode == SOS_MODE_KEEP)
         err = fs_file_id(f, &private_one);
     if (date || mode != SOS_MODE_KEEP) {
@@ -346,7 +367,7 @@ fs_err_t extract_dir_make(const fs_cred_t *who, const char *path, bool is_privat
         *id = (fs_id_t){ st.ino, st.gen };
         if (!same_card(st.card)) {      // made on a card that isn't this one's: it goes again
             on(SOS_CALL_RMDIR, path, 0, 0);
-            *look = FS_STALE;
+            *look = FS_NOCARD;
         }
     }
     return *look;
@@ -368,6 +389,7 @@ static extract_ours_t ours_by(fs_err_t err) {
 extract_ours_t extract_dir_finish(const fs_cred_t *who, const char *path, const fs_id_t *id, const fs_time_t *date, unsigned mode) {
     (void)who;
     sos_attr_if_t a = the_one(id);
+    date = sayable(date);
     if (date) {
         a.sec = (uint32_t)date->sec;
         a.nsec = date->nsec;
@@ -429,6 +451,8 @@ fs_err_t extract_part_place(const fs_cred_t *who, const char *part, const char *
                             extract_ours_t *ours) {
     (void)who, (void)id, (void)look;    // the mark knows which file it is
     fs_err_t err = rename_mine(part, dest, replace ? 0 : SOS_RENAME_NEW, NULL);
+    if (err == FS_NOENT)                // the file, or the directory it is to come to
+        err = parent_missing(dest) ? FS_NOPATH : FS_REVOKED;
     *ours = err == FS_REVOKED ? EXTRACT_OTHER : EXTRACT_OURS;
     return err;
 }

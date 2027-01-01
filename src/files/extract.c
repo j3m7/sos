@@ -860,9 +860,9 @@ static void next(extract_t *x, extract_stage_t stage) {
     x->placing = true;
 }
 
-// EXTRACT_PLACE: the entry's directories, then its own, or its .part opened.
 #define AGAIN "something is in the way again"
 
+// EXTRACT_PLACE: the entry's directories, then its own, or its .part opened.
 static void place(shell_t *sh, extract_t *x) {
     const extract_entry_t *e = &x->entry;
     const char *name = e->name;

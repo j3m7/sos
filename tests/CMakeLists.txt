@@ -3115,6 +3115,88 @@ target_include_directories(test_tar PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${
 target_compile_definitions(test_tar PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=4200)
 target_link_libraries(test_tar PRIVATE zlib_host)
 add_test(NAME tar COMMAND test_tar)
+# The programs tar and unzip (apps/tar), each a module that tests/tar_program.c loads: today's suites of the two commands over them,
+# with the calls served by the firmware's files/openfiles.c.
+set(TAR_PROGRAM_SRC ${SOS_ROOT}/apps/tar/host.c ${SOS_ROOT}/apps/tar/card.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/tar_parse.c
+    ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/progline.c
+    ${SOS_ROOT}/src/time/tzshow.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
+set_target_properties(zlib_host PROPERTIES POSITION_INDEPENDENT_CODE ON)
+function(sos_tar_program name define)
+    add_library(${name}_program MODULE ${TAR_PROGRAM_SRC} ${ARGN})
+    target_include_directories(${name}_program PRIVATE ${SOS_ROOT}/apps/tar ${SOS_ROOT} ${SOS_ROOT}/src)
+    target_compile_definitions(${name}_program PRIVATE SOS_PROGRAM ${define})
+    set_target_properties(${name}_program PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+    target_link_options(${name}_program PRIVATE -Wl,-Bsymbolic)
+    set_source_files_properties(${SOS_ROOT}/apps/tar/host.c PROPERTIES COMPILE_OPTIONS -Dget_rand_64=program_rand_64)
+    target_link_libraries(${name}_program PRIVATE zlib_host)
+endfunction()
+sos_tar_program(tar TAR ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_create.c
+    ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c)
+sos_tar_program(unzip UNZIP ${SOS_ROOT}/src/files/unzip.c ${SOS_ROOT}/src/files/zip_parse.c)
+get_target_property(TAR_TEST_SRC test_tar SOURCES)
+add_executable(test_tar_program ${TAR_TEST_SRC} tar_program.c ${SOS_ROOT}/src/files/openfiles.c)
+target_include_directories(test_tar_program PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_tar_program PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=4200 SOS_TAR_PROGRAM="$<TARGET_FILE:tar_program>")
+target_link_libraries(test_tar_program PRIVATE zlib_host ${CMAKE_DL_LIBS})
+set_target_properties(test_tar_program PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(test_tar_program tar_program)
+# Not of a program, which has no job steps, no log, no share of the board's heap and no say after a Ctrl-C: tests that count those,
+# or that put something between two steps at a fixed one. What they are for, test_tar.c's program_... tests ask at every call.
+set(TAR_BUILT_IN_ONLY
+    a_card_changed_and_a_stop_while_directories_are_dated_is_the_cards_change
+    a_card_changed_while_directories_are_dated_is_a_stop
+    c_to_the_output_past_a_skipped_path
+    c_to_the_output_stopped
+    cf_depth_and_name_limits
+    cf_draws_a_progress_line_and_says_its_rate
+    cf_leaves_another_file_in_the_temporarys_place
+    cf_skips
+    cf_stops
+    cf_stops_when_the_card_changes_and_deletes_nothing
+    czf_round_trip
+    one_log_line_at_the_end
+    stops_leave_no_part
+    tf_is_paced_by_the_terminal
+    usage_dirs_memory_one_at_a_time
+    x_and_c_change_a_protected_path_as_the_console
+    x_from_a_failed_pipe_leaves_no_part
+    x_from_a_pipe_usage_and_memory
+    x_over_what_is_there_as_gnu_tar
+    xf_a_card_change_at_any_piece_leaves_a_whole_file
+    xf_a_deep_file_whose_name_is_taken_meanwhile_is_still_moved_or_removed
+    xf_a_deep_files_temporary_stays_private_until_it_is_in_place
+    xf_a_file_whose_cut_temporary_would_be_itself_comes_through_the_target
+    xf_asks_for_a_files_directory_once
+    xf_asks_the_card_three_times_for_a_directory_at_the_end
+    xf_dates_directories_when_stopped
+    xf_draws_a_progress_line_on_a_terminal
+    xf_finds_a_directory_it_no_longer_remembers
+    xf_gives_a_directory_made_on_the_way_its_entrys_mode
+    xf_looks_names_up_few_times
+    xf_puts_only_the_file_it_wrote_in_place_from_the_target_directory
+    xf_records_the_temporary_it_makes_in_a_protected_target
+    xf_remembers_at_most_the_boards_default
+    xf_remembers_paths_across_blocks
+    xf_says_nothing_of_a_directory_it_may_not_look_at
+    xf_sets_a_files_mode_as_it_closes_it
+    xf_sets_the_mode_of_a_directory_made_before_when_the_pool_is_full
+    xf_skips_a_directory_whose_identity_it_cannot_read
+    xf_stopped_after_an_error_keeps_the_errors_reason
+    xf_stopped_at_any_piece_leaves_a_whole_file
+    xf_stopped_dates_sixteen_directories_and_leaves_the_rest_as_made
+    xf_stopped_finishes_only_the_directories_it_made
+    xf_stopped_finishes_the_directory_under_way_only_if_it_is_the_one_it_made
+    xf_stopped_says_in_the_log_only_what_it_left
+    xf_stopped_with_the_pool_full_asks_the_card_no_more_than_for_sixteen
+    xf_stops_when_the_card_changes_and_deletes_nothing
+    xf_takes_a_directory_made_on_the_way_without_its_identity_as_one_that_was_there
+    xf_takes_deep_names_a_directory_at_a_time)
+set(TAR_AT_EACH_CALL program_stopped_at_each_call_leaves_whole_files program_stopped_at_each_call_leaves_the_old_archive_or_the_new
+    program_changes_nothing_on_another_card program_leaves_what_somebody_puts_there_meanwhile)
+add_test(NAME tar_program COMMAND test_tar_program --except ${TAR_BUILT_IN_ONLY} ${TAR_AT_EACH_CALL})
+foreach (each ${TAR_AT_EACH_CALL})
+    add_test(NAME tar_${each} COMMAND test_tar_program ${each})
+endforeach()
 # tar x at other `mem limit tar` counts (test builds only, #1111 phase 1c).
 add_executable(test_tar_limits ${SOS_ROOT}/src/core/loopwake.c test_tar.c ${SOS_ROOT}/src/files/extract.c ${SOS_ROOT}/src/files/extract_card.c ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tar_create.c
     ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_parse.c
@@ -3165,6 +3247,22 @@ target_include_directories(test_unzip PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs 
 target_compile_definitions(test_unzip PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=300)
 target_link_libraries(test_unzip PRIVATE zlib_host)
 add_test(NAME unzip COMMAND test_unzip)
+add_executable(test_unzip_program test_unzip.c ${UNZIP_SRC} tar_program.c ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/rm_cwd.c stub_rm_cwd.c)
+target_include_directories(test_unzip_program PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_unzip_program PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=300 SOS_TAR_PROGRAM="$<TARGET_FILE:unzip_program>")
+target_link_libraries(test_unzip_program PRIVATE zlib_host ${CMAKE_DL_LIBS})
+set_target_properties(test_unzip_program PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(test_unzip_program unzip_program)
+set(UNZIP_BUILT_IN_ONLY                 # as TAR_BUILT_IN_ONLY
+    a_card_changed_while_directories_are_dated_is_a_stop
+    a_files_mode_comes_with_its_close
+    a_stop_or_a_failure_while_replacing
+    deep_names_a_directory_at_a_time
+    finishes_only_the_directory_it_made
+    stopped_and_short_of_room
+    stopped_dates_sixteen_directories_and_leaves_the_rest_as_made
+    takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity)
+add_test(NAME unzip_program COMMAND test_unzip_program --except ${UNZIP_BUILT_IN_ONLY})
 
 # src/man/man_topic.c: manual page topics, and the topic a file in /sys/man holds (Tab after `man`).
 add_executable(test_man_topic test_man_topic.c ${SOS_ROOT}/src/man/man_topic.c)
@@ -3962,7 +4060,7 @@ endforeach()
 # program that links files.c without either fails to build.
 foreach(t test_cred test_cmp test_find test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
           test_sftp_fs test_sshd_authlog test_sshd_write_wait test_sshd_err
-          test_tail test_tar test_tar_limits test_tar_psram test_unzip replay_unzip fuzz_unzip
+          test_tail test_tar test_tar_program test_tar_limits test_tar_psram test_unzip replay_unzip fuzz_unzip
           test_wolfssh_host replay_sftp_fs
           fuzz_sftp_fs replay_sshd_tcp fuzz_sshd_tcp ssh_replay_check replay_sftp fuzz_sftp
           replay_ssh fuzz_ssh
@@ -4004,8 +4102,10 @@ target_sources(test_tail PRIVATE stub_shell_waits.c)
 target_sources(test_tar_limits PRIVATE stub_shell_waits.c)
 target_sources(test_tar_psram PRIVATE stub_shell_waits.c)
 target_sources(test_tar PRIVATE stub_shell_waits.c)
+target_sources(test_tar_program PRIVATE stub_shell_waits.c)
 target_sources(test_tz_install PRIVATE stub_shell_waits.c)
 target_sources(test_unzip PRIVATE stub_shell_waits.c)
+target_sources(test_unzip_program PRIVATE stub_shell_waits.c)
 target_sources(replay_unzip PRIVATE stub_shell_waits.c)
 if (SOS_FUZZ)
     target_sources(fuzz_unzip PRIVATE stub_shell_waits.c)

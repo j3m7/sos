@@ -65,7 +65,7 @@ uint64_t shell_now_us(void) { return time_us_64(); }
 // A step ends when the progress line may be due.
 bool loop_step_more(uint64_t t0, uint64_t now, uint64_t budget, unsigned rounds) {
     (void)rounds;
-    return now - t0 < budget;
+    return now - t0 < budget && !files_card_changed(0);      // that is asked at each step's beginning
 }
 
 static const char *zone(void) { return getenv("TZ"); }
@@ -239,14 +239,23 @@ void shell_run_job(shell_t *sh, shell_job_fn fn, void *arg) {
 
 void shell_job_failed(shell_t *sh) { sh->job.failed = true; }
 
+#ifndef __arm__
+__attribute__((visibility("default"))) int program_main(int argc, char **argv);
+#define main program_main              // the host tests' (tests/tar_program.c)
+#endif
 int main(int argc, char **argv) {
     if (sos(SOS_CALL_GETCWD, (uintptr_t)shell.cwd, sizeof shell.cwd, 0, 0) < 0) {
         shell_eprintf(&shell, "%s: no working directory\n", argv[0]);
         return 1;
     }
     tzshow_source(zone);
+    card_begin();
     COMMAND[0].runv(&shell, argc, argv);
     while (step && step(&shell, job, false)) {}
+    if (!shell.job.failed && files_card_changed(0)) {       // seen with the last directory's date, when no step came after
+        say_all(&shell, "stopped: ", FILES_CARD_CHANGED, NULL);
+        shell_job_failed(&shell);
+    }
     flush();
     return shell.job.misused ? 2 : shell.job.failed;
 }
