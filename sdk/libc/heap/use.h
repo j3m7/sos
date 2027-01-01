@@ -15,4 +15,9 @@ struct __sos_use {
 } __attribute__((aligned(8)));
 extern __attribute__((visibility("hidden"))) struct __sos_use __sos_use;
 
+// sbrk() for malloc(), which may have another way when there is no more: nobody is told of it. When it has none it says so to SOS with
+// __refused(0), for what __sbrk() refused last, or __refused(UINT32_MAX) for more than any program can have.
+__attribute__((visibility("hidden"))) void *__sbrk(intptr_t more);
+__attribute__((visibility("hidden"))) void __refused(uint32_t to);
+
 #endif
