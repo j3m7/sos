@@ -51,7 +51,8 @@ static void show(shell_t *sh) {
     address_text(a, prefix, address, sizeof(address));
     unsigned channel = ap_conf_channel(settings_network(), settings()->wifi_country);
     // Up: what is on the air, and beside it what was set since.
-    bool new_name = s.up && strcmp(s.name, name), new_channel = s.up && s.channel != channel;
+    bool new_name = s.up && strcmp(s.name, name);
+    bool new_channel = s.up && (channel ? s.channel != channel : !s.channel_auto);
     bool new_address = s.up && (s.address != a || s.prefix != prefix);
     shell_printf(sh, "state:     %s\n", !wifi_ap_on() || s.up ? s.state : "not up yet");
     if (wifi_ap_on() && !s.up)
@@ -67,10 +68,19 @@ static void show(shell_t *sh) {
     if (s.up && s.security != security && ap_conf_security_name(security))
         shell_printf(sh, wifi_ap_needs_restart() ? "           %s after 'reboot'\n"
                          : "           %s from the next start on\n", ap_conf_security_name(security));
-    shell_printf(sh, "channel:   %u%s\n", s.up ? s.channel : channel, s.channel_joined ? ", the joined network's" : "");
+    if (s.up || channel)
+        shell_printf(sh, "channel:   %u%s\n", s.up ? s.channel : channel, s.channel_joined ? ", the joined network's"
+                         : s.channel_auto ? ", chosen automatically" : "");
+    else
+        shell_printf(sh, "channel:   chosen automatically at the start\n");
     bool join = settings_network()->ap_join, joins = wifi_ap_on() ? !wifi_ap_alone() : join;
-    if (new_channel && !s.channel_joined)
-        shell_printf(sh, "           %u from the next start on%s\n", channel, join ? ", with no network joined" : "");
+    if (new_channel && !s.channel_joined) {
+        const char *when = join ? ", with no network joined" : "";
+        if (channel)
+            shell_printf(sh, "           %u from the next start on%s\n", channel, when);
+        else
+            shell_printf(sh, "           chosen automatically from the next start on%s\n", when);
+    }
     char now[PREFIX_TEXT + 4];
     address_text(s.address, s.prefix, now, sizeof(now));
     shell_printf(sh, "address:   %s\n", s.up ? now : address);
@@ -263,7 +273,7 @@ static void set(shell_t *sh, char *args) {
                               strcmp(args, "address") && strcmp(args, "security") &&
                               strcmp(args, "join") && strcmp(args, "domain") &&
                               strcmp(args, "forward"))) {
-        failed(sh, "usage: wifi ap set name <name> | channel <n> | address <address>/<length> | "
+        failed(sh, "usage: wifi ap set name <name> | channel <n> | auto | address <address>/<length> | "
                    "security wpa2 | wpa3 | wpa3-wpa2 | join on | off | domain <domain> | forward on | off");
         return;
     }
@@ -342,9 +352,10 @@ void wifi_ap_command(shell_t *sh, char *args) {
 static const shell_word_t security[] = {{"wpa2", NULL, 0}, {"wpa3", NULL, 0}, {"wpa3-wpa2", NULL, 0},
                                         {"default", NULL, 0}, {NULL, NULL, 0}};
 static const shell_word_t on_off[] = {{"on", NULL, 0}, {"off", NULL, 0}, {"default", NULL, 0}, {NULL, NULL, 0}};
+static const shell_word_t channel_words[] = {{"auto", NULL, 0}, {"default", NULL, 0}, {NULL, NULL, 0}};
 static const shell_word_t or_default[] = {{"default", NULL, 0}, {NULL, NULL, 0}};
 static const shell_word_t settable[] = {
-    {"name", or_default, 0}, {"channel", or_default, 0}, {"address", or_default, 0},
+    {"name", or_default, 0}, {"channel", channel_words, 0}, {"address", or_default, 0},
     {"security", security, 0}, {"join", on_off, 0}, {"domain", or_default, 0},
     {"forward", on_off, 0}, {NULL, NULL, 0}};
 static const shell_word_t renewal[] = {{"new", NULL, SHELL_CONSOLE}, {NULL, NULL, 0}};

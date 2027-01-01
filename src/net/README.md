@@ -110,6 +110,10 @@ The driver's interface gets its address, and no gateway, in the driver's own hoo
 station stays enabled with nothing to do (`be_quiet()` in `wifi.c`): no address, no join, no scan, as
 each would take the radio off the channel. lwIP then has no DNS servers (`dns_servers_off()`).
 
+With no channel set, `A_SCAN` comes before the start: a scan with `wifi scan`'s list
+(`wifi_scan_start_for_ap()`), from which `ap_channel.c` takes 1, 6 or 11. It has 5 s, and 6 is the channel
+if it fails.
+
 With `wifi ap set join on` (`docs/design/ap-and-station.md`) the station works as on any board, and
 `wifi_ap_alone()` is false. `ap_order.h` says when the network may start: never during a scan or a join, and
 at boot after the station. The chip then keeps it on the joined network's channel by itself. `look_around()`

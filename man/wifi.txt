@@ -11,7 +11,7 @@ SYNOPSIS
     wifi scan
     wifi ap                                                (root)
     wifi ap on | off | key [new]                   (console only)
-    wifi ap set name <name> | channel <n>                  (root)
+    wifi ap set name <name> | channel <n> | auto           (root)
     wifi ap set address <address>/<length>                 (root)
     wifi ap set security wpa2 | wpa3 | wpa3-wpa2           (root)
     wifi ap set join on | off                              (root)
@@ -142,7 +142,8 @@ DESCRIPTION
     'wifi ap' shows its state and the clients on it. 'wifi ap set' changes
     it from the next start on; 'default' in place of a value goes back:
         name        up to 32 bytes; else 'sos-' and the board's hostname
-        channel     1 to 11, or 13 where the country allows it; else 6
+        channel     1 to 11, or 13 where the country allows it; or auto, the
+                    default: see below
         address     the board's own there, in a private network of /24 to
                     /28; else 192.168.4.1/24, or 172.22.4.1/24 or
                     10.214.4.1/24 where another network or a route has it
@@ -160,6 +161,15 @@ DESCRIPTION
                     lan, home and internal
         forward     on: clients reach the joined network through the board.
                     See below; off by default
+
+    With channel 'auto' the board scans before it starts its network, and
+    takes 1, 6 or 11, whichever has the fewest and weakest access points on
+    or near it. A scan hears who is there, not how much they send: a channel
+    with one busy network may be worse than one with three quiet ones, and
+    then it is yours to set. The start takes 0.7 s longer, 5 s at most; if
+    the scan fails or hears nothing the channel is 6. It is chosen at the
+    start only, as a move would interrupt the clients: 'wifi ap off' and
+    'on', or 'reboot', choose again.
 
     With 'join on' the board joins first, and starts its own network when it
     has, or when it has looked for all the saved ones. There is one radio:

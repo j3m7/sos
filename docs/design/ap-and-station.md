@@ -97,7 +97,8 @@ takes the access point along, and its clients stay (§2). SOS restarts nothing f
    rule), or its first round of saved networks has failed. After 25 s it waits only for a scan or a join under way to end (so about 33 s from power-on with one saved network that isn't there, as a try for it takes 30 s), and for a scan 60 s at most: the driver takes one that the chip never took for running for ever.
 2. Connected: it starts on the joined network's channel, read from the chip (`WLC_GET_CHANNEL`).
 3. Not connected: it starts on its own channel (`wifi ap set channel`), as today, and the station goes on
-   looking.
+   looking. If the board is to choose the channel it scans first ([access-point.md](access-point.md) §9), and
+   then asks for its turn again, as the station may have begun to join meanwhile.
 
 **It never starts during a scan or a join:** the driver sets the channel on the station's interface at the
 start, and a station that waits for its keys or its address is on one already, though `wifi_up()` is false.
