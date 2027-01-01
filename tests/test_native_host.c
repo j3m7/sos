@@ -6607,7 +6607,7 @@ TEST(replaced_while_it_is_copied) {
 // What is on the card, and what another one has in its place: as long, and with one byte of each file's code changed.
 static struct { const char *path; const uint8_t *is[2]; size_t len; unsigned mode; } on_card[3];
 static unsigned on_card_n;
-static uint8_t other_card[3][4096];
+static uint8_t other_card[3][LIB_MAX];
 static void put_card(int version) {
     for (unsigned i = 0; i < on_card_n; i++) {
         CHECK_EQ(fs_mem_put(on_card[i].path, on_card[i].is[version], on_card[i].len), FS_OK);
