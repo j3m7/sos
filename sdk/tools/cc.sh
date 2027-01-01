@@ -13,6 +13,12 @@ headers=(-nostdinc "-I$here/libc/include" "-I$here/libc/musl/include" "-I$tcc/in
 own=("$tcc/thumb-tcc" "-B$tcc" -nostdlib "${headers[@]}")
 if [ "${1:-}" = --libc ]; then
     shift
+    # shellcheck source=sdk/tools/shared-default.sh
+    . "$here/tools/shared-default.sh"
+    if [ "$SOS_SHARED" ]; then
+        exec "${own[@]}" -D__SOS_SHARED__ "$here/out/start-so.o" "$here/out/note.o" "$@" "$here/out/libc.so.1" "$here/out/libc-local.a" \
+            "$tcc/thumb-libtcc1.a"
+    fi
     exec "${own[@]}" "$here/out/start.o" "$here/out/note.o" "$@" "$here/out/libc.a" "$tcc/thumb-libtcc1.a"
 fi
 exec "${own[@]}" "-I$here/start" "-I$here/../src" "$here/start/start.c" "$here/start/note.c" "$@" "$tcc/thumb-libtcc1.a" "$tcc/memory.a"

@@ -9,6 +9,10 @@ extern "C" {
 
 #include <bits/errno.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #ifdef __GNUC__
 __attribute__((const))
 #endif
@@ -17,6 +21,10 @@ int *__errno_location(void);
 
 #ifdef _GNU_SOURCE
 extern char *program_invocation_short_name, *program_invocation_name;
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

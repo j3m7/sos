@@ -32,6 +32,10 @@ extern "C" {
 
 #include <bits/alltypes.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 #if defined(_BSD_SOURCE) || defined(_GNU_SOURCE)
 #define __tm_gmtoff tm_gmtoff
 #define __tm_zone tm_zone
@@ -158,6 +162,10 @@ __REDIR(timer_gettime, __timer_gettime64);
 __REDIR(stime, __stime64);
 __REDIR(timegm, __timegm_time64);
 #endif
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

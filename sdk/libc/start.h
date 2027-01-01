@@ -16,6 +16,9 @@ struct __sos_start {
 };
 
 // Runs the program, and ends it with what main() returns.
+#ifdef __SOS_SHARED__
+__attribute__((visibility("default")))
+#endif
 __attribute__((noreturn)) void __sos_start(const struct __sos_start *);
 
 #endif

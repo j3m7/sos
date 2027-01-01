@@ -5,6 +5,9 @@
 // directory this was started from, or in apps/cc beside the bin/ it was started from, as its package puts it, or else in SOS_CC.
 // Which of them a command needs, start file, libraries or headers, the compiler knows when it has read all its options
 // (config.h, sdk/tools/build-cc.sh).
+//
+// Started as cc.static it makes programs with the C library in them, which need no /var/lib/libc.so.1. cc takes lib/libc.so, a linker
+// script that names that file, where there is one (sdk/tools/build-self.sh); -static-pie passes over it.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,13 +39,20 @@ static int is_base(const char *path, size_t n, const char *more) {
     return 1;
 }
 
+// The length of the program's path without the ".static" at its end.
+static size_t without_static(const char *self) {
+    static const char end[] = "cc.static";
+    size_t n = strlen(self), e = sizeof end - 1;
+    return n >= e && !strcmp(self + n - e, end) && (n == e || self[n - e - 1] == '/') ? n - (e - 2) : n;
+}
+
 // By its name a program is given its whole path: "/home/alice/bin/cc" has "/home/alice/apps/cc".
 static void find_base(const char *self) {
     static const char bin[] = "bin/cc", name[] = "/cc";
-    size_t n = strlen(self), b = sizeof bin - 1, c = sizeof name - 1;
-    if (n >= c && !strcmp(self + n - c, name) && is_base(self, n - c, ""))
+    size_t n = without_static(self), b = sizeof bin - 1, c = sizeof name - 1;
+    if (n >= c && !memcmp(self + n - c, name, c) && is_base(self, n - c, ""))
         return;
-    if (n >= b && !strcmp(self + n - b, bin) && (n == b || self[n - b - 1] == '/'))
+    if (n >= b && !memcmp(self + n - b, bin, b) && (n == b || self[n - b - 1] == '/'))
         is_base(self, n - b, "apps/cc");        // "apps/cc" for `native bin/cc`
 }
 
@@ -65,6 +75,37 @@ static int is_one_part(int argc, char **argv) {
 }
 #endif
 
+// Has the compiler's directory the file that makes programs share the library?
+static int shares(void) {
+    char name[sizeof base + 16];
+    strcpy(name, base + 2);
+    FILE *f = fopen(strcat(name, "/lib/libc.so"), "rb");
+    if (f)
+        fclose(f);
+    return f != NULL;
+}
+
+static int has(int argc, char **argv, const char *option) {
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], option))
+            return 1;
+    return 0;
+}
+
+// Is it only an answer that is wanted, or an archive? The compiler takes these options with none but -v and -B before them.
+static int is_alone(int argc, char **argv) {
+    static const char *const first[] = { "-ar", "-h", "-hh", "-?", "-help", "--help", "-print-search-dirs" };
+    int at = 1;
+    while (at < argc && (!strncmp(argv[at], "-v", 2) || !strncmp(argv[at], "-B", 2)))
+        at++;
+    if (at == argc || (argc == 2 && argv[1][0] == '-' && argv[1][1]))
+        return 1;
+    for (size_t i = 0; i < sizeof first / sizeof *first; i++)
+        if (!strcmp(argv[at], first[i]))
+            return 1;
+    return 0;
+}
+
 int main(int argc, char **argv) {
 #ifdef __FDPIC__
     if (is_one_part(argc, argv)) {
@@ -72,15 +113,22 @@ int main(int argc, char **argv) {
         return 1;
     }
 #endif
-    char **all = malloc(((size_t)argc + 2) * sizeof *all);
+    char **all = malloc(((size_t)argc + 4) * sizeof *all);
     if (!all) {
         fputs("cc: out of memory\n", stderr);
         return 1;
     }
     find_base(argv[0]);
-    all[0] = argv[0];
-    all[1] = base;
-    for (int i = 1; i <= argc; i++)             // the NULL too
-        all[i + 1] = argv[i];
-    return compiler_main(argc + 1, all);
+    int n = 0;
+    all[n++] = argv[0];
+    all[n++] = base;
+    if (shares() && !is_alone(argc, argv)) {
+        all[n++] = "-D__SOS_SHARED__";          // the headers mark what is the library's: an object file goes into either kind of program
+        if (without_static(argv[0]) < strlen(argv[0]) && !has(argc, argv, "-shared"))
+            all[n++] = "-static-pie";
+    }
+    for (int i = 1; i < argc; i++)
+        all[n++] = argv[i];
+    all[n] = NULL;
+    return compiler_main(n, all);
 }

@@ -20,6 +20,10 @@ extern "C" {
 
 #include <bits/alltypes.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 int atoi (const char *);
 long atol (const char *);
 long long atoll (const char *);
@@ -170,6 +174,10 @@ long double strtold_l(const char *__restrict, char **__restrict, struct __locale
 #define mkstemps64 mkstemps
 #define mkostemps64 mkostemps
 #endif
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

@@ -20,6 +20,8 @@
 #include <time.h>
 #include <unistd.h>
 
+extern char **environ;      // as POSIX has it: declared by the program
+
 static void printing(void) {
     printf("[%d] [%5d] [%-5d] [%05d] [%+d] [% d] [%.3d]\n", -42, 42, 42, -42, 42, 42, 7);
     printf("[%u] [%x] [%X] [%#x] [%o] [%#o] [%08x]\n", 4000000000u, 0xbeefu, 0xbeefu, 0xbeefu, 8u, 8u, 0x1234u);
@@ -493,6 +495,10 @@ int main(int argc, char **argv) {
     printf("%s %d %s\n", getenv("USER") ? "user" : "-", getenv("NOTHERE") == NULL, argc > 1 ? argv[1] : "-");
     setenv("NEW", "1", 1);
     printf("%s\n", getenv("NEW"));
+    int users = 0;
+    for (char **e = environ; *e; e++)
+        users += !strncmp(*e, "USER=", 5);
+    printf("environ %d\n", users);
     atexit(last);
     int taken = 0;
     for (int i = 0; i < 31; i++)

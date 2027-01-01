@@ -11,6 +11,10 @@ extern "C" {
 #define __NEED_wchar_t
 #include <bits/alltypes.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 typedef struct { intmax_t quot, rem; } imaxdiv_t;
 
 intmax_t imaxabs(intmax_t);
@@ -220,6 +224,10 @@ uintmax_t wcstoumax(const wchar_t *__restrict, wchar_t **__restrict, int);
 #define SCNoPTR __PRIPTR "o"
 #define SCNuPTR __PRIPTR "u"
 #define SCNxPTR __PRIPTR "x"
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }

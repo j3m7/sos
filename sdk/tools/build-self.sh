@@ -7,6 +7,7 @@
 #              (apps/cc/README.md): the front end, the compiler's files that are read, the libraries and headers, a Makefile
 #   var/cc     what cc needs beside it on a card: libraries (lib), headers (include, lib/include), examples, licences
 #   var/bin/cc, and out/cc: made in a copy of `board` with its Makefile, by GNU make and the PC's build of the compiler
+#   var/bin/cc.static, out/cc.static and var/lib, the shared C library: only with SOS_SHARED (shared-default.sh)
 #   pc-cc      that build, taking the same options as cc on a board (tools/pc-cc.c)
 #   licences   what has to go with every program made here (LICENCES.md)
 #   tinycc     the compiler's sources, for the source package
@@ -17,14 +18,27 @@ tcc=$(cd "${1:?usage: build-self.sh <our compiler\'s directory>}" && pwd)
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [[ -f out/note.o ]] || { echo "build-self.sh: run libc.sh with this compiler first" >&2; exit 1; }
 sos=$(cd .. && pwd)
-rm -rf out/card
+# shellcheck source=sdk/tools/shared-default.sh
+. tools/shared-default.sh
+made=(cc)
+[[ ! $SOS_SHARED ]] || made+=(cc.static)
+rm -rf out/card out/cc.static
 c=out/card/var/cc b=out/card/board
 mkdir -p out/card/var/bin out/card/tinycc "$c/lib/include" "$c/include" "$c/examples"
 
 cp -R libc/musl/include/* libc/include/*.h "$c/include/"
 cp -R "$tcc"/include/* "$c/lib/include/"
 cp out/libc.a "$tcc/thumb-libtcc1.a" "$c/lib/"
-"$tcc/thumb-tcc" -r out/start.o out/note.o -o "$c/lib/crt1.o"      # what every program begins with
+start=out/start.o
+if [[ $SOS_SHARED ]]; then
+    mkdir out/card/var/lib
+    start=out/start-so.o                    # right for both kinds of programs
+    cp out/libc.so.1 out/card/var/lib/
+    cp out/libc-local.a "$c/lib/"           # what each program has for itself of the library
+    # This file decides: with it `cc` makes programs that share the library, and is one itself; without it, none is.
+    echo 'GROUP ( /var/lib/libc.so.1 libc-local.a )' > "$c/lib/libc.so"
+fi
+"$tcc/thumb-tcc" -r $start out/note.o -o "$c/lib/crt1.o"           # what every program begins with
 for l in m pthread; do                  # -lm and -pthread, which many Makefiles have: all there is of them is in libc.a
     "$tcc/thumb-tcc" -ar rcs "$c/lib/lib$l.a"
 done
@@ -42,7 +56,14 @@ cp "$l"/* "$c/"
 (cd "$tcc/source" && find . -maxdepth 1 -type f ! -name '.*' -print0 && find include lib -type f ! -name '*.[oa]' -print0) |
     (cd "$tcc/source" && xargs -0 cp --parents -t "$sos/sdk/out/card/tinycc")
 
-gcc -O1 "-DTCC=\"$tcc/thumb-tcc\"" "-DSOS_CC=\"$sos/sdk/$c\"" ../apps/cc/cc.c tools/pc-cc.c -o out/card/pc-cc
+files=$c
+if [[ $SOS_SHARED ]]; then                  # the same files for pc-cc, and the library beside them, as there is no /var/lib here
+    files=out/card/pc
+    cp -R "$c" "$files"
+    cp out/libc.so.1 "$files/lib/"
+    echo 'GROUP ( libc.so.1 libc-local.a )' > "$files/lib/libc.so"
+fi
+gcc -O1 "-DTCC=\"$tcc/thumb-tcc\"" "-DSOS_CC=\"$sos/sdk/$files\"" ../apps/cc/cc.c tools/pc-cc.c -o out/card/pc-cc
 
 cp -R "$c" "$b"
 cp ../apps/cc/cc.c ../apps/cc/Makefile ../apps/cc/compile.opts "$b/"
@@ -51,14 +72,16 @@ cp "$tcc"/{config,tccdefs_}.h "$b/tinycc/"
 (cd "$b" && "$sos/sdk/out/card/pc-cc" @compile.opts "-I$tcc/source" -M "$tcc/source/tcc.c") | sed 's/\\$//' | tr -s ' ' '\n' |
     grep "^$tcc/source/" | sort -u | xargs cp -t "$b/tinycc"
 {                                       # its package has the files of the one made here: all of var/cc
-    grep -E '^(name|version|about|needs|board|bin): ' ../apps/cc/PKG.in | sed 's/^bin: .*/bin: cc cc/'
+    grep -E '^(name|version|about|needs|board|bin): ' ../apps/cc/PKG.in | sed '/^bin: /s, sdk/out/, ,g'
     echo "files: $(cd "$c" && find . -type f | sed -E 's,^\./,,; s,^(.*/).*,\1*,' | sort -u | xargs)"
 } > "$b/PKG.in"
 
 rm -rf out/self
 cp -R "$b" out/self
-nice make -C out/self -r -s CC="$sos/sdk/out/card/pc-cc" cc
-cp out/self/cc out/cc
-cp out/cc out/card/var/bin/cc
-python3 -I tools/apart.py out/cc
-ls -l out/cc
+nice make -C out/self -r -s CC="$sos/sdk/out/card/pc-cc" "${made[@]}"
+for p in "${made[@]}"; do
+    cp "out/self/$p" out/
+    cp "out/$p" out/card/var/bin/
+    python3 -I tools/apart.py "out/$p"
+    ls -l "out/$p"
+done

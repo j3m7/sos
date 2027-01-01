@@ -17,6 +17,10 @@ extern "C" {
 
 #include <bits/dirent.h>
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 struct posix_dent {
 	ino_t d_ino;
 	off_t d_off;
@@ -77,6 +81,10 @@ int versionsort(const struct dirent **, const struct dirent **);
 #define off64_t off_t
 #define ino64_t ino_t
 #define getdents64 getdents
+#endif
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
 #endif
 
 #ifdef __cplusplus

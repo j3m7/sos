@@ -16,7 +16,15 @@
 extern "C" {
 #endif
 
+#ifdef __SOS_SHARED__
+#pragma GCC visibility push(default)
+#endif
+
 _Noreturn void __assert_fail (const char *, const char *, int, const char *);
+
+#ifdef __SOS_SHARED__
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }
