@@ -43,7 +43,7 @@
 //
 // The same directory: the run keeps the identity (fs_id_t) of each directory it is to finish,
 // taken in the pass that made it, and a directory gets its date and mode only while the name
-// still leads to that one (dir_still()): the look and the two sets are in one pass, and nothing
+// still leads to that one (extract_dir_finish()): the look and the two sets are in one pass, and nothing
 // else calls the layer between two calls of one pass (fs.c: core 0 alone calls it, a job step at
 // a time). Anything else under the name by then, a directory or not, is left as it is, and the
 // log says so once. A directory the run made that has no record in the pool (one made on the
@@ -89,7 +89,7 @@
 // file layer's test of owner and mode. Results are worded by fs_strerror().
 
 #include "files/extract.h"
-#include "files/rm.h"
+#include "files/extract_card.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -330,18 +330,12 @@ static __attribute__((noinline)) fs_err_t id_at(const fs_cred_t *who, const char
     return err;
 }
 
-// The directory at `path`, which this run made in this pass and which has no record in the
-// pool, kept by its path together with its identity (made_hash()): one more hash, 8 bytes. The
-// identity is `id`, or with none given asked for here, in the pass that made the directory, so
-// it is that directory's. Not kept when the card doesn't give the identity, or with no room
-// left for the hash: an entry that comes for the directory later then takes it as one that was
-// there before the run (in_the_way()).
-static __attribute__((noinline)) void seen_made(shell_t *sh, extract_t *x, const char *path,
-                                                const fs_id_t *id) {
-    fs_id_t asked;
-    if (!id && id_at(files_cred(sh), path, NULL, &asked) != FS_OK)
-        return;
-    seen_put(sh, x, made_hash(x, path, id ? id : &asked));
+// The directory at `path`, which this run made with the identity `id` and which has no record in
+// the pool, kept by its path together with that (made_hash()): one more hash, 8 bytes. Not kept
+// with no room left for the hash: an entry that comes for the directory later then takes it as
+// one that was there before the run (in_the_way()).
+static void seen_made(shell_t *sh, extract_t *x, const char *path, const fs_id_t *id) {
+    seen_put(sh, x, made_hash(x, path, id));
 }
 
 // --- directories' dates ------------------------------------------------------------------------
@@ -451,51 +445,29 @@ static __attribute__((noinline)) bool dir_made(extract_t *x) {
            seen_hash(x, made_hash(x, x->dest, &x->id));
 }
 
-// Whether `path` still leads to the directory this run made, whose identity is x->id: a
-// directory, and that one. The caller changes it in the same pass, where nothing else calls the
-// layer (the head comment). Anything else there, or nothing (the name is gone, or a directory
-// on the way to it is, or is none): false, and the log says once a run that a directory was
-// left as it is. A look the layer refuses (a directory above it that its own mode has closed to
-// the extractor by now), or one the card fails: false too, with no line, as the sets themselves
-// would have been refused or failed.
-// In a frame of its own: the fs_stat_t (296 bytes) is on the stack only while the layer is
-// asked, not under the sets that follow.
-static __attribute__((noinline)) bool dir_still(const fs_cred_t *who, extract_t *x,
-                                                const char *path) {
-    fs_stat_t st;
-    switch (fs_stat(who, path, &st)) {
-    case FS_OK:
-        if (st.kind == FS_KIND_DIR && st.id.ino == x->id.ino && st.id.gen == x->id.gen)
-            return true;
-        break;
-    case FS_NOENT:
-    case FS_NOPATH:
-    case FS_NOTDIR:
-        break;
-    default:
-        return false;
-    }
+// The directory at `path`, whose identity is x->id, gets a date (NULL: none) and a mode
+// (EXTRACT_KEEP_MODE: none) if it is still the one this run made. Anything else there, or nothing:
+// left as it is, and the log says so once a run.
+static void dir_set(shell_t *sh, extract_t *x, const char *path, const fs_time_t *date, unsigned mode) {
+    if (extract_dir_finish(files_cred(sh), path, &x->id, date, mode) != EXTRACT_OTHER)
+        return;
     if (!x->said_other)
         log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_OTHER, x->cmd);
     x->said_other = true;
-    return false;
 }
 
 // The directory `path`'s date and mode (x->mtime, x->dated, x->mode), now: no room in the pool,
-// or at the end. All in this pass: a look at what the name leads to (dir_still()), then the
+// or at the end. All in this pass: a look at what the name leads to (extract_dir_finish()), then the
 // two, so three calls at most, and none when there is nothing to set. Its mode last: a
 // directory made private is the extractor's to fill until then, and an archive's 0500 or 0000
 // directory would otherwise shut its own entries out once modes are checked (permissions.md §15
 // step 7). The mode only when it is to be set (DIR_SET): not one the directory was made with.
 // A failure leaves it as it was: the results of the two are not looked at.
 static void dir_finish(shell_t *sh, extract_t *x, const char *path) {
-    const fs_cred_t *who = files_cred(sh);
-    if (!(x->dated || (x->mode & DIR_SET)) || !dir_still(who, x, path))
+    if (!(x->dated || (x->mode & DIR_SET)))
         return;
-    if (x->dated)
-        fs_set_times(who, path, fs_time_s(x->mtime));
-    if (x->mode & DIR_SET)
-        fs_set_mode(who, path, x->mode & DIR_BITS);
+    const fs_time_t date = fs_time_s(x->mtime);
+    dir_set(sh, x, path, x->dated ? &date : NULL, x->mode & DIR_SET ? x->mode & DIR_BITS : EXTRACT_KEEP_MODE);
 }
 
 // An entry that was undated: it has the time of extraction, as anything else written to the
@@ -613,29 +585,13 @@ static __attribute__((noinline)) void stop_dirs(shell_t *sh, extract_t *x) {
         bool narrower = (mode & made) != made;
         if (narrower) {
             kept_load(x, rec);
-            if (dir_still(files_cred(sh), x, x->work))
-                fs_set_mode(files_cred(sh), x->work, x->mode & DIR_BITS);
+            dir_set(sh, x, x->work, NULL, x->mode & DIR_BITS);
             wdog_feed();
         }
         x->dates_at = (uint16_t)(x->dates_at + EXTRACT_DATE_HEAD + kept_len(rec));
     }
     if (left)
         log_msg(SOS_LOG_USER | SOS_LOG_INFO, DIR_STOP_PAST, x->cmd, left);
-}
-
-// A directory that was there before the run, which an entry names: narrowed to the entry's mode
-// under the mask (only bits both have), if it is the extractor's. Never widened, never another's.
-// The look and the change are in this one pass, with nothing between them.
-// Not inlined: the fs_stat_t (296 bytes) is on the stack only while it runs (as kind_at()).
-static __attribute__((noinline)) void narrow_existing(extract_t *x, const fs_cred_t *who,
-                                                      const extract_entry_t *e) {
-    fs_stat_t st;
-    if (fs_stat(who, x->dest, &st) != FS_OK || st.kind != FS_KIND_DIR ||
-        st.uid != (fs_cred_is_root(who) ? 0 : who->uid))      // the uid it makes as
-        return;
-    unsigned was = st.mode & 07777u, want = was & made_mode(e);
-    if (want != was)
-        fs_set_mode(who, x->dest, want);
 }
 
 // --- extracting --------------------------------------------------------------------------------
@@ -696,10 +652,12 @@ static __attribute__((noinline)) parents_t make_parents(shell_t *sh, extract_t *
         fs_err_t err = made ? FS_NOENT : extract_kind_at(who, dir, &kind);
         if (err != FS_OK) {
             files_note_change(sh, dir);
-            err = fs_mkdir(who, dir);
+            fs_id_t id;
+            fs_err_t look;
+            err = extract_dir_make(who, dir, false, &id, &look);
             if (err == FS_OK) {
-                if (seen_add(sh, x, dir))   // and, in this same pass, with its identity
-                    seen_made(sh, x, dir, NULL);
+                if (seen_add(sh, x, dir) && look == FS_OK)
+                    seen_made(sh, x, dir, &id);
                 x->dirs++;
                 return PARENTS_MORE;
             }
@@ -754,7 +712,7 @@ static way_t in_the_way(shell_t *sh, extract_t *x) {
         else if (!is_dir)
             extract_skip(sh, x, name, "a file is in the way");
         else if (!ours && !keeps)           // not one this run made: merged, narrowed
-            narrow_existing(x, files_cred(sh), &x->entry);
+            extract_dir_narrow(files_cred(sh), x->dest, made_mode(&x->entry));
         return ours ? WAY_OURS : WAY_SKIP;  // an existing directory: merged
     }
     if (is_dir && !swaps) {
@@ -816,33 +774,11 @@ static void far_name(extract_t *x) {
 }
 
 // The current file's temporary in the target directory, named and made as any temporary is
-// (place()), and its identity kept. The open's result; without an identity there is no
-// temporary, and the empty file this call made is taken away again.
+// (place()), and its identity kept.
 static __attribute__((noinline)) fs_err_t far_open(shell_t *sh, extract_t *x) {
     far_name(x);
     files_note_change(sh, x->part);
-    fs_err_t err = fs_open(&x->out, files_cred(sh), x->part,
-                           FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
-    if (err != FS_OK)
-        return err;
-    err = fs_file_id(&x->out, &x->id);
-    if (err != FS_OK) {                 // the handle went stale: the card is another by now
-        fs_close(&x->out);
-        fs_remove(files_cred(sh), x->part);
-    }
-    return err;
-}
-
-// Whether the file at x->part is still the temporary this run made:
-// FS_OK; FS_NOENT when the name has another file by now, or none; else why the card didn't say.
-// The fs_stat_t is this frame's alone (as extract_kind_at()).
-static __attribute__((noinline)) fs_err_t part_ours(const fs_cred_t *who, const extract_t *x) {
-    fs_stat_t st;
-    fs_err_t err = fs_stat(who, x->part, &st);
-    if (err != FS_OK)
-        return err;
-    bool same = st.kind == FS_KIND_FILE && st.id.ino == x->id.ino && st.id.gen == x->id.gen;
-    return same ? FS_OK : FS_NOENT;
+    return files_open_new(&x->out, files_cred(sh), x->part, &x->id);
 }
 
 // "<cmd>: <name>: can't make its temporary <part>: <why>\n": the reason is the target
@@ -943,10 +879,10 @@ static void place(shell_t *sh, extract_t *x) {
     if (e->dir) {
         // Private, and the archive's bits at the end (dir_from()): never wider for a moment
         // (permissions.md §3), and open to the extractor until its entries are in.
-        fs_err_t err = fs_mkdir_flags(who, x->dest, FS_O_PRIVATE);
+        fs_err_t look, err = extract_dir_make(who, x->dest, true, &x->id, &look);
         way_t way = err == FS_EXIST ? in_the_way(sh, x) : WAY_CLEAR;
         if (way == WAY_REPLACE) {           // not a directory: gone now, ours made the next pass
-            err = fs_remove(who, x->dest);
+            err = extract_file_remove(who, x->dest);
             if (err == FS_OK)
                 next(x, EXTRACT_PLACE);
             else
@@ -960,10 +896,8 @@ static void place(shell_t *sh, extract_t *x) {
         // Made: its identity, asked in this same pass, so of the directory just made. Without
         // one the entry is skipped: the directory stays as it is, private, and is not this
         // run's to finish.
-        if (err == FS_OK)
-            err = id_at(who, x->dest, NULL, &x->id);
-        if (err != FS_OK) {
-            extract_skip(sh, x, name, fs_strerror(err));
+        if (look != FS_OK) {
+            extract_skip(sh, x, name, fs_strerror(look));
             return;
         }
         seen_add(sh, x, x->dest);
@@ -977,15 +911,7 @@ static void place(shell_t *sh, extract_t *x) {
         return;
     // FS_O_EXCL: never someone's .part (#556). Private until its mode is set, at its end.
     fs_err_t err = x->far ? far_open(sh, x)     // extract_entry() saw that its name fits
-                          : fs_open(&x->out, who, x->part,
-                                    FS_O_WRITE | FS_O_CREATE | FS_O_EXCL | FS_O_PRIVATE);
-    if (err == FS_OK && !x->far) {      // which file this run made (far_open() keeps its own)
-        err = fs_file_id(&x->out, &x->id);
-        if (err != FS_OK) {             // the handle went stale: the card is another by now
-            fs_close(&x->out);
-            fs_remove(who, x->part);
-        }
-    }
+                          : files_open_new(&x->out, who, x->part, &x->id);
     if (err != FS_OK) {
         if (err == FS_EXIST) {          // named, whole (#886): a long name's is cut (partname.h)
             say_with(sh, x, name, part_shown(x), "exists (move or remove it)");
@@ -1011,9 +937,7 @@ static void place(shell_t *sh, extract_t *x) {
 static void drop_part(shell_t *sh, extract_t *x) {
     // Only while it is the file this run wrote (gone, or another file by now, is FS_NOENT: nothing
     // to delete; and one the card can't tell of is left, and said).
-    fs_err_t err = part_ours(files_cred(sh), x);
-    if (err == FS_OK)
-        err = fs_remove(files_cred(sh), x->part);
+    fs_err_t err = extract_part_drop(files_cred(sh), x->part, &x->id);
     if (err != FS_OK && err != FS_NOENT)
         say_with(sh, x, x->entry.name, part_shown(x), "is left (remove it)");
 }
@@ -1024,26 +948,27 @@ static void not_placed(shell_t *sh, extract_t *x, const char *why) {
     next(x, EXTRACT_DROP);
 }
 
-// Before the rename of a temporary that replaces, or one in the target directory, in the same
-// pass: whether it is still the file this run wrote. A name that has another file by now, or none, is left as it
-// is and the entry skipped, saying so; when the card can't say, the entry is skipped as for any
-// failure (the temporary goes next, if it can be told to be this run's then).
-static __attribute__((noinline)) bool still_ours(shell_t *sh, extract_t *x) {
-    fs_err_t err = part_ours(files_cred(sh), x);
-    if (err == FS_NOENT) {
+// The temporary gets its name, if it is still the file this run wrote. A name that has another file
+// by now, or none, is left as it is and the entry skipped, saying so; when the card can't say, the
+// entry is skipped as for any failure (the temporary goes next, if it can be told to be this run's
+// then). False: that was said. True: *err is the rename's.
+static __attribute__((noinline)) bool put_in_place(shell_t *sh, extract_t *x, bool replace, fs_err_t *err) {
+    extract_ours_t ours = EXTRACT_OURS;
+    *err = extract_part_place(files_cred(sh), x->part, x->dest, &x->id, x->far, replace, &ours);
+    if (ours == EXTRACT_OTHER) {
         say_with(sh, x, x->entry.name, x->part, "is no longer the file written for it: skipped");
         count_failed(x);
-    } else if (err != FS_OK) {
-        not_placed(sh, x, fs_strerror(err));
+    } else if (ours == EXTRACT_UNKNOWN) {
+        not_placed(sh, x, fs_strerror(*err));
     }
-    return err == FS_OK;
+    return ours == EXTRACT_OURS;
 }
 
 // The file that came from the target directory has its name. It was private there: its mode
 // now, in the pass of its rename.
 static __attribute__((noinline)) void far_mode(shell_t *sh, extract_t *x) {
     if (x->mode != FS_MODE_FILE_PRIVATE)
-        fs_set_mode(files_cred(sh), x->dest, x->mode);
+        extract_far_mode(files_cred(sh), x->dest, &x->id, x->mode);
 }
 
 // The current file has its name.
@@ -1088,17 +1013,15 @@ void extract_file_end(shell_t *sh, extract_t *x) {
 // The rename onto x->dest failed with `err`. For tar an empty directory there gives way, and the
 // file takes its place the next pass; one with something in it stays, and so does one that rm
 // would refuse as somebody's working directory. Only asked after a failure, so that a replacement
-// costs no more lookups. In a frame of its own, as still_ours().
+// costs no more lookups. In a frame of its own, as put_in_place().
 static __attribute__((noinline)) void give_way(shell_t *sh, extract_t *x, fs_err_t err) {
-    const fs_cred_t *who = files_cred(sh);
     if (x->tar && err == FS_ISDIR) {
-        const char *user;
-        const char *in_use = rm_cwd_refusal(sh, x->dest, &user);
+        const char *in_use = NULL;
+        err = extract_dir_remove(sh, x->dest, &in_use);
         if (in_use) {
             not_placed(sh, x, in_use);
             return;
         }
-        err = fs_remove(who, x->dest);
         if (err == FS_OK) {
             next(x, EXTRACT_REPLACE);
             return;
@@ -1108,7 +1031,6 @@ static __attribute__((noinline)) void give_way(shell_t *sh, extract_t *x, fs_err
 }
 
 void extract_entry_more(shell_t *sh, extract_t *x) {
-    const fs_cred_t *who = files_cred(sh);
     fs_err_t err;
     way_t way;
     x->placing = false;                     // unless there is more: next(), dir_from()
@@ -1122,10 +1044,9 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
         // no look at it first: while the temporary is open to write, the layer refuses to remove
         // it, rename it, replace onto it or open it to empty or write it, for every credential
         // (FS_BUSY, the open-file table), and when it is closed it has its mode
-        // (extract_file_end()). (One in the target directory is looked at: still_ours().)
-        if (x->far && !still_ours(sh, x))
+        // (extract_file_end()). (One in the target directory is looked at.)
+        if (!put_in_place(sh, x, false, &err))
             break;
-        err = fs_rename(who, x->part, x->dest, 0);
         if (err == FS_OK)
             file_placed(sh, x);
         else if (err == FS_EXIST)
@@ -1144,9 +1065,8 @@ void extract_entry_more(shell_t *sh, extract_t *x) {
         break;
     case EXTRACT_REPLACE: {
         // The temporary is put in place only while it is the file written.
-        if (!still_ours(sh, x))
+        if (!put_in_place(sh, x, true, &err))
             break;
-        err = fs_rename(who, x->part, x->dest, FS_RENAME_REPLACE);
         if (err == FS_OK)
             file_placed(sh, x);
         else
