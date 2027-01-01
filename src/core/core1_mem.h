@@ -42,6 +42,7 @@ _Static_assert(CORE1_ARENA_AT % CORE1_MEM_ALIGN == 0 && CORE1_ARENA_AT < CORE1_A
 
 #ifdef SOS_TEST_COMMANDS
 extern uint32_t core1_arena_start;      // `core1 arena <bytes>`: another one, for a measurement
+extern bool core1_aside_sram;           // `core1 aside sram`: what lies aside is in SRAM from the next start on, to compare
 #endif
 
 // What an arena of n bytes takes of the PSRAM.
@@ -56,6 +57,8 @@ typedef struct {
     size_t stack;           // bytes of a stack of its own; 0: it runs on core 1's
     bool stack_psram;       // it is in PSRAM, right below the arena, which must be there too: slower, and SRAM is spared
     size_t block;           // bytes of SRAM the task writes, shared with core 0
+    size_t aside;           // bytes for the runner and core 0 alone, in PSRAM below the arena, which must be there too: in no region of a
+                            // task's, and wiped when it is given back. 0: none
     size_t arena;           // bytes of arena; 0: none
     heap_pool_t pool;       // the arena's pool; in SRAM it is one piece with the block
 } core1_mem_want_t;             // each part is rounded up to CORE1_MEM_ALIGN, and may have a region of its own
@@ -69,6 +72,8 @@ typedef struct {
     size_t told_len;
     uint8_t *stack;         // want.stack bytes, rounded up; NULL: none. Below it is a part the task can't write
     size_t stack_len;
+    uint8_t *aside;         // want.aside bytes, rounded up; NULL: none
+    size_t aside_len;
     uint8_t *arena;         // want.arena bytes, rounded up; NULL: none
     size_t arena_len;
     heap_tag_t tag;
@@ -96,7 +101,7 @@ size_t core1_mem_heap(const core1_mem_want_t *want);
 
 // Take it: false, and nothing held, when it can't be had with heap_reserve() left free.
 bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out);
-// Give it back; nothing for one that holds nothing.
+// Give it back, what lies aside wiped; nothing for one that holds nothing.
 void core1_mem_give(core1_mem_t *m);
 
 // Core 0, before it reads `len` bytes at an address the task gave it: all of them are in one part that the task

@@ -36,13 +36,18 @@ typedef struct {
     bool open;
 } opendir_t;
 
+// Paths. Apart from the rest because a program's lie in PSRAM (native/run.h): nothing here says what may be done.
+typedef struct {
+    char cwd[OPENFILES_PATH];
+    char path[OPENFILES_PATH], path2[OPENFILES_PATH];     // work, too large for the stack
+} openfiles_paths_t;
+
 // One program's. It must not move while anything is open (fs_file_t).
 typedef struct {
     const fs_cred_t *who;
-    char cwd[OPENFILES_PATH];
+    openfiles_paths_t *paths;           // the caller's, as long as this is used
     openfile_t files[OPENFILES_FILES];
     opendir_t dirs[OPENFILES_DIRS];
-    char path[OPENFILES_PATH], path2[OPENFILES_PATH];     // work, too large for the stack
     fs_err_t err;                       // of the call being served
     void (*changes)(void *of, const char *path);    // told before a call changes what is at `path`, or tries to; NULL: nobody
     void *changes_of;                   // both the caller's to set after openfiles_begin()
@@ -76,7 +81,7 @@ typedef struct {
 
 // False when `cwd` is too long. `who` is kept, not copied: one of files.h's
 // records, which change in place, so every call goes by the rights of that moment.
-bool openfiles_begin(openfiles_t *c, const fs_cred_t *who, const char *cwd);
+bool openfiles_begin(openfiles_t *c, openfiles_paths_t *paths, const fs_cred_t *who, const char *cwd);
 
 // Serve a request. `req` is a copy of core 0's own; `data` is SOS_IO_MAX bytes, the request's and
 // then the answer's. A read is cut to that; a write's `len` over it is refused, since its bytes

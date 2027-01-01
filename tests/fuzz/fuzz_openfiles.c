@@ -96,9 +96,10 @@ static uint32_t word(const uint8_t **data, size_t *size) {
 
 int LLVMFuzzerTestOneInput(const uint8_t *in, size_t size) {
     static openfiles_t c;
+    static openfiles_paths_t paths;
     static uint8_t room[SOS_IO_MAX + GUARD];
     start();
-    if (!openfiles_begin(&c, &USER, "/pub"))
+    if (!openfiles_begin(&c, &paths, &USER, "/pub"))
         abort();
     while (size) {
         uint8_t op = fuzz_byte(&in, &size);

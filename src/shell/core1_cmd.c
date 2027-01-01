@@ -96,6 +96,10 @@ void core1_command(shell_t *sh, int argc, char **argv) {
         shell_printf(sh, "arenas in PSRAM start at %lu of each %u bytes\n", (unsigned long)at, CORE1_ARENA_WAY);
         return;
     }
+    if (argc == 3 && !strcmp(argv[1], "aside") && (!strcmp(argv[2], "sram") || !strcmp(argv[2], "psram"))) {
+        core1_aside_sram = argv[2][0] == 's';       // for the programs started from now on
+        return;
+    }
     if (argc == 2 && !strcmp(argv[1], "resets")) {
         unsigned no_limit, n = core1_resets(&no_limit);
         shell_printf(sh, "core 1 was reset %u times since boot, parking left out; %u tasks began without a stack limit\n", n,
@@ -104,6 +108,6 @@ void core1_command(shell_t *sh, int argc, char **argv) {
     }
 #endif
     (void)argc, (void)argv;
-    shell_eprintf(sh, "usage: core1 resets|places|arena|box|user|unpack|clear  (testing; what runs: 'ps')\n");
+    shell_eprintf(sh, "usage: core1 resets|places|arena|aside|box|user|unpack|clear  (testing; what runs: 'ps')\n");
     shell_job_misused(sh);
 }

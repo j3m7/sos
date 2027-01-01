@@ -5,6 +5,8 @@
 
 #include "core/core1_mem.h"
 
+#include <string.h>
+
 #include "core/heap.h"
 
 // core/heap.c's on the board; a host build without it always has room (as heaptag.c).
@@ -21,6 +23,7 @@ static uint8_t *aligned(void *p) {
 
 #ifdef SOS_TEST_COMMANDS
 uint32_t core1_arena_start = CORE1_ARENA_AT;
+bool core1_aside_sram;
 #endif
 
 // The first place at or after p where an arena starts (core1_mem.h).
@@ -32,13 +35,22 @@ static uint8_t *arena_at(void *p) {
     return (uint8_t *)(a + (start - a) % CORE1_ARENA_WAY);
 }
 
+static bool sram_aside(void) {
+#ifdef SOS_TEST_COMMANDS
+    return core1_aside_sram;
+#else
+    return false;
+#endif
+}
+
 static bool sram_arena(const core1_mem_want_t *w) {
     return w->arena && w->pool == HEAP_POOL_SRAM;
 }
 
 // What lies in SRAM whatever the arena's pool, in this order.
 static size_t parts(const core1_mem_want_t *w) {
-    return round_up(w->priv) + round_up(w->told) + (w->stack_psram ? 0 : round_up(w->stack)) + round_up(w->block);
+    return round_up(w->priv) + round_up(w->told) + (w->stack_psram ? 0 : round_up(w->stack)) + round_up(w->block) +
+           (sram_aside() ? round_up(w->aside) : 0);
 }
 
 static size_t sram_piece(const core1_mem_want_t *w) {
@@ -56,7 +68,7 @@ size_t core1_mem_sram(const core1_mem_want_t *want, size_t spare, size_t *room) 
 
 // What lies in PSRAM below the arena, whose own start stays where it is best (CORE1_ARENA_AT).
 static size_t below(const core1_mem_want_t *w) {
-    return w->stack_psram ? round_up(w->stack) : 0;
+    return (w->stack_psram ? round_up(w->stack) : 0) + (sram_aside() ? 0 : round_up(w->aside));
 }
 
 static size_t psram_piece(const core1_mem_want_t *w) {
@@ -99,7 +111,7 @@ core1_mem_fit_t core1_mem_fits(const core1_mem_want_t *want, size_t spare, size_
 
 bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
     *out = (core1_mem_t){.tag = want->tag};
-    if (want->stack_psram && (!want->arena || sram_arena(want)))
+    if ((want->stack_psram || want->aside) && (!want->arena || sram_arena(want)))
         return false;                   // no piece to put it in (a bug)
     void *sram = heap_alloc_reserved(want->tag, sram_piece(want));
     if (!sram)
@@ -132,9 +144,14 @@ bool core1_mem_take(const core1_mem_want_t *want, core1_mem_t *out) {
     if (want->arena) {
         out->arena = pool ? arena_at((uint8_t *)pool + below(want)) : out->block + out->block_len;
         out->arena_len = round_up(want->arena);
-        if (below(want)) {
-            out->stack_len = below(want);
-            out->stack = out->arena - out->stack_len;
+        uint8_t *low = out->arena;
+        if (want->stack_psram && want->stack) {
+            out->stack_len = round_up(want->stack);
+            low = out->stack = low - out->stack_len;
+        }
+        if (want->aside) {
+            out->aside_len = round_up(want->aside);
+            out->aside = sram_aside() ? out->block + out->block_len : low - out->aside_len;
         }
     }
     return true;
@@ -154,6 +171,10 @@ bool core1_mem_owns(const core1_mem_t *m, const void *ptr, size_t len) {
 void core1_mem_give(core1_mem_t *m) {
     if (!m->block)
         return;
+    if (m->aside) {
+        memset(m->aside, 0, m->aside_len);
+        __asm__ volatile("" : : "r"(m->aside) : "memory");      // nobody reads it again: the zeros are written all the same
+    }
     heap_release(m->tag, m->raw[0]);
     heap_release(m->tag, m->raw[1]);
     *m = (core1_mem_t){0};

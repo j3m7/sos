@@ -17,10 +17,14 @@
 #include "native/run.h"
 
 #define NUM(p) ((uint32_t)(uintptr_t)(p))
-#define ARENA  0x70000000u              // the board's DDR memory, as the RP2350's PSRAM: outside SRAM
+#define ARENA  0x70004000u              // the board's DDR memory, as the RP2350's PSRAM: outside SRAM
+#define ASIDE  (ARENA - ((sizeof(native_aside_t) + 31) & ~31u))    // right below, as on the board (core/core1_mem.h)
+#include "../../sdk/tests/hostile/record_size.h"
+_Static_assert(ARENA - ASIDE == RECORD_BYTES, "as the hostile programs have it");
 #define BYTES  (is(prog->name, "dirty") ? 3u << 20 : 256u << 10)     // `dirty` has 1.6 MB of its own
 #define CODE   0x70800000u              // code in memory of its own, for several copies of a program
 #define ANY    0xffffffffu
+#define RECORD 0xfffffffeu
 
 typedef struct {
     const char *name;
@@ -35,7 +39,7 @@ extern const program_t programs[], programs_end[];      // the list run.sh makes
 static const struct {
     const char *name, *says;
     native_end_t end;
-    uint32_t status, fault;             // the address it was stopped at: ANY for one in its own memory
+    uint32_t status, fault;             // the address it was stopped at: ANY for one in its own memory, RECORD for one in what core 0 and 1 keep of it there
 } WANT[] = {
     { "hello", "hello\n", NATIVE_EXITED, 0, 0 },
     { "tables", "good\n", NATIVE_EXITED, 0, 0 },
@@ -55,6 +59,11 @@ static const struct {
     { "write_code", "", NATIVE_FAULTED, 0, ANY },
     { "write_constant", "", NATIVE_FAULTED, 0, ANY },
     { "run_data", "", NATIVE_FAULTED, 0, ANY },
+    { "record_calls", "held\n", NATIVE_EXITED, 0, 0 },
+    { "record_read", "", NATIVE_FAULTED, 0, RECORD },
+    { "record_write", "", NATIVE_FAULTED, 0, RECORD },
+    { "record_read_low", "", NATIVE_FAULTED, 0, RECORD },
+    { "record_write_low", "", NATIVE_FAULTED, 0, RECORD },
     { "loop", "", NATIVE_CUT, 0, 0 },   // or NATIVE_STOPPED, when it was in a call
     { "flood", NULL, NATIVE_CUT, 0, 0 },
 };
@@ -105,20 +114,20 @@ static void serve(void) {
             break;
         }
         CHECK(disk_at + q.len <= sizeof disk);
-        memcpy(disk + disk_at, task.data, q.len);
+        memcpy(disk + disk_at, task.aside->data, q.len);
         disk_at += q.len;
         disk_len = disk_at > disk_len ? disk_at : disk_len;
         task.ans.value = (int32_t)q.len;
         break;
     case SOS_CALL_READ:
         CHECK(disk_at + q.arg[1] <= disk_len);
-        memcpy(task.data, disk + disk_at, q.arg[1]);
+        memcpy(task.aside->data, disk + disk_at, q.arg[1]);
         disk_at += q.arg[1];
         task.ans.value = (int32_t)(task.ans.len = q.arg[1]);
         break;
     case SOS_CALL_LSEEK: {
         int64_t at = disk_at = q.arg[2];
-        memcpy(task.data, &at, sizeof at);
+        memcpy(task.aside->data, &at, sizeof at);
         task.ans.len = sizeof at;
         break;
     }
@@ -168,7 +177,7 @@ void core1_place_wait(core1_place_t *p, uint64_t until) {
         load();
     for (; task.tail != task.head; task.tail++)
         if (said_n < sizeof said - 1)
-            said[said_n++] = task.out[task.tail % NATIVE_OUT];
+            said[said_n++] = task.aside->out[task.tail % NATIVE_OUT];
     if (task.mail == NATIVE_ASKED)
         serve();
 }
@@ -212,6 +221,8 @@ static const char *run(const program_t *g, bool cut) {
     prog = g;
     said_n = 0;
     memset(&task, 0, sizeof task);
+    task.aside = (native_aside_t *)ASIDE;
+    memset(task.aside, 0, sizeof *task.aside);
     memset(&place, 0, sizeof place);
     memcpy(head, g->from, size < LOAD_HEAD ? size : LOAD_HEAD);
     uint32_t at = load_more_at(head, size, &len, &why);
@@ -307,7 +318,9 @@ int tests(void) {
         CHECK(task.end == WANT[w].end);
         if (task.end == NATIVE_EXITED)
             CHECK((uint32_t)task.status == WANT[w].status);
-        if (task.end == NATIVE_FAULTED && WANT[w].fault != ANY)
+        if (WANT[w].fault == RECORD)
+            CHECK(task.fault.addr >= ASIDE && task.fault.addr < ARENA);
+        else if (task.end == NATIVE_FAULTED && WANT[w].fault != ANY)
             CHECK(task.fault.addr == WANT[w].fault);
         CHECK(!WANT[w].says || !strcmp(said, WANT[w].says));
         CHECK(!m33_hw->cfsr && !m33_hw->hfsr);
