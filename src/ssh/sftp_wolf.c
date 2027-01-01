@@ -58,6 +58,20 @@ static inline int wResolveOffset(const unsigned int *shortOffset, word64 maxOffs
     return 0;
 }
 
+// --- why a call failed -------------------------------------------------------------------------
+
+// What the last of the calls below returned whose failure wolfsftp.c answers through
+// SFTP_FailStatus() (OPEN, OPENDIR, REMOVE, RENAME, STAT, LSTAT): each goes through told(). It asks
+// right after the failed call, and SFTP runs on core 0, one request at a time.
+static int last_call;
+static int told(int ret) {
+    last_call = ret;
+    return ret;
+}
+// wolfsftp-permission-denied.patch: a refusal for want of a right is told to the client as such.
+#define WOLFSSH_SFTP_FAIL_STATUS(fallback) \
+    (last_call == WS_PERMISSIONS ? WOLFSSH_FTP_PERMISSION : (fallback))
+
 // --- files: sftp_fs.c --------------------------------------------------------------------------
 
 #define WFD int
@@ -68,14 +82,14 @@ static inline int wResolveOffset(const unsigned int *shortOffset, word64 maxOffs
 #define WOLFSSH_O_TRUNC             SFTP_FS_TRUNC
 #define WOLFSSH_O_APPEND            SFTP_FS_APPEND
 #define WOLFSSH_O_EXCL              SFTP_FS_EXCL    // the FatFs port's was 0: lost (#521, F118)
-#define WOPEN(fs, f, m, p)          sftp_fs_open_mode((f), (m), (p))  // p: the client's mode
+#define WOPEN(fs, f, m, p)          told(sftp_fs_open_mode((f), (m), (p)))  // p: the client's mode
 #define WPREAD(fs, fd, b, s, o)     sftp_fs_pread((fd), (b), (s), (o))
 #define WPWRITE(fs, fd, b, s, o)    sftp_fs_pwrite((fd), (b), (s), (o))
 #define WCLOSE(fs, fd)              sftp_fs_close((fd))
 // Changes go through the layer's test of owners and modes (in sftp_fs.c) and report failures as
 // wolfsftp.c expects (the FatFs port returned FatFs codes, > 0 on failure, where it tests for < 0).
-#define WREMOVE(fs, p)              sftp_fs_remove((p))
-#define WRENAME(fs, o, n)           sftp_fs_rename((o), (n))
+#define WREMOVE(fs, p)              told(sftp_fs_remove((p)))
+#define WRENAME(fs, o, n)           told(sftp_fs_rename((o), (n)))
 #define WMKDIR(fs, p, m)            sftp_fs_mkdir_mode((p), (m))
 #define WRMDIR(fs, p)               sftp_fs_rmdir((p))
 // The start directory when the server has set none. Never asked: pico-sshd's server.c sets "/"
@@ -92,7 +106,7 @@ static char *sftp_getcwd(char *r, size_t rSz) {
 // _Put()) are compiled and never called, so never linked. Their local file fails at the open.
 #define WFILE                       int
 #define WFOPEN(fs, f, fn, m)        ((void)(f), (void)(fn), (void)(m), -1)
-#define WFCLOSE(fs, f)              ((void)(f))
+#define WFCLOSE(fs, f)              ((void)(f), 0)
 #define WFREAD(fs, b, s, a, f)      ((void)(b), (void)(s), (void)(a), (void)(f), 0)
 #define WFWRITE(fs, b, s, a, f)     ((void)(b), (void)(s), (void)(a), (void)(f), 0)
 #define WFSEEK(fs, s, o, w)         ((void)(s), (void)(o), (void)(w), -1)
@@ -152,8 +166,8 @@ static int sftp_opendir(sftp_dir_t **d, const char *path, const void *session) {
     if (err != 0) {
         WFREE(nd, NULL, DYNTYPE_SFTP);
         *d = NULL;
-        return err;                     // WS_PERMISSIONS: the patched OPENDIR says so (wolfsftp-
-    }                                   // permission-denied.patch)
+        return err;                     // WS_PERMISSIONS: a refusal (told())
+    }
     return 0;
 }
 
@@ -167,7 +181,7 @@ static int sftp_closedir(sftp_dir_t **d, const void *session) {
     return r;
 }
 
-#define WOPENDIR(fs, h, c, d)       sftp_opendir((c), (d), ssh)
+#define WOPENDIR(fs, h, c, d)       told(sftp_opendir((c), (d), ssh))
 #define WCLOSEDIR(fs, d)            sftp_closedir((d), ssh)
 // Asked by OPENDIR before it opens (the patched wolfsftp.c): a directory over the limits is
 // refused with FAILURE, as at wolfSSH's own cap, not as a directory that couldn't be opened.
@@ -221,7 +235,7 @@ static bool dir_ask(sftp_dir_t *d, const fs_cred_t *who) {
 // before the first entry and then once for as many as a reply holds. While it says no,
 // the names are listed without attributes, as they were.
 //
-// The answers, as the patched wolfsftp.c takes them (wolfsftp-readdir-bound.patch): WS_MEMORY_E
+// The answers, as wolfsftp.c takes them: WS_MEMORY_E
 // is FAILURE, whatever failed, and any other error is the end of the directory (EOF). So a failed
 // read must say WS_MEMORY_E, or the listing would end short with nothing said.
 #define WOLFSSH_SFTP_NAME_READDIR
@@ -281,9 +295,9 @@ static int SFTP_GetAttributes(void *fs, const char *fileName, WS_SFTP_FILEATRB *
     if (fileName[0] == WS_DELIM && !fileName[1]) {
         atr->flags |= WOLFSSH_FILEATRB_PERM;
         atr->per |= 040000;
-        return WS_SUCCESS;
+        return told(WS_SUCCESS);
     }
-    return sftp_stat(fileName, atr);
+    return told(sftp_stat(fileName, atr));
 }
 
 // FSTAT: of the open file, not by the name it was opened with, which may be another file's by now.

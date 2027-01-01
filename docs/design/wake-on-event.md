@@ -305,6 +305,7 @@ decision 8):
 | TLS: connected, data in, connection lost | `tcp_connected_cb`, `tcp_recv_cb`, `tcp_err_cb` | lwIP | `WAKE_NET` |
 | NTS answer, DNS answer, `ping` reply, Wi-Fi scan result | `q_udp_recv`, the resolver's callbacks, `ping`'s `recv_cb`, `scan_result` | lwIP, CYW43 driver | `WAKE_NET` |
 | Wi-Fi link lost or back | `wifi_poll()`, when the polled link status changes | the loop | `WAKE_NET` |
+| A program's request for a file | `ask()` in `run_core1.c` | core 1 | `WAKE_FILE_CALL`: of its own, so that `native_poll()` can go on with such requests in the same pass until anything else wants the loop (`loop_wanted()`) |
 | A Lua request; Lua's output after core 0 drained it all, or past half full; a prompt line run; a script's end | `request()`, `sos_lua_write()`, `run_repl()` and `core1_main()` in `lua_core1.c`, in place of their `__sev()` | core 1 | `WAKE_CORE1` |
 | Room or data that appears through the loop's own work: a detached shell's ring drained, background output shown, a chat post, a job ended | where it happens | the loop | `WAKE_LOOP` |
 

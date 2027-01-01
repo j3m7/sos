@@ -19,6 +19,7 @@
 #include "native/box_check.h"
 #include "native/load.h"
 #include "native/load_lib.h"
+#include "net/progconn_abi.h"
 
 #define NATIVE_OUT      2048u           // the output's ring
 #define NATIVE_ARGS_MAX 4096u           // bytes of arguments and environment, their pointers included
@@ -88,6 +89,14 @@ native_used_t native_used(const load_t *l, uint32_t code, const sos_use_t *use, 
 
 typedef enum { NATIVE_CLEARING, NATIVE_READY, NATIVE_LOADED } native_stage_t;
 typedef enum { NATIVE_NO_MAIL, NATIVE_ASKED, NATIVE_ANSWERED } native_mail_t;
+
+// Of a file on the card, which native_poll() serves by itself: no shell, no screen and no connection has a part in it.
+static inline bool native_file_call(const openfiles_req_t *req) {
+    if (req->number >= SOS_CALL_EXIT || (req->number == SOS_CALL_READ && req->arg[0] == 0))
+        return false;
+    return (req->number != SOS_CALL_READ && req->number != SOS_CALL_WRITE && req->number != SOS_CALL_CLOSE) ||
+           req->arg[0] - SOS_CONN_FIRST >= SOS_CONN_MAX;
+}
 typedef enum {
     NATIVE_RUNS, NATIVE_EXITED, NATIVE_STOPPED, NATIVE_DAMAGED, NATIVE_NOT_OUR_TWO, NATIVE_BAD_STACK, NATIVE_BAD_CHIP,
     NATIVE_FAULTED, NATIVE_CUT, NATIVE_MISSING, NATIVE_NO_ROOM,
@@ -102,6 +111,7 @@ typedef struct {
     char line[NATIVE_LINE];             // core 0's alone: what the person typed, until it is read
     char last[NATIVE_LAST];             // ... and the end of what it printed under its screen
     openfiles_paths_t paths;            // core 0's alone
+    openfiles_mark_path_t marks[OPENFILES_MARKS];   // ... and its unfinished files'
     // For link_fix(), which has no more rights than the program: so nothing that SOS goes by is in it. Read before the program runs.
     load_libs_t libs;
 } native_aside_t;

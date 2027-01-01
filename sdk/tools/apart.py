@@ -67,10 +67,10 @@ def exclusives(code):
     load, found = -99, []
     for at in range(0, len(code) - 3, 2):
         one, two = struct.unpack_from("<HH", code, at)
-        sized = two >> 4 & 15 in (4, 5, 7, 12, 13, 14)
+        sized = two >> 4 & 15 in (4, 5, 7, 12, 13, 14, 15)
         if one & 0xFFF0 == 0xE850 and two & 0xF00 == 0xF00 or one & 0xFFF0 == 0xE8D0 and two & 0xF00 == 0xF00 and sized:
             load = at
-        elif (one & 0xFFF0 == 0xE840 and two & 0xF00 != 0xF00 or one & 0xFFF0 == 0xE8C0 and sized and two & 15 < 13) and at - load <= 64:
+        elif (one & 0xFFF0 == 0xE840 and two >> 12 != 15 or one & 0xFFF0 == 0xE8C0 and sized and two & 15 < 13) and at - load <= 64:
             found.append(at)
     return found
 

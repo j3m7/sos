@@ -230,6 +230,7 @@ static const uint8_t *reply(uint8_t type, uint32_t id) {
 
 #define FX_OK       0
 #define FX_EOF      1
+#define FX_NOFILE   2
 #define FX_DENIED   3
 #define FX_FAILURE  4
 #define SSH_STATUS  101
@@ -829,6 +830,42 @@ TEST(a_listing_needs_read_and_search_on_the_directory) {
     }
 }
 
+// Each request that wolfSSH answers through SFTP_FailStatus() says "permission denied" for a refusal, and the
+// next failure its own status: the answer before it isn't kept (told(), src/ssh/sftp_wolf.c).
+TEST(a_refusal_is_permission_denied_in_each_request) {
+    enum { OPEN = 3, LSTAT = 7, OPENDIR = 11, REMOVE = 13, STAT = 17, RENAME = 18 };
+    // mode: /d's. With 0755 the file, 0600, is seen but neither read nor removed: these requests look at it
+    // first, and the refusal must be the call's own.
+    static const struct { uint8_t type; uint32_t mode; int absent; } rows[] = {
+        {OPEN, 0755, FX_FAILURE}, {REMOVE, 0755, FX_FAILURE}, {RENAME, 0755, FX_FAILURE},
+        {LSTAT, 0700, FX_FAILURE}, {STAT, 0700, FX_FAILURE}, {OPENDIR, 0700, FX_NOFILE},
+    };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        nmsgs = 0;
+        sftp_session();
+        for (uint32_t id = 1; id <= 2; id++) {      // out of reach; not there, in a directory open to all
+            uint8_t b[128];
+            uint8_t *p = putstr(b, id == 1 ? "/d/f00.txt" : "/e/absent", id == 1 ? 10 : 9);
+            if (rows[i].type == RENAME)
+                p = putstr(p, "/e/new", 6);
+            if (rows[i].type == OPEN)
+                p = put32(put32(p, 1), 0);          // READ, no attributes
+            sftp(rows[i].type, id, b, (size_t)(p - b));
+        }
+        sh_begin(SH_LOGGED_IN);
+        big_dir(1);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d/f00.txt", 0600), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/d", rows[i].mode), FS_OK);
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/e"), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/e", 0777), FS_OK);
+        send_all();
+        collect();
+        CHECK_EQ(status_of(1), FX_DENIED);
+        CHECK_EQ(status_of(2), rows[i].absent);
+        sh_end();
+    }
+}
+
 // The right to search the directory is asked again for each reply: once it is gone (here by the
 // owner's own chmod; back again after it), the names come without attributes.
 TEST(a_right_taken_away_hides_the_attributes) {
@@ -1039,6 +1076,7 @@ TEST_MAIN(
     RUN(two_listings_at_once_keep_apart);
     RUN(names_removed_during_a_listing);
     RUN(a_listing_needs_read_and_search_on_the_directory);
+    RUN(a_refusal_is_permission_denied_in_each_request);
     RUN(a_right_taken_away_hides_the_attributes);
     RUN(a_directory_out_of_reach_or_moved_hides_the_attributes);
     RUN(a_long_name_has_its_attributes);

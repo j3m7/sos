@@ -1,0 +1,14 @@
+SOS's own: a client whose host starts a new exchange of keys when there is no memory for its record
+ends the session with WS_MEMORY_E (tests/test_sshc.c, too_little_memory_for_new_keys_is_said).
+Applied after wolfssh-client.patch.
+
+--- src/internal.c
++++ src/internal.c
+@@ -15470,6 +15470,7 @@
+              * has already disconnected. A healthy rekey lands here as
+              * WS_REKEYING, so this cannot test for WS_SUCCESS. */
+             if (!IsKexMatchError(ret) && ssh->isKeying &&
++                    ssh->handshake != NULL &&
+                     ssh->connectState == CONNECT_SERVER_CHANNEL_REQUEST_DONE) {
+                 if (ssh->handshake->kexId == ID_DH_GEX_SHA256) {
+ #if !defined(WOLFSSH_NO_DH) && !defined(WOLFSSH_NO_DH_GEX_SHA256)

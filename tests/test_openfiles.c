@@ -549,7 +549,7 @@ TEST(hostile_requests) {
     setup();
     memset(data, 'a', sizeof data);
     CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, 0), -SOS_ENOENT);
-    CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, SOS_PATH_MAX + 1), -SOS_ENAMETOOLONG);
+    CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, SOS_PATH_LONG + 1), -SOS_ENAMETOOLONG);
     CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, SOS_IO_MAX + 1), -SOS_EINVAL);
     CHECK_EQ(serve(SOS_CALL_OPEN, 0, 0, 0, 0, 0xFFFFFFFFu), -SOS_EINVAL);
     CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_WRONLY | SOS_O_CREAT, 0644, 0, 0, SOS_PATH_MAX), 3);
@@ -569,8 +569,8 @@ TEST(hostile_requests) {
     CHECK_EQ(serve(SOS_CALL_OPEN, SOS_O_RDONLY, 0, 0, 0, SOS_PATH_MAX), 3);
     CHECK_EQ(serve(SOS_CALL_READ, 3, 0xFFFFFFFFu, 0, 0, 0), SOS_IO_MAX);
     CHECK_EQ(serve(SOS_CALL_NONE, 0, 0, 0, 0, 0), -SOS_ENOSYS);
-    CHECK_EQ(serve(17, 0, 0, 0, 0, 0), -SOS_ENOSYS);
-    CHECK_EQ(serve(23, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(24, 0, 0, 0, 0, 0), -SOS_ENOSYS);
+    CHECK_EQ(serve(29, 0, 0, 0, 0, 0), -SOS_ENOSYS);
     CHECK_EQ(serve(0xFFFFFFFFu, 0, 0, 0, 0, 0), -SOS_ENOSYS);
 }
 
@@ -785,8 +785,521 @@ TEST(every_error_has_a_number) {
         CHECK(openfiles_errno((fs_err_t)e) > 0);
 }
 
+// --- looking and changing in one request ----------------------------------------------------------------
+
+#define UNFINISHED (SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL | SOS_O_UNFINISHED)
+static openfiles_mark_path_t mark_paths[OPENFILES_MARKS];
+static const char *busy_path;           // somebody works there
+static bool is_busy(void *of, const char *path) {
+    CHECK(of == told);
+    size_t n = strlen(path);
+    return busy_path && !strncmp(busy_path, path, n) && (!busy_path[n] || busy_path[n] == '/');
+}
+
+// ALICE or root, in a directory where everybody may write.
+static void setup_pub(const fs_cred_t *who) {
+    setup();
+    CHECK_EQ(fs_mkdir(&FS_SYSTEM, "/pub"), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub", 0777), FS_OK);
+    CHECK(openfiles_begin(&c, &paths, who, "/pub"));
+    c.mark_paths = mark_paths;
+    c.changes = on_change;
+    c.changes_of = told;
+    c.busy = is_busy;
+    busy_path = NULL;
+    n_told = 0;
+}
+static int32_t two(uint32_t number, const char *from, const char *to, uint32_t flags) {
+    size_t n = strlen(from);
+    memcpy(data, from, n);
+    memcpy(data + n, to, strlen(to));
+    return serve(number, (uint32_t)n, flags, 0, 0, (uint32_t)(n + strlen(to)));
+}
+static bool is_there(const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_ROOT, path, &st) == FS_OK;
+}
+static unsigned mode_of(const char *path) {
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, path, &st), FS_OK);
+    return st.mode & 07777u;
+}
+static int64_t date_of(const char *path) {
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, path, &st), FS_OK);
+    return st.mtime.sec;
+}
+// The program's end: how many steps, and the last path that stayed.
+static char stayed[64];
+static fs_err_t stayed_why;
+static int ends(void) {
+    fs_err_t err;
+    int n = 0;
+    stayed[0] = 0;
+    stayed_why = FS_OK;
+    for (; openfiles_close_one(&c, &err); n++) {
+        if (c.left) {
+            snprintf(stayed, sizeof stayed, "%s", c.left);
+            stayed_why = err;
+        }
+        CHECK(n < 20);
+    }
+    return n;
+}
+
+TEST(an_unfinished_file_goes_at_the_end) {
+    // Open, written, closed: wherever it ends, the file goes. A rename or a KEEP before: it stays.
+    for (int at = 0; at < 6; at++) {
+        setup_pub(&ALICE);
+        int32_t fd = c_open("a.part", UNFINISHED, 0644);
+        CHECK_EQ(fd, 3);
+        if (at > 0)
+            CHECK_EQ(c_write(fd, "text"), 4);
+        if (at > 1)
+            CHECK_EQ(c_close(fd), 0);
+        if (at == 3)
+            CHECK_EQ(two(SOS_CALL_RENAME, "a.part", "a", 0), 0);
+        if (at == 4)
+            CHECK_EQ(on_path(SOS_CALL_KEEP, "a.part", 0, 0), 0);
+        if (at == 5)
+            CHECK_EQ(on_path(SOS_CALL_KEEP, "a.part", 1, 0), 0);
+        ends();
+        CHECK_EQ(is_there("/pub/a.part"), at == 4);
+        CHECK_EQ(is_there("/pub/a"), at == 3);
+        CHECK(!stayed[0]);
+        CHECK(!openfiles_close_one(&c, &(fs_err_t){ 0 }));
+    }
+    // A rename that fails leaves the mark; so does one of another file.
+    setup_pub(&ALICE);
+    CHECK_EQ(c_open("a.part", UNFINISHED, 0644), 3);
+    CHECK_EQ(c_close(3), 0);
+    CHECK_EQ(fs_mem_put("/pub/other", "x", 1), FS_OK);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "a.part", "other", SOS_RENAME_NEW), -SOS_EEXIST);
+    CHECK_EQ(two(SOS_CALL_RENAME, "a.part", "nowhere/a", 0), -SOS_ENOENT);
+    ends();
+    CHECK(!is_there("/pub/a.part") && is_there("/pub/other"));
+}
+
+TEST(only_what_it_made_goes) {
+    static const fs_cred_t *const WHO[] = { &ALICE, &FS_ROOT };
+    for (int root = 0; root < 2; root++) {
+        for (int what = 0; what < 7; what++) {
+            setup_pub(WHO[root]);
+            CHECK_EQ(c_open("a.part", UNFINISHED, 0666), 3);
+            CHECK_EQ(c_close(3), 0);
+            switch (what) {                     // somebody else's step
+            case 0:                             // another file, another directory under the name
+                CHECK_EQ(fs_remove(&FS_ROOT, "/pub/a.part"), FS_OK);
+                CHECK_EQ(fs_mem_put("/pub/a.part", "theirs", 6), FS_OK);
+                break;
+            case 1:
+                CHECK_EQ(fs_remove(&FS_ROOT, "/pub/a.part"), FS_OK);
+                CHECK_EQ(fs_mkdir(&FS_ROOT, "/pub/a.part"), FS_OK);
+                break;
+            case 2:                             // moved: what is under the name now stays, and so does the file
+                CHECK_EQ(fs_rename(&FS_ROOT, "/pub/a.part", "/pub/moved", 0), FS_OK);
+                CHECK_EQ(fs_mem_put("/pub/a.part", "theirs", 6), FS_OK);
+                break;
+            case 3:                             // moved and back
+                CHECK_EQ(fs_rename(&FS_ROOT, "/pub/a.part", "/pub/moved", 0), FS_OK);
+                CHECK_EQ(fs_rename(&FS_ROOT, "/pub/moved", "/pub/a.part", 0), FS_OK);
+                break;
+            case 4:                             // a copy of the card: the same path and identity
+                fs_mem_card_change(true);
+                break;
+            case 5:
+                CHECK_EQ(fs_remove(&FS_ROOT, "/pub/a.part"), FS_OK);
+                break;
+            }
+            bool mine = what == 3 || what == 6;
+            if (what < 6) {
+                CHECK_EQ(on_path(SOS_CALL_KEEP, "a.part", 0, 0), mine ? 0 : what == 5 ? -SOS_ENOENT : -SOS_ESTALE);
+                if (!mine) {
+                    CHECK(on_path(SOS_CALL_KEEP, "a.part", 1, 0) < 0);
+                    CHECK(two(SOS_CALL_RENAME_AS, "a.part", "b", SOS_RENAME_MINE) < 0);
+                }
+            }
+            n_told = 0;
+            ends();
+            CHECK_EQ(is_there("/pub/a.part"), what != 5 && what != 6);
+            CHECK(!is_there("/pub/b") && is_there("/pub/moved") == (what == 2));
+            CHECK_EQ(n_told, what == 6);        // the removal is told, as any change
+            CHECK(!stayed[0]);
+        }
+    }
+}
+
+TEST(marks_and_their_number) {
+    setup_pub(&ALICE);
+    static const uint32_t BAD[] = { SOS_O_RDONLY | SOS_O_UNFINISHED, SOS_O_WRONLY | SOS_O_CREAT | SOS_O_UNFINISHED,
+                                    SOS_O_WRONLY | SOS_O_UNFINISHED | SOS_O_EXCL };
+    for (size_t i = 0; i < 3; i++)
+        CHECK_EQ(c_open("a", BAD[i], 0644), -SOS_EINVAL);
+    CHECK_EQ(fs_mem_put("/pub/old", "x", 1), FS_OK);
+    CHECK_EQ(c_open("old", UNFINISHED, 0644), -SOS_EEXIST);
+    for (int i = 0; i < 4; i++) {
+        char name[] = { (char)('a' + i), 0 };
+        CHECK_EQ(c_open(name, UNFINISHED, 0644), 3);
+        CHECK_EQ(c_close(3), 0);
+    }
+    CHECK_EQ(c_open("e", UNFINISHED, 0644), -SOS_ENFILE);
+    CHECK(!is_there("/pub/e"));
+    CHECK_EQ(on_path(SOS_CALL_UNLINK, "a", 0, 0), 0);               // its own removal frees one
+    CHECK_EQ(c_open("e", UNFINISHED, 0644), 3);
+    CHECK_EQ(c_close(3), 0);
+    CHECK_EQ(two(SOS_CALL_RENAME, "old", "b", 0), 0);               // and so does a file that replaced it
+    CHECK_EQ(c_open("f", UNFINISHED, 0644), 3);
+    CHECK_EQ(c_open("g", UNFINISHED, 0644), -SOS_ENFILE);
+    CHECK_EQ(on_path(SOS_CALL_KEEP, "old", 0, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_KEEP, "b", 1, 0), -SOS_ESTALE);
+    CHECK_EQ(on_path(SOS_CALL_KEEP, "c", 2, 0), -SOS_EINVAL);
+    CHECK_EQ(on_path(SOS_CALL_KEEP, "f", 1, 0), -SOS_EBUSY);        // open: the mark stays
+    fs_mem_fail_from(FS_MEM_REMOVE, 1, FS_IO);
+    ends();
+    fs_mem_fail(FS_MEM_REMOVE, 0, FS_OK);
+    CHECK(stayed[0] && stayed_why == FS_IO);                         // one try each, and it says which
+    CHECK(is_there("/pub/b") && is_there("/pub/c"));
+    setup_pub(&ALICE);
+    CHECK_EQ(c_open("f", UNFINISHED, 0644), 3);
+    CHECK_EQ(on_path(SOS_CALL_KEEP, "f", 1, 0), -SOS_EBUSY);
+    ends();
+    CHECK(!is_there("/pub/f"));
+    // A script's files have no room for marks.
+    setup_pub(&ALICE);
+    c.mark_paths = NULL;
+    CHECK_EQ(c_open("a", UNFINISHED, 0644), -SOS_EINVAL);
+    // No identity: no file.
+    setup_pub(&ALICE);
+    CHECK_EQ(c_open("sub/a", UNFINISHED, 0644), -SOS_ENOENT);
+    CHECK_EQ(ends(), 0);
+}
+
+// Two programs and one name: the second gets none, and its end leaves the first one's alone.
+TEST(two_programs_mark_one_name) {
+    static openfiles_t other;
+    static openfiles_paths_t other_paths;
+    static openfiles_mark_path_t other_marks[OPENFILES_MARKS];
+    setup_pub(&ALICE);
+    CHECK(openfiles_begin(&other, &other_paths, &BOB, "/pub"));
+    other.mark_paths = other_marks;
+    CHECK_EQ(c_open("a", UNFINISHED, 0644), 3);
+    memcpy(data, "a", 1);
+    openfiles_req_t req = { SOS_CALL_OPEN, { UNFINISHED, 0644 }, 1 };
+    CHECK(openfiles_serve(&other, &req, data, &ans));
+    CHECK_EQ(ans.value, -SOS_EEXIST);
+    CHECK_EQ(c_close(3), 0);
+    fs_err_t err;
+    CHECK(!openfiles_close_one(&other, &err));
+    CHECK(is_there("/pub/a"));
+    ends();
+    CHECK(!is_there("/pub/a"));
+}
+
+TEST(a_rename_that_takes_care) {
+    setup_pub(&ALICE);
+    CHECK_EQ(fs_mem_put("/pub/a", "a", 1), FS_OK);
+    CHECK_EQ(fs_mem_put("/pub/b", "b", 1), FS_OK);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "a", "b", SOS_RENAME_NEW), -SOS_EEXIST);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "a", "c", SOS_RENAME_MINE), -SOS_ESTALE);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "a", "c", 1), -SOS_EINVAL);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "a", "c", 0x40000), -SOS_EINVAL);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "a", "c", SOS_RENAME_NEW), 0);
+    CHECK(is_there("/pub/c") && !is_there("/pub/a"));
+    CHECK_EQ(c_open("a.part", UNFINISHED, 0644), 3);
+    CHECK_EQ(c_close(3), 0);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "a.part", "b", SOS_RENAME_MINE), 0);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "b", "a", SOS_RENAME_MINE), -SOS_ESTALE);      // done: no mark
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "c", "b", 0), 0);
+}
+
+static int32_t perm_of(const char *from, const char *to, const char *name, uint32_t flags) {
+    char both[300];
+    snprintf(both, sizeof both, "%s%s", to, name);
+    return two(SOS_CALL_RENAME_AS, from, both, flags | SOS_RENAME_PERM(strlen(name)));
+}
+static void who_has(const char *path, unsigned uid, unsigned gid, unsigned mode) {
+    fs_stat_t st;
+    CHECK_EQ(fs_stat(&FS_ROOT, path, &st), FS_OK);
+    CHECK_EQ(st.uid, uid);
+    CHECK_EQ(st.gid, gid);
+    CHECK_EQ(st.mode & 07777u, mode);
+}
+// A new file and the one it is to be like: somebody's, of this mode.
+static void pair(const fs_cred_t *who, const fs_cred_t *whose, unsigned mode) {
+    setup_pub(who);
+    CHECK_EQ(fs_mem_put("/pub/old", "old", 3), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/old", whose->uid, whose->gid), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/old", mode), FS_OK);
+    CHECK_EQ(c_open("new", UNFINISHED, 0600), 3);
+    CHECK_EQ(c_close(3), 0);
+}
+
+TEST(a_rename_that_takes_the_permissions_of_a_file) {
+    // Root's file becomes its owner's, with no more bits than 0777.
+    pair(&FS_ROOT, &BOB, 04640);
+    CHECK_EQ(perm_of("new", "old", "old", SOS_RENAME_MINE), 0);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0640);
+    CHECK(!is_there("/pub/new"));
+    // Whatever mode the program made it with, wider or narrower: also a private one is taken.
+    static const unsigned MODES[] = { 0600, 0640, 0400, 0666, 0200 };
+    for (int root = 0; root < 2; root++)
+        for (size_t old = 0; old < 5; old++)
+            for (size_t new = 0; new < 5; new++) {
+                const fs_cred_t *whose = root ? &BOB : &ALICE;
+                pair(root ? &FS_ROOT : &ALICE, whose, MODES[old]);
+                CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/new", MODES[new]), FS_OK);
+                CHECK_EQ(perm_of("new", "old", "old", 0), 0);
+                who_has("/pub/old", whose->uid, whose->gid, MODES[old]);
+            }
+    // By way of a second name that is new (an editor's save).
+    pair(&FS_ROOT, &BOB, 0600);
+    CHECK_EQ(perm_of("new", "old.edit", "old", SOS_RENAME_NEW), 0);
+    who_has("/pub/old.edit", BOB.uid, BOB.gid, 0600);
+    CHECK_EQ(two(SOS_CALL_RENAME, "old.edit", "old", 0), 0);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0600);
+    // A user's stays the user's.
+    pair(&ALICE, &ALICE, 0600);
+    CHECK_EQ(perm_of("new", "old", "old", 0), 0);
+    who_has("/pub/old", ALICE.uid, ALICE.gid, 0600);
+    pair(&ALICE, &BOB, 0777);
+    CHECK_EQ(perm_of("new", "mine", "old", 0), 0);
+    who_has("/pub/mine", ALICE.uid, ALICE.gid, 0777);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0777);
+    // Somebody else's file takes nothing from a user.
+    pair(&ALICE, &BOB, 0666);
+    CHECK_EQ(fs_mem_put("/pub/mine", "m", 1), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/mine", ALICE.uid, ALICE.gid), FS_OK);
+    CHECK(perm_of("old", "x", "mine", 0) < 0);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0666);
+    // Nothing to take from, or nothing that has it: nothing changes.
+    static const struct { const char *name; int32_t want; } BAD[] = {
+        { "none", -SOS_ENOENT }, { "dir", -SOS_EISDIR }, { ".", -SOS_EINVAL }, { "..", -SOS_EINVAL }, { "/old", -SOS_EINVAL },
+        { "../pub/old", -SOS_EINVAL }, { "old/", -SOS_EINVAL }, { "dir/x", -SOS_EINVAL },
+    };
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        pair(&FS_ROOT, &BOB, 0644);
+        CHECK_EQ(fs_mkdir(&FS_ROOT, "/pub/dir"), FS_OK);
+        CHECK_EQ(perm_of("new", "old", BAD[i].name, SOS_RENAME_MINE), BAD[i].want);
+        who_has("/pub/new", 0, 0, 0600);
+        who_has("/pub/old", BOB.uid, BOB.gid, 0644);
+        ends();
+        CHECK(!is_there("/pub/new"));           // the mark is still on
+    }
+    pair(&FS_ROOT, &BOB, 0644);
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "new", "old\0x", SOS_RENAME_PERM(255)), -SOS_EINVAL);   // more than there is
+    memcpy(data, "newolda\0b", 9);
+    CHECK_EQ(serve(SOS_CALL_RENAME_AS, 3, SOS_RENAME_PERM(3), 0, 0, 9), -SOS_EINVAL);
+    CHECK_EQ(fs_mkdir(&FS_ROOT, "/pub/dir"), FS_OK);
+    CHECK_EQ(perm_of("dir", "dir2", "old", 0), -SOS_EISDIR);
+    who_has("/pub/old", BOB.uid, BOB.gid, 0644);
+    // A failure on the way leaves the old one.
+    static const struct { fs_mem_op_t op; unsigned times; } AT[] = {
+        { FS_MEM_STAT, 4 }, { FS_MEM_SET_OWNER, 1 }, { FS_MEM_SET_MODE, 1 }, { FS_MEM_RENAME, 1 },
+    };
+    for (size_t i = 0; i < sizeof AT / sizeof *AT; i++)
+        for (unsigned k = 1; k <= AT[i].times; k++) {
+            pair(&FS_ROOT, &BOB, 0644);
+            fs_mem_fail(AT[i].op, k, FS_IO);
+            CHECK_EQ(perm_of("new", "old", "old", SOS_RENAME_MINE), -SOS_EIO);
+            fs_mem_fail(AT[i].op, 0, FS_OK);
+            CHECK(is_there("/pub/new"));
+            CHECK_EQ(c_open("old", SOS_O_RDONLY, 0), 3);
+            CHECK_EQ(c_read(3, 10), 3);
+            CHECK_EQ(c_close(3), 0);
+            ends();
+            CHECK(!is_there("/pub/new"));
+        }
+}
+
+// The stat of what MKDIR_STAT made, and SETATTR_IF by it.
+static sos_stat_t made(const char *path, uint32_t mode) {
+    sos_stat_t st = { 0 };
+    CHECK_EQ(on_path(SOS_CALL_MKDIR_STAT, path, mode, sizeof st), sizeof st);
+    CHECK_EQ(ans.len, sizeof st);
+    memcpy(&st, data, sizeof st);
+    return st;
+}
+static sos_attr_if_t as_it_was(const sos_stat_t *st) {
+    return (sos_attr_if_t){ .ino = st->ino, .gen = st->gen, .card = st->card, .mode = SOS_MODE_KEEP, .nsec = SOS_UTIME_OMIT };
+}
+static int32_t set_if(const char *path, const sos_attr_if_t *a) {
+    size_t n = strlen(path);
+    memcpy(data, path, n);
+    memcpy(data + n, a, sizeof *a);
+    return serve(SOS_CALL_SETATTR_IF, (uint32_t)n, 0, 0, 0, (uint32_t)(n + sizeof *a));
+}
+
+TEST(a_directory_is_finished_only_if_it_is_still_that_one) {
+    static const fs_cred_t *const WHO[] = { &ALICE, &FS_ROOT };
+    for (int root = 0; root < 2; root++) {
+        for (int what = 0; what < 7; what++) {
+            setup_pub(WHO[root]);
+            sos_stat_t st = made("d", 0700);
+            CHECK(st.card && (st.mode & 07777u) == 0700 && (st.mode & ~07777u) == SOS_S_IFDIR);
+            sos_attr_if_t a = as_it_was(&st);
+            a.mode = 0755;
+            a.sec = 1000;
+            a.nsec = 0;
+            switch (what) {
+            case 0:
+                CHECK_EQ(fs_rename(&FS_ROOT, "/pub/d", "/pub/away", 0), FS_OK);
+                CHECK_EQ(fs_mkdir_flags(&BOB, "/pub/d", FS_O_PRIVATE), FS_OK);
+                break;
+            case 1:
+                CHECK_EQ(fs_remove(&FS_ROOT, "/pub/d"), FS_OK);
+                CHECK_EQ(fs_mem_put("/pub/d", "x", 1), FS_OK);
+                CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/pub/d", 0600), FS_OK);
+                break;
+            case 2:
+                CHECK_EQ(fs_rename(&FS_ROOT, "/pub/d", "/pub/away", 0), FS_OK);
+                break;
+            case 3:
+                fs_mem_card_change(true);
+                break;
+            case 4:
+                CHECK_EQ(fs_rename(&FS_ROOT, "/pub/d", "/pub/away", 0), FS_OK);
+                CHECK_EQ(fs_rename(&FS_ROOT, "/pub/away", "/pub/d", 0), FS_OK);
+                break;
+            case 5:                             // another owner: the layer's rights
+                CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/pub/d", 1001, 1001), FS_OK);
+                break;
+            }
+            n_told = 0;
+            int32_t want = what == 2 ? -SOS_ENOENT : what < 4 ? -SOS_ESTALE : what == 5 && !root ? -SOS_EACCES : 0;
+            CHECK_EQ(set_if("d", &a), want);
+            if (what != 2)
+                CHECK_EQ(mode_of("/pub/d") == 0755, want == 0);
+            if (what != 2)
+                CHECK_EQ(date_of("/pub/d") == 1000, want == 0);
+            CHECK_EQ(n_told, want == 0 || want == -SOS_EACCES);
+        }
+    }
+}
+
+TEST(a_mode_that_only_loses_bits) {
+    setup_pub(&ALICE);
+    sos_stat_t st = made("d", 0755);
+    sos_attr_if_t a = as_it_was(&st);
+    a.flags = SOS_ATTR_NARROW;
+    CHECK_EQ(set_if("d", &a), -SOS_EINVAL);             // with no mode
+    a.mode = 0770;
+    CHECK_EQ(set_if("d", &a), 0);
+    CHECK_EQ(mode_of("/pub/d"), 0750);
+    CHECK_EQ(fs_set_mode(&ALICE, "/pub/d", 0700), FS_OK);          // taken meanwhile: not given back
+    a.mode = 0755;
+    CHECK_EQ(set_if("d", &a), 0);
+    CHECK_EQ(mode_of("/pub/d"), 0700);
+    // Root changes no directory of another's this way.
+    CHECK(openfiles_begin(&c, &paths, &FS_ROOT, "/pub"));
+    a.mode = 0500;
+    CHECK_EQ(set_if("d", &a), -SOS_EACCES);
+    CHECK_EQ(mode_of("/pub/d"), 0700);
+    a.flags = 0;
+    CHECK_EQ(set_if("d", &a), 0);
+    CHECK_EQ(mode_of("/pub/d"), 0500);
+}
+
+TEST(hostile_looks_and_changes) {
+    setup_pub(&ALICE);
+    sos_stat_t st = made("d", 0755);
+    const sos_attr_if_t good = as_it_was(&st);
+    sos_attr_if_t a = good;
+    a.card = 0;
+    CHECK_EQ(set_if("d", &a), -SOS_EINVAL);
+    a = good;
+    a.flags = 2;
+    CHECK_EQ(set_if("d", &a), -SOS_EINVAL);
+    a = good;
+    a.mode = 010000;                                    // refused before the date is set
+    a.sec = 1000;
+    a.nsec = 0;
+    CHECK_EQ(set_if("d", &a), -SOS_EINVAL);
+    CHECK(date_of("/pub/d") != 1000);
+    a = good;
+    a.nsec = 1000000000;
+    CHECK_EQ(set_if("d", &a), -SOS_EINVAL);
+    CHECK_EQ(set_if("d", &good), 0);                    // nothing to change
+    CHECK_EQ(set_if("", &good), -SOS_ENOENT);
+    CHECK_EQ(serve(SOS_CALL_SETATTR_IF, 2, 0, 0, 0, 1), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_SETATTR_IF, 0xFFFFFFF0u, 0, 0, 0, 12), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_SETATTR_IF, 1, 0, 0, 0, sizeof a), -SOS_EINVAL);
+    CHECK_EQ(serve(SOS_CALL_SETATTR_IF, 1, 0, 0, 0, sizeof a + 2), -SOS_EINVAL);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR_STAT, "e", 0755, SOS_STAT_V1 - 1), -SOS_EINVAL);
+    CHECK(!is_there("/pub/e"));
+    CHECK_EQ(on_path(SOS_CALL_MKDIR_STAT, "e", 0755, SOS_STAT_V1), SOS_STAT_V1);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR_STAT, "e", 0755, sizeof st), -SOS_EEXIST);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR_STAT, "/etc/e", 0755, sizeof st), -SOS_EACCES);
+    fs_mem_fail(FS_MEM_STAT, 1, FS_IO);                 // it can't say which it made: it makes none
+    CHECK_EQ(on_path(SOS_CALL_MKDIR_STAT, "g", 0700, sizeof st), -SOS_EIO);
+    CHECK(!is_there("/pub/g"));
+    CHECK_EQ(on_path(SOS_CALL_KEEP, "nothing", 0, 0), -SOS_ENOENT);
+    CHECK_EQ(on_path(SOS_CALL_KEEP, "", 0, 0), -SOS_ENOENT);
+}
+
+TEST(a_directory_that_somebody_works_in) {
+    setup_pub(&ALICE);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "d", 0755, 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_MKDIR, "d/e", 0755, 0), 0);
+    busy_path = "/pub/d/e";
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "d/e", 0, 0), -SOS_EBUSY);
+    CHECK_EQ(two(SOS_CALL_RENAME, "d", "f", 0), -SOS_EBUSY);        // above it
+    CHECK_EQ(two(SOS_CALL_RENAME_AS, "d/e", "f", SOS_RENAME_NEW), -SOS_EBUSY);
+    CHECK_EQ(c_open("d/e/a", SOS_O_WRONLY | SOS_O_CREAT, 0644), 3);
+    CHECK_EQ(c_close(3), 0);
+    CHECK_EQ(two(SOS_CALL_RENAME, "d/e/a", "a", 0), 0);             // files in it aren't held
+    busy_path = NULL;
+    CHECK_EQ(two(SOS_CALL_RENAME, "d", "f", 0), 0);
+    CHECK_EQ(on_path(SOS_CALL_RMDIR, "f/e", 0, 0), 0);
+}
+
+// 511 bytes, as written and as made absolute.
+TEST(long_paths) {
+    setup_pub(&ALICE);
+    char p[600];
+    size_t n = 0;
+    while (n + 101 < 400) {                     // /pub/xxx.../xxx...
+        n += (size_t)sprintf(p + n, "%s%0100d", n ? "/" : "", 0);
+        CHECK_EQ(on_path(SOS_CALL_MKDIR, p, 0755, 0), 0);
+    }
+    static const size_t LEN[] = { 255, 256, 511 - 5, 512 - 5 };     // "/pub/" comes before
+    for (int i = 0; i < 4; i++) {
+        size_t at = n > LEN[i] - 2 ? 202 : n;
+        char q[600];
+        memcpy(q, p, at);
+        q[at] = '/';
+        memset(q + at + 1, 'f', LEN[i] - at - 1);
+        q[LEN[i]] = 0;
+        int32_t fd = c_open(q, UNFINISHED, 0644);
+        CHECK_EQ(fd, i < 3 ? 3 : -SOS_ENAMETOOLONG);
+        if (fd < 0)
+            continue;
+        CHECK_EQ(c_close(fd), 0);
+        char r[600];
+        strcpy(r, q);
+        r[LEN[i] - 1] = 'g';
+        CHECK_EQ(two(SOS_CALL_RENAME, q, r, 0), 0);
+        CHECK_EQ(on_path(SOS_CALL_UNLINK, r, 0, 0), 0);
+    }
+    memset(data, 'a', sizeof data);
+    for (int i = 0; i < 511; i += 2)
+        data[i] = '.', data[i + 1] = '/';
+    CHECK_EQ(serve(SOS_CALL_STAT, sizeof(sos_stat_t), 0, 0, 0, 510), sizeof(sos_stat_t));       // "./././"
+    CHECK_EQ(serve(SOS_CALL_STAT, sizeof(sos_stat_t), 0, 0, 0, 512), -SOS_ENAMETOOLONG);
+}
+
 TEST_MAIN(
     RUN(write_and_read_back);
+    RUN(an_unfinished_file_goes_at_the_end);
+    RUN(only_what_it_made_goes);
+    RUN(marks_and_their_number);
+    RUN(two_programs_mark_one_name);
+    RUN(a_rename_that_takes_care);
+    RUN(a_rename_that_takes_the_permissions_of_a_file);
+    RUN(a_directory_is_finished_only_if_it_is_still_that_one);
+    RUN(a_mode_that_only_loses_bits);
+    RUN(hostile_looks_and_changes);
+    RUN(a_directory_that_somebody_works_in);
+    RUN(long_paths);
     RUN(open_flags);
     RUN(modes);
     RUN(endings);
