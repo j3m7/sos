@@ -332,6 +332,8 @@ typedef struct {
     uint32_t dropped_us;        // the last of it, shell_now_us()
     bool rest;                  // shell_input_drop(): all input is dropped
     uint32_t rest_us, rest_n;   // ... the last of it, and how much; n stays until it is said
+    char typed[6];              // a key that ended it, to be read next
+    unsigned char typed_n;
 } shell_decode_t;
 
 // What the screen shows of the line (docs/design/line-editing.md §2, §4): the renderer's
@@ -1109,8 +1111,11 @@ void shell_run_elevated(shell_t *sh, char *line);
 // of a pasted block) is dropped.
 void shell_input_fresh(shell_t *sh);
 // From a full-screen program that ends in the middle of a paste: what is behind it is typed nowhere, whatever runs next,
-// until nothing has come for 300 ms. The shell then says how much it was, with `n` that the program knows of.
+// until nothing has come for 300 ms or a key comes by itself. The shell then says how much it was, with `n` that the program
+// knows of.
 void shell_input_drop(shell_t *sh, uint32_t n);
+// Only that: so much was lost, before now.
+void shell_input_lost(shell_t *sh, uint32_t n);
 // The shell's connection has gone, or someone else's takes it over: its root questions and full-screen
 // programs end, and so does a password being asked for or checked. Root jobs that run go on, and end if
 // they ask or want the screen later (§5.3).

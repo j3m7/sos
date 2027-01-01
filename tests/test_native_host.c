@@ -385,7 +385,7 @@ static bool pass_full;
 static unsigned input_drops;
 static uint32_t input_lost;
 void fshost_pass_full(fshost_t *h) { (void)h; pass_full = true; }
-void fshost_drop_input(fshost_t *h, uint32_t n) { (void)h; input_drops++; input_lost = n; }
+void fshost_drop_input(fshost_t *h, uint32_t n, bool rest) { (void)h; input_drops += rest; input_lost = n; }
 static uint32_t wake_on;
 void fshost_wake_on(fshost_t *h, uint32_t classes) { (void)h; wake_on = classes; }
 void fshost_say(fshost_t *h, bool bad, const char *fmt, ...) {
@@ -2576,7 +2576,7 @@ TEST(a_paste_waits_for_the_program) {
     screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
     CHECK(!view());
     CHECK_EQ(answer(), 0);
-    CHECK_EQ(input_drops, 1);
+    CHECK_EQ(input_drops, 0);                   // ... but it has taken all since: what is typed now is typed
     CHECK_EQ(input_lost, sent + 1000 + 1 + 1 - 256);       // (a size and a Ctrl-C too)
     // It ends in the middle of a paste: the rest isn't for the prompt.
     screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
@@ -2589,7 +2589,7 @@ TEST(a_paste_waits_for_the_program) {
     core1_prints("fine\n");
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!view());
-    CHECK_EQ(input_drops, 2);
+    CHECK_EQ(input_drops, 1);
     CHECK(input_lost >= 240 && input_lost <= 256);
     CHECK(strstr(said, "5 bytes printed"));
     step(false);

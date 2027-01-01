@@ -139,8 +139,8 @@ void fshost_ask_size(fshost_t *h) {
     fsterm_ask_size(&h->term);
 }
 
-void fshost_drop_input(fshost_t *h, uint32_t n) {
-    shell_input_drop(h->sh, n);
+void fshost_drop_input(fshost_t *h, uint32_t n, bool rest) {
+    (rest ? shell_input_drop : shell_input_lost)(h->sh, n);
 }
 
 // The top view, closed: stopped while its screen is still the terminal's, then the screen given

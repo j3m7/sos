@@ -1117,6 +1117,9 @@ void shell_discard_input(shell_t *sh) {
     sh->job.status = sh->job.before = SHELL_OK;     // $?: not for who logs in next
     sh->ahead.len = 0;
     sh->ahead.lost = false;
+    wipe(sh->in.typed, sizeof(sh->in.typed));
+    sh->in.typed_n = 0;
+    sh->in.rest_n = 0;                  // not said to who logs in next; what still comes is dropped all the same
     sh->in.last_was_cr = false;
     sh->in.keys = (keys_t)KEYS_INIT;
     sh->in.tab_pressed = false;
@@ -2906,8 +2909,12 @@ void shell_input_fresh(shell_t *sh) {
     sh->in.dropped = false;
 }
 
+void shell_input_lost(shell_t *sh, uint32_t n) {
+    sh->in.rest_n += n;
+}
+
 void shell_input_drop(shell_t *sh, uint32_t n) {
-    sh->in.rest_n += n + (uint32_t)sh->ahead.len;
+    shell_input_lost(sh, n + (uint32_t)sh->ahead.len);
     shell_ahead_drop(sh);
     sh->in.rest = true;
     sh->in.rest_us = (uint32_t)shell_now_us();
@@ -5468,6 +5475,14 @@ static void input_lost(shell_t *sh) {
 static int input_read(shell_t *sh, bool ahead, char *buf, int len) {
     if (sh->in.rest)
         return 0;
+    if (sh->in.typed_n) {               // what ended it (rest_drop())
+        int n = sh->in.typed_n < len ? sh->in.typed_n : len;
+        memcpy(buf, sh->in.typed, (size_t)n);
+        sh->in.typed_n = (unsigned char)(sh->in.typed_n - n);
+        memmove(sh->in.typed, sh->in.typed + n, sh->in.typed_n);
+        wipe(sh->in.typed + sh->in.typed_n, (size_t)n);
+        return n;
+    }
     return (ahead && sh->io->read_ahead ? sh->io->read_ahead : sh->io->read)(sh->ctx, buf, len);
 }
 
@@ -6804,22 +6819,37 @@ static void waiting_cancel(shell_t *sh) {
 
 // The rest of a paste for a program that has ended (shell_input_drop()) is read and dropped, whatever runs by now, until
 // nothing has come for REST_QUIET_US (a sender that waited for room answers only after the network's time there and
-// back); then how much it was is said, once no full-screen program is there.
+// back). A key by itself is no paste: it ends that, and is read as any other, if it comes after REST_KEY_US without
+// one; Ctrl-C and Ctrl-Z at once. Then how much it was is said, once no full-screen program is there.
 #define REST_PASS_MAX 4096
 #define REST_QUIET_US 300000
+#define REST_KEY_US 100000
 static void rest_drop(shell_t *sh) {
     if (sh->in.rest) {
         int (*read)(void *, char *, int) = sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
-        char buf[64];
-        int n;
-        for (uint32_t total = 0; total < REST_PASS_MAX && (n = read(sh->ctx, buf, sizeof(buf))) > 0; total += (uint32_t)n) {
+        uint32_t now = (uint32_t)shell_now_us(), quiet = now - sh->in.rest_us, total = 0;
+        char buf[64] = {0};
+        for (int n = 1; total < REST_PASS_MAX && n > 0; total += n > 0 ? (uint32_t)n : 0) {
+            size_t at = total < sizeof(buf) ? total : 0;        // the first ones stay, if they are few
+            n = read(sh->ctx, buf + at, (int)(sizeof(buf) - at));
+        }
+        unsigned char c = (unsigned char)buf[0];
+        bool stop = total == 1 && (c == 0x03 || c == 0x1a);
+        bool key = total == 1 || (total && total <= sizeof(sh->in.typed) && (c == 0x1b || c >= 0xc0));
+        if (stop || (key && quiet >= REST_KEY_US)) {
+            memcpy(sh->in.typed, buf, total);
+            sh->in.typed_n = (unsigned char)total;
+            sh->in.rest = false;
+            sh->in.keys = (keys_t)KEYS_INIT;
+            loop_due_now();
+        } else if (total) {
             sh->last_input_us = shell_now_us();
-            sh->in.rest_us = (uint32_t)sh->last_input_us;
-            sh->in.rest_n += (uint32_t)n;
+            sh->in.rest_us = now;
+            sh->in.rest_n += total;
+            quiet = 0;
         }
         wipe(buf, sizeof(buf));
-        uint32_t quiet = (uint32_t)shell_now_us() - sh->in.rest_us;
-        sh->in.rest = quiet < REST_QUIET_US;
+        sh->in.rest = sh->in.rest && quiet < REST_QUIET_US;
         if (sh->in.rest)
             loop_due(shell_now_us() + REST_QUIET_US - quiet);
     }

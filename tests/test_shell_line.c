@@ -2976,6 +2976,59 @@ TEST(the_rest_of_a_paste_is_not_for_the_prompt) {
         }
 }
 
+// What ends the drop: a key by itself, after a moment without one; Ctrl-C and Ctrl-Z at once. Not a few bytes of a paste.
+static void drop_then(const char *line, int steps) {
+    start(&io_plain);
+    type_n(line, strlen(line));
+    raw_drops = true;
+    raw_then = steps;
+    type("\x11");
+    raw_drops = false;
+    raw_then = 0;
+}
+static void typed(const char *s, uint32_t gap_us) {
+    for (; *s; s++) {
+        fake_now_us += gap_us;
+        type_n(s, 1);
+        shell_poll(&sh);
+    }
+}
+TEST(who_types_after_the_program_is_heard) {
+    drop_then("raw\r", 0);
+    int before = n_executed;
+    typed("one two\r", 200000);             // 5 keys a second, from the end on
+    CHECK_EQ(n_executed, before + 1);
+    CHECK(!strcmp(executed[before], "one two"));
+    CHECK(!strstr(fake.out, "was dropped"));
+    drop_then("raw\r", 0);                  // an arrow key and a character past ASCII are keys too
+    fake_now_us += 150000;
+    type("\xc3\xa9");
+    shell_poll(&sh);
+    CHECK(strstr(fake.out, "\xc3\xa9"));
+    drop_then("raw\r", 0);                  // the last bytes of a paste aren't
+    before = n_executed;
+    fake_now_us += 150000;
+    type("ls\r");
+    fake_now_us += 400000;
+    shell_poll(&sh);
+    CHECK_EQ(n_executed, before);
+    CHECK(strstr(fake.out, "was dropped (3 bytes)"));
+    drop_then("raw\r", 1000);               // Ctrl-C reaches what runs behind the screen, however soon
+    CHECK(shell_job_running(&sh));
+    type("l1\rl1\r");
+    fake_now_us += 1000;
+    type("\x03");
+    shell_poll(&sh);
+    CHECK(!shell_job_running(&sh));
+    drop_then("raw\r", 0);                  // the next login isn't told
+    type("l1\rl1\r");
+    shell_discard_input(&sh);
+    clear_out();
+    fake_now_us += 400000;
+    shell_poll(&sh);
+    CHECK(!strstr(fake.out, "was dropped"));
+}
+
 // Ctrl-\ has the same right of way in a program whose own key Ctrl-C is, which waits its turn there.
 TEST(another_end_key_overtakes_the_keys_that_wait) {
     for (int k = 0; k < 2; k++) {
@@ -16447,6 +16500,7 @@ TEST_MAIN(
     RUN(a_raw_step_can_hold_the_keys_for_a_pass);
     RUN(ctrl_c_overtakes_the_keys_that_wait);
     RUN(the_rest_of_a_paste_is_not_for_the_prompt);
+    RUN(who_types_after_the_program_is_heard);
     RUN(another_end_key_overtakes_the_keys_that_wait);
     RUN(ctrl_c_overtakes_work_that_holds_the_keys);
     RUN(ctrl_c_waits_its_turn_in_other_programs);

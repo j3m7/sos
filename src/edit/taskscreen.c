@@ -39,6 +39,7 @@ typedef struct lscr {
     bool full;                          // as many keys waited as should (lsv_full()), and more than half do still
     uint64_t full_at, full_served;      // ... since then, as for Ctrl-C; or since it had taken half a queue
     uint32_t taken;                     // ... and so many since
+    bool losing;                        // keys were dropped, and the queue hasn't been empty since
     uint32_t burst;                     // keys that came one right behind the other, and the last one
     uint64_t key_at;
     uint32_t dropped;                   // bytes printed while it was open
@@ -149,7 +150,7 @@ static bool lscr_keys_wait(void *self) {
 #define PASTE_LEFT 16u
 
 static bool amid_paste(const lscr_t *s) {
-    return s->v.lost || s->full || lsv_waiting(&s->v) >= PASTE_LEFT ||
+    return s->losing || s->full || lsv_waiting(&s->v) >= PASTE_LEFT ||
            (s->burst >= PASTE_KEYS && time_us_64() - s->key_at < PASTE_GAP_US);
 }
 
@@ -170,7 +171,9 @@ static void lscr_key(fshost_t *h, void *self, int key) {
         fshost_ask_size(h);
         return;
     }
+    uint32_t lost = s->v.lost;
     lsv_key(&s->v, key);
+    s->losing = s->losing || s->v.lost != lost;
     if (!s->ops->there(s->job))
         return;
     if (!s->full && lsv_full(&s->v)) {
@@ -235,6 +238,7 @@ static uint64_t lscr_serve(fshost_t *h, lscr_t *s, uint64_t now) {
         uint32_t fit = (uint32_t)((r.room - SIZE_BYTES) / sizeof(uint32_t));
         int n = lsv_take(&s->v, keys, fit < SOS_SCREEN_KEYS_MAX ? (int)fit : SOS_SCREEN_KEYS_MAX);
         s->taken += (uint32_t)n;
+        s->losing = s->losing && lsv_has_keys(&s->v);
         if (lsv_waiting(&s->v) < LSV_KEYS / 2)
             s->full = false;
         else if (s->taken >= LSV_KEYS / 2)      // it gets on with them
@@ -309,8 +313,9 @@ static void lscr_stop(fshost_t *h, void *self, bool cancel) {
     if (cancel)
         return;
     // The rest of a paste isn't typed at the prompt. Who ended it knows that the keys before that are gone.
-    if (amid_paste(s))
-        fshost_drop_input(h, s->v.lost + (s->ended_by ? 0 : lsv_waiting(&s->v)));
+    bool amid = amid_paste(s);
+    if (amid || s->v.lost)
+        fshost_drop_input(h, s->v.lost + (amid && !s->ended_by ? lsv_waiting(&s->v) : 0), amid);
     if (s->dropped && !s->ended_by && !(s->ops->shows_dropped && s->ops->shows_dropped(s->job)))
         fshost_say(h, false, "%s: %lu bytes printed while the screen was open were dropped",
                    s->name, (unsigned long)s->dropped);
