@@ -89,6 +89,10 @@ static inline bool byname_passed_on(int argc, char *const *argv) {
 #define BYNAME_ELF_MAGIC "\177ELF"
 #define BYNAME_OLD_MAGIC "YAFF"
 
+// A command that no package may bring, whether or not this firmware has it: whoever types it means SOS's own, and mustn't get somebody's
+// program one day because a firmware came without it.
+bool byname_is_sos_only(const char *name);
+
 // Is `word` a name that may be looked for: ASCII letters, digits, '-', '_' and '.', not starting
 // with '-' or '.', 1 to BYNAME_NAME_MAX bytes. An option, a path, `.` and `..` are not.
 static inline bool byname_name_ok(const char *word) {

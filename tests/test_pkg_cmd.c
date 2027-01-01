@@ -33,7 +33,7 @@
 // --- the rest of the shell ------------------------------------------------------------------------
 
 bool shell_is_builtin(const char *name) {
-    return !strcmp(name, "ls");
+    return !strcmp(name, "ls") || !strcmp(name, "sudo");
 }
 
 void shell_refuse_root(shell_t *s, const char *what) {
@@ -853,12 +853,35 @@ TEST(not_packages) {
 }
 
 TEST(names_that_are_taken) {
-    static const entry_t ls[] = {{"bin/ls", "echo\n"}, {0}};
+    static const entry_t ls[] = {{"bin/ls", "echo\n"}, {"bin/lsx", "echo\n"}, {0}};
     static const entry_t thief[] = {{"bin/foilold", "echo\n"}, {0}};
     setup();
     pack_to("/p/ls-1.tgz", "lsx", "1", "", ls, &key_mine);
     run("pkg install -f /p/ls-1.tgz");
-    HAS("lsx: ls is a command of SOS");
+    CHECK_EQ(failed_calls, 0);
+    HAS("  ls (sh): the built-in command of that name comes first, until a firmware without it\n");
+    HAS("  lsx (sh)\n");
+    CHECK(holds("/var/bin/ls", "echo\n"));
+    // At an update too, and it can be removed.
+    pack_to("/p/ls-2.tgz", "lsx", "2", "", ls, &key_mine);
+    run("pkg install /p/ls-2.tgz");
+    HAS("  ls (sh): the built-in command of that name comes first");
+    run("pkg remove lsx");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(!there("/var/bin/ls") && !there("/var/bin/lsx"));
+    // What only SOS may have is refused with a built-in of that name and without, -f or not, and nothing of the package comes.
+    static const char *const own[] = {"sudo", "passwd", "pkg"};
+    for (unsigned i = 0; i < 3; i++) {
+        char file[16], says[64];
+        snprintf(file, sizeof(file), "bin/%s", own[i]);
+        const entry_t e[] = {{"bin/fine", "echo\n"}, {file, "echo\n"}, {0}};
+        pack_to("/p/own-1.tgz", "own", "1", "", e, &key_mine);
+        run("pkg install -f /p/own-1.tgz");
+        snprintf(says, sizeof(says), "own: %s is a command that only SOS itself may have", own[i]);
+        HAS(says);
+        HAS("nothing installed");
+        CHECK(!there("/var/bin/fine"));
+    }
     // Files put there by hand are kept, unless told otherwise.
     fs_mem_put("/var/bin/foil", "mine", 4);
     fs_mem_put("/var/apps/foil/foil.lua", "mine", 4);

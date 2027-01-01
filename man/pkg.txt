@@ -40,6 +40,20 @@ DESCRIPTION
     lua, native or sh. Each runs with the rights of whoever starts it, root's
     too ('man lua').
 
+    A program may have the name of a built-in command. The built-in comes
+    first then, and the line says so:
+
+      pkg: installed base 1.0.0 in /var/apps
+        less (native): the built-in command of that name comes first, until a
+        firmware without it
+
+    Until then the program runs by its path, /var/bin/less. Some names stay
+    SOS's own, whatever the firmware has: commands that ask for a password
+    or a key ('sudo', 'passwd', 'ssh', 'wifi'), that say who may do what or
+    what is installed ('user', 'key', 'pkg', 'chmod'), that say what a name
+    means, or that run other commands ('which', 'help', 'time'). A package
+    with one of them is refused.
+
     Everything is checked before anything is installed, and all that speaks
     against it is said at once.
 
@@ -139,8 +153,8 @@ MAKING ONE
     packs, on a board that has 'make'. <file> is where a computer's build has
     it. 'pkg pack' takes the program as it is, but refuses one that is older
     than a .c, .h or .S file there.
-    Two programs are one line, 'bin: <name> <file> <name> <file>', and one
-    'make' of both.
+    Two or three programs are one line, 'bin: <name> <file> <name> <file>',
+    and one 'make' of all.
     'tree: sdk/out/card/licences' adds the licences that have to go with the
     program, from the package cc, which has to be installed.
 

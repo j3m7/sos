@@ -243,7 +243,7 @@ cmake --build --preset plus2w-release
 ```
 
 The programs are in the packages `tar` (`tar`, `unzip`) and `base` (`less`, `edit`, `man`), which aren't published yet.
-Make them on a PC and install them from the card; with the built-in commands still there `pkg` may refuse them, so flash first:
+Install them first, then flash, and the board is never without an editor. Make them on a PC and install them from the card:
 
 ```sh
 just packages                                         # on the PC: apps/out/<name>-<version>.tgz, not signed
@@ -253,6 +253,9 @@ scp apps/out/{libc,libcompress,libscreen,tar,base}-*[0-9].tgz <user>@<board>:   
 ```
 sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz base-<version>.tgz
 ```
+
+`pkg` says of each of the five that the built-in command comes first, until a firmware without it. Then flash the image. A firmware from
+before 1 January 2027 has a `pkg` that refuses these names: there, flash first and install then.
 
 What is different in such a build:
 
