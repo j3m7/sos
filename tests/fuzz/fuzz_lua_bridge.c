@@ -128,7 +128,8 @@ static void start(uint8_t how) {
     } else {
         uint32_t handle;
         script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0},
-                             how & 8 ? 1000 : SHELL_UID_NOBODY, how & 8 ? "ann" : "", &handle);
+                             how & 8 ? &(script_by_t){SCRIPT_BY_USERS_ENTRY, 1000, "ann"}
+                                     : &(script_by_t){SCRIPT_BY_ROOTS_SCHEDULE, SHELL_UID_ROOT, "root"}, &handle);
     }
     if (fake_core1_starts != before) {
         choose(fake_core1_current());
@@ -288,7 +289,7 @@ static void no_gate_no_start(void) {
     script_lang_t other = lua_lang;
     other.name = "other";
     uint32_t handle;
-    must(script_host_start_bg(&other, "/f.lua", "cron 3", &(script_opts_t){0}, SHELL_UID_NOBODY, "",
+    must(script_host_start_bg(&other, "/f.lua", "cron 3", &(script_opts_t){0}, &(script_by_t){SCRIPT_BY_ROOTS_SCHEDULE, SHELL_UID_ROOT, "root"},
                               &handle) != NULL && !script_host_running(), "a language with no gate started");
 }
 

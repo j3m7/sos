@@ -339,6 +339,7 @@ void fake_core1_ask(uint8_t type, const char *path, uint32_t offset, uint32_t ar
     strcpy(script_req.path, path);
     script_req.offset = offset;
     script_req.arg = arg;
+    script_req.what_for = SCRIPT_READ_DATA;
     if (len)
         memcpy(script_job.data, data, len);
     script_req.len = len;

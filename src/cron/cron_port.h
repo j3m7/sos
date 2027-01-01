@@ -105,6 +105,8 @@ enum { CRON_LUA_RUNNING, CRON_LUA_OK, CRON_LUA_FAILED, CRON_LUA_STOPPED };
 // mapping (root's is "nobody"'s), and starting from `cwd`.
 const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
                                 uint16_t uid, const char *name, uint32_t *handle);
+// Why the boot script, as it is now, isn't run (script_host_boot_refused()), or NULL.
+const char *cron_port_boot_refused(char *at, size_t size);
 int cron_port_lua_state(uint32_t handle);
 // Core 1, for a line that starts a compiled program: ENDING is a program that was stopped and is gone soon.
 typedef enum { CRON_CORE1_FREE, CRON_CORE1_TAKEN, CRON_CORE1_ENDING } cron_core1_t;

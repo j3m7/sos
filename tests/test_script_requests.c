@@ -28,6 +28,8 @@
 #include "script/script_http_ask.h"
 #include "test.h"
 #include <setjmp.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static bool zeros(uint8_t *out, size_t n) {
     memset(out, 0, n);
@@ -498,6 +500,8 @@ TEST(the_name_in_a_scripts_row) {
     }
 }
 
+static const script_by_t ANN = {SCRIPT_BY_USERS_ENTRY, 1000, "ann"}, ROOTS = {SCRIPT_BY_ROOTS_SCHEDULE, SHELL_UID_ROOT, "root"};
+
 // `ps`: a script's own part of its row.
 TEST(a_scripts_row) {
     begin();
@@ -536,7 +540,7 @@ TEST(a_scripts_row) {
     uint32_t handle;                    // cron's: no shell
     CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
-    CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, 1000, "ann", &handle));
+    CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, &ANN, &handle));
     r = (core1_row_t){0};
     CHECK(fake_core1_row(&r) && r.cron && !r.shell && !r.line && r.uid == 1000 && !strcmp(r.user, "ann"));
     CHECK(!strcmp(r.what, "/f.lua") && r.name_at == 1 && r.name_len == 5);
@@ -544,6 +548,136 @@ TEST(a_scripts_row) {
     start();                            // the next one isn't cron's
     CHECK(fake_core1_row(&r) && !r.cron && r.shell == &stub_sh);
     collect();
+}
+
+// A start with no shell names whose it is, and what was never set is no one's: not root's, and not "nobody"'s.
+TEST(a_start_without_a_shell_says_whose_it_is) {
+    begin();
+    collect();
+    CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
+    static const script_by_t no[] = {
+        {0}, {SCRIPT_BY_NOBODY, 0, "root"}, {SCRIPT_BY_NOBODY, 1000, "ann"}, {SCRIPT_BY_USERS_ENTRY, 0, "root"},
+        {SCRIPT_BY_USERS_ENTRY, SHELL_UID_NOBODY, "nobody"}, {SCRIPT_BY_USERS_ENTRY, 1009, "gone"},
+        {SCRIPT_BY_ROOTS_SCHEDULE, 1000, "ann"}, {SCRIPT_BY_ROOTS_SCHEDULE, SHELL_UID_NOBODY, ""}, {SCRIPT_BY_BOOT, 1000, "ann"},
+        {99, 0, "root"},
+    };
+    const unsigned before = fake_core1_starts;
+    uint32_t handle = 77;
+    for (size_t i = 0; i < sizeof(no) / sizeof(no[0]); i++) {
+        const char *why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, &no[i], &handle);
+        CHECK(why && strstr(why, "nobody who may") && handle == 77 && !script_host_running());
+    }
+    CHECK_EQ(fake_core1_starts, before);
+}
+
+// The boot script, root's task, and a `lua` line in an `sh` script of root's schedule run with nobody at them: the script's own
+// file must be root's alone, also if that changes after the start. A user's task and a script typed by hand needn't be.
+static void root_types(char *path) {
+    char lua[] = "lua", *argv[] = {lua, path};
+    stub_sh.login_uid = 0;
+    stub_failed = false;
+    lua_command(&stub_sh, 2, argv);
+}
+
+static void roots_dir(const char *path) {
+    if (path[1])
+        CHECK_EQ(fs_mkdir(&FS_SYSTEM, path), FS_OK);
+    CHECK_EQ(fs_set_owner(&FS_SYSTEM, path, 0, 0), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, path, 0755), FS_OK);
+}
+
+static const char *reads_itself(void) {
+    fake_core1_ask(LR_READ, "/f.lua", 0, 0, NULL, 0);
+    script_req.what_for = SCRIPT_READ_TO_RUN;
+    script_host_poll(true);
+    CHECK(answered());
+    return script_ans.result < 0 ? script_ans.error : NULL;
+}
+
+// The boot, which comes once in a process: one for each way its script can be. Before anything else has run.
+#define AUTORUN "/var/lua/autorun.lua"
+static void boot(int how) {
+    stub_reset();
+    fs_mem_reset();
+    fs_init(&fs_mem_backend);
+    fake_core1_reset(zeros);
+    roots_dir("/"), roots_dir("/var"), roots_dir("/var/lua");
+    if (how != 1) {
+        CHECK_EQ(fs_mem_put(AUTORUN, "x", 1), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_SYSTEM, AUTORUN, how == 2 ? 1000 : 0, 0), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, AUTORUN, 0755), FS_OK);
+    }
+    if (how == 3)
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/lua", 0775), FS_OK);
+    char at[64];
+    CHECK(!!script_host_boot_refused(at, sizeof(at)) == (how > 1));
+    for (int i = 0; i < 3; i++)
+        script_host_poll(true), stub_pass_us(2000000);
+    CHECK(script_host_running() == !how);
+    CHECK(!!strstr(stub_log_end, "not started") == (how > 1));
+    CHECK(how != 2 || strstr(stub_log_end, "lua: " AUTORUN " not started: it isn't root's, or group or others can write it\n"
+                                           "lua: first 'chown root' and 'chmod go-w' " AUTORUN "\n"));
+    CHECK(how != 3 || strstr(stub_log_end, "not started: it is in a directory that isn't root's alone\n"
+                                           "lua: first 'chown root' and 'chmod go-w' /var/lua\n"));
+    if (!how) {
+        fake_core1_ask(LR_READ, AUTORUN, 0, 0, NULL, 0);
+        script_req.what_for = SCRIPT_READ_TO_RUN;
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, AUTORUN, 0777), FS_OK);        // since it was looked at
+        script_host_poll(true);
+        CHECK(script_ans.result < 0 && strstr(script_ans.error, "isn't root's"));
+    }
+}
+
+TEST(the_boot_script_is_roots_alone) {
+    for (int how = 0; how < 4; how++) {             // as it should be, none there, somebody's, in a directory of a group's
+        fflush(NULL);
+        pid_t child = fork();
+        if (!child) {
+            int before = test_failures;
+            boot(how);
+            fflush(NULL);
+            _exit(test_failures != before);
+        }
+        int status = 1;
+        CHECK(child > 0 && waitpid(child, &status, 0) == child);
+        CHECK_EQ(status, 0);
+    }
+}
+
+TEST(what_runs_unattended_as_root_is_roots_alone) {
+    begin();
+    collect();
+    roots_dir("/");
+    char line[] = "/f.lua";
+    for (int who = 0; who < 4; who++) {             // root's task, ann's, a line of root's `sh` script, root's own shell
+        for (int open = 0; open < 2; open++) {
+            CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
+            CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/f.lua", 0, 0), FS_OK);
+            CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0755), FS_OK);
+            uint32_t handle;
+            stub_runner = who == 2;
+            if (who < 2)
+                CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, who ? &ANN : &ROOTS, &handle));
+            else
+                root_types(line);
+            CHECK(script_host_running());
+            if (open)
+                CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
+            const char *no = reads_itself();
+            CHECK(!!no == (open && (who == 0 || who == 2)));
+            CHECK(!no || strstr(no, "isn't root's, or group or others can write it"));
+            collect();
+            stub_runner = false;
+        }
+    }
+    stub_runner = true;                             // refused by the schedule before it starts
+    stub_refuses = "/f.lua";
+    const unsigned before = fake_core1_starts;
+    root_types(line);
+    CHECK(fake_core1_starts == before && stub_failed && !script_host_running());
+    stub_runner = false;
+    stub_refuses = NULL;
 }
 
 // `kill`: the script is asked to stop, and its shell says who did it.
@@ -563,7 +697,7 @@ TEST(a_killed_script) {
 static const char *start_task(uint16_t uid, const char *name, uint32_t *handle) {
     CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
-    return script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, uid, name, handle);
+    return script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, &(script_by_t){SCRIPT_BY_USERS_ENTRY, uid, name}, handle);
 }
 
 static size_t sram = 400 * 1024;        // the fake heap's figure (weak in heaptag.c)
@@ -621,28 +755,28 @@ TEST(a_fast_stack_or_no_start) {
     const script_opts_t slow_too = {.limit = 256 * 1024}, fast = {.limit = 256 * 1024, .fast = true};
     const script_opts_t fast_in_sram = {.sram = true, .limit = 16 * 1024, .fast = true};
     uint32_t h = 0;
-    CHECK((script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h) == NULL) == SEVERAL);     // there is room
+    CHECK((script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, &ANN, &h) == NULL) == SEVERAL);     // there is room
     size_t before = heap_tag_used(HEAP_LUA), pool = psheap_free_bytes();
     unsigned at = fake_core1_current();
     sram = heap_reserve() + SCRIPT_STACK_SPARE + (21 + 12) * 1024;
-    const char *why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h);
+    const char *why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, &ANN, &h);
     if (SEVERAL) {
         CHECK(why && !strncmp(why, "no fast stack (-f): ", 20) && strstr(why, " KB of SRAM needed in one piece, 21 KB free beside the reserve"));
         CHECK(heap_tag_used(HEAP_LUA) == before && psheap_free_bytes() == pool);
-        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &slow_too, 1000, "ann", &h));
+        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &slow_too, &ANN, &h));
         CHECK(fake_core1_current() != at);              // the place wasn't lost
-        CHECK(script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast_in_sram, 1000, "ann", &h));     // -s: nor from there
+        CHECK(script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast_in_sram, &ANN, &h));     // -s: nor from there
         end_all();
         fake_core1_stack = false;                       // core 1 is parked: its stack is taken for the start and given back,
-        why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h);
+        why = script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, &ANN, &h);
         CHECK(why && strstr(why, " 21 KB free") && !fake_core1_stack);      // and isn't said to be free
         sram = 400 * 1024;
         for (unsigned i = 0; i < SCRIPT_RUNS; i++)      // every place can still be had
-            CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", i % 2 ? &fast : &fast_in_sram, 1000, "ann", &h));
+            CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", i % 2 ? &fast : &fast_in_sram, &ANN, &h));
     } else {
         CHECK(why && !strstr(why, "-f"));               // one at a time; and then no stack is slow
         end_all();
-        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, 1000, "ann", &h));
+        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &fast, &ANN, &h));
     }
     end_all();
     CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
@@ -931,7 +1065,7 @@ TEST(a_reboot_that_might_find_no_image) {
     uint32_t handle;
     CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
-    CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, SHELL_UID_NOBODY, "", &handle));
+    CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, &ROOTS, &handle));
     volatile bool did = false;
     stub_reboot = reboots;
     stub_no_restart = "the update isn't confirmed";
@@ -981,7 +1115,7 @@ TEST(an_errors_lines_have_a_limit) {
         uint32_t handle;
         CHECK_EQ(fs_mem_put("/f.lua", "x", 1), FS_OK);
         CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/f.lua", 0777), FS_OK);
-        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, SHELL_UID_NOBODY, "", &handle));
+        CHECK(!script_host_start_bg(&lua_lang, "/f.lua", "cron 3", &(script_opts_t){0}, &ROOTS, &handle));
         for (unsigned i = 0; i < S[k].logs; i++) {
             fake_core1_ask(LR_LOG, "", SOS_LOG_INFO, 0, "hello", 6);
             script_host_poll(true);
@@ -1143,10 +1277,11 @@ TEST(two_prompts_in_one_session) {
     end_all();
 }
 
-TEST_MAIN(RUN(refused_reboots_have_the_scripts_limit); RUN(an_errors_lines_have_a_limit);
+TEST_MAIN(RUN(the_boot_script_is_roots_alone);          // first: the boot comes once
+          RUN(refused_reboots_have_the_scripts_limit); RUN(an_errors_lines_have_a_limit);
           RUN(a_continuation_is_for_the_file_the_write_made); RUN(a_download_puts_in_place_the_file_it_made);
           RUN(a_failed_write_removes_the_file_it_made); RUN(a_write_goes_on_with_its_file);
-          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(the_name_in_a_scripts_row); RUN(a_killed_script); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
+          RUN(a_reboot_that_might_find_no_image); RUN(no_screen_without_a_terminal); RUN(a_scripts_row); RUN(the_name_in_a_scripts_row); RUN(a_killed_script); RUN(a_start_without_a_shell_says_whose_it_is); RUN(what_runs_unattended_as_root_is_roots_alone); RUN(roots_requests); RUN(as_many_as_there_are_places); RUN(a_fast_stack_or_no_start); RUN(each_has_its_own_requests);
           RUN(each_has_its_own_file_and_hash); RUN(a_question_goes_with_its_script); RUN(a_sessions_end_ends_all_of_its_own);
           RUN(a_shells_job_serves_its_own); RUN(one_that_is_over_keeps_no_connection); RUN(messages_to_all_have_one_limit);
           RUN(each_has_its_own_user); RUN(a_session_has_several); RUN(a_script_does_not_read_another); RUN(an_end_while_anothers_files_are_closed); RUN(a_screen_is_one_scripts); RUN(two_prompts_in_one_session); RUN(one_taken_back_is_let_go_of); RUN(one_with_another_in_its_place_is_let_go_of);

@@ -42,6 +42,7 @@
 #include "files/asdir.h"
 #include "files/path.h"
 #if SOS_HAVE_FILES                      // the card's files (serve_file()); autorun.lua
+#include "cron/cron.h"
 #include "cron/cron_port.h"
 #include "files/files.h"
 #include "files/samepath.h"
@@ -201,11 +202,30 @@ static job_t jobs[JOBS];
 static size_t last_stack_peak, last_stack_size;     // the last script's own stack
 static size_t last_float_peak;
 
-// Whose a background script is that no shell started (cron's Lua tasks, script_host_start_bg()): an
-// ordinary user's task has its user's uid and name, and is not "started by root's schedule". Else
-// (root's task, the boot's autorun) "nobody", and it is. Set around start_job() only.
-static uint16_t bg_uid = SHELL_UID_NOBODY;
-static const char *bg_name = "";
+// Who starts a script: the shell's user, or without a shell whom its caller names (script_by_t). Neither: nobody does, and
+// start_job() refuses it.
+static uint16_t starter(const shell_t *sh, const script_by_t *by) {
+    return sh ? program_uid(sh) : by ? by->uid : SHELL_UID_NOBODY;
+}
+
+#if SOS_HAVE_FILES
+// Is `by` what it says? A uid that was never set is no one's here, not root's.
+static bool by_valid(const script_by_t *by) {
+    switch (by->kind) {
+    case SCRIPT_BY_BOOT:
+    case SCRIPT_BY_ROOTS_SCHEDULE: return shell_user_is_root(by->uid);
+    case SCRIPT_BY_USERS_ENTRY:
+        return !shell_user_is_root(by->uid) && by->uid != SHELL_UID_NOBODY && config_user_name(settings(), by->uid);
+    default: return false;
+    }
+}
+
+// Does it run as root with nobody at it: the boot script, root's schedule, and a script that a line of its `sh` runs?
+// What it runs must then be root's alone (permissions.md §8.1).
+static bool roots_unattended(const shell_t *sh, const script_by_t *by) {
+    return sh ? cron_is_runner(sh) && shell_is_root(sh) : by->kind != SCRIPT_BY_USERS_ENTRY;
+}
+#endif
 
 static void input_answer(shell_t *sh, char *answer, void *arg);
 static const char *input_nobody(const job_t *j);
@@ -2184,18 +2204,16 @@ static const char *may_run(const fs_cred_t *who, const char *path) {
 
 // Whether a script of language `l` may be started by this start (docs/design/groups.md §5): NULL, or why not. The
 // gate is the file /sys/bin/<its name>, tested with the STARTER's credential, never the script's (root's
-// script runs as "nobody", and root starts it): the shell's, a user's task's, or root's for a start
-// that has no shell and no user (root's schedule, the boot script). Where there is no gate to
+// script runs as "nobody", and root starts it). Where there is no gate to
 // read (no card, one not adopted, the file missing, a read error) the
 // language is closed to all but root. Kept out of start_job()'s frame: the shell's stack is tight.
-static __attribute__((noinline)) const char *gate_refusal(const script_lang_t *l, const shell_t *sh) {
+static __attribute__((noinline)) const char *gate_refusal(const script_lang_t *l, uint16_t uid) {
     static char why[96];
-    const fs_cred_t *starter = files_cred_of(script_gate_uid(sh, bg_uid));
     const stage_gate_t *g = stage_gate_find(l->name);
     fs_err_t err = FS_OK;
     if (!g)                             // not in stage.c's table: closed to everyone, never open
         return "this language has no gate: it can't be started";
-    if (stage_gate_allows(starter, g, &err))
+    if (stage_gate_allows(files_cred_of(uid), g, &err))
         return NULL;
     if (err == FS_OK)
         snprintf(why, sizeof(why), "not allowed (ls -l %s)", g->path);
@@ -2215,10 +2233,10 @@ static __attribute__((noinline)) const char *gate_refusal(const script_lang_t *l
 // /home/<name> of the user it runs as, only when it is theirs (files_home_dir(), as `cd` and the
 // search of `bin` ask). Empty for root's scripts and "nobody"'s (the boot script, root's schedule,
 // a shell with no channel), and for a user with no home of their own. A shell's start is its user's
-// (shell_user(sh)); a task's is the entry's (bg_name). Its own frame: the card's answer.
-static __attribute__((noinline)) void job_home(char *out, size_t cap, const shell_t *sh) {
-    uint16_t uid = sh ? script_uid(sh) : script_uid_of(bg_uid);
-    const char *name = sh ? shell_user(sh) : bg_name;
+// (shell_user(sh)); a task's is the entry's (`by`). Its own frame: the card's answer.
+static __attribute__((noinline)) void job_home(char *out, size_t cap, const shell_t *sh, const script_by_t *by) {
+    uint16_t uid = script_uid_of(starter(sh, by));
+    const char *name = sh ? shell_user(sh) : by->name;
     char home[SCRIPT_HOME_MAX];
     out[0] = '\0';
     if (uid == SHELL_UID_NOBODY || !name[0])        // (root's script runs as nobody)
@@ -2239,15 +2257,18 @@ static const char *job_name(const job_t *j) {
 // why it couldn't start.
 // nargs, args: the words after a file's name, for the script (#1135); copied here.
 // tag: the log lines' tag in place of the path's (cron's "cron 3"), set before core 1 starts.
+// by: who starts it if `sh` is NULL.
 // opts: where its state goes and the most it may allocate (script_opts.h); all zero: PSRAM on a board
 // that has it, else SRAM (docs/design/lua-arena.md §5.2), that pool's default limit, and a stack where there is room.
 static const char *start_job(const script_lang_t *l, shell_t *sh, const char *code, const char *path, int nargs,
                              char *const *args, const char *cwd, bool bg, const char *tag,
-                             const script_opts_t *opts, job_t **started) {
+                             const script_by_t *by, const script_opts_t *opts, job_t **started) {
 #if SOS_HAVE_FILES
+    if (!sh && (!by || !by_valid(by)))
+        return "nobody who may starts it";
     // First, for every form (-e, a file, the prompt, a task, the boot's script): the one place
     // every start goes through.
-    const char *no_gate = gate_refusal(l, sh);
+    const char *no_gate = gate_refusal(l, starter(sh, by));
     if (no_gate)
         return no_gate;
 #endif
@@ -2278,12 +2299,14 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
 #if SOS_HAVE_FILES
     // Its starter's credential, kept with the job (`cred`). None for this uid (the table is
     // full, permissions.md §8): refused, never run as someone else, "nobody" included.
-    const fs_cred_t *cred = files_cred_own(sh ? script_uid(sh) : script_uid_of(bg_uid));
+    const fs_cred_t *cred = files_cred_own(script_uid_of(starter(sh, by)));
     if (!cred)
         return "no credential record for this user: the board needs a restart";
     // A script file needs the execute flag for the credential it will run as (§3): said here, at
     // the command, or in the log for a task or the boot script.
     if (path) {
+        if (sh && cron_refuses(sh, path))       // in a line of root's schedule: said in the log
+            return "refused";
         const char *no_run = may_run(cred, path);
         if (no_run)
             return no_run;
@@ -2360,7 +2383,7 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     j->more->name_end = (uint8_t)name_end;
     snprintf(j->job->cwd, sizeof(j->job->cwd), "%s", cwd);
 #if SOS_HAVE_FILES
-    job_home(j->job->home, sizeof(j->job->home), sh);
+    job_home(j->job->home, sizeof(j->job->home), sh, by);
 #endif
     snprintf(j->job->tz_name, sizeof(j->job->tz_name), "%s", settings()->tz_name);
     snprintf(j->job->tz_rule, sizeof(j->job->tz_rule), "%s", settings()->tz_rule);
@@ -2373,10 +2396,11 @@ static const char *start_job(const script_lang_t *l, shell_t *sh, const char *co
     j->by_cron = false;
     j->owner_line = j->owner ? shell_job_owner(sh) : NULL;
     j->meter = j->owner ? meter_enter(0, 0) : 0;    // the line's, which runs now
-    j->starter_uid = sh ? shell_uid(sh) : bg_uid;
-    snprintf(j->starter_name, sizeof(j->starter_name), "%s", sh ? shell_user(sh) : bg_name);
-    j->sched_started = sh ? script_started_by_schedule_or_boot(sh) : bg_uid == SHELL_UID_NOBODY;
+    j->starter_uid = starter(sh, by);
+    snprintf(j->starter_name, sizeof(j->starter_name), "%s", sh ? shell_user(sh) : by ? by->name : "");
+    j->sched_started = false;
 #if SOS_HAVE_FILES
+    j->sched_started = j->more->held.alone = roots_unattended(sh, by);
     j->cred = cred;
     j->more->held.who = cred;
 #endif
@@ -2423,6 +2447,24 @@ static uint64_t autorun_due(void) {
     return autorun_done ? UINT64_MAX : autorun_next_us;
 }
 
+const char *script_host_boot_refused(char *at, size_t at_size) {
+    script_stat_t st;
+    if (fs_card_not_adopted() || stat_at(&FS_ROOT, AUTORUN_PATH, &st) != FS_OK)
+        return NULL;
+    return files_untrusted_why(&FS_ROOT, 0, AUTORUN_PATH, at, at_size);
+}
+
+// True: it is refused, and the log says why and what to do. Its own frame: the path isn't there under the start.
+static __attribute__((noinline)) bool boot_refused(void) {
+    char at[SHELL_PATH_MAX];
+    const char *why = script_host_boot_refused(at, sizeof(at));
+    if (!why)
+        return false;
+    log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: it %s", AUTORUN_PATH, why);
+    log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: first 'chown root' and 'chmod go-w' %s", at);
+    return true;
+}
+
 static void autorun_check(void) {
     uint64_t now = time_us_64();
     if (autorun_done || now < autorun_next_us)
@@ -2450,7 +2492,7 @@ static void autorun_check(void) {
         return;
     }
     script_stat_t st;
-    fs_err_t found = stat_at(&FS_USER, AUTORUN_PATH, &st);
+    fs_err_t found = stat_at(&FS_ROOT, AUTORUN_PATH, &st);
     if (found != FS_OK) {
         if (found != FS_NOENT && found != FS_NOPATH && found != FS_NOTDIR)  // none: quiet
             log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH,
@@ -2463,9 +2505,12 @@ static void autorun_check(void) {
                 "lua: %s not started: the last reset was a %s", AUTORUN_PATH, why);
         return;
     }
-    // The defaults (#1137: autorun takes no options). As "nobody": the boot's.
+    if (boot_refused())
+        return;
+    // The defaults (#1137: autorun takes no options).
+    const script_by_t by = {.kind = SCRIPT_BY_BOOT, .uid = SHELL_UID_ROOT, .name = "root"};
     const char *err = start_job(&lua_lang, NULL, NULL, AUTORUN_PATH, 0, NULL, "/", true, NULL,
-                                &(script_opts_t){0}, NULL);
+                                &by, &(script_opts_t){0}, NULL);
     if (err)
         log_msg(SOS_LOG_USER | SOS_LOG_WARNING, "lua: %s not started: %s", AUTORUN_PATH, err);
     else
@@ -2487,20 +2532,14 @@ const char *script_host_cwd(unsigned i, const shell_t **sh) {
 }
 
 const char *script_host_start_bg(const script_lang_t *l, const char *path, const char *tag,
-                                 const script_opts_t *opts, uint16_t uid, const char *name, uint32_t *handle) {
-    // An ordinary user's task is that user's (§8.1), and starts in their home; root's is
-    // "nobody"'s, as the boot's script.
+                                 const script_opts_t *opts, const script_by_t *by, uint32_t *handle) {
+    // An ordinary user's task is that user's (§8.1), and starts in their home.
+    const bool user_task = by->kind == SCRIPT_BY_USERS_ENTRY;
     char home[SHELL_PATH_MAX] = "/";
-    if (!shell_user_is_root(uid) && uid != SHELL_UID_NOBODY) {
-        bg_uid = uid;
-        bg_name = name;
-        files_home_dir(uid, name, home, sizeof(home));
-    }
+    if (user_task)
+        files_home_dir(by->uid, by->name, home, sizeof(home));
     job_t *j = NULL;
-    const char *err = start_job(l, NULL, NULL, path, 0, NULL, home, true, tag, opts, &j);
-    bool user_task = bg_uid != SHELL_UID_NOBODY;
-    bg_uid = SHELL_UID_NOBODY;
-    bg_name = "";
+    const char *err = start_job(l, NULL, NULL, path, 0, NULL, home, true, tag, by, opts, &j);
     if (err || !j)                      // never NULL without an error
         return err ? err : SCRIPT_START_REFUSED;
     // A user's script writes to their cron.log (§8.1); nothing it prints reaches the board's log.
@@ -2818,7 +2857,7 @@ void script_host_command(shell_t *sh, int argc, char **argv, const script_lang_t
     // second `lua` must not touch the first script's input (#482).
     bool piped = !bg && (code || file) && shell_input_piped(sh);
     job_t *j = NULL;
-    err = start_job(l, sh, code, file ? path : NULL, nargs, args, sh->cwd, bg, NULL, &o, &j);
+    err = start_job(l, sh, code, file ? path : NULL, nargs, args, sh->cwd, bg, NULL, NULL, &o, &j);
     heap_release(HEAP_LUA, joined);             // the script has its own
     if (!err && !j)                     // never: a start gives an error or a script
         err = SCRIPT_START_REFUSED;

@@ -33,6 +33,9 @@ extern const char *stub_no_restart;     // why a restart is refused; NULL: it is
 // SCRIPT_REBOOT_MIN_S.
 void stub_reset(void);
 extern unsigned stub_logged;                    // lines, whatever their level
+extern char stub_log_end[400];                  // the end of them
+extern bool stub_runner;                        // the shell is the schedule's runner
+extern const char *stub_refuses;                // cron_refuses(): the path root's schedule doesn't run
 void stub_pass_us(uint64_t us);
 
 // The shell's job, or its full screen, one step on. False when there is none.

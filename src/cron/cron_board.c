@@ -138,10 +138,21 @@ const char *cron_port_untrusted(uint16_t uid, const char *path, char *at, size_t
     return who ? files_untrusted_why(who, uid, path, at, at_size) : NULL;
 }
 
+const char *cron_port_boot_refused(char *at, size_t size) {
+#if SOS_HAVE_LUA
+    return script_host_boot_refused(at, size);
+#else
+    (void)at;
+    (void)size;
+    return NULL;
+#endif
+}
+
 const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
                                 uint16_t uid, const char *name, uint32_t *handle) {
 #if SOS_HAVE_LUA
-    return script_host_start_bg(&lua_lang, path, tag, opts, uid, name, handle);
+    const script_by_t by = {.kind = shell_user_is_root(uid) ? SCRIPT_BY_ROOTS_SCHEDULE : SCRIPT_BY_USERS_ENTRY, .uid = uid, .name = name};
+    return script_host_start_bg(&lua_lang, path, tag, opts, &by, handle);
 #else
     (void)path;
     (void)tag;

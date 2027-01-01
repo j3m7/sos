@@ -451,7 +451,16 @@ bool sdcard_mounted(void) { return stub_card; }
 uint32_t sdcard_generation(void) { return stub_card; }
 files_card_t files_card(void) { return stub_card; }
 bool files_card_changed(files_card_t card) { return card != stub_card; }
-bool cron_is_runner(const shell_t *sh) { (void)sh; return false; }
+bool stub_runner;
+const char *stub_refuses;
+bool cron_is_runner(const shell_t *sh) { (void)sh; return stub_runner; }
+bool cron_refuses(const shell_t *sh, const char *path) {
+    return cron_is_runner(sh) && shell_is_root(sh) && stub_refuses && !strcmp(path, stub_refuses);
+}
+const char *config_user_name(const sos_config_t *cfg, uint16_t uid) {
+    (void)cfg;
+    return uid == SHELL_UID_ROOT ? "root" : uid == 1000 ? "ann" : uid == 1001 ? "bob" : NULL;
+}
 const stage_gate_t *stage_gate_find(const char *name) {
     static const stage_gate_t lua = {"lua", "/sys/bin/lua", 0755};
     return strcmp(name, lua.name) ? NULL : &lua;
@@ -465,6 +474,8 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
     static fs_cred_t user;
     if (uid == FS_USER.uid)
         return &FS_USER;
+    if (uid == SHELL_UID_ROOT)
+        return &FS_ROOT;
     user = FS_USER;
     user.uid = user.gid = uid;
     return &user;
@@ -485,10 +496,19 @@ const char *cron_port_user_log(const fs_cred_t *who, const char *home, const cha
 // --- the rest ----------------------------------------------------------------------------------------
 
 unsigned stub_logged;
+char stub_log_end[400];
 void log_msg(int priority, const char *fmt, ...) {
     (void)priority;
     stub_logged++;
     va_list ap;
+    char said[200];
+    va_start(ap, fmt);
+    vsnprintf(said, sizeof(said), fmt, ap);
+    va_end(ap);
+    const size_t n = strlen(said) + 1, have = strlen(stub_log_end);
+    const size_t drop = have + n < sizeof(stub_log_end) ? 0 : have + n + 1 - sizeof(stub_log_end);
+    memmove(stub_log_end, stub_log_end + drop, have - drop + 1);
+    snprintf(stub_log_end + have - drop, sizeof(stub_log_end) - (have - drop), "%s\n", said);
     va_start(ap, fmt);
     read_all(fmt, ap);
     va_end(ap);
@@ -557,6 +577,8 @@ void stub_reset(void) {
     reads = 0;
     stub_room = 512;
     stub_card = 1;
+    stub_runner = false;
+    stub_refuses = NULL;
 }
 
 meter_memory_t stub_used_most;

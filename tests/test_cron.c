@@ -401,6 +401,11 @@ const char *cron_port_session(const shell_t *s) {
 #define LUA_USE "cron: a Lua task is 'lua [-p | -s] [-m <size>] [-f] <file>'"
 
 // Lua tasks: what was started, its state, stops asked for.
+static const char *boot_why, *boot_at = "";
+const char *cron_port_boot_refused(char *at, size_t size) {
+    snprintf(at, size, "%s", boot_at);
+    return boot_why;
+}
 static const char *lua_refuse;
 static char lua_path[64], lua_tag[16];
 static int lua_state = CRON_LUA_RUNNING, lua_stops;
@@ -2954,20 +2959,29 @@ TEST(a_tilde_without_a_home) {
     cron_reset();
 }
 
-// Root's Lua task that runs a file that someone else can change says so: at adding, and in the log at
-// each run (it has no shell to say it on); a user's own file only at adding. (A script or program of root's:
-// roots_schedule_runs_nothing_others_can_change.)
-TEST(a_root_entry_running_a_file_others_can_write_warns) {
+// Root's Lua task is as its `sh` scripts and programs are: refused at adding and at each run, and the list says so. A user's own
+// is warned of at adding.
+TEST(roots_lua_task_runs_nothing_others_can_change) {
     fresh();
-    untrusted_why = "isn't root's, or group or others can write it";
     CHECK(as_says(0, "cron add every 1h -- say w", "entry 1 added"));
-    untrusted_path = "/var/conf/w.lua";
-    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "warning: /var/conf/w.lua"));
+    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "entry 2 added"));
+    untrusted_why = "isn't root's, or group or others can write it";
+    untrusted_path = untrusted_at = "/var/conf/w.lua";
+#define SAID "/var/conf/w.lua isn't root's, or group or others can write it: root's schedule doesn't run it. " \
+             "First 'chown root' and 'chmod go-w' it"
+    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "cron: " SAID));
+    CHECK(as_says(0, "cron", "    refused: " SAID));
+#undef SAID
+    log_clear();
+    lua_uid = 9999;
+    CHECK(run_now(2));
+    CHECK(!cron_task_running() && lua_uid == 9999 && !marker);          // nothing was started
+    CHECK(in_log("cron: entry 2 refused: /var/conf/w.lua\n") && in_log("cron: entry 2: it isn't root's, or group"));
+    CHECK(in_log("cron: entry 2 'lua /var/conf/w.lua' ended: refused after"));
+    untrusted_path = NULL;                                              // put right: it runs
     log_clear();
     CHECK(run_now(2));
-    CHECK(in_log("cron: entry 2: warning: /var/conf/w.lua isn't root's, or group or others can "
-                 "write it: read it before you trust it"));
-    CHECK_EQ(lua_uid, 0);
+    CHECK(lua_uid == 0 && cron_task_running() && !in_log("refused"));
     lua_state = CRON_LUA_OK;
     pass(1);
     // A user's: the entry's user and root may change it, others may not.
@@ -2978,7 +2992,23 @@ TEST(a_root_entry_running_a_file_others_can_write_warns) {
     log_clear();
     CHECK(as_says(1000, "cron run 3", "queued"));
     cron_poll();
-    CHECK(!strstr(logged, "warning"));                                   // the log's is for root's
+    CHECK(lua_uid == 1000 && !strstr(logged, "warning") && !in_log("refused"));
+    cron_reset();
+}
+
+// Root's list begins with the boot script, if the boot won't run it; nobody else's says anything of it.
+TEST(the_list_says_that_the_boot_script_is_refused) {
+    fresh();
+    boot_why = "is in a directory that isn't root's alone";
+    boot_at = "/var/lua";
+    CHECK(as_says(0, "cron", "the boot script is refused: /var/lua/autorun.lua is in a directory that isn't root's alone. "
+                             "First 'chown root' and 'chmod go-w' /var/lua\n"));
+    CHECK(as_says(0, "cron", "no entries"));
+    as_user(1000);
+    CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));
+    boot_why = NULL;
+    as_user(0);
+    CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));
     cron_reset();
 }
 
@@ -3674,7 +3704,8 @@ TEST_MAIN(
     RUN(an_entry_may_have_several_parts);
     RUN(a_line_with_an_operator_isnt_taken);
     RUN(a_tilde_without_a_home);
-    RUN(a_root_entry_running_a_file_others_can_write_warns);
+    RUN(roots_lua_task_runs_nothing_others_can_change);
+    RUN(the_list_says_that_the_boot_script_is_refused);
     RUN(roots_schedule_runs_nothing_others_can_change);
     RUN(a_lua_task_is_its_users);
     RUN(sd_adopt_removes_the_entries_that_arent_roots);
