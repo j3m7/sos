@@ -51,9 +51,9 @@ static void adopt_and_boot(bool switched_on, bool lost) {
     fs_unmount();
     CHECK_EQ(fs_mount(NULL, NULL, NULL), FS_MOUNTED);
     CHECK_EQ(owners_mount(OURS, &ann, 1, NULL, NULL), FS_OWNERS_OURS);
-    char at[64];
-    CHECK(!!script_host_boot_refused(at, sizeof(at)) == !switched_on);
-    CHECK(switched_on || !at[0]);
+    char todo[SCRIPT_BOOT_TODO] = "";
+    CHECK(!!script_host_boot_refused(todo, sizeof(todo)) == !switched_on);
+    CHECK(switched_on || strstr(todo, "'chmod +x'"));
     for (int i = 0; i < 3; i++)
         script_host_poll(true), stub_pass_us(2000000);
     CHECK(script_host_running() == switched_on);
