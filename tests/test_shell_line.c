@@ -2177,7 +2177,7 @@ TEST(answer_goes_to_callback_not_command) {
 }
 
 // A job prints the question itself and asks it there (shell_ask_here()).
-static const char *here_prints, *here_prompt;
+static const char *here_prints = "", *here_prompt = "";
 static bool here_step(shell_t *s, void *arg, bool cancel) {
     (void)arg;
     if (cancel)
