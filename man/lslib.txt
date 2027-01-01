@@ -34,13 +34,14 @@ DESCRIPTION
     program's limit ('native -m') doesn't count it. So what programs take in
     all is the MEMORY of 'ps' and the last line here together.
 
-    WHAT IS SHARED. Only programs whose code and data can lie apart, which
-    is for the compiler to do, and only from files that nobody but root can
-    change: the file and all directories above it belong to root, and no
-    group and no others may write there. What 'sudo pkg install' puts in
-    /var/bin is of that kind. A program in a home directory isn't shared: its
-    user could change it under others. Each copy of it has code of its own,
-    which counts in its MEMORY. To share one, let root install its package
+    WHAT IS SHARED. Only programs whose code and data can lie apart, as 'cc'
+    makes them; those an older cc made have to be built again. And only from
+    files that nobody but root can change: the file and all directories
+    above it belong to root, and no group and no others may write there.
+    What 'sudo pkg install' puts in /var/bin is of that kind. A program in a
+    home directory isn't shared: its user could change it under others. Each
+    copy of it has code of its own, which counts in its MEMORY.
+    To share one, let root install its package
     ('sudo pkg install ./<archive>.tgz'), or copy it to /var/bin.
 
     Everybody sees all lines, as in 'ps'. The path of a file outside the

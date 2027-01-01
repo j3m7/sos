@@ -73,8 +73,9 @@ HEADERS
     too, is what make makes without a <target>. Included files may have only
     rules without a recipe. -MP lets a header be deleted later: without it
     make stops, as no rule makes it. Objects from before -MD have no .d file
-    yet: make -B once. When cc was stopped while it wrote one, make names the
-    .d file or half a header's name: remove the .d file.
+    yet: make -B once. The same after an update of cc: make doesn't look at
+    which compiler made a file. When cc was stopped while it wrote one, make
+    names the .d file or half a header's name: remove the .d file.
 
 RECIPES
     Each line is a command line of SOS's shell, as in an 'sh' script, in the

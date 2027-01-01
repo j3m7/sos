@@ -51,7 +51,9 @@ static int calls(void) {
     want("key before open", call(KEY, (uintptr_t)keys, 100, 0), -SOS_EINVAL);
     want("close before open", call(SOS_CALL_SCREEN_CLOSE, 0, 0, 0), 0);
     want("open into the firmware", call(OPEN, SRAM, 4, 0), -SOS_EFAULT);
-    want("open into its code", call(OPEN, (uintptr_t)calls & ~3u, 4, 0), -SOS_EFAULT);
+    void *volatile code = &&here;       // not `calls`: in a program in two parts that is a descriptor's address, in the data
+here:
+    want("open into its code", call(OPEN, (uintptr_t)code & ~3u, 4, 0), -SOS_EFAULT);
     want("open with 3 bytes", call(OPEN, (uintptr_t)keys, 3, 0), -SOS_EINVAL);
     want("open", call(OPEN, (uintptr_t)keys, 4, 0), 0);
     want("open again", call(OPEN, (uintptr_t)keys, 4, 0), -SOS_EBUSY);
