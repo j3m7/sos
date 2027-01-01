@@ -5398,8 +5398,8 @@ TEST(a_copy_without_the_list) {
         CHECK(is_loaded(0) && from_flash(0) == !bad && version_of(0) == 0 && c->users == !bad);
         ends_at(0);
         if (bad) {                              // another file of the same length: read twice once, and remembered
+            code_of(c)[in_code] ^= 1;           // before its record is gone
             codecopy_forget();
-            code_of(c)[in_code] ^= 1;
             put_version("/var/bin/x", 1, 0755);
             for (int k = 0; k < 3; k++) {
                 read_bytes = 0;
@@ -5868,6 +5868,78 @@ TEST(off_from_the_start) {
     }
 }
 
+// --- how much it is used ---
+static const codeuse_line_t *used(const char *name) {
+    for (unsigned i = 0; codecopy_use() && i < CODEUSE_LINES; i++)
+        if (codecopy_use()->line[i].starts && !strcmp(codecopy_use()->line[i].name, name))
+            return &codecopy_use()->line[i];
+    return NULL;
+}
+
+// Every way a start gets its code counts once, when it has all of it; one that is killed before doesn't. Also with the switch off.
+TEST(starts_are_counted) {
+    writer_fresh();
+    native("native /var/bin/x");                    // from the file
+    CHECK(!used("x"));
+    native("native /var/bin/x");                    // beside it
+    load_all();
+    const codeuse_line_t *l = used("x");
+    CHECK(l && l->starts == 2 && !l->flash && l->running == 2);
+    main_loop(3600);                                // the writer is no start
+    CHECK(copies_in(CODEAREA_GOOD) == 1 && l->starts == 2);
+    now += 100000000;
+    ends_at(0);
+    CHECK(l->running == 1 && l->last_s == now / 1000000);
+    ends_at(1);
+    main_loop(100);
+    for (unsigned i = 0; i < 2; i++) {              // compared, then joined
+        native("native /var/bin/x");
+        load_all();
+        CHECK(from_flash(i) && l->starts == 3 + i && l->flash == 1 + i && l->running == 1 + i);
+    }
+    native("native /var/bin/x");
+    native_stop_user(1000);                         // all three, the last before it was loaded
+    for (unsigned i = 0; i < 3; i++)
+        if (tasks[i])
+            ends_at(i);
+    CHECK(l->starts == 4 && l->flash == 2 && !l->running);
+    turn(false);
+    native("native /var/bin/x");
+    load_all();
+    CHECK(l->starts == 5 && l->flash == 2 && l->running == 1);
+    all_over();
+    writer_fresh();
+    turn(false);                                    // since the boot: there is no list of copies
+    native("native /var/bin/x");
+    load_all();
+    CHECK(!codecopy_area() && used("x") && used("x")->starts == 1);
+    all_over();
+    conf.code_flash_off = 0;
+}
+
+#ifdef SOS_SHARED_LIBS
+// A library counts once for each program that starts with it, whether it was read or was there.
+TEST(libraries_are_counted) {
+    libs_fresh();
+    native("native /var/bin/use");
+    load_all();
+    native("native /var/bin/use");
+    load_all();
+    unsigned n = 0;
+    for (unsigned i = 0; codecopy_use() && i < CODEUSE_LINES; i++) {
+        const codeuse_line_t *l = &codecopy_use()->line[i];
+        CHECK(!l->starts || (l->starts == 2 && !l->flash && l->running == 2));
+        n += l->starts != 0;
+    }
+    CHECK_EQ(n, 3);
+    ends_at(0);
+    ends_at(1);
+    for (unsigned i = 0; codecopy_use() && i < CODEUSE_LINES; i++)
+        CHECK(!codecopy_use()->line[i].running);
+    all_over();
+}
+#endif
+
 // The budget doesn't cover the copy: nothing is erased for it, nothing held, and it is written once the budget does.
 TEST(it_waits_for_the_budget) {
     writer_fresh();
@@ -6163,6 +6235,10 @@ static void with_copies(void) {
     RUN(off_with_libraries);
 #endif
     RUN(off_from_the_start);
+    RUN(starts_are_counted);
+#ifdef SOS_SHARED_LIBS
+    RUN(libraries_are_counted);
+#endif
     RUN(it_waits_for_the_budget);
     RUN(what_is_not_copied);
     RUN(it_rested_at_the_start);

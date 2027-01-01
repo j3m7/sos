@@ -908,7 +908,7 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         {"log", "log console", "root"}, {"log", "log file", "root"}, {"log", "log rotate", "root"},
         {"log", "log rotate at", "root"}, {"pin", "pin", "root"}, {"pin", "pin <n> watch", "root"},
         {"glitch", "glitch on", "root"}, {"glitch", "glitch off", "root"},
-        {"progmem", "progmem empty", "root"}, {"progmem", "progmem flash", "root"},
+        {"progmem", "progmem -v", "any"}, {"progmem", "progmem empty", "root"}, {"progmem", "progmem flash", "root"},
         {"temp", "temp cal", "change"},
         // reboot, poweroff and the log (permissions.md §10)
         {"reboot", "reboot", "root"}, {"poweroff", "poweroff", "root"},
