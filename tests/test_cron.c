@@ -2497,6 +2497,7 @@ TEST(an_installed_program_by_its_name) {
     own_bin = "irc";
     CHECK(as_says(1000, "cron add every 1h -- irc", GIVE_PATH));
     CHECK(as_says(1001, "cron add every 1h -- irc", "entry 1 added"));
+    CHECK(says(&con, &con_chan, "cron add -u alice every 1h -- irc", GIVE_PATH));       // the entry's user counts, not who types
     own_bin = NULL;
     // One that the user may not start is refused with the reason, and root's that others can change too.
     fresh();

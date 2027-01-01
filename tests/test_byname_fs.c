@@ -672,6 +672,8 @@ TEST(an_installed_program_is_one_in_var_bin_that_comes_first) {
     mounted = false;
     CHECK(!files_byname_installed(a, 1000, "alice", "x"));
     mounted = true;
+    // A home that is somebody else's by now: its bin isn't looked at, as at the prompt.
+    CHECK_EQ(files_byname_installed(b, 1001, "alice", "mine"), SOS_HAVE_NATIVE);
 }
 
 // The format before ELF: `native` says what is wrong with such a file, and `sh` never gets it.
