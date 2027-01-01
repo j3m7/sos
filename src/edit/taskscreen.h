@@ -28,9 +28,9 @@ typedef struct {
 } taskscreen_req_t;
 
 #define TASKSCREEN_CTRL_C_US 5000000u
-// With many keys waiting for the task, the rest of a paste waits in the session. A task that takes none of them for
-// this long doesn't hold it back any more: a Ctrl-C or Ctrl-\ may be in it. What there is no room for then is dropped,
-// and that is said at the end.
+// With many keys waiting for the task, the rest of a paste waits in the session. A task that hasn't taken half a queue
+// in this long doesn't hold it back any more: a Ctrl-C or Ctrl-\ may be in it. What there is no room for then is
+// dropped, and that is said at the end.
 #define TASKSCREEN_HOLD_US 5000000u
 
 // Each gets the job the screen was opened with.

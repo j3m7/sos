@@ -245,7 +245,7 @@ int view_key(screen_t *s, int ms) {
         do {        // a Ctrl-C that ends the program may be behind more keys than an answer has
             n = ask(SOS_CALL_SCREEN_KEY, &got, sizeof got, n_keys ? 0 : ms < 0 ? SOS_SCREEN_FOREVER : (unsigned)ms);
             if (n < 0)
-                return VIEW_FAILED;
+                return n_keys = 0, VIEW_FAILED;
             n_rows = got.rows;
             n_cols = got.cols;
             memcpy(keys + n_keys, got.key, (size_t)n * sizeof keys[0]);

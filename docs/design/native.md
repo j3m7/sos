@@ -754,10 +754,13 @@ script doesn't: there it ends the script, as before.
 - **`ssh` to another machine** isn't such a program. There both keys go to the other side, and `~.` leaves.
 - **SOS drops nothing that was typed before a Ctrl-C,** since it may be a key like the others.
 - **Keys wait for the program.** SOS keeps about 250; the rest of a paste stays in the session, and then with the sender,
-  until the program takes some. One that has taken none for 5 s, without the time core 0 works for it, holds nothing back any more,
-  so that a Ctrl-C or Ctrl-\ behind a paste is found. What has no room then is dropped, a Ctrl-C takes the
-  last one's place, and a line at the end says so. When a program ends with that many waiting, the rest of the
-  paste is dropped too: it isn't typed at the prompt.
+  until the program takes some. One that takes fewer than 128 in 5 s, without the time core 0 works for it, holds nothing back any more,
+  so that a Ctrl-C behind a paste is found. What has no room then is dropped, and a Ctrl-C takes the last one's place.
+- **Ctrl-\ overtakes the keys that wait,** as Ctrl-C does for a script: in the 256 bytes of type-ahead, and over SSH also in
+  the 1 KB behind them. On the console one further back waits for its turn, or for those 5 s.
+- **When a program ends in the middle of a paste,** the rest is typed nowhere: not at the prompt, nor for what runs next. It is
+  dropped until nothing has come for 300 ms, and the shell says how much it was. That is a paste: 32 keys with less than 100 ms
+  between them, or 16 that the program hasn't taken. Fewer go with the program, without a word, as before.
 - **The rest of the typed line doesn't run** (`tetris; rm x`) when Ctrl-\ or the 5 s end a program, or when it ends itself
   with 130, as one does that answers Ctrl-C by it.
 - **A program built before this** ignores the key, so its own way to quit or Ctrl-\ ends it.

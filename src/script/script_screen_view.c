@@ -146,7 +146,7 @@ done:
 
 static void push(lsv_t *v, uint32_t k) {
     if (v->khead - v->ktail >= LSV_KEYS) {
-        v->lost = true;
+        v->lost++;
         if (k != 0x03)
             return;                         // the script isn't reading: dropped
         v->khead--;                         // ... but Ctrl-C, for the last one
@@ -227,8 +227,12 @@ bool lsv_has_keys(const lsv_t *v) {
     return v->ktail != v->khead;
 }
 
+unsigned lsv_waiting(const lsv_t *v) {
+    return v->khead - v->ktail;
+}
+
 bool lsv_full(const lsv_t *v) {
-    return v->khead - v->ktail >= LSV_KEYS_FULL;
+    return lsv_waiting(v) >= LSV_KEYS_FULL;
 }
 
 bool lsv_has_key(const lsv_t *v, uint32_t k) {

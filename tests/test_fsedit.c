@@ -30,7 +30,8 @@ static void *job_arg;
 
 void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
 void shell_raw_pass_full(shell_t *sh) { (void)sh; }
-void shell_input_drop(shell_t *sh) { (void)sh; }
+void shell_input_drop(shell_t *sh, uint32_t n) { (void)sh; (void)n; }
+void shell_raw_end_key(shell_t *sh, char c) { (void)sh; (void)c; }
 void shell_raw_ctrl_c_first(shell_t *sh, bool on) { (void)sh; (void)on; }
 void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
     (void)sh;

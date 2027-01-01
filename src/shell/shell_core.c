@@ -874,6 +874,7 @@ static void prompt_draw(shell_t *sh) {
 
 static shell_job_fn fg_job(const shell_t *sh);
 static void stash(shell_t *sh, const char *buf, size_t n);
+static int input_read(shell_t *sh, bool ahead, char *buf, int len);
 
 // --- a line of several parts, `a && b || c; d` (docs/design/shell-operators.md) ----------------------
 
@@ -2905,9 +2906,11 @@ void shell_input_fresh(shell_t *sh) {
     sh->in.dropped = false;
 }
 
-void shell_input_drop(shell_t *sh) {
-    shell_input_fresh(sh);
-    sh->in.cut = true;                  // this pass reads no more: the next one's too
+void shell_input_drop(shell_t *sh, uint32_t n) {
+    sh->in.rest_n += n + (uint32_t)sh->ahead.len;
+    shell_ahead_drop(sh);
+    sh->in.rest = true;
+    sh->in.rest_us = (uint32_t)shell_now_us();
 }
 
 // The words are known to shell_args_line() while the handlers start, and only then: put back
@@ -3147,6 +3150,7 @@ void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) 
     shell_run_job(sh, step, arg);
     sh->raw_full = false;                   // nothing of the job before holds its keys
     sh->job.ctrl_c_first = false;
+    sh->job.end_key = 0;
     chain_t *c = sh->job.chain;
     if (c && c->starting && c->cur >= 0)
         c->cmd[c->cur].raw = true;          // refused once it has started (run_chain())
@@ -3169,7 +3173,7 @@ int shell_read_bytes(shell_t *sh, void *buf, size_t len) {
         sh->ahead.lost = false;
         return (int)n;
     }
-    int n = sh->io->read(sh->ctx, buf, (int)len);
+    int n = input_read(sh, false, buf, (int)len);
     if (n > 0)
         sh->last_input_us = shell_now_us();
     return n;
@@ -5460,6 +5464,13 @@ static void input_lost(shell_t *sh) {
 // While a job runs: only Ctrl-C counts; then one step.
 // Keep input that arrives while a job runs, to process once it's done. Beyond the buffer it is
 // dropped (poll_job(): Ctrl-C must still be seen).
+// From the channel, `ahead` though it holds input back for its output. Nothing while the rest of a paste is dropped.
+static int input_read(shell_t *sh, bool ahead, char *buf, int len) {
+    if (sh->in.rest)
+        return 0;
+    return (ahead && sh->io->read_ahead ? sh->io->read_ahead : sh->io->read)(sh->ctx, buf, len);
+}
+
 static void stash(shell_t *sh, const char *buf, size_t n) {
     size_t room = sizeof(sh->ahead.buf) - sh->ahead.len;
     bool cut = n > room;
@@ -6541,19 +6552,22 @@ void shell_raw_ctrl_c_first(shell_t *sh, bool on) {
     sh->job.ctrl_c_first = on;
 }
 
+void shell_raw_end_key(shell_t *sh, char c) {
+    sh->job.end_key = c;
+}
+
 void shell_drop_rest(shell_t *sh) {
     if (sh->list && !sh->jobs.cur)      // a background job's end is no word on the line in front
         sh->list->dropped = true;
 }
 
 // What waits in the channel goes into the type-ahead, as far as that has room, though the channel holds
-// input back for its output; then how much of the type-ahead the last Ctrl-C in it ends (0: it has none).
-static size_t ahead_ctrl_c(shell_t *sh) {
-    int (*read)(void *, char *, int) = sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
+// input back for its output; then how much of the type-ahead the last `c` in it ends (0: it has none).
+static size_t ahead_last(shell_t *sh, char c) {
     char buf[32];
     int n;
     for (size_t room; (room = sizeof(sh->ahead.buf) - sh->ahead.len) > 0; stash(sh, buf, (size_t)n)) {
-        n = read(sh->ctx, buf, (int)(room < sizeof(buf) ? room : sizeof(buf)));
+        n = input_read(sh, true, buf, (int)(room < sizeof(buf) ? room : sizeof(buf)));
         if (n <= 0)
             break;
         sh->last_input_us = shell_now_us();
@@ -6561,7 +6575,7 @@ static size_t ahead_ctrl_c(shell_t *sh) {
     wipe(buf, sizeof(buf));                 // it may have held a password's bytes
     size_t gone = 0;
     for (size_t i = 0; i < sh->ahead.len && i < sizeof(sh->ahead.buf); i++)
-        if (sh->ahead.buf[i] == 0x03)
+        if (sh->ahead.buf[i] == c)
             gone = i + 1;
     return gone;
 }
@@ -6576,14 +6590,16 @@ static void ahead_cut(shell_t *sh, size_t gone) {
     sh->ahead.lost_at = sh->ahead.lost ? sh->ahead.lost_at - gone : 0;
 }
 
-// For a program that Ctrl-C ends (shell_raw_ctrl_c_first()), with keys waiting: a Ctrl-C typed behind
-// them is its next key and they are dropped, as Linux does with what was typed before one. Looked for in
-// the type-ahead and, where it is full, further in the channel (io->drop_to).
-static bool raw_ctrl_c(shell_t *sh) {
-    size_t gone = ahead_ctrl_c(sh);
-    if (sh->io->drop_to && sh->io->drop_to(sh->ctx, 0x03)) {
+// For a program that `c` ends, Ctrl-C (shell_raw_ctrl_c_first()) or another (shell_raw_end_key()), with keys
+// waiting: one typed behind them is its next key and they are dropped, as Linux does with what was typed before
+// one. Looked for in the type-ahead and, where it is full, further in the channel (io->drop_to).
+static bool raw_overtakes(shell_t *sh, char c) {
+    if (!c)
+        return false;
+    size_t gone = ahead_last(sh, c);
+    if (sh->io->drop_to && sh->io->drop_to(sh->ctx, c)) {
         shell_ahead_drop(sh);
-        stash(sh, "\x03", 1);
+        stash(sh, &c, 1);
     } else if (gone) {
         ahead_cut(sh, gone - 1);
     } else {
@@ -6599,7 +6615,7 @@ static bool raw_ctrl_c(shell_t *sh) {
 
 static void poll_raw(shell_t *sh) {
     bool bytes = sh->job.bytes == sh->job.key;     // it reads for itself
-    if (!bytes && sh->job.ctrl_c_first && (sh->raw_full || sh->ahead.len) && raw_ctrl_c(sh))
+    if (!bytes && (sh->raw_full || sh->ahead.len) && raw_overtakes(sh, sh->job.ctrl_c_first ? 0x03 : sh->job.end_key))
         sh->raw_full = false;           // it doesn't wait for the work the other keys waited for
     if (sh->list)
         sh->list->pass = true;
@@ -6620,7 +6636,7 @@ static void poll_raw(shell_t *sh) {
     size_t total = 0;
     // Nothing more is read while keys wait: they go first.
     while (!bytes && !sh->raw_full && !sh->ahead.len && total < RAW_PASS_MAX &&
-           (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+           (n = input_read(sh, false, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         size_t used = raw_keys(sh, buf, (size_t)n, &took);
         memcpy(sh->ahead.buf, buf + used, (size_t)n - used);
@@ -6682,9 +6698,8 @@ static void poll_job(shell_t *sh, bool stuck) {
     int n;
     bool cancel = false, stop = false;
     size_t total = 0, max = stuck ? sizeof(sh->ahead.buf) - sh->ahead.len : JOB_PASS_MAX;
-    int (*read)(void *, char *, int) = stuck && sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
     while (!cancel && total < max &&
-           (n = read(sh->ctx, buf, (int)(max - total < sizeof(buf) ? max - total : sizeof(buf)))) > 0) {
+           (n = input_read(sh, stuck, buf, (int)(max - total < sizeof(buf) ? max - total : sizeof(buf)))) > 0) {
         sh->last_input_us = shell_now_us();
         total += (size_t)n;
         for (int i = 0; i < n && !cancel; i++) {
@@ -6775,7 +6790,7 @@ static void poll_job(shell_t *sh, bool stuck) {
 // (the rest stays in the channel, so a paste loses nothing), and a Ctrl-C in it drops the line and all
 // typed before the Ctrl-C, as during a job.
 static void waiting_cancel(shell_t *sh) {
-    size_t gone = ahead_ctrl_c(sh);
+    size_t gone = ahead_last(sh, 0x03);
     if (!gone)
         return;
     ahead_cut(sh, gone);
@@ -6787,6 +6802,35 @@ static void waiting_cancel(shell_t *sh) {
 // nothing has come for this long. Nobody reads a question and types within it.
 #define DROP_QUIET_US 100000
 
+// The rest of a paste for a program that has ended (shell_input_drop()) is read and dropped, whatever runs by now, until
+// nothing has come for REST_QUIET_US (a sender that waited for room answers only after the network's time there and
+// back); then how much it was is said, once no full-screen program is there.
+#define REST_PASS_MAX 4096
+#define REST_QUIET_US 300000
+static void rest_drop(shell_t *sh) {
+    if (sh->in.rest) {
+        int (*read)(void *, char *, int) = sh->io->read_ahead ? sh->io->read_ahead : sh->io->read;
+        char buf[64];
+        int n;
+        for (uint32_t total = 0; total < REST_PASS_MAX && (n = read(sh->ctx, buf, sizeof(buf))) > 0; total += (uint32_t)n) {
+            sh->last_input_us = shell_now_us();
+            sh->in.rest_us = (uint32_t)sh->last_input_us;
+            sh->in.rest_n += (uint32_t)n;
+        }
+        wipe(buf, sizeof(buf));
+        uint32_t quiet = (uint32_t)shell_now_us() - sh->in.rest_us;
+        sh->in.rest = quiet < REST_QUIET_US;
+        if (sh->in.rest)
+            loop_due(shell_now_us() + REST_QUIET_US - quiet);
+    }
+    if (sh->in.rest || !sh->in.rest_n || (sh->job.fn && sh->job.key))
+        return;
+    shell_hide_input(sh);
+    own_word(sh, "input that the program didn't take was dropped (%lu bytes)\n", (unsigned long)sh->in.rest_n);
+    shell_show_input(sh);
+    sh->in.rest_n = 0;
+}
+
 // The foreground: input, the line editor, the job that owns the terminal.
 static void poll_fg(shell_t *sh) {
     char buf[32];
@@ -6797,6 +6841,7 @@ static void poll_fg(shell_t *sh) {
     sh->in.fresh = sh->in.fresh && (sh->in.cut || (sh->in.dropped &&
                                     (uint32_t)shell_now_us() - sh->in.dropped_us < DROP_QUIET_US));
     sh->in.cut = false;
+    rest_drop(sh);
     if (root_line_run(sh) || list_run(sh))
         return;
     if (takes_no_line(sh))
@@ -6854,7 +6899,7 @@ static void poll_fg(shell_t *sh) {
     // Until a line starts a job or the pass has run its lines (the rest of what was read then
     // waits as typeahead: process_input()). What is to be dropped is read to its end (shell_input_fresh()).
     while (!sh->job.fn && !sh->ahead.len && !list_waiting(sh) && !takes_no_line(sh) && (sh->in.fresh || !pass_over(sh)) &&
-           (n = sh->io->read(sh->ctx, buf, sizeof(buf))) > 0) {
+           (n = input_read(sh, false, buf, sizeof(buf))) > 0) {
         sh->last_input_us = shell_now_us();
         process_input(sh, buf, (size_t)n);
     }

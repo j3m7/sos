@@ -383,8 +383,9 @@ void fshost_close(fshost_t *h, int result) { (void)h, (void)result; fs.closing =
 void fshost_ask_size(fshost_t *h) { (void)h; sizes_asked++; }
 static bool pass_full;
 static unsigned input_drops;
+static uint32_t input_lost;
 void fshost_pass_full(fshost_t *h) { (void)h; pass_full = true; }
-void fshost_drop_input(fshost_t *h) { (void)h; input_drops++; }
+void fshost_drop_input(fshost_t *h, uint32_t n) { (void)h; input_drops++; input_lost = n; }
 static uint32_t wake_on;
 void fshost_wake_on(fshost_t *h, uint32_t classes) { (void)h; wake_on = classes; }
 void fshost_say(fshost_t *h, bool bad, const char *fmt, ...) {
@@ -2527,14 +2528,15 @@ static int pass_of_keys(int next, int n) {
 
 TEST(a_paste_waits_for_the_program) {
     uint32_t k[SOS_SCREEN_KEYS_MAX];
+    input_drops = 0;
     fresh();
     screen_open();
-    // 2,000 at once: the program gets all of them, in their order, however long it thinks in between.
+    // 2,000 at once: the program gets all of them, in their order, though it thinks for 2 s in between.
     int sent = 0, got = 0;
     for (int pass = 0; got < 2000 && pass < 10000; pass++) {
         sent = pass_of_keys(sent, 2000 - sent);
         now += 100000;
-        if (pass % 40)
+        if (pass % 20)
             continue;
         screen_asks(SOS_CALL_SCREEN_KEY, 4 + 4 * SOS_SCREEN_KEYS_MAX, 0, NULL, 0);
         CHECK(view());
@@ -2574,8 +2576,8 @@ TEST(a_paste_waits_for_the_program) {
     screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
     CHECK(!view());
     CHECK_EQ(answer(), 0);
-    CHECK(strstr(said, "keys that it didn't take were dropped"));
-    CHECK_EQ(input_drops, 0);
+    CHECK_EQ(input_drops, 1);
+    CHECK_EQ(input_lost, sent + 1000 + 1 + 1 - 256);       // (a size and a Ctrl-C too)
     // It ends in the middle of a paste: the rest isn't for the prompt.
     screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
     CHECK(step(false) && fs.ops);
@@ -2587,10 +2589,74 @@ TEST(a_paste_waits_for_the_program) {
     core1_prints("fine\n");
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!view());
-    CHECK_EQ(input_drops, 1);
-    CHECK(strstr(said, "5 bytes printed") && strstr(said, "and keys that it didn't take"));
+    CHECK_EQ(input_drops, 2);
+    CHECK(input_lost >= 240 && input_lost <= 256);
+    CHECK(strstr(said, "5 bytes printed"));
     step(false);
     nothing_held();
+}
+
+// A program that takes its keys, but slowly: what is behind them reaches the view in bounded time all the same.
+TEST(a_slow_program_does_not_hold_ctrl_backslash_back) {
+    static const struct { int keys; uint64_t every; } T[] = { { 1000, 100000 }, { 1000, 4000000 }, { 3000, 4900000 }, { 1000, 6000000 } };
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        fresh();
+        screen_open();
+        now += 10000000;
+        uint64_t from = now;
+        int sent = 0;
+        while (sent < T[i].keys && now - from < 100000000) {
+            sent = pass_of_keys(sent, T[i].keys - sent);
+            now += T[i].every;
+            screen_asks(SOS_CALL_SCREEN_KEY, 8, 0, NULL, 0);
+            CHECK(view());
+            CHECK_EQ(answer(), 1);
+        }
+        CHECK(now - from <= TASKSCREEN_HOLD_US + 2 * T[i].every);
+        key(0x1c);
+        CHECK(!view());
+        core1_ends(NATIVE_STOPPED, 0);
+        polls(3);
+        nothing_held();
+    }
+}
+
+// What is a paste at the program's end: `n` keys, `gap` apart, of which it takes `takes`.
+static bool ends_amid(int n, uint64_t gap, int takes, int by) {
+    input_drops = 0;
+    input_lost = 99;
+    fresh();
+    screen_open();
+    now += 10000000;
+    for (int i = 0; i < n; i++) {
+        now += gap;
+        key('a');
+        if (i < takes) {
+            screen_asks(SOS_CALL_SCREEN_KEY, 8, 0, NULL, 0);
+            CHECK(view());
+            CHECK_EQ(answer(), 1);
+        }
+    }
+    if (by)
+        key(by);
+    else
+        core1_ends(NATIVE_EXITED, 0);
+    CHECK(!view());
+    if (by)
+        core1_ends(NATIVE_STOPPED, 0);
+    polls(3);
+    step(false);
+    nothing_held();
+    return input_drops;
+}
+
+TEST(an_end_in_the_middle_of_a_paste) {
+    CHECK(!ends_amid(1, 1000, 1, 0));           // q
+    CHECK(!ends_amid(10, 1000, 0, 0));          // a few typed ahead
+    CHECK(ends_amid(20, 200000, 0, 0) && input_lost == 20);
+    CHECK(ends_amid(40, 1000, 40, 0) && input_lost == 0);   // all taken as they came: more may follow
+    CHECK(!ends_amid(40, 200000, 40, 0));       // typed
+    CHECK(ends_amid(40, 1000, 0, 0x1c) && input_lost == 0); // who ends it knows
 }
 
 // The time that core 0 works on its calls isn't its own: a save on a slow card is no hang. What it waits for is.
@@ -4400,6 +4466,8 @@ TEST_MAIN(
     RUN(screen_stops);
     RUN(ctrl_c_is_a_key);
     RUN(a_paste_waits_for_the_program);
+    RUN(a_slow_program_does_not_hold_ctrl_backslash_back);
+    RUN(an_end_in_the_middle_of_a_paste);
     RUN(ctrl_c_and_a_slow_call);
     RUN(two_at_once);
     RUN(all_places_taken);
