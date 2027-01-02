@@ -20,7 +20,7 @@ and `?some_words` among the keys waits until the screen shows "some words".
 FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an open to write, and "14:1:do" runs $DO before that call. CUT=<n>: the power goes before the n-th call that changes files, status 99.
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
 THEIRS="x y": root runs the program, and these files and directories in <directory> (`x`, `d/y`) are another user's, whatever OWNER says, as is each that $DO makes. At the end stderr says
-`theirs: ` and the names of those that are then.
+`theirs: ` and the paths of those that are then.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
 one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call, nor 24, 25 and 49.
@@ -620,7 +620,11 @@ class Program:
         return self.files[n]
 
     def here(self):
-        return {e.inode(): e.name for e in os.scandir(self.root)}
+        found = {os.stat(self.root).st_ino: "."}
+        for at, dirs, files in os.walk(self.root):
+            for path in (os.path.join(at, name) for name in dirs + files):
+                found[os.lstat(path).st_ino] = os.path.relpath(path, self.root)
+        return found
 
     def meanwhile(self):
         before = self.here()
