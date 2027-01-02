@@ -5,10 +5,6 @@ SYNOPSIS
     watch [-n <seconds>] <command line>
 
 DESCRIPTION
-    A program of a Pico Plus 2 W, from the package base
-    ('sudo pkg install base'). A Pico 2 W runs no programs and doesn't have
-    it.
-
     Runs the line every 2 seconds (or every -n seconds: 0.5 to 60, in
     tenths) and shows its output on the whole screen, replaced at each run:
     'watch mem', 'watch -n 1 net'. The top row says how often and what,

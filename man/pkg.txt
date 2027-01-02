@@ -14,12 +14,6 @@ SYNOPSIS
     pkg build [-f] [-s <key>] [<directory>]
 
 DESCRIPTION
-    A program of a Pico Plus 2 W, from the package base. A Pico 2 W runs no
-    programs and doesn't have it. It is one file that needs no other, so the
-    first one is copied onto the card, as /var/bin/pkg, and installs the
-    rest (docs/building.md in the SOS repository). From then on it updates
-    itself with base.
-
     A package is an app in one signed file, a .tgz: its files, the programs
     that start it by name, and its manual pages. Its first file, PKG, says
     its version, what else it needs, and the SHA-256 of every file.

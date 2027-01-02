@@ -6,10 +6,6 @@ SYNOPSIS
     man <topic>
 
 DESCRIPTION
-    'man' is a program of a Pico Plus 2 W, from the package base ('sudo pkg
-    install base'). A Pico 2 W runs no programs: 'ls /sys/man' lists the pages
-    there, and 'more /sys/man/<topic>.txt' shows one.
-
     'man' lists the pages on the card with a line on each, those in /var/man
     (below) in a section of their own; 'man <topic>' shows one in the pager
     (q quits, h lists the keys, / searches). A topic is a command name

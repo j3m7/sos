@@ -6,10 +6,6 @@ SYNOPSIS
     unzip [-o] <archive> [-d <dir>]
 
 DESCRIPTION
-    A program of a Pico Plus 2 W, from the package tar
-    ('sudo pkg install tar'). A Pico 2 W runs no programs and doesn't have
-    it.
-
     'unzip -l' lists an archive; 'unzip' extracts it into the working
     directory, or into <dir> with -d (which must exist). Reading never
     changes the archive.

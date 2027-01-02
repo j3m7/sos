@@ -5,10 +5,6 @@ SYNOPSIS
     edit <file>
 
 DESCRIPTION
-    A program of a Pico Plus 2 W, from the package base
-    ('sudo pkg install base'). A Pico 2 W runs no programs and doesn't have
-    it. There, change the file on a computer ('man scp').
-
     Opens the file (up to 128 KB) in a full-screen editor, on the console or
     over SSH; a file that doesn't exist is created on the first save. The text
     can grow to 128 KB while the file is open.
@@ -57,15 +53,16 @@ KEYS
     Ctrl-Z                      undo the last cut, paste, replacement or
                                 deleted selection; again: redo it
 
-    NOTES Saving writes a copy first, <file>.~save, names it <file>.~edit once
-    it is whole, and then replaces the file with it, so an interrupted save
+NOTES
+    Saving writes a copy first, <file>.~save, names it <file>.~edit once it
+    is whole, and then replaces the file with it, so an interrupted save
     never leaves half a file. After a power cut 'edit <file>' opens
     <file>.~edit if the copy got that far, and says so; a cut before that
-    leaves the file as it was and names the <file>.~save. If somebody else has
-    changed the file since, 'edit' asks before it replaces that. Text that is
-    only in <file>.~edit (recovered, or after "only saved as") is replaced only
-    by a whole newer copy. A <file>.~save is a save that didn't finish, and may
-    be cut short: look before removing it.
+    leaves the file as it was and names the <file>.~save. If somebody else
+    has changed the file since, 'edit' asks before it replaces that. Text
+    that is only in <file>.~edit (recovered, or after "only saved as") is
+    replaced only by a whole newer copy. A <file>.~save is a save that
+    didn't finish, and may be cut short: look before removing it.
 
     Files with CRLF line ends keep them. Control characters, invalid UTF-8 and
     invisible or bidi characters show as '?' and are kept as they are. Wide

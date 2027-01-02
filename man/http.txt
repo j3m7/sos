@@ -7,10 +7,6 @@ SYNOPSIS
     http post <url> <text>
 
 DESCRIPTION
-    A program of a Pico Plus 2 W, from the package http
-    ('sudo pkg install http'). A Pico 2 W runs no programs and doesn't have
-    it. 'fetch' downloads on both.
-
     Makes one HTTPS request and prints the response: 'get' the status line and
     the body, then its size and timings and the server's certificate (its
     name, who issued it, and when it expires); 'head' the status line and

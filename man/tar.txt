@@ -10,10 +10,6 @@ SYNOPSIS
     tar c|cz [-C <dir>] <path>... | <command>
 
 DESCRIPTION
-    A program of a Pico Plus 2 W, from the package tar
-    ('sudo pkg install tar'). A Pico 2 W runs no programs and doesn't have
-    it. 'gzip' and 'gunzip' are there.
-
     'tar tf' lists an archive; 'tar xf' extracts it into the working
     directory, or into <dir> with -C (which must exist). Plain .tar,
     .tar.gz and .tgz are all read the same way: gzip is recognised by the
