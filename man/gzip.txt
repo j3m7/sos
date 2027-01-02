@@ -29,15 +29,17 @@ DESCRIPTION
     the group of 'x' isn't their own (one they were added to doesn't
     count), its group gets no more than others do.
 
-    A job: Ctrl-C stops it and removes the .part, as does the session
-    ending. A full card stops it with 'card full'. The .part is synced to
-    the card about once a second, so 'ls -l' shows how far it has got.
+    Ctrl-C ends it and removes the .part, as does the session ending. A full
+    card stops it with 'card full'. The .part is synced to the card about
+    once a second, so 'ls -l' shows how far it has got.
 
-    Memory decides the settings: a 4 KB window and zlib's memory level 6
-    instead of the 32 KB window and level 8 a computer's gzip uses, which
-    would take most of the heap. Files come out larger than with gzip on a
-    computer: about 5% for logs, up to 20% for prose and source code. To
-    save the most, compress there.
+    With -1 to -8 it has a 4 KB window and zlib's memory level 6 instead of
+    the 32 KB window and level 8 that a computer's gzip uses. Files come out
+    larger than there: about 5% for logs, up to 20% for prose and source
+    code. -9 has the 32 KB window: most files get about 10% smaller than
+    with -6, long ones with repeats much more. A list of numbers can get
+    larger than with -6, by up to a fifth. With less memory than that takes
+    ('native -m' below 272K) -9 uses the 4 KB window too.
 
 PIPES
     -c writes the compressed data to gzip's output instead of a file, and
@@ -49,8 +51,9 @@ PIPES
 
     Compressed data is never written to the terminal, as GNU gzip refuses
     to: 'gzip: compressed data not written to the terminal; use > <file>
-    or | <command>'. Send it to a file or another command. Unlike GNU
-    gzip, -f doesn't override that: the terminal would only show dots.
+    or | <command>'. Send it to a file or another command. In a script or a
+    job without a terminal it is written also where nothing takes it. Unlike
+    GNU gzip, -f doesn't override that: the terminal would only show dots.
 
 OPTIONS
     -c     write to the output, not a file; the input is kept
@@ -60,36 +63,13 @@ OPTIONS
            the old file can't be replaced, it stays, and the output stays in
            'x.gz.part', as with 'gunzip -f'.
     -1..-9 zlib's level: -1 is the fastest, -9 the smallest; 6 if none is
-           given. The level changes the speed, not the memory; in the
-           program it does (see PROGRAM).
+           given.
     Options come before the files, alone or together (-k9); '--' ends
     them, for a file whose name starts with '-'.
 
 MEMORY
-    About 65 KB of heap while it runs (zlib's ~54 KB shows as 'zlib' in
-    'mem'). On a Pico Plus 2 W gunzip's and zcat's 32 KB window goes to
-    PSRAM while it has room; gzip itself stays in SRAM, where it is much
-    faster.
-    It is refused when that would leave less than 64 KB free, so a
-    TLS handshake still fits, and 64 KB more for each TLS connection still
-    opening at that moment. One of gzip, gunzip and zcat runs at a time
-    across all shells and jobs; another is refused with 'busy: gzip is
-    running in another shell' (or 'in job <n>', 'in the foreground': see
-    'jobs').
-
-PROGRAM
-    The package 'gzip' has gzip, gunzip and zcat as programs for a Pico
-    Plus 2 W. They do the same, but take their memory from PSRAM and none
-    of the heap, so several can run at a time and none is 'busy'. Ctrl-C
-    ends them without the line 'stopped', and they leave no line in the
-    log. In a script or a job without a terminal, compressed data goes to
-    the output also where nothing takes it.
-
-    There -9 has the 32 KB window of a computer's gzip. Most files get
-    about 10% smaller than with -6, long ones with repeats much more. A
-    list of numbers can get larger than with -6, by up to a fifth. With
-    less memory than that takes ('native -m' below 272K) -9 uses the 4 KB
-    window, as the firmware's gzip does.
+    It takes its memory from PSRAM for as long as it runs, and none of the
+    firmware's heap, so several can run at the same time.
 
 SEE ALSO
     gunzip, zcat, mem

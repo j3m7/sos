@@ -1434,23 +1434,6 @@ def parts():
           == ["all", "denied", "gone"], "kinds of refusal")
     ls = tt.SftpLane.LS_RE.match("-rw-r--r--    1 1000     1000       307200 Dec 24 12:00 /home/c/torture/w0/b1.bin")
     check(ls and ls.group(2) == "307200" and ls.group(3).endswith("b1.bin"), "sftp's ls -ln")
-    # the large-job slot, tried without its token: refused as busy, or a limit that didn't hold
-    for board_says, want in (("tar", 0), (None, 1)):
-        b = Board(clock)
-        b.files.update({"/home/a/torture/seed": None, "/home/a/torture/seed/data.bin": b"x"})
-        out = os.path.join(TMP, f"token-{want}")
-        os.makedirs(out)
-        r = tt.Run(tt.parse_args(["run", "--who", "T", "--users", "a"]), "fake", Target(b), out, clock=clock)
-        r.phase = tl.Phase(2, "x", 1)
-        w = tt.FileLane(r, r.phase, 0, "a", 0)
-        w.session = Shell(b, "a")
-        b.big = board_says
-        r.big.take()
-        r.big.sent()
-        clock.sleep(3)
-        w.without_token()
-        check(len(r.failures) == want and sum(r.phase.refusals.values()) == 1 - want, f"without the token: {r.failures}")
-        r.close()
 
 
 with tempfile.TemporaryDirectory() as TMP, contextlib.redirect_stdout(io.StringIO()) as said:

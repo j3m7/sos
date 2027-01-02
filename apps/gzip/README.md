@@ -1,10 +1,10 @@
 # gzip: gzip, gunzip and zcat as programs
 
-The `gzip`, `gunzip` and `zcat` that SOS has as commands of its own, made from the same source ([`src/files/gzip.c`](../../src/files/gzip.c))
+The `gzip`, `gunzip` and `zcat` that were commands of the firmware until 1 January 2027, made from the same source ([`src/files/gzip.c`](../../src/files/gzip.c))
 as a program for a Pico Plus 2 W. Words, options, messages and results are the same, so `man gzip`, `man gunzip` and `man zcat` hold, but for
 what is below. It runs without privilege, with the rights of whoever starts it, and takes its memory from PSRAM for as long as it runs.
 
-With a firmware that has the three commands these come first, and the programs run by their paths, such as `/var/bin/gzip`. They need the
+A firmware from before has the three commands itself, which come first: there the programs run by their paths, such as `/var/bin/gzip`. They need the
 packages `libc` and `libcompress`, and an SOS whose `SOS_CALL_UNLINK_IF` takes size and date (2 January 2027 or newer): on an older one they
 say `this SOS is too old for it` and leave every file as it is.
 

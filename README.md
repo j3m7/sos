@@ -28,7 +28,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - line editing, history and Ctrl-R search, and tab completion;
   - `~` for your home directory, and `*` and `?` in every word, as on Linux;
   - pipes and `>` redirection, and a pager (`more`) that works over SSH and on the console;
-  - on a Pico Plus 2 W, an editor (`edit`), `less`, `man`, `watch`, `tar`, `unzip` and `http`, as
+  - on a Pico Plus 2 W, an editor (`edit`), `less`, `man`, `watch`, `tar`, `unzip`, `gzip` and `http`, as
     [programs from packages](docs/files.md#commands-that-are-programs);
   - background jobs (`&`, `jobs`, `fg`, `bg`), and shell scripts (`sh`);
   - `ps` and `kill` (`kill -9` too), for the programs and scripts on the second core, whichever
@@ -51,7 +51,6 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - `cat`, `grep`, `head`, `tail`, `tee` and `wc`, with the options people know (`head -c`,
     `tail -n +5`, `tail -f`);
   - SHA-256 (in hardware), SHA-1 and SHA-512 checksums;
-  - `gzip`, `gunzip` and `zcat`.
 
   The card is encrypted with XTS-AES-128 under a key derived from the board's root secret.
   SOS uses ext4 cards, with a journal. The board formats the card itself (`sd format`,

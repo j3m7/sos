@@ -124,10 +124,10 @@ backup'), to the file commands as to tee and a '>'.
 
 Full-screen programs: 'more <file>' reads a file a screen at a time. On a Pico Plus 2 W, 'edit
 <file>' edits one and 'man <topic>' shows a page; these two, 'less', 'watch', 'tar', 'unzip',
-'http' and 'pkg' are programs there, from packages ('man pkg'), and a Pico 2 W doesn't have them.
-Without 'man', 'more /sys/man/<topic>.txt' shows a page. Any command's output can be read that way
-too: end the line with '| more' ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB
-of it.
+'gzip', 'http' and 'pkg' are programs there, from packages ('man pkg'), and a Pico 2 W doesn't have
+them. Without 'man', 'more /sys/man/<topic>.txt' shows a page. Any command's output can be read
+that way too: end the line with '| more' ('dmesg | more', 'wifi stats | more'); the pager takes up
+to 32 KB of it.
 
 Pipes: a command's output can go through grep, head, tail and wc on its way, each after a '|'
 ('dmesg | grep wifi', 'ls | tail -n 3', 'cat x | grep error | more'). They take a file too ('grep

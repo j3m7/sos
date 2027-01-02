@@ -92,11 +92,14 @@ def run(b):
     if d["big_sha256"] not in b.out(f"sha256sum {top}/copy.bin", 120):
         b.fail(["fs.cp"], "the copy's hash differs")
     b.out(f"rm {top}/copy.bin")
-    b.add("fs.gzip", b.rate(f"gzip -k -f {text}", d["text"],
-                            check=lambda o: None if "bytes from" in o else "no summary line"))
-    b.add("fs.gunzip", b.rate(f"zcat {text}.gz | wc", d["text"], check=lambda o: None
-                              if benchlib.wc_bytes(o) == d["text"] else "wrong size"))
-    b.out(f"rm {text}.gz")
+    if b.installed("gzip"):
+        b.add("fs.gzip", b.rate(f"gzip -k -f {text}", d["text"],
+                                check=lambda o: None if "bytes from" in o else "no summary line"))
+        b.add("fs.gunzip", b.rate(f"zcat {text}.gz | wc", d["text"], check=lambda o: None
+                                  if benchlib.wc_bytes(o) == d["text"] else "wrong size"))
+        b.out(f"rm {text}.gz")
+    else:
+        b.skip(["fs.gzip", "fs.gunzip"], "the program gzip isn't on this board")
 
     def script():
         b.out(f"rm -r {top}/s", 120)

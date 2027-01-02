@@ -17038,7 +17038,7 @@ TEST(a_ported_command_that_is_not_installed_names_its_package) {
     CHECK(!strstr(fake.out, "filter"));
     CHECK(!strcmp(checked("unzip a.zip"), "unzip is a program now: sudo pkg install tar"));
     CHECK(!strcmp(checked("pkg list"), "pkg is a program now: copy it to /var/bin/pkg"));     // it can't install itself
-    CHECK(!byname_package("gunzip"));                    // on trial: the built-in one comes first
+    CHECK(!strcmp(checked("zcat a.gz"), "zcat is a program now: sudo pkg install gzip"));
     CHECK(!strcmp(checked("edit a"), "edit is a program now: sudo pkg install base"));
     CHECK(!strcmp(checked("http get https://a/"), "http is a program now: sudo pkg install http"));
     CHECK(!strcmp(checked("less a"), ""));              // a script may start it, as any program

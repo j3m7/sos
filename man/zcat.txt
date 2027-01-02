@@ -17,9 +17,8 @@ DESCRIPTION
     command before writes ('fetch <url> - | zcat | head'), as 'gunzip'
     does there ('man gunzip').
 
-    A job: Ctrl-C stops it, and a slow SSH client slows it down instead of
-    losing output. It takes the same memory as gunzip, and one of the two
-    runs at a time across all shells ('man gunzip').
+    Ctrl-C ends it, and a slow SSH client slows it down instead of losing
+    output. Its memory is as gunzip's ('man gunzip').
 
 SEE ALSO
     gunzip, cat, more

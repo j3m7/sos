@@ -28,6 +28,10 @@ SIZE, FILES, LINE, TINY = 560 * 1024, 30, 80, 10
 TYPED = 256                                     # the longest line the shell takes
 
 
+def available(b):
+    return None if b.installed("gzip") else "the program gzip isn't on this board"
+
+
 def archives():
     """(the text, it as .gz, it cut into FILES files as .tgz)"""
     # Words and a number a line, of a length that packs to about 37 %, as the design's own data did.

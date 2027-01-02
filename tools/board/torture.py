@@ -61,6 +61,7 @@ from torturelib import (  # noqa: E402
     LogReader, MISSED_RE, NO_PLACE_RE, PENALTY_RE, Phase, Pool, SHELL_KEPT_FOR_ROOT, STACK_LIMIT, Screen, Timeline, Token,
     parse_mem, parse_pass, parse_polls, parse_pools, pause_row, refusal, report, take_walls)
 
+CARD_PROGRAMS = ("gzip", "gunzip", "tar", "unzip", "edit", "watch")     # from packages: what isn't there is left out
 TOP = "torture"                         # the run's directory in each user's home
 MARK = "made-by-torture"                # the file that says so
 LOGS = ("kern.log", "auth.log", "daemon.log", "user.log")
@@ -841,33 +842,15 @@ class FileLane(ShellLane):
             token.busy_since = None
 
     def archive(self):
-        token = self.r.big
-        if not token.take():
-            if self.phase.level >= 3 and token.held_for() > 1.0:     # §7: no tries past a limit below
-                self.without_token()
-            else:
-                self.basic()
+        token, can = self.r.big, [n for n in ("gzip", "gunzip", "tar", "unzip") if n in self.r.programs]
+        if not can or not token.take():
+            self.basic()
             return
         try:
-            self.rng.choice([self.gzip, self.gunzip] + [getattr(self, n) for n in ("tar", "unzip")
-                                                        if n in self.r.programs])()
+            getattr(self, self.rng.choice(can))()
         finally:
             token.give()
         self.count(archives=1)
-
-    def without_token(self):
-        """The large-job slot while another worker's line surely has it: refused as busy (§5.2)."""
-        token, line = self.r.big, f"gzip -c {self.seeds}/data.bin | wc"
-        since = token.busy_since
-        try:
-            self.line(line)
-        except Refused as e:
-            if e.why != "busy":
-                raise
-            self.phase.refused(self.lane, "busy", True)
-            return
-        if since is not None and token.busy_since == since and token.held_for() > 2.0:
-            self.r.limit("a second large job went through", self.name, line)
 
     def tar(self):
         z = self.rng.random() < 0.5
@@ -1829,7 +1812,7 @@ class Run:
         self.big_kb = 1500 if args.quick else 4000
         self.began, self.t0 = time.strftime("%Y-%m-%d %H:%M %Z"), self.clock.now()
         self.seed_text, self.seed_data, self.seed_zip = seed_files(self.seed)
-        self.programs = set()                   # of tar, unzip, edit and watch, those on the card: prepare()
+        self.programs = set()                   # of CARD_PROGRAMS, those on the card: prepare()
 
     # what ends the run, and what it records
     def end(self, hard=None, couldnt=None):
@@ -2020,10 +2003,10 @@ class Run:
                 if not re.search(r"no such|not found", there, re.I) and MARK not in there:
                     raise CouldntRun(f"{home} is on the board and isn't this tool's: move it away")
                 # Programs from their packages: a Pico 2 W runs none, and the lanes then do without.
-                self.programs = {n for n in ("tar", "unzip", "edit", "watch")
+                self.programs = {n for n in CARD_PROGRAMS
                                  if re.search(rf"^{n}: /\S+ \(native(?!, not)", sh.run(f"which {n}"), re.M)}
-                if u == self.users[0] and len(self.programs) < 4:
-                    self.note("without " + ", ".join(sorted({"tar", "unzip", "edit", "watch"} - self.programs)) + ": not on the card")
+                if u == self.users[0] and len(self.programs) < len(CARD_PROGRAMS):
+                    self.note("without " + ", ".join(sorted(set(CARD_PROGRAMS) - self.programs)) + ": not on the card")
                 sh.run(f"rm -r {home}", timeout=600)
                 for line in (f"mkdir {home}", f'echo "tools/board/torture.py" > {home}/{MARK}',
                              f"mkdir {home}/seed"):

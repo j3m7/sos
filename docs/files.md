@@ -28,8 +28,8 @@ shell, SSH included, and each shell has its own working directory:
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo [-n] <text>` | print the text (`-n`: without a newline); `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
 | `sha256sum <file>...`, `sha256sum -c <list>` | print files' SHA-256, or check files against a checksum list (also `sha1sum`, `sha512sum`; [below](#checksums)) |
-| `gunzip [-k] [-f] <file>...`, `zcat <file>` | decompress `x.gz` to `x` (`x.tgz` to `x.tar`); print a gzip file decompressed ([below](#gzip-files)) |
-| `gzip [-k] [-f] [-1..-9] <file>...` | compress `x` to `x.gz` ([below](#gzip-files)) |
+| `gunzip [-k] [-f] <file>...`, `zcat <file>` | programs: decompress `x.gz` to `x` (`x.tgz` to `x.tar`); print a gzip file decompressed ([below](#gzip-files)) |
+| `gzip [-k] [-f] [-1..-9] <file>...` | a program: compress `x` to `x.gz` ([below](#gzip-files)) |
 | `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-k]` | a program: list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | a program: make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | a program: list or extract a .zip archive ([below](#zip-archives)) |
@@ -48,7 +48,7 @@ to their output, and `sha256sum`, `gunzip`, `gzip` and `tar` read what the comma
 writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 [Pipes of bytes](#pipes-of-bytes).
 
-- **Long commands run in steps.** `ls`, `cat`, `cp`, `gunzip`, `zcat` and `gzip` do a
+- **Long commands run in steps.** `ls`, `cat` and `cp` do a
   little work per pass of the main loop, so SSH sessions, the console and the watchdog keep
   going; Ctrl-C stops them. Commands typed meanwhile run afterwards.
 - **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole, so Ctrl-C, an
@@ -279,7 +279,7 @@ tar c logs | gzip > /backup/logs.tar.gz
 
 `gunzip x.gz` decompresses to `x` and deletes `x.gz` (`-k` keeps it); `x.tgz` gives `x.tar`.
 `zcat x.gz` prints it decompressed without changing it (`zcat old.log.gz | grep error`). Both
-run as jobs (Ctrl-C stops them) and read what GNU gzip writes, including joined files
+are programs of the package `gzip`, for a Pico Plus 2 W (Ctrl-C ends them), and read what GNU gzip writes, including joined files
 (`cat a.gz b.gz > c.gz`) and zero padding after the end.
 
 - **Nothing half-written:** gunzip writes `x.part` and renames it to `x` only when the whole
@@ -287,9 +287,7 @@ run as jobs (Ctrl-C stops them) and read what GNU gzip writes, including joined 
   (`card full`) or Ctrl-C deletes the `.part` and keeps the input (an `x.part` that was already
   there is refused, never touched). An existing `x` is replaced
   only with `-f`.
-- **Memory:** about 50 KB while it runs (`zlib` in `mem` is zlib's state and 32 KB window); it
-  is refused when that would leave less than 64 KB free. One of gunzip, zcat and gzip runs at a
-  time across all shells; another is refused with `busy: gunzip is running in another shell`.
+- **Memory:** from PSRAM, and none of the firmware's heap, so several can run at the same time.
 
 `gzip x` compresses to `x.gz` and deletes `x` (`-k` keeps it); `-1` (fastest) to `-9`
 (smallest), 6 by default. The output is standard gzip with no name and date 0 in its header
@@ -298,11 +296,9 @@ run as jobs (Ctrl-C stops them) and read what GNU gzip writes, including joined 
 - **Nothing half-written:** it writes `x.gz.part` and renames it to `x.gz` at the end; an error,
   a full card (`card full`) or Ctrl-C deletes the `.part` and keeps `x`. An existing `x.gz` is
   replaced only with `-f`. Names ending in `.gz` or `.tgz` and directories are refused.
-- **Smaller memory, slightly bigger files:** a 4 KB window and zlib's memory level 6 take about
-  54 KB (about 65 KB in all while it runs, with the same 64 KB kept free), where a computer's
-  gzip settings would take 262 KB. Files come out larger than with `gzip` on a computer: about
-  5 % for logs, up to 20 % for prose and source code
-  ([measurements](design/archives.md#54-gzip)).
+- **Slightly bigger files:** with `-1` to `-8` it has a 4 KB window and zlib's memory level 6. Files
+  come out larger than with `gzip` on a computer: about 5 % for logs, up to 20 % for prose and
+  source code ([measurements](design/archives.md#54-gzip)). `-9` has a computer's window of 32 KB.
 
 ## tar archives
 
@@ -374,7 +370,7 @@ archives in several files aren't supported (`man unzip`;
 
 ## Commands that are programs
 
-`tar` and `unzip` (package `tar`), `less`, `edit`, `man`, `watch` and `pkg` (`base`) and `http` (`http`) are programs on
+`tar` and `unzip` (package `tar`), `gzip`, `gunzip` and `zcat` (`gzip`), `less`, `edit`, `man`, `watch` and `pkg` (`base`) and `http` (`http`) are programs on
 the card of a Pico Plus 2 W. Without its package such a name says which one it is:
 
 ```
@@ -387,7 +383,7 @@ edit is a program now: sudo pkg install base
 
 A Pico 2 W runs no programs and doesn't have these commands: `edit: unknown command (only on a Pico Plus 2 W, as a
 program)`. In both cases, and on a board whose packages are gone, an owner still has `cat`, `more`, `echo` with `>`,
-`cp` and `mv`, `fetch`, `gzip` and `gunzip`, and SFTP and `scp` to change a file on a computer; on a Pico Plus 2 W `pkg`, copied there again if
+`cp` and `mv`, `fetch`, and SFTP and `scp` to change a file on a computer; on a Pico Plus 2 W `pkg`, copied there again if
 it is gone too, brings the programs back. Without a card there are no files, no `pkg` and no program, but the configuration, the network and the log
 (`dmesg | more`) need none.
 

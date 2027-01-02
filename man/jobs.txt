@@ -61,10 +61,10 @@ LIMITS
     A shell with no background job can always start one, whatever the
     other shells run.
 
-    One big file job at a time on the whole board (fetch, gzip,
-    gunzip, zcat): one started while another runs, in any shell
-    or job, is refused with "busy: gzip is running in job 1" (in this
-    shell's job 1), "... in the foreground", or "... in another shell".
+    One big file job at a time on the whole board (fetch): one started
+    while another runs, in any shell or job, is refused with "busy: fetch is
+    running in job 1" (in this shell's job 1), "... in the foreground", or
+    "... in another shell".
 
     Each job holds at most 4 KB of output, and all jobs together 16 KB. A
     job that has filled its share pauses, as it would on a slow terminal,

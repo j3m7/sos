@@ -584,8 +584,6 @@ set(SOS_SOURCES_FILES
     src/files/unz.c
     src/files/unz_apart.c
     src/files/unz_pair.c
-    src/files/gzip.c
-    src/files/gzw.c
     # Used only by the card code above (glob, the zone and root bundles, the
     # editor); utc_libc.c is SFTP's localtime_r/mktime (the wraps below).
     src/core/repo_url.c
