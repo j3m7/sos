@@ -13,9 +13,9 @@ SYNOPSIS
 
 DESCRIPTION
     Runs up to 16 entries on a schedule, unattended: housekeeping such as
-    'man install' after a reflash, 'timectl zone install', a shell script, or
-    a user's 'mail sync'. Each entry is somebody's: its user's, who adds it
-    ('cron add' works for your own entries), or root's, which run as root.
+    'timectl zone install', a shell script, or a user's 'mail sync'. Each
+    entry is somebody's: its user's, who adds it ('cron add' works for your
+    own entries), or root's, which run as root.
 
         root@sos# cron add at 03:15 mon,thu -- sh /var/conf/refresh.sh
         cron: entry 1 added: next run 2026-12-07 03:15 CET

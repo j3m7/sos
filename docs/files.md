@@ -166,7 +166,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/root` | root's home (0700): root's SSH shell, SFTP session and cron tasks start there. The console starts at `/`; `cd` goes to `/root`. Root's scripts and programs run from there |
 | `/sys/bin/` | the runtimes' gates: `/sys/bin/lua` is an empty file whose owner, group and mode say who may start [Lua](lua.md#who-may-start-lua) (root's, 0755 when made; root narrows it). `/sys/bin/native` says it of native programs (root's, 0700 when made); those that root installed in `/var/bin` everybody may start by name (`man native`) |
 | `/sys/log/` | the log files ([System](system.md)) |
-| `/sys/man/` | the manual pages (`man install`) |
+| `/sys/man/` | the manual pages ([how they get there](editor.md#manual-pages)) |
 | `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |
 | `/sys/tmp/` | `sd test`'s file, `sd-test` |
 | `/var/conf/motd` | a message shown at every shell login, if root writes one ([Remote access](remote-access.md#a-message-at-login)) |
@@ -204,7 +204,7 @@ Root is the console and `ssh root@<host>`, in the shell and in SFTP (an SFTP ses
 rights of the user who logged in), and the scripts, programs and scheduled lines that root starts. A refused change says `<command>: <path>: permission denied`. New files
 are 0644 and new directories 0755: a file in a home is private because the home is. SOS's own commands still
 write `/sys` for any shell, but only from sources the caller can't choose: the logger, and
-`man install` and `timectl zone install`, which download from fixed URLs.
+`timectl zone install`, which downloads from a fixed URL.
 
 A `\` is a name's byte on the card, so the shell, `tar` and `fetch` can make a name with one.
 SFTP lists such a name but can't open, rename or remove it: the SFTP server reads `\` as `/`.
@@ -384,7 +384,7 @@ edit is a program now: sudo pkg install base
 
 A Pico 2 W runs no programs and doesn't have these commands: `edit: unknown command (only on a Pico Plus 2 W, as a
 program)`. In both cases, and on a board whose packages are gone, an owner still has `cat`, `more`, `echo` with `>`,
-`cp` and `mv`, `fetch`, `gzip` and `gunzip`, `man install`, and SFTP and `scp` to change a file on a computer; `pkg` brings the
+`cp` and `mv`, `fetch`, `gzip` and `gunzip`, and SFTP and `scp` to change a file on a computer; `pkg` brings the
 programs back. Without a card there are no files, no `pkg` and no program, but the configuration, the network and the log
 (`dmesg | more`) need none.
 

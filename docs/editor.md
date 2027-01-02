@@ -1,7 +1,7 @@
 # Editor, pager and manual pages
 
 `edit`, `less` and `man` are programs of a Pico Plus 2 W, from the package `base`
-([commands that are programs](files.md#commands-that-are-programs)). `more` and `man install` are in every image.
+([commands that are programs](files.md#commands-that-are-programs)). `more` is in every image.
 
 ## Editor
 
@@ -113,15 +113,15 @@ has its lines. Their pages are [grep](../man/grep.txt), [head](../man/head.txt),
 ## Manual pages
 
 `man` lists the manual pages and `man <topic>` reads one in the pager (on a Pico 2 W: `ls /sys/man`, and `more /sys/man/<topic>.txt`): one page per command,
-written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`. `man install` fetches them from this repository on GitHub over
-HTTPS, matching the firmware's commit, from any shell. Without the network, as root:
-`tools/man-install.sh root@<host>` copies the archive over SFTP to `/var/conf/man.tgz`, runs
-`man install --from /var/conf/man.tgz` (it takes a file only from `/sys` or `/var/conf`, where only
-root writes) and `rm /var/conf/man.tgz` over SSH, and fails unless the board says the pages were
-installed. The archive is checked whole
-before any page is written, so a failed download or a bad archive installs nothing (#991). A
-complete install keeps its archive as `/sys/man.tgz` and removes no page: it counts the pages its
-archive no longer has (a command removed or renamed), and `man install --clean` (root)
-lists them and removes them after you type `yes`. Pages root adds go in `/var/man/<topic>.txt` (root's directory): `man <topic>` looks there
-after `/sys/man`, `man` lists them as local pages, and no install touches them. See
+written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`. There is no package of them yet:
+root copies them there over SFTP, from a checkout of this repository:
+
+```sh
+sftp root@<host>
+sftp> put man/*.txt /sys/man/
+sftp> rm /sys/man/index.txt
+```
+
+(`index.txt` is for `docs/commands.md` and no page.) Packages' pages and those root adds go in `/var/man/<topic>.txt`
+(root's directory): `man <topic>` looks there after `/sys/man`, and `man` lists them as local pages. See
 [man/README.md](../man/README.md) and [man/man.txt](../man/man.txt).

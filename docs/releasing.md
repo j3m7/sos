@@ -61,7 +61,7 @@ in a pull request, and choose `$C` after it merges. The board figures (handshake
 stack, heap) wait for the candidate: step 4 takes them.
 
 In the same pull request, once its pages are final, rebuild the manual pages' archive, which
-`man install` downloads and other pull requests leave alone:
+the release ships and other pull requests leave alone:
 
 ```sh
 tools/man-bundle.sh --archive

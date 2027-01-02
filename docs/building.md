@@ -253,7 +253,7 @@ refuses these names: there, flash first and install then.
 
 - A name whose program isn't installed says which package has it: `less is a program now: sudo pkg install base`. `which` says it too. On a Pico
   2 W it is `less: unknown command (only on a Pico Plus 2 W, as a program)`.
-- `more` and `<command> | more` stay, and so does `man install`, which fetches the manual's pages for any user.
+- `more` and `<command> | more` stay.
 - **Scheduled lines** from before that use one of these names don't run any more (a line `sh <file>` does: its script may use
   them, and starts the programs). They stay in the table, `cron` shows
   each as refused, and the log says so when the table is read and at each run. Once the package is installed, remove the entry and
@@ -274,7 +274,7 @@ way. The Pico 2 W always has that one.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager `more`, `man install` and `gzip`.
+commands, `who`/`wall`/`chat`, the pager `more` and `gzip`.
 Nothing else needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 

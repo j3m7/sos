@@ -122,7 +122,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
     logging in;
   - `pin` to read and drive the GPIO pins (root).
 - **Manual pages:** `help` lists the commands, and `man <command>` explains one (on a Pico 2 W:
-  `more /sys/man/<command>.txt`). `man install` downloads the pages to the card.
+  `more /sys/man/<command>.txt`). The pages are files on the card.
 
 ## How it's built
 
@@ -223,9 +223,8 @@ ssh <device-ip>
 HTTPS and the time sync work once root has approved root certificates for them
 ([a new board has no roots](docs/tls.md#a-new-board-has-no-roots)).
 
-`help` lists the commands. `man install` puts the manual pages on the SD card, and `man
-<command>` shows one, with the package `base` on a Pico Plus 2 W; on a Pico 2 W `more
-/sys/man/<command>.txt` does ([manual pages](docs/editor.md#manual-pages)). `just` lists
+`help` lists the commands. `man <command>` shows a manual page from the SD card, with the
+package `base` on a Pico Plus 2 W; on a Pico 2 W `more /sys/man/<command>.txt` does ([manual pages](docs/editor.md#manual-pages)). `just` lists
 the shortcuts for building, flashing, provisioning and testing. Plain CMake works too:
 `cmake --preset debug`, then `cmake --build --preset debug --target flash`.
 

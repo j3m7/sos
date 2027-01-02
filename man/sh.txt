@@ -12,8 +12,8 @@ DESCRIPTION
     commands). A pattern ('cat /sys/log/*.log', man intro) is expanded when
     its line runs, into the files there then.
 
-        # /var/conf/refresh.sh: refresh the manual and the time zones
-        man install
+        # /var/conf/refresh.sh: log it, and refresh the time zones
+        logger refreshing the time zones
         timectl zone install
         -rm /tmp/old.log
         ls /sys/man | wc

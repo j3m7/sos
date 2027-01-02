@@ -2,11 +2,8 @@
 
 One plain-text page per command, `man/<topic>.txt`, read on the board with `man <topic>`
 (`man` alone lists them), and rendered into [`docs/commands.md`](../docs/commands.md) as the
-command reference, so each command is documented once. The firmware holds no page: they live on the SD card in `/sys/man`, put
-there by `man install` on the board, which downloads `man/pages.tar.gz` from this repository
-on GitHub (the commit the firmware was built from, and nothing else), or by
-`tools/man-install.sh root@<host>`, which builds an archive of this checkout's pages and copies it over SFTP as root to
-`/var/conf/man.tgz` and runs `man install --from /var/conf/man.tgz` (then `rm`) over SSH.
+command reference, so each command is documented once. The firmware holds no page: they live on the SD card in `/sys/man`,
+where root copies them over SFTP ([manual pages](../docs/editor.md#manual-pages)). There is no package of them yet.
 
 ## Writing a page
 
@@ -56,13 +53,5 @@ SEE ALSO
 
 ## On the board
 
-`man install` downloads the archive to the card first, then checks all of it (gzip's check
-sum, the tar, each entry: a plain file `<topic>.txt` at the top level) before it writes a
-page, so a failed download or a bad archive installs nothing (#991). Then it stages each page
-in `/sys/tmp` and moves it into place when it is complete, and says how many pages it
-installed. It works from any shell: `/sys` is otherwise changed only by root, but the
-source is fixed in the firmware. `man install --from <file>` (root, since it names the
-source, and only a file in `/sys` or `/var/conf`, where only root writes) reads the archive from
-that file on the card instead, and leaves the file there.
-`man <topic>` pages the file through `more`'s pager (`src/edit/view.c`), so a page
-can't send the terminal a sequence. See `src/man/man.c`.
+`man <topic>` shows the file in the pager of the shared library `libscreen`, so a page can't send
+the terminal a sequence. See `apps/base/man.c`.

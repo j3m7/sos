@@ -46,7 +46,7 @@ and the next start opens it or, if it is in a `.~save`, names it. What differs f
 It lists the manual pages and shows one, those in `/sys/man` before those in `/var/man` (`man man`), and in a pipe or into a file it
 writes the page's text. What differs from the `man` that was in the firmware:
 
-- **`man install` stays in the firmware.** Any user may ask for it, and it writes to `/sys/man`, which a program of theirs can't. Without pages this program says so, and doesn't offer the download.
+- **It installs no pages.** Without any on the card it says so.
 - **What can't be read or written** is an error for the list too: a list that says nothing is whole. Only a page whose first lines can't be read stands there without its description.
 - **The list has every page.**
 

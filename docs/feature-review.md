@@ -507,14 +507,8 @@ Keep one SSH session open beside the console.
 ## 9. Pipes, pager and manual pages
 
 1. **[console]** `man`
-   You should see: the list of pages. If it says there are none, `man install` and check it
-   downloads them (needs GitHub's root trusted; if it fails at the TLS handshake, note it and use
-   `tools/man-install.sh root@$B` from **[host]**: it copies the archive to `/var/conf/man.tgz`
-   over SFTP as root, runs `man install --from /var/conf/man.tgz` and `rm /var/conf/man.tgz`
-   in one SSH session, and exits non-zero unless the board says the pages were installed;
-   with a login that isn't root's it says root is needed and stops).
-   You should see, for `man install`: `downloading <url>`, `downloaded 71 KB; checking`,
-   `74 pages checked; installing`, then `74 pages installed in /sys/man`.
+   You should see: the list of pages. If it says there are none, copy them to the card
+   as in [manual pages](editor.md#manual-pages).
 2. `man intro`
    You should see: the page in the pager. Space and b page, j and k scroll, g and G go to the
    ends.

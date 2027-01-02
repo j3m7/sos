@@ -1081,8 +1081,8 @@ method and the figures behind it are in [ext4.md §9.4](design/ext4.md#94-how-a-
 
 Before you measure, check the board:
 
-- `/sys/man` holds the 77 pages. After `sd format` it is empty; run `man install` (the image's
-  commit must be on GitHub), or `tar` archives nothing.
+- `/sys/man` holds the 77 pages. After `sd format` it is empty; copy them there
+  ([manual pages](editor.md#manual-pages)), or `tar` archives nothing.
 
 Measure the worst case once a phase, at its end, or when interrupt code (Wi-Fi, lwIP, the
 alarm pool) changes. It is held to 6 KB (6,144 bytes):
@@ -1360,11 +1360,10 @@ pages conflicts there, regenerate it instead of resolving the conflict by hand.
 only the early warning: CI runs every one of its checks on each pull request, the host tests
 `man-bundle` and `tz-bundle` (`ctest`) and `just lint` for the scripts and the keys.
 
-**`man/pages.tar.gz`**, the archive `man install` downloads, is not rebuilt with the pages: it is
+**`man/pages.tar.gz`**, the archive of the pages that a release ships, is not rebuilt with the pages: it is
 binary, so any two branches that rebuilt it would conflict. Leave it out of a pull request that
 changes a page. [Step 0 of a release](releasing.md) rebuilds it, and the release gate refuses a
-stale one. Until then `man install` on an image of `main` gives the pages as last rebuilt; for a
-board with this checkout's pages, run `tools/man-install.sh root@<host>`. A branch that already
+stale one. A branch that already
 rebuilt it and conflicts takes main's: `git checkout origin/main -- man/pages.tar.gz`.
 
 The hook also runs [shellcheck](https://www.shellcheck.net/) on the shell scripts the commit

@@ -321,7 +321,7 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `man`<br>`man <topic>`<br>`man install [--clean]               (--clean: root)`<br>`man install [--clean] --from <file>` *(root)* | any (marked forms: root) | the manual: list the pages, read one, or install them ([page](../man/man.txt)) |
+| `man`<br>`man <topic>` | any | the manual: list the pages, or read one ([page](../man/man.txt)) |
 
 ## Lua
 
