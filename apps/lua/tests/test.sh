@@ -69,15 +69,15 @@ path='print((package.path:gsub("/var/lua/lib.*", "...")))'
 for name in user path_e path_stdin path_odd root_ok root_sticky root_file root_dir root_above root_owner root_card root_loads user_file script_file script_order script_dir script_owner script_card script_module; do places "$name"; done
 mkdir "$work/path_odd/a;b"
 echo "$path" > "$work/path_odd/a;b/p.lua"
-export AT=/home/ann
+export RUN_HOME=/home/ann
 run user 0 app/main.lua
 run path_e 0 -e "$path"
 input=$path run path_stdin 0 -
 run path_odd 0 'a;b/p.lua'
 chmod 666 "$work/user_file/app/one.lua" "$work/user_file/app/main.lua"
 run user_file 0 app/main.lua
-AT='' run no_home 0 -e "$path"
-export AT=/root AS=root OWNER=0
+RUN_HOME='' run no_home 0 -e "$path"
+export RUN_HOME=/root RUN_USER=root OWNER=0
 run root_ok 0 app/main.lua
 chmod 1777 "$work/root_sticky/app"
 run root_sticky 0 app/main.lua
@@ -91,7 +91,7 @@ OWNER=1001 run root_owner 1 -l one
 echo 'return 1' > "$work/root_loads/mine.lua"
 chmod 666 "$work/root_loads/mine.lua"        # the working directory, and a module on the command line
 run root_loads 1 -l mine -e 'print(1)'
-AT='' run root_card 1 -l three
+RUN_HOME='' run root_card 1 -l three
 # The script itself, before anything else on the line runs.
 chmod 666 "$work/script_file/app/main.lua" "$work/script_order/app/main.lua"
 run script_file 1 app/main.lua
@@ -99,14 +99,14 @@ run script_order 1 -e 'print("-e ran")' app/main.lua
 chmod 775 "$work/script_dir/app"
 run script_dir 1 app/main.lua
 OWNER=1001 run script_owner 1 app/main.lua
-AT='' run script_card 1 app/main.lua
+RUN_HOME='' run script_card 1 app/main.lua
 run script_none 1 -e 'print("-e ran")' none.lua
 input='print("piped")' run root_stdin 0 -
 chmod 666 "$work/script_module/app/one.lua"
 run script_module 1 -l app/one app/main.lua
-AT='' AS=nobody run root_nobody 1 -l there
+RUN_HOME='' RUN_USER=nobody run root_nobody 1 -l there
 run root_none 0 -e 'print(select(2, pcall(require, "no.such")))  package.path = nil print(select(2, pcall(require, "x")))'
-unset AT AS OWNER
+unset RUN_HOME RUN_USER OWNER
 for pid in "${pids[@]}"; do wait "$pid"; done
 
 bad() { echo "lua: $1: $2"; cat "$work/$1".*; exit 1; }
