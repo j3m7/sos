@@ -75,9 +75,11 @@ has its lines. Their pages are [grep](../man/grep.txt), [head](../man/head.txt),
 written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`.
 
 On a Pico Plus 2 W they are the package `man-pages`. It isn't published yet: `just packages` makes it in `apps/out`, and root installs it
-from a file on the card. Pages that were copied to the card by hand have to go first, as `pkg` doesn't replace a file that is no package's:
+from a file on the card. The package `base` of the same build comes first, as an older `pkg` refuses this one (`-f`: its number may be the same as
+the installed one's). Then the pages that were copied to the card by hand go, as `pkg` doesn't replace a file that is no package's:
 
 ```text
+root@sos# pkg install -f --unsigned /incoming/base-1.2.0.tgz
 root@sos# rm /sys/man/*.txt
 root@sos# pkg install --unsigned /incoming/man-pages-1.0.0.tgz
 ```
