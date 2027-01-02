@@ -119,10 +119,10 @@ static size_t list_apps(shell_t *sh, const char *prefix, size_t limit, byname_na
 // The names as they came, a line each: also the file of the program `app`, for Tab (shell/tabfile.h).
 static const char *app_file;
 
-static bool app(shell_t *sh, const char *word, shell_tab_fn use, void *arg) {
+static bool app(shell_t *sh, const char *word, bool root, shell_tab_fn use, void *arg) {
     MUST(!sh);
     if (!strcmp(word, "app"))
-        use(app_file, strlen(app_file), 1000, arg);
+        use(app_file, strlen(app_file), root ? 0 : 1000, arg);
     else if (!strcmp(word, "/home/a/app"))
         use(NULL, 0, 1000, arg);
     else
@@ -296,7 +296,7 @@ static void check_line(const char *line, size_t len, unsigned granted) {
         MUST(m.v[i].end == ' ' || m.v[i].end == '/' || m.v[i].end == '\0');
         MUST(shows(word, true) && strlen(word) <= SHELL_LINE_MAX && strlen(word) >= at.typed);
         MUST(is_name(word) || command_word(word, rights) || from_app(word) || (!strcmp(word, "~") && m.v[i].end == '/'));
-        MUST(strcmp(word, "secret") || is_name(word));
+        MUST(strcmp(word, "secret") || is_name(word) || from_app(word));
         if (i < 20 && strcmp(word, "~"))
             check_spelt(line, len, &at, word);
     }

@@ -205,8 +205,7 @@ static void app_words(const char *text, size_t len, unsigned uid, void *arg) {
     if (text && tabfile_find(text, len, a->words, a->n, &line)) {
         files = false;
         int dirs = 0;
-        // Under sudo the program is root's, and so are the folders it means.
-        while (tabfile_next(&line, a->sudo ? SHELL_UID_ROOT : uid, &o)) {
+        while (tabfile_next(&line, uid, &o)) {
             if (o.kind == TABFILE_FILES) {
                 files = true;
             } else if (o.kind == TABFILE_NAMES) {
@@ -234,7 +233,7 @@ static __attribute__((noinline)) bool complete_app(app_words_t *a, const char *w
     char full[SHELL_LINE_MAX + 1];
     if (!a->src->app || (home && !with_home(a->src, word, strlen(word), full, sizeof(full))))
         return false;
-    return a->src->app(a->src->sh, home ? full : word, app_words, a);
+    return a->src->app(a->src->sh, home ? full : word, a->sudo, app_words, a);
 }
 
 static char word_end(unsigned flags) {

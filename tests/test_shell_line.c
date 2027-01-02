@@ -1044,7 +1044,9 @@ static const bn_file_t bn_files[] = {
     {"/var/bin/less", "\177ELF\x01", false}, {"/var/bin/man", "\177ELF\x01", false},
     {"/var/bin/bn-flat", "\177ELF\x01", false},       // not marked to run (bn_may_exec())
     {"/var/tab/bn-kit", ": get key list del! web://+\nget: {/docs-t/*.txt} {/docs-u/*.txt}\nkey: -f {file}\n"
-                        "list: {/mail/%uid/*} {/big/*}\n", false},
+                        "list: {/mail/%uid/*} {/big/*}\n"
+                        "both: {/docs-t/*.txt} {/docs-u/*.txt} {/docs-v/*.txt}\nurl: sp/+ {file}\n"
+                        "many: {/docs-u/*} {/docs-u/*} {/docs-u/*} {/docs-u/*} {/mail/1000/*}\n", false},
     {NULL, NULL, false},
 };
 
@@ -1155,14 +1157,14 @@ size_t shell_byname_names(shell_t *s, const char *prefix, size_t limit, byname_n
     return byname_names(prefix, limit, bn_user(s), &bn_card_ops, s, &scratch, fn, arg, more);
 }
 
-bool shell_byname_app(shell_t *s, const char *word, shell_tab_fn use, void *arg) {
+bool shell_byname_app(shell_t *s, const char *word, bool root, shell_tab_fn use, void *arg) {
     char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
     if (!bn_tab || !bn_card || (!strchr(word, '/') && !byname_name_ok(word)))
         return false;
-    if (!byname_is_app(byname_find(word, bn_user(s), 1, &bn_card_ops, s, path, sizeof(path), NULL, msg, sizeof(msg))))
+    if (!byname_is_app(byname_find(word, root ? NULL : bn_user(s), 1, &bn_card_ops, s, path, sizeof(path), NULL, msg, sizeof(msg))))
         return false;
     const bn_file_t *f = bn_tabfiles && !strchr(word, '/') && tabfile_path(path) ? bn_at(path) : NULL;
-    use(f ? f->text : NULL, f ? strlen(f->text) : 0, shell_uid(s), arg);
+    use(f ? f->text : NULL, f ? strlen(f->text) : 0, root ? SHELL_UID_ROOT : shell_uid(s), arg);
     return true;
 }
 
@@ -1790,6 +1792,7 @@ static const struct {
     {"/tilde", {"~odd"}},
     {"/docs-t", {"alpha.txt", "beta.txt", "dir.txt/", ".hid.txt", ".txt", "notes.md", "e\x1b[2J.txt"}},
     {"/docs-u", {"gamma.txt"}},
+    {"/docs-v", {"alpha.txt"}},
     {"/mail/1000", {"work"}},
     {"/signs", {"a&b;c<d"}},
     {"/amp", {"&1", "&1x"}},
@@ -16583,6 +16586,18 @@ TEST(tab_after_a_program_offers_what_its_file_says) {
     CHECK(line_is("bn-kit list wo"));                   // ... and one cut short: nothing is added
     type("\t");
     CHECK_HAS("\nwork\n(more: too many names to list here)\n");
+    type("\x15" "bn-kit both al\t");                    // in two folders: one name
+    CHECK(line_is("bn-kit both alpha "));
+    type("\x15" "bn-kit url s\t");
+    CHECK(line_is("bn-kit url sp/"));
+    type("my\\ f\t");                                   // a path behind what was a word
+    CHECK(line_is("bn-kit url sp/my\\ file.txt "));
+    clear_out();
+    type("\x15" "bn-kit url sp\t\t\t");                 // the word itself: not mixed with that folder's names
+    CHECK(line_is("bn-kit url sp/"));
+    CHECK_LACKS("my file");
+    type("\x15" "bn-kit many w\t");                     // the fifth folder isn't looked at
+    CHECK(line_is("bn-kit many w"));
     type("\x15" "sudo bn-kit d\t");
     CHECK(line_is("sudo bn-kit del "));
     clear_out();

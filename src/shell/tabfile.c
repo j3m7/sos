@@ -39,7 +39,10 @@ bool tabfile_find(const char *text, size_t len, char *const *words, int n, tabfi
             int i = 0, count = 0;
             bool same = true;
             const char *word;
-            for (size_t k; same && (k = token(&at, colon, &word)) > 0; count++) {
+            for (size_t k; same && (k = token(&at, colon, &word)) > 0;) {
+                if (*word == '-')
+                    continue;
+                count++;
                 const char *t = typed(words, n, &i);
                 same = t && strlen(t) == k && !memcmp(t, word, k);
             }

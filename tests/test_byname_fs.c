@@ -144,7 +144,7 @@ static void tab_use(const char *text, size_t len, unsigned uid, void *arg) {
     tab_uid = uid;
     tab_uses++;
 }
-static bool app(shell_t *s, const char *word) { return shell_byname_app(s, word, tab_use, &sh); }
+static bool app(shell_t *s, const char *word) { return shell_byname_app(s, word, false, tab_use, &sh); }
 
 static char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
 
@@ -582,6 +582,10 @@ TEST(the_file_beside_an_app_says_what_tab_offers) {
     CHECK(tab_is("plot", "(none)"));
     put("/home/alice/tab/plot", 0644, 1000, ": hers\n");
     CHECK(tab_is("plot", ": hers\n"));
+    put("/home/alice/bin/own", 0755, 1000, APP);
+    CHECK(shell_byname_app(&sh, "plot", true, tab_use, &sh));       // `sudo plot` is the system's
+    CHECK(!strcmp(tab_text, ": a b\n") && tab_uid == SHELL_UID_ROOT);
+    CHECK(!shell_byname_app(&sh, "own", true, tab_use, &sh) && app(&sh, "own"));
     as(SHELL_UID_ROOT, "root");
     CHECK(tab_is("plot", ": a b\n"));
     as(1001, "bob");

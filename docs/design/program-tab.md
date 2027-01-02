@@ -20,7 +20,8 @@ the program takes. So `mail`, `irc`, `man`, `http` and `pkg` lost their words wh
 
 `/var/tab/<program>` for a program in `/var/bin`, `/home/<name>/tab/<program>` for one in `/home/<name>/bin`.
 
-- **It is looked for beside the program that the name starts**, and nowhere else: a user's own `mail` doesn't get the words of the system's.
+- **It is looked for beside the program that the name starts**, and nowhere else: a user's own `mail` doesn't get the words of the system's,
+  and `sudo mail` is the system's, as when it runs.
 - **A program typed as a path** (`./x`, `/home/bob/bin/x`) gets file names. So nobody's file reaches another user's line.
 - **At most 2048 bytes.** A longer file, or one that can't be read, counts as none.
 
@@ -62,7 +63,7 @@ newer file does no harm on an older SOS.
 - **What is shown:** words are printable ASCII, 64 bytes at most; names from folders pass the test that file names pass, and both are
   escaped for the line as file names are. So a file can't send the terminal anything, nor put a second command on the line.
 - **Work:** the main loop waits for a Tab. It reads one file, and at most 4 folders of 256 entries for a line, and never mounts a card.
-- **Memory:** 2 KB of heap while it looks; about 700 bytes of stack more than a file name took.
+- **Memory:** 4.5 KB of heap while it looks; about 1,000 bytes of stack more than a file name took.
 
 ## 6. In packages
 

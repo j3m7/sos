@@ -45,7 +45,7 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
 // names (shell_byname_app()).
 typedef size_t (*complete_apps_fn)(shell_t *sh, const char *prefix, size_t limit,
                                    byname_name_fn fn, void *arg, bool *more);
-typedef bool (*complete_app_fn)(shell_t *sh, const char *word, shell_tab_fn use, void *arg);
+typedef bool (*complete_app_fn)(shell_t *sh, const char *word, bool root, shell_tab_fn use, void *arg);
 // The home a bare ~ on the line means, in out; false for none.
 typedef bool (*complete_home_fn)(shell_t *sh, char *out, size_t cap);
 

@@ -56,6 +56,7 @@ TEST(the_line_with_the_most_of_the_words_typed) {
 TEST(options_do_not_count) {
     IS(PKG, "install -f", "-f --unsigned {file}");
     IS(PKG, "-x key --y add -z", "{file}");
+    IS("a -f: x\n", "a", "x");                           // nor in the file
 }
 
 TEST(more_words_than_the_line_has_leave_file_names_only) {
