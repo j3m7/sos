@@ -21,6 +21,8 @@ mkdir -p "$work/root/var" "$work/root/w"
 mkdir "$work/root/var/lib"
 [ ! -e "$card/var/lib" ] || cp "$card"/var/lib/* "$work/root/var/lib/"
 cp -R "$card/var/cc" "$work/root/var/"
+mkdir "$work/root/var/include"                # as the packages libc and libcompress put them there
+cp -R "$card"/include/{libc,libcompress}/* "$work/root/var/include/"
 export LIBS=$work/root/var/lib              # where the emulator has the card's /var/lib
 cd "$work/root"
 # <heap wanted at most> <arguments>: the board's cc
@@ -122,7 +124,11 @@ cc $small -Iw/inc -c w/src/mine.c -o w/new/mine.o
 for option in -h -hh -v -vv --version -print-search-dirs; do
     cc $small $option > said 2>&1 || fail "$option: $(cat said)"
 done
-grep -q /var/cc/include said || fail "-print-search-dirs: $(cat said)"
+for dir in /var/cc/lib/include /var/include /var/lib; do grep -q "$dir" said || fail "-print-search-dirs: no $dir in $(cat said)"; done
+mv var/include w/headers
+! cc $small -c w/hello.c -o w/none.o > said 2>&1 || fail "stdio.h without the package libc"
+grep -q "stdio.h' not found" said || fail "without the headers: $(cat said)"
+mv w/headers var/include
 printf '#include <stdio.h>\n#include <zlib.h>\nint main(void) { printf("hello %%lx\\n", crc32(0, (const Bytef *)"a", 1)); return 0; }\n' > w/z.c
 cc $small w/z.c -o w/z -lz
 says_hello w/z "-lz"
@@ -172,7 +178,7 @@ echo "cc: a full card is an error, and leaves no half file"
 # Its files: beside it, or in apps/ beside its bin/.
 mv var/cc w/files
 mkdir -p own home/bin home/apps
-cp -R w/files/{lib,include} own/
+cp -R w/files/lib own/
 cp "$sdk/out/cc" own/cc
 NAME=../own/cc CC=own/cc cc $small w/hello.c -o w/hello3
 cmp w/hello w/hello3
@@ -234,7 +240,7 @@ END
 chmod +x "$work/bin/native"
 cd "$work/root/board"
 mkdir var                                   # the directory is "/" there
-cp -R ../var/cc ../var/lib var/
+cp -R ../var/cc ../var/lib ../var/include var/
 long=$(make -r -n cc | awk 'length > 255 || NF > 32')
 [ -z "$long" ] || fail "too long for SOS's shell: $long"
 board_make() { PATH=$work/bin:$PATH MAKE_DIR=$PWD "$work/make" "$@"; }

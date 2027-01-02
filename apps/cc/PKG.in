@@ -1,7 +1,7 @@
 name: cc
-version: 1.3.7
+version: 1.4.0
 about: a C compiler that runs on the board
-needs: libc >= 1.0
+needs: libc >= 1.2
 board: psram
 bin: cc sdk/out/cc cc.static sdk/out/cc.static
 tree: sdk/out/card/var/cc

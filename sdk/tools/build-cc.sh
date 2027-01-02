@@ -47,7 +47,8 @@ else
     [[ $(git -C source rev-parse HEAD) == "$commit" ]]
 fi
 source=source
-# {B} is -B's directory. `cc` on a board (apps/cc/cc.c) finds all it needs there; cc.sh names each file itself.
+# {B} is -B's directory. `cc` on a board (apps/cc/cc.c) finds its own files there, and those of the libraries' packages in /var/include and
+# /var/lib. On a PC both are in {B} (build-self.sh, pc-cc), or cc.sh names each file itself.
 cat > config.h << 'H'
 #define TCC_VERSION "0.9.28rc"
 #define CC_NAME CC_gcc
@@ -55,8 +56,8 @@ cat > config.h << 'H'
 #define CONFIG_TCC_SEMLOCK 0
 #define CONFIG_TCC_BACKTRACE 0
 #define CONFIG_TCC_BCHECK 0
-#define CONFIG_TCC_SYSINCLUDEPATHS "{B}/include:{B}/lib/include"
-#define CONFIG_TCC_LIBPATHS "{B}/lib"
+#define CONFIG_TCC_SYSINCLUDEPATHS "{B}/include:/var/include:{B}/lib/include"
+#define CONFIG_TCC_LIBPATHS "{B}/lib:/var/lib"
 #define CONFIG_TCC_CRTPREFIX "{B}/lib"
 #define TCC_LIBTCC1 "thumb-libtcc1.a"
 H
