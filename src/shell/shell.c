@@ -11,6 +11,7 @@
 #include "shell/console_hold.h"
 #include "shell/console_uart.h"
 #include "shell/login.h"
+#include "shell/more.h"
 #include "shell/clear_cmd.h"
 #ifdef SOS_TEST_COMMANDS
 #include "shell/core1_cmd.h"
@@ -103,7 +104,6 @@
 #endif
 #include "core/version.h"
 #include "core/wdog.h"
-#include "edit/edit.h"
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
 #include "cron/cron.h"
@@ -3536,7 +3536,7 @@ static const shell_cmd_t commands[] = {
     {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_FILES
-    {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
+    {"more", NULL, more_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
 #endif
 #if defined(SOS_TEST_COMMANDS) && SOS_HAVE_FILES
     {"k1time", NULL, k1time_command, NULL, SHELL_ROOT | SHELL_HIDDEN},  // core/k1time.c
@@ -3611,11 +3611,11 @@ const shell_cmd_t *const *shell_command_tables(const shell_t *sh) {
 }
 
 void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
-    edit_view_take(sh, name, text, len);
+    more_text(sh, name, text, len);
 }
 
 bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
-    return edit_view_growing(sh, name, text, len);
+    return more_growing(sh, name, text, len);
 }
 
 bool shell_execute(shell_t *sh, int argc, char **argv) {

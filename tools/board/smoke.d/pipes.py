@@ -119,5 +119,5 @@ STEPS = [
     ("glob no match", ("cat /smoke-pipes/*.none", [r"\*\.none: no such file"])),
     ("glob ambiguous", ("help > /smoke-pipes/*.txt", [r"ambiguous redirect: /smoke-pipes/\*\.txt"])),
     ("binary to terminal", with_gzip(then_expect("pwd", "help | gzip", [r"compressed data not written to the terminal"]))),
-    ("pager", ("help | more", [r"\bhelp\b", r"q quits"], {"keys": "q"})),
+    ("pager", ("help | more", [r"\bhelp\b", r"--More--"], {"keys": "q"})),
 ]

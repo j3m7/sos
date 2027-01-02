@@ -400,6 +400,7 @@ set(SOS_SOURCES
     src/core/pins.c
     src/shell/keys.c
     src/shell/lineedit.c
+    src/shell/more.c
     src/shell/shell_core.c
     src/shell/rights.c
     src/shell/record.c
@@ -494,10 +495,8 @@ set(SOS_SOURCES
     src/chat/chat.c
     src/edit/fshost.c
     src/edit/fsterm.c
-    src/edit/pager.c
     src/edit/prompt.c
     src/edit/screen.c
-    src/edit/view.c
 )
 # FILES (the card, from the carrier: cmake/board.cmake): the card, its file system and what
 # needs files, added when the target has one.

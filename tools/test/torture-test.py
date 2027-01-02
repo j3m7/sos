@@ -665,15 +665,15 @@ class Tty:
                 self.out += b"edit: not enough memory\r\n" + self.last_prompt.encode()
                 return
             self.program, self.path, self.shown = w[0], w[-1], {}
-            self.lines, self.at, self.saved, self.tenths, self.warned = [""], 0, "", 20, False
-            self.keyed = False
+            self.lines, self.saved, self.tenths, self.warned = [""], "", 20, False
+            if self.program == "more":
+                return self.print(23)
             self.out += b"\x1b[?1049h\x1b[?7l\x1b[999;999H\x1b[6n"
             return
         text = self.sh.run(line)
         self.out += ((text + "\n" if text else "") + self.last_prompt).replace("\n", "\r\n").encode()
 
     def key(self, k):
-        self.keyed = True
         if self.program == "edit":
             if k == "\x11":
                 if self.saved or self.warned:
@@ -692,10 +692,14 @@ class Tty:
         elif k == "q":
             return self.leave()
         elif self.program == "more":
-            self.at += {"j": 1, "k": -1, " ": 22, "b": -22}.get(k, 0)
+            self.out += b"\r\x1b[K"
+            return self.print({" ": 23, "\r": 1}.get(k, 0))
         else:
             self.tenths += {"+": 5, "-": -5}.get(k, 0)
         self.draw()
+
+    def print(self, lines):
+        self.out += b"some text\r\n" * lines + b"--More--(3%)"
 
     def draw(self):
         rows, cursor = {}, (24, 1)
@@ -704,8 +708,6 @@ class Tty:
             cursor = (len(self.lines), len(self.lines[-1]) + 1)
             rows[23] = f"\x1b[7m t1.txt      line {cursor[0]}/{cursor[0]} col {cursor[1]} \x1b[m"
             rows[24] = self.saved
-        elif self.program == "more":
-            rows[24] = "q quits, h lists the keys" if not self.keyed else f"\x1b[7m text.txt        lines {self.at + 1}-{self.at + 23}/... 3% \x1b[m"
         else:
             rows[1] = f"Every {self.tenths // 10}.{self.tenths % 10} s: mem        up 0:01:02"
         self.out += b"\x1b[?25l"
@@ -717,6 +719,10 @@ class Tty:
         self.out += f"\x1b[{cursor[0]};{cursor[1]}H\x1b[?25h".encode()
 
     def leave(self):
+        if self.program == "more":
+            self.program = None
+            self.out += b"\r\x1b[K" + self.last_prompt.encode()
+            return
         self.program = None
         self.out += b"\x1b[24;1H\x1b[K\x1b[?25h\x1b[?7h\x1b[?1049l" + self.last_prompt.encode()
 
@@ -981,13 +987,13 @@ def left_program():
     for keys, program in (("x", "edit"), ("", "more"), ("", "watch")):
         b = Board(FastClock(90))
         t = tt.Typist(Tty(b, "alice"))
-        t.start(f"{program} /home/alice/f", lambda: True)
+        t.start(f"{program} /home/alice/f", lambda: True, printing=program == "more")
         if keys:
             t.write(keys)
         t.close()
         check(not b.left_open, f"{program} ended")
     t = tt.Typist(Tty(b, "alice"))
-    t.start("more /home/alice/f", lambda: True)
+    t.start("more /home/alice/f", lambda: t.screen.text().startswith("--More--"), printing=True)
     t.close(ours=False)
     check(b.left_open == ["more"], "nothing typed on a board that isn't ours any more")
 

@@ -595,7 +595,7 @@ FILES = ["a.txt"]                  # what the steps may leave in DIR
 # NEEDS_CARD = False               # only if no step reads or writes a file (--no-card runs it)
 STEPS = [
     ("name", ("command", [r"regex the output must match", ...])),
-    ("name", ("help | more", [r"q quits"], {"keys": "q"})),   # keys typed 2 s later
+    ("name", ("help | more", [r"--More--"], {"keys": "q"})),   # keys typed 2 s later
     ("name", check),               # check(ssh) -> (passed, detail), for anything else
 ]
 ```

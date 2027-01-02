@@ -126,8 +126,8 @@ Full-screen programs: 'more <file>' reads a file a screen at a time. On a Pico P
 <file>' edits one and 'man <topic>' shows a page; these two, 'less', 'watch', 'tar', 'unzip',
 'gzip', 'http' and 'pkg' are programs there, from packages ('man pkg'), and a Pico 2 W doesn't have
 them. Without 'man', 'more /sys/man/<topic>.txt' shows a page. Any command's output can be read
-that way too: end the line with '| more' ('dmesg | more', 'wifi stats | more'); the pager takes up
-to 32 KB of it.
+that way too: end the line with '| more' ('dmesg | more', 'wifi stats | more'); 'more' takes up to
+32 KB of it.
 
 Pipes: a command's output can go through grep, head, tail and wc on its way, each after a '|'
 ('dmesg | grep wifi', 'ls | tail -n 3', 'cat x | grep error | more'). They take a file too ('grep
@@ -311,6 +311,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
+| `less <file>`<br>`<command> \| less` | any | read a file or a command's output, back and forth, with search ([page](../man/less.txt)) |
 | `watch [-n <seconds>] <command line>` | any | run a command line every few seconds, full screen ([page](../man/watch.txt)) |
 | `grep [-vinq] <text> <file>...`<br>`<command> \| grep [-vinq] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
 | `head [-n <n> \| -c <n>] <file>...`<br>`<command> \| head [-n <n> \| -c <n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |

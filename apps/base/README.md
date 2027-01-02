@@ -18,7 +18,7 @@ needs a firmware with the call `SOS_CALL_TAKE_PERM` (after 1 January 2027). With
 
 ## less
 
-It has the keys and the search of the built-in `more` (`man more`), as its pager is the same source.
+The pager is libscreen's (`src/edit/pager.c`); its keys are in `man less`.
 
 - **A file** is read as it is looked at, so it may be large (up to 4 GB).
 - **A pipe** can be read while more of it arrives; `F` stays at its end. 256 KB are kept, where `more` keeps 32. Then it reads no more, and the end of the text says so, as it does when the rest can't be read.

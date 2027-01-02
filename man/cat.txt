@@ -10,8 +10,8 @@ DESCRIPTION
     that can't be read is reported ('cat: <file>: no such file') and the
     others are still printed; the command then counts as failed. A job: Ctrl-C
     stops it, and a slow SSH client slows it down instead of losing output
-    (about 130 KB/s over SSH). For reading a long file a screen at a time,
-    with search, use 'more'.
+    (about 130 KB/s over SSH). For reading a long file a screen at a time use
+    'more', or 'less' to search in it.
 
     After a '|' it passes on what comes in: 'x | cat', or with '-' among the
     files at that place: 'echo title | cat - notes > new'. It has no options

@@ -145,7 +145,7 @@ DESCRIPTION
     are programs there, from packages ('man pkg'), and a Pico 2 W doesn't have
     them. Without 'man', 'more /sys/man/<topic>.txt' shows a page.
     Any command's output can be read that way too: end the line with '| more'
-    ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
+    ('dmesg | more', 'wifi stats | more'); 'more' takes up to 32 KB of it.
 
     Pipes: a command's output can go through grep, head, tail and wc on its
     way, each after a '|' ('dmesg | grep wifi', 'ls | tail -n 3', 'cat x |

@@ -1040,26 +1040,12 @@ add_executable(test_list test_list.c ${SOS_ROOT}/src/edit/list.c ${SOS_ROOT}/src
 target_include_directories(test_list PRIVATE ${SOS_ROOT}/src)
 add_test(NAME list COMMAND test_list)
 
-# src/edit/view.c: `more <file>`, the pager as a view of the full-screen host: the real host and pager
-# over a file on the card in memory (src/fs/fs_mem.c), the terminal in termemu.h.
-add_executable(test_more test_more.c ${SOS_ROOT}/src/edit/view.c ${SOS_ROOT}/src/edit/pager.c ${SOS_ROOT}/src/edit/fshost.c
-    ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/edit/screen.c
-    ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c
-    ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
+# src/shell/more.c: `more`, on a terminal that wraps and scrolls, over a file on the card in memory (src/fs/fs_mem.c).
+add_executable(test_more test_more.c ${SOS_ROOT}/src/shell/more.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
+    ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
 target_include_directories(test_more PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_link_options(test_more PRIVATE -Wl,--wrap=heap_zalloc_in
-    -Wl,--wrap=heap_alloc_or_reclaim_in -Wl,--wrap=fs_read)
+target_link_options(test_more PRIVATE -Wl,--wrap=heap_zalloc_in -Wl,--wrap=fs_read)
 add_test(NAME more COMMAND test_more)
-# And over a PSRAM pool (psram.md §5, #1162, #1167): a file's window in the pool, the view in SRAM,
-# a full pool's fallback, and the pager's cases with their windows in the pool.
-get_target_property(more_srcs test_more SOURCES)
-add_executable(test_more_psram ${more_srcs} ${SOS_PSHEAP_SRC})
-target_include_directories(test_more_psram PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src
-    ${SOS_ROOT}/lib/tlsf)
-target_compile_definitions(test_more_psram PRIVATE SOS_PSHEAP_RESET=1 SOS_MORE_PSRAM=1)
-target_link_options(test_more_psram PRIVATE -Wl,--wrap=heap_zalloc_in
-    -Wl,--wrap=heap_alloc_or_reclaim_in -Wl,--wrap=fs_read)
-add_test(NAME more_psram COMMAND test_more_psram)
 
 # src/files/sums_parse.c: sha256sum's names, checksum lists and their lines, and which names a
 # list may give.

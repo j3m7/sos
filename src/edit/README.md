@@ -1,10 +1,9 @@
 # edit: the full-screen programs
 
-`edit <file>` (the editor) and `more <file>` (the pager) run full screen on the console or over
+The editor (`edit <file>`) and the pager (`less <file>`) run full screen on the console or over
 SSH; the keys are in the manual pages [man/edit.txt](../../man/edit.txt) and
-[man/more.txt](../../man/more.txt). The editor edits a file
-of up to 128 KB (less while the heap has less to spare); the pager reads a file of any size, or a
-text in RAM (`edit_view()`).
+[man/less.txt](../../man/less.txt). Both are programs ([`apps/base`](../../apps/base/README.md)), built from `editor.c` and
+`pager.c` here through `libscreen` ([`sdk/view`](../../sdk/view/)). The firmware's own `more` is `src/shell/more.c`.
 
 ## `screen.c`: what they share of the screen (pure C, host tested)
 
@@ -174,8 +173,7 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
 
 One raw-mode shell job (`shell_run_raw()`) that holds a stack of up to 4 views, so one
 full-screen program can open another (the pager on a message, the editor on a draft) and get
-back to where it was. `edit`, `more`, `man`, the pipe pager and `watch` are one-view users of it;
-the firmware's mail reader, since removed, was the
+back to where it was. The firmware's mail reader, since removed, was the
 first command to stack them; the mail program's views do ([`sdk/view`](../../sdk/view/)).
 
 - **A view** is the program's own state, its screen, its bottom line (`prompt_t`, where the
@@ -311,43 +309,6 @@ save.
 - **Mode and owner** come from the file; with none there, from the editor's `.~edit`; with neither
   (renames refused for want of room, another card), from what the editor last saw there, for a new
   file the default. A failed look never means the default.
-
-## `view.c`: the `more` command, `edit_view()`
-
-- `more <file>` keeps the file open for as long as the pager runs (`files_hold()`, so the card
-  can't be unmounted under it) and reads it through `fs_seek()`/`fs_read()` as the window moves,
-  as the shell that asked (`files_cred(sh)`; `man` passes its shell too).
-  Reads happen inside the job's step, so a search through a large file holds the main loop for
-  as long as the card takes (about a second per megabyte, measured 0.4 s for 414 KB on dev-1).
-- **Memory:** about 20 KB while it runs on an 80-column terminal (5 KB more on the widest),
-  whatever the file's size (the 16 KB window, the host's row scratch and terminal buffer, the
-  file handle); small enough that it doesn't apply
-  the editor's heap reserve check. `edit_view()` holds the copy of the text besides. On a board
-  with a PSRAM pool the window and that copy are the pool's (docs/design/psram.md §5), but for a
-  protected file's window (in /sys or /var/conf, a path `path_is_protected()` doubts, or one not
-  absolute: SRAM, as the editor's text, §3.3). `edit_view()` puts any text in the pool: not for
-  protected text. The view's own block stays in SRAM, read on every key and redraw.
-- **Long lines:** a line longer than the window is read again from the card for every row it
-  is on in every frame (the next line is found by scanning it). A file without newlines, such as
-  a binary opened by mistake, reads itself again on each keystroke: slow, but correct.
-- **A pass's share** (`pager_t.pass_read`, set for a file on the card): a frame and a move stop
-  after 48 KB read and go on in the next pass, so such a file or a very tall terminal doesn't
-  hold the main loop. A move not yet done draws nothing until it is (`pager_moving()`), and keys
-  wait until the move and the frame are done (`keys_wait`), `q` too; a Ctrl-C behind them overtakes
-  and drops them (`ctrl_c_first`). During a scan keys don't wait. A resize with the view at the start doesn't look for the end.
-- `edit_view(sh, name, text, len)` copies the text to the heap and pages it: for any command with
-  more to show than a screen (the manual pages, once there are some; nothing calls it yet).
-  `edit_view_take()` pages a block it takes over (`<command> | more` once the command ended).
-- **A command still running** (`edit_view_growing()`, from `shell_page_growing()`): the source
-  is the shell's capture, marked growing before `pager_init()` (so the window is allocated
-  whole). Each pass, after the keys, `view_step()` calls `shell_pipe_feed()` (one step of the
-  command, its output captured), points the source at the block again (the capture is
-  reallocated as it grows), calls `pager_grow()` with the new size, and only then
-  `fsterm_step()`/`fsterm_send()`. When the command finishes the block becomes the view's and
-  `pager_set_growing(false)` ends the `...` total. Ctrl-C while it runs is not the pager's quit
-  key: it stops the command (`SHELL_FEED_STOP`), keeps the text and shows "stopped"; q, and the
-  job's cancel (the session's end), end the command first (`SHELL_FEED_CANCEL`) and then leave.
-  If the command asks a question the view leaves at once and the shell prints the text.
 
 ## The output of a line under a full-screen program (#718)
 

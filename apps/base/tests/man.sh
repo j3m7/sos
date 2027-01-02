@@ -62,7 +62,7 @@ for t in "$(printf 'y%.0s' {1..33})" ../man/wifi "" -x _x "a b" wifi.txt; do say
 says 1 empty; has "/sys/man/empty.txt: not a page"
 says 1 nosuch; has "man: no page for 'nosuch'"
 says 1 dir; has "/sys/man/dir.txt: Is a directory"
-page sys/man more "the pager"; for t in less LESS; do says 0 "$t"; has "the pager"; done; rm "$r/sys/man/more.txt"
+page sys/man less "the pager"; for t in less LESS; do says 0 "$t"; has "the pager"; done; rm "$r/sys/man/less.txt"
 says 2 a b; has "usage: man"
 says 1 install; has "man: no page for 'install'"
 # A long line, cut between characters; many pages.

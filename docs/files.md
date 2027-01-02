@@ -263,9 +263,9 @@ tar c logs | gzip > /backup/logs.tar.gz
   the reader has room for, so a slow reader slows the server rather than filling memory.
 - Messages (errors, usage, warnings, `fetch`'s redirects and summary, `http get`'s status line)
   go to the terminal, never down the pipe or into a `>` file, for every command (#364). Under
-  `| more` they appear in the pager's text. A command that fails tells the line, so
+  `| more` they are part of what it shows. A command that fails tells the line, so
   `ls nosuch | sha256sum` prints the error and no hash.
-- Quitting the pager with `q` in `... | tee f | more` lets the command run on to its end into
+- Leaving `more` with `q` in `... | tee f | more` lets the command run on to its end into
   `f` (the shell says `writing the rest into the file; Ctrl-C stops`), so the file is whole.
 - When a command fails or is stopped, the command after it is told (`sha256sum` then prints no
   hash), the commands before it stop quietly, and a `tee` or `>` file of the line says

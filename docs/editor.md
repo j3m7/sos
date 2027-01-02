@@ -9,7 +9,7 @@
 on the console or over SSH (a VT100/xterm-compatible terminal; it uses the alternate screen, so
 the shell's output is back afterwards). Ctrl-S saves, Ctrl-Q quits (twice with unsaved changes),
 Ctrl-F finds, Ctrl-R replaces, Ctrl-L redraws and asks the terminal for its size again. Over SSH
-the screen follows the window when it is resized (`edit` and `more` ask the size again once a
+the screen follows the window when it is resized (`edit` and `less` ask the size again once a
 burst of window changes stops); the console has no such signal, so there resize and press
 Ctrl-L. UTF-8 is fine, wide characters take two columns, and CRLF line ends are kept.
 
@@ -91,21 +91,19 @@ fsedit_discard(v);                          // not shown: still ours; say fsedit
 
 ## Pager
 
-`more <file>` reads a file of any size a screen at a time (a 16 KB window of it is in memory),
-with less-like keys: Space and b page, j and k scroll, g and G go to the ends, `/` searches
-(matches in reverse video; text with no capital letter ignores case), q quits. It draws text the
-way the editor does, so a file can't send the terminal a sequence, and it is the viewer for any
-command with more text to show than a screen, the manual pages first of all. The keys are in [man/more.txt](../man/more.txt).
-Any command's output can be read the same way: end the line with `| more` (`dmesg | more`,
-`wifi stats chip | more`). The output is kept instead of printed, up to 32 KB, and paged as
-soon as the command has printed something: a command that runs for a while (`cat big.log |
-more`, `ping host | more`) goes on adding to the text while you read it, and q or Ctrl-C stop
-it; see [man/more.txt](../man/more.txt).
+`more <file>` prints a file of any size and stops at each screenful: Space shows the next one, Enter a
+line, q quits. It prints below what is there and through the filter every command's output goes through,
+so a file can't send the terminal a sequence. It has no way back and no search: that is `less`, which
+reads with less-like keys on a screen of its own (Space and b page, j and k scroll, g and G go to the
+ends, `/` searches, q quits). Any command's output can be read with either: end the line with `| more`
+(`dmesg | more`, `wifi stats chip | more`) or `| less`. `more` keeps up to 32 KB of it, `less` 256 KB, and
+both show it as soon as the command has printed something; see [man/more.txt](../man/more.txt) and
+[man/less.txt](../man/less.txt).
 
 Before the pager or the screen, the output can go through filters, each after a `|`: `grep
 [-vinq] <text>` (fixed strings), `head [-n <n>]`, `tail [-n <n>]` and `wc [-lwc]` (`dmesg | grep wifi`,
 `cat /log/sos.log | grep error | more`, `help | wc`). They run as the command prints, so only
-what they let through counts against the pager's 32 KB, and `head` stops the command once it
+what they let through counts against `more`'s 32 KB, and `head` stops the command once it
 has its lines. Their pages are [grep](../man/grep.txt), [head](../man/head.txt),
 [tail](../man/tail.txt) and [wc](../man/wc.txt); the design is in
 [design/shell-pipes.md](design/shell-pipes.md).

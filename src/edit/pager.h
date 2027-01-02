@@ -12,8 +12,8 @@
 #include "edit/screen.h"
 
 // The pager's model and screen, without the card or the shell: a text of any size read through a
-// window, keys (keys.h codes) in, terminal output out (screen.h). Pure C, host tested; view.c
-// connects it to a shell, a file on the card or a text in RAM (`more <file>`, edit_view()).
+// window, keys (keys.h codes) in, terminal output out (screen.h). Pure C, host tested;
+// libscreen (sdk/view/view.c) connects it to a program's file or pipe.
 // A read that fails marks the pager failed: the status row says so until it quits, and no line
 // total is kept from a count cut short.
 //
@@ -66,7 +66,7 @@ typedef struct {
     // pager_init(); pager_set_growing() ends it, when the text is complete.
     bool growing;
     // The window stays in SRAM (HEAP_INTERNAL), not the PSRAM pool: a file in a protected place
-    // (/sys, /var/conf; view.c sets it by the file's path, docs/design/psram.md §3.3). False for
+    // (/sys, /var/conf; docs/design/psram.md §3.3). False for
     // a text in RAM, whose block is already where its owner put it.
     bool internal;
 } pager_source_t;

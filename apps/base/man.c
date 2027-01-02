@@ -160,8 +160,6 @@ static int shows(const char *typed) {
     const char *path = "";
     if (!man_topic_ok(topic))
         return usage();
-    if (!strcmp(topic, "less"))
-        strcpy(topic, "more");          // one page for both
     for (size_t i = 0; fd < 0 && i < 2; i++) {
         path = path_of(dirs[i], topic);
         fd = open(path, O_RDONLY);

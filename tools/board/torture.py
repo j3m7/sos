@@ -263,6 +263,7 @@ class Typist(Lines):
 
     def __init__(self, tty):
         self.tty, self.screen, self.buf = tty, Screen(), ""
+        self.printing = False                       # `more`: no screen of its own, the prompt says it has ended
         self.last_prompt = tty.last_prompt
 
     def write(self, text):
@@ -293,16 +294,22 @@ class Typist(Lines):
             self._read(0.5)
         return None
 
-    def start(self, line, done):
-        """Starts a full-screen program: None once its screen is as done() wants it, or what the
-        shell said if it didn't start."""
+    def running(self):
+        text = boardio.clean(ERASED_RE.sub("", self.buf.rsplit("\x1b[?1049l", 1)[-1]))
+        return self.screen.alt or self.printing and not boardio.ends_with_prompt(text)
+
+    def start(self, line, done, printing=False):
+        """Starts a full-screen program (or `more`: `printing`): None once its screen is as done() wants it, or
+        what the shell said if it didn't start."""
         while self._read(0.05):
             pass
         self.between += boardio.clean(ERASED_RE.sub("", self.buf))
         self.buf = ""
         self.write(line + "\r")
-        said = self.until(lambda: self.screen.alt and done(), line, line)
+        self.printing = printing
+        said = self.until(lambda: (self.screen.alt or printing) and done(), line, line)
         if said is not None:
+            self.printing = False
             self.expect(lambda: self.answer(line), line, 30)
         return said
 
@@ -320,22 +327,23 @@ class Typist(Lines):
             return True if not self.screen.alt and boardio.ends_with_prompt(text) else None
         self.write(key)
         self.expect(done, key, 30)
+        self.printing = False
 
     def close(self, ours=True):
         """ours: the board's slot is still the run's. A program left open is ended first, as the
         board would keep the shell for it, detached, for good."""
-        if ours and self.screen.alt:
+        if ours and self.running():
             try:
                 for keys in ("\x11", "\x11", "q"):   # edit: out, whatever was typed; more and watch: q
                     self.write(keys)
                     end = time.monotonic() + 2
-                    while self.screen.alt and time.monotonic() < end:
+                    while self.running() and time.monotonic() < end:
                         self._read(0.2)
-                    if not self.screen.alt:
+                    if not self.running():
                         break
             except (boardio.Error, OSError):
                 pass
-        self.tty.close(at_prompt=ours and not self.screen.alt)
+        self.tty.close(at_prompt=ours and not self.running())
 
 
 class SftpSession:
@@ -1086,9 +1094,9 @@ class TypingLane(ShellLane):
     def step(self):
         self.rng.choices((self.edit, self.more, self.watch), (2 * ("edit" in self.r.programs), 1, "watch" in self.r.programs))[0]()
 
-    def begin(self, line, done):
+    def begin(self, line, done, printing=False):
         self.r.going()
-        said = self.session.start(line, done)
+        said = self.session.start(line, done, printing)
         self.log(f"$ {line} -> {'its screen' if said is None else repr(said[:160])}")
         if said is not None:
             if refusal(said):
@@ -1128,19 +1136,14 @@ class TypingLane(ShellLane):
         self.count(ops=1, typed=1)
 
     def more(self):
-        """Down and up in a file of some hundred KB, by the line numbers the bottom row gives."""
-        path, screen, where = f"{self.seeds}/text.txt", self.session.screen, r" lines (\d+)-\d+"
+        """Down in a file of some hundred KB, a screen or a line a key: `more` prints, and waits at --More--."""
+        path, screen = f"{self.seeds}/text.txt", self.session.screen
 
-        def line():
-            m = screen.shows(where)
-            return int(m.group(1)) if m else 0
-        # Its bottom row begins with a hint, and says the lines from the first key on.
-        self.begin(f"more {path}", lambda: "q quits" in screen.text(Tty.ROWS) or line() == 1)
+        def stopped(below):
+            return lambda: screen.row > below and screen.text().startswith("--More--")
+        self.begin(f"more {path}", stopped(screen.row), printing=True)
         for _ in range(self.rng.randrange(15, 30)):
-            now = line() or 1
-            key = self.rng.choice("jjk  b" if now > 2 * Tty.ROWS else "j ")
-            self.key("more", key, {"j": lambda: line() == now + 1, "k": lambda: line() == now - 1,
-                                   " ": lambda: line() > now, "b": lambda: 0 < line() < now}[key])
+            self.key("more", self.rng.choice(" \r"), stopped(screen.row))
         self.session.leave("q")
         self.count(typed=1)
 
