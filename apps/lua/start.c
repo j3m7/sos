@@ -30,9 +30,24 @@ static const char the_file[] = "isn't root's, or group or others can write it";
 static const char no_card[] = "is on a card that isn't adopted, or root has no /root";
 static const char unseen[] = "can't be looked at";
 
-// How someone other than root can change the file, or put another in its place; NULL: nobody can. Once all of it is root's alone it stays
-// so until the file is opened: only root could change that. The one exception is who still has it open for writing from before a chmod, and until
-// that is closed SOS opens it for nobody else. SOS follows no links.
+// How someone other than root can put another file in the place of this one, by a directory above it; NULL: nobody can. Cuts the path.
+static const char *others_change_above(char *path) {
+    struct stat st;
+    const char *why = "is in a directory that isn't root's alone";
+    for (char *slash; (slash = strrchr(path, '/')) && path[1]; why = "is below a directory that isn't root's alone") {
+        slash[slash == path] = '\0';
+        if (stat(path, &st))
+            return "is below a directory that can't be looked at";
+        if (st.st_uid || ((st.st_mode & 022) && !(st.st_mode & S_ISVTX)))       // sticky, as /tmp: what is root's there stays
+            return why;
+    }
+    return NULL;
+}
+
+// How someone other than root can change the file, or put another in its place; NULL: nobody can. Once all of it is root's alone only root can
+// change that before the file is opened; for the script that is after all of LUA_INIT, -e and -l. SOS follows no links. Two exceptions:
+// - who has the file open for writing from before a chmod. Until that is closed SOS opens it for nobody else;
+// - another card that is put in between. $HOME stays what it was at the start, so it doesn't say whether that card is adopted.
 static const char *others_change(const char *file) {
     char path[PATH_MAX];
     struct stat st;
@@ -43,15 +58,7 @@ static const char *others_change(const char *file) {
         return unseen;
     if (st.st_uid || (st.st_mode & 022))
         return the_file;
-    const char *why = "is in a directory that isn't root's alone";
-    for (char *slash; (slash = strrchr(path, '/')) && path[1]; why = "is below a directory that isn't root's alone") {
-        slash[slash == path] = '\0';
-        if (stat(path, &st))
-            return "is below a directory that can't be looked at";
-        if (st.st_uid || ((st.st_mode & 022) && !(st.st_mode & S_ISVTX)))       // sticky, as /tmp: what is root's there stays
-            return why;
-    }
-    return NULL;
+    return others_change_above(path);
 }
 
 // package.searchers[2] for root, in place of Lua's own, which would open the file by its name again. Upvalues: package, package.searchpath.
@@ -97,9 +104,12 @@ static void check_script(lua_State *L, const char *file) {
     const char *why = others_change(file);
     if (!why)
         return;
-    const char *first = why == the_file                   ? ". First 'chown root' and 'chmod go-w' it"
-                      : why == no_card || why == unseen ? ""
-                                                        : ". First copy it to /root";    // a directory is the reason
+    char path[PATH_MAX];
+    const char *first = ". First copy it to /root";     // a directory is the reason, or one more. The copy is root's, and only root can write it
+    if (why == no_card || why == unseen)
+        first = "";
+    else if (why == the_file && realpath(file, path) && !others_change_above(path))
+        first = ". First 'chown root' and 'chmod go-w' it";
     luaL_error(L, "cannot read '%s': it %s: root's lua doesn't run it%s", file, why, first);        // as root's make says it
 }
 

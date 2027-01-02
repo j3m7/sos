@@ -66,7 +66,7 @@ places() {                      # <name>: its directory, with the modules that l
     echo 'return "here"' > "$d/one.lua"
 }
 path='print((package.path:gsub("/var/lua/lib.*", "...")))'
-for name in user path_e path_stdin path_odd root_ok root_sticky root_file root_dir root_above root_owner root_card root_loads user_file script_file script_order script_dir script_owner script_card script_module script_dash dash_file root_dir_owner root_empty; do places "$name"; done
+for name in user path_e path_stdin path_odd root_ok root_sticky root_file root_dir root_above root_owner root_card root_loads user_file script_file script_order script_dir script_owner script_card script_module script_dash dash_file root_dir_owner root_dir_later root_empty script_both script_long script_nobody script_E; do places "$name"; done
 mkdir "$work/path_odd/a;b"
 echo "$path" > "$work/path_odd/a;b/p.lua"
 export RUN_HOME=/home/ann
@@ -78,6 +78,7 @@ echo "$path" > "$work/dash_file/-"            # a script of that name, which onl
 run dash_file 0 -- -
 chmod 666 "$work/user_file/app/one.lua" "$work/user_file/app/main.lua"
 run user_file 0 app/main.lua
+run script_E 0 -E app/main.lua
 RUN_HOME='' run no_home 0 -e "$path"
 export RUN_HOME=/root RUN_USER=root OWNER=0
 run root_ok 0 app/main.lua
@@ -91,6 +92,7 @@ chmod 777 "$work/root_above/root"
 run root_above 1 -l one
 OWNER=1001 run root_owner 1 -l one
 THEIRS=root/lib run root_dir_owner 1 -l one        # root's own file, in another user's directory
+FAIL=1:1:do DO='touch new' THEIRS=root/lib run root_dir_later 1 -l one       # also after somebody did something else
 chmod 666 "$work/root_empty/root/lib/one.lua"
 RUN_USER='' run root_empty 1 -l one
 echo 'return 1' > "$work/root_loads/mine.lua"
@@ -104,7 +106,15 @@ run script_order 1 -e 'print("-e ran")' app/main.lua
 chmod 775 "$work/script_dir/app"
 run script_dir 1 app/main.lua
 OWNER=1001 run script_owner 1 app/main.lua
+chmod 666 "$work/script_both/app/main.lua"
+THEIRS=app run script_both 1 app/main.lua         # a chmod of the file alone wouldn't do
 RUN_HOME='' run script_card 1 app/main.lua
+RUN_HOME='' RUN_USER=nobody run script_nobody 1 app/main.lua
+long=$(printf '%0120d/%0120d/%016d.lua' 1 2 3)    # over 255 bytes: nobody can say whose it is
+mkdir -p "$work/script_long/${long%/*}"
+echo 'print("ran")' > "$work/script_long/$long"
+run script_long 1 -e 'print("-e ran")' "$long"
+run script_empty 1 -e 'print("-e ran")' ''
 run script_none 1 -e 'print("-e ran")' none.lua
 input='print("piped")' run root_stdin 0 -
 chmod 666 "$work/script_module/app/one.lua"
@@ -140,6 +150,7 @@ out strings 'ok\n'
 has job_words 'true'; has job_whole 'true	LINE 1 HAS'; has job_records 'true	1000,name1000,370.0,0,'
 out user 'app\tapp\thome/ann/lib\t/app/one.lua\n'
 out user_file 'app\tapp\thome/ann/lib\t/app/one.lua\n'
+out script_E 'app\tapp\thome/ann/lib\t/app/one.lua\n'
 for name in path_e path_stdin path_odd; do out "$name" '/home/ann/lib/?.lua;/home/ann/lib/?/init.lua;...\n'; done
 out dash_file '/?.lua;/?/init.lua;/home/ann/lib/?.lua;/home/ann/lib/?/init.lua;...\n'
 out no_home '...\n'
@@ -150,12 +161,17 @@ refused root_file /app/one.lua "isn't root's, or group or others can write it"
 refused root_owner /root/lib/one.lua "isn't root's, or group or others can write it"
 refused root_dir /root/lib/one.lua "is in a directory that isn't root's alone"
 refused root_dir_owner /root/lib/one.lua "is in a directory that isn't root's alone"
+refused root_dir_later /root/lib/one.lua "is in a directory that isn't root's alone"; has root_dir_later 'theirs: new root/lib'
 refused root_empty /root/lib/one.lua "isn't root's, or group or others can write it"
 refused root_above /root/lib/one.lua "is below a directory that isn't root's alone"
 refused root_loads ./mine.lua "isn't root's, or group or others can write it"
-for name in script_file script_order script_owner; do not_run "$name" "isn't root's, or group or others can write it" ". First 'chown root' and 'chmod go-w' it"; done
+for name in script_file script_order; do not_run "$name" "isn't root's, or group or others can write it" ". First 'chown root' and 'chmod go-w' it"; done
 not_run script_dir "is in a directory that isn't root's alone" ". First copy it to /root"
-not_run script_card "is on a card that isn't adopted, or root has no /root" ""
+not_run script_owner "isn't root's, or group or others can write it" ". First copy it to /root"
+has script_both "isn't root's, or group or others can write it: root's lua doesn't run it. First copy it to /root"; out script_both ''
+for name in script_card script_nobody; do not_run "$name" "is on a card that isn't adopted, or root has no /root" ""; done
+has script_long "it can't be looked at: root's lua doesn't run it"; out script_long ''
+has script_empty 'lua: cannot open : No such file'; out script_empty ''
 has script_dash "cannot read '-': it isn't root's, or group or others can write it: root's lua doesn't run it"; out script_dash ''
 has script_none 'lua: cannot open none.lua: No such file'; out script_none ''
 out root_stdin 'piped\n'
