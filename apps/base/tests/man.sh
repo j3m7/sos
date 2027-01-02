@@ -63,7 +63,7 @@ says 1 nosuch; has "man: no page for 'nosuch'"
 says 1 dir; has "/sys/man/dir.txt: Is a directory"
 page sys/man more "the pager"; for t in less LESS; do says 0 "$t"; has "the pager"; done; rm "$r/sys/man/more.txt"
 says 2 a b; has "usage: man"
-says 1 install; has "the firmware's own"
+says 1 install; has "man: no page for 'install'"
 # A long line, cut between characters; many pages.
 page var/man long "x$(printf 'ä%.0s' {1..60})"
 page var/man long-er "sorted by topic, not by file name"

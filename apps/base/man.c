@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// man, man <topic>: the manual pages on the card, listed or shown in libscreen's pager (sdk/view/libscreen.h). Those that were installed
-// (/sys/man) come before the ones that root wrote (/var/man). Installing them is the firmware's: its source is fixed there, and any
-// user may ask for it.
+// man, man <topic>: the manual pages on the card, listed or shown in libscreen's pager (sdk/view/libscreen.h). SOS's own
+// (/sys/man) come before those of packages and root's (/var/man).
 
 #include <ctype.h>
 #include <dirent.h>
@@ -106,7 +105,7 @@ static const char *describes(const char *path, const char *topic) {
 }
 
 static int none(void) {
-    fputs("No manual pages on the card: 'man install' downloads them\n", stderr);
+    fputs("No manual pages on the card\n", stderr);
     return 1;
 }
 
@@ -198,8 +197,6 @@ static int shows(const char *typed) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && !strcmp(argv[1], "install"))
-        return fails("install", "the firmware's own 'man' does that, not this program");
     if (argc > 2)
         return usage();
     return argc == 2 ? shows(argv[1]) : lists();

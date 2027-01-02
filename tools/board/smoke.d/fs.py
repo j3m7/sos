@@ -134,9 +134,6 @@ STEPS = [
         "user": refused("mkdir /var/conf/smoke-fs"), "root": root_writes_conf})),
     ("/var/inbox writable", inbox_writable),
     # An ordinary login is told root is needed; root is told the serial console is.
-    ("man --from needs root", only_for("man", {
-        "user": ("man install --from /var/inbox/none", [r"needs root"]),
-        "root": ("man install --from /var/inbox/none", [r"no such file"])})),   # any path: §7
     ("tz --from needs root", only_for("tz", {
         "user": ("timectl zone install --from /var/inbox/none", [r"needs root"]),
         "root": ("timectl zone install --from /var/inbox/none", [r"no such file"])})),
