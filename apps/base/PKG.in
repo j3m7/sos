@@ -1,6 +1,6 @@
 name: base
 version: 1.2.0
-about: less, edit, man, watch and pkg: a pager, an editor, the manual, a repeated command and packages
+about: less, edit, man, watch and pkg
 needs: libc >= 1.0, libscreen >= 1.2
 board: psram
 bin: less sdk/out/base/less edit sdk/out/base/edit man sdk/out/base/man watch sdk/out/base/watch pkg sdk/out/base/pkg
