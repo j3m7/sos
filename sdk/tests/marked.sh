@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # marked.sh <program or shared library>...: does the firmware's loader take each for one whose code is never to be copied to flash (`cc -private-code`)?
-# Says "private" or "open" for each, in a line.
+# Says "private" or "open" for each, in a line, and " lines" behind it for a program that may run command lines (`cc -runs-lines`).
 set -euo pipefail
 src=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../src" && pwd)
 work=$(mktemp -d)
@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
             return 1;
         }
         memcpy(more, file + at, n);
-        puts(load_private(more) ? "private" : "open");
+        printf("%s%s\n", load_private(more) ? "private" : "open", load_runs_lines(more) ? " lines" : "");
     }
     return 0;
 }

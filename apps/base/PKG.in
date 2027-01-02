@@ -1,9 +1,9 @@
 name: base
-version: 1.0.3
-about: less, edit and man: a pager, an editor and the manual
+version: 1.1.0
+about: less, edit, man and watch: a pager, an editor, the manual, a repeated command
 needs: libc >= 1.0, libscreen >= 1.2
 board: psram
-bin: less sdk/out/base/less edit sdk/out/base/edit man sdk/out/base/man
+bin: less sdk/out/base/less edit sdk/out/base/edit man sdk/out/base/man watch sdk/out/base/watch
 tree: sdk/out/card/licences
 source: apps/base apps/base/README.md=README.md LICENSE sdk/view/libscreen.h src/edit/taskscreen_abi.h src/files/openfiles_abi.h src/native/abi.h src/net/progconn_abi.h src/man/man_topic.c src/man/man_topic.h src/shell/termtext.c src/shell/termtext.h src/core/utf8cut.h
 source-with: cc

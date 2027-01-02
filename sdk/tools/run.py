@@ -7,7 +7,7 @@ Cortex-M33 (Python's `unicorn` package), loaded by the firmware's own loader. It
 checks no memory protection, and calls the firmware refuses may work here. A file in two parts has them
 36 KB apart, further than on a board, which shows an address taken from the wrong one. With MEM_SHOW set it says at the end
 how much memory was touched. With DCP set the program has the double-precision coprocessor, a model of it (dcp.py), and stderr says at the end how many of its instructions ran.
-With KEYS set there is a full screen of 24 x 80, and time passes only while the program waits. KEYS is what is typed, words with
+With KEYS set there is a full screen of 24 x 80 (SIZE=100x50: 50 rows of 100), and time passes only while the program waits. KEYS is what is typed, words with
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, `[ a b ]` is there all at once, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
@@ -19,6 +19,8 @@ NET_ERROR is what a connection that is refused is said to have failed for, NET_I
 and `?some_words` among the keys waits until the screen shows "some words".
 FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an open to write, and "14:1:do" runs $DO before that call. CUT=<n>: the power goes before the n-th call that changes files, status 99.
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
+With LINES_RUN set, command lines that the program runs (SOS_CALL_RUN) are run by this PC's sh in <directory>, and each is said as it starts;
+`refused <why>` and `nomem` are answered as SOS answers a line that it can't run or has no memory for. A mark is needed as on a board.
 THEIRS="x y": root runs the program, and these files and directories in <directory> (`x`, `d/y`) are another user's, whatever OWNER says, as is each that $DO makes. At the end stderr says
 `theirs: ` and the paths of those that are then.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
@@ -34,6 +36,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import socket
 import stat
 import struct
@@ -267,13 +270,16 @@ class Program:
         self.keys = None if keys is None else [w for k in keys.split() for w in self.repeat(k)]
         self.piped = bool(os.environ.get("PIPED"))
         self.together = False
-        self.size = (24, 80)
+        self.size = tuple(int(v) for v in os.environ.get("SIZE", "80x24").split("x"))[::-1]
         self.rows, self.clock, self.frames = None, int(os.environ.get("CLOCK", 1_000_000_000)) * 1_000_000, 0
         net = os.environ.get("NET")         # <port> of this PC: every connection goes there, TLS or not
         first, *others = (net or "0").split()
         self.net, self.conns, self.began = int(first), {}, time.monotonic()
         self.nets = {int(theirs): int(ours) for theirs, _, ours in (w.partition("=") for w in others)}
         self.pause = None
+        self.lines = "LINES_RUN" in os.environ       # the program's command lines are run, by this PC's sh
+        self.may_run = struct.unpack_from("<I", image, image.index(b"\1\0\0\0SOS\0") + 16)[0] & 0x20000000 if b"\1\0\0\0SOS\0" in image else 0
+        self.line = None
         self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
     NAMED = {"backspace": 0x7f, "space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "delete": 0x107, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-c": 3, "ctrl-o": 15, "ctrl-q": 17, "ctrl-r": 18, "ctrl-s": 19,
@@ -333,11 +339,12 @@ class Program:
         if a[1] < 8:
             return -22
         ms, size = a[2], struct.pack("<HH", *self.size)
-        if (self.net or self.piped) and not self.key_ready():
+        real = self.net or self.piped or self.lines     # time passes as it does
+        if real and not self.key_ready():
             if self.keys or ms == 0:
                 self.stuck()
                 return self.put(a[0], size) * 0
-        elif self.net or self.piped:
+        elif real:
             k = self.keys.pop(0)
             if k == "show":
                 self.print_screen()
@@ -390,6 +397,66 @@ class Program:
         self.put(a[0], size + struct.pack("<I", self.key_code(k)))
         return 1
 
+    # A command line (native/abi.h, docs/design/program-lines.md). "refused <why>" and "nomem" are SOS's own answers.
+    def line_ready(self):
+        if self.line["state"] != 1:
+            return True
+        p = self.line["of"]
+        while select.select([p.stdout], [], [], 0)[0]:
+            b = os.read(p.stdout.fileno(), 4096)
+            self.line["text"] += b
+            if not b or len(self.line["text"]) >= self.line["keep"]:
+                full = len(self.line["text"]) >= self.line["keep"]
+                if full:
+                    os.killpg(p.pid, signal.SIGKILL)
+                failed = p.wait() != 0 and not full
+                self.line.update(state=2, flags=failed | full << 1, text=self.line["text"][:self.line["keep"]])
+                return True
+        return False
+
+    def end_line(self):
+        if self.line and self.line["state"] == 1:
+            os.killpg(self.line["of"].pid, signal.SIGKILL)
+            self.line["of"].wait()
+        self.line = None
+
+    def run_line(self, n, a):
+        if n == 50:
+            if not self.inside(a[0], a[1], False):
+                return -14
+            if not self.may_run:
+                return -13
+            if self.rows is None:
+                return -25
+            if self.line or self.piped:
+                return -16
+            size, flags, keep, line = struct.unpack("<III260s", self.uc.mem_read(a[0], 272))
+            line, _, rest = line.partition(b"\0")
+            if size != 272 or a[1] != 272 or flags or not 1 <= keep <= 16384 or len(line) > 256 or rest.strip(b"\0") or any(c < 32 for c in line):
+                return -22
+            raw, line = line, line.decode(errors="replace")
+            print(f"(runs: {line}; keeps {keep})", flush=True)
+            self.line = {"state": 1, "flags": 0, "keep": keep, "text": b"", "why": "", "at": 0}
+            if line.startswith("refused ") or line == "nomem":
+                self.line.update(state=4 if line == "nomem" else 3, why=line.partition(" ")[2])
+            else:
+                self.line["of"] = subprocess.Popen(["sh", "-c", raw], cwd=self.root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            return 96
+        if not self.line:
+            return -9
+        over = self.line_ready()
+        if n == 51:
+            return self.put(a[1], struct.pack("<IHHI128s", 140, self.line["state"], self.line["flags"], len(self.line["text"]) if over else 0,
+                                              self.line["why"].encode())) if a[2] >= 140 else -22
+        if n == 2:
+            self.end_line()
+            return 0
+        if not over:
+            return -11
+        part = self.line["text"][self.line["at"]:][:min(a[2], 4096)]
+        self.line["at"] += len(part)
+        return self.put(a[1], part)
+
     # Connections (net/progconn_abi.h), each a socket. "TLS" is only noted: a secret isn't sent without it. While there
     # are keys, `?some_words` among them waits until a row shows "some words".
     def key_ready(self):
@@ -439,9 +506,9 @@ class Program:
             return self.put(a[0], os.urandom(min(a[1], 256)))
         if n == 44:
             want = [list(struct.unpack("<iHH", self.uc.mem_read(a[0] + 8 * i, 8))) for i in range(a[1])]
-            if any(h not in self.conns and (h != -1 or self.rows is None) and (h != 0 or not self.piped) for h, _, _ in want):
+            if any(h not in self.conns and (h != -1 or self.rows is None) and (h != 0 or not self.piped) and (h != 96 or not self.line) for h, _, _ in want):
                 return -9
-            if any(h in (-1, 0) and w != 1 for h, w, _ in want):
+            if any(h in (-1, 0, 96) and w != 1 for h, w, _ in want):
                 return -22
             start = time.monotonic()
             until = start + a[2] / 1000
@@ -449,6 +516,8 @@ class Program:
                 for w in want:
                     if w[0] == -1:
                         w[2] = int(self.key_ready())
+                    elif w[0] == 96:
+                        w[2] = int(self.line_ready())
                     elif w[0] == 0:
                         w[2] = int(bool(select.select([0], [], [], 0)[0]))
                     elif self.conns[w[0]][3]:
@@ -659,10 +728,13 @@ class Program:
             self.changes += 1
             if self.changes == int(os.environ.get("CUT", 0)):
                 print("the power is cut before call", name, flush=True)
+                self.end_line()
                 os._exit(99)                # nothing is tidied up, as on a board
         put, path = self.put, self.path
         signed = lambda v: v - (1 << 32) if v >> 31 else v
-        if n == 44 and self.piped or self.net and (41 <= n <= 46 or (2 <= n <= 4 and 64 <= a[0] <= 65)):
+        if n in (50, 51) or n in (2, 3) and a[0] == 96:
+            return self.run_line(n, a)
+        if n == 44 and (self.piped or self.lines) or self.net and (41 <= n <= 46 or (2 <= n <= 4 and 64 <= a[0] <= 65)):
             return self.connection(n, a)
         if n == 30 or n == self.EXIT:
             self.status = a[0] & 255
@@ -898,7 +970,12 @@ if __name__ == "__main__":
     if len(sys.argv) < 4:
         sys.exit(__doc__)
     program = Program(sys.argv[1], sys.argv[2], sys.argv[3:])
-    ended = program.run()
+    if program.lines:                   # only then: a program that never makes a call doesn't let Python get to it
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        ended = program.run()
+    finally:
+        program.end_line()
     for unfinished in program.marks().values():
         os.unlink(unfinished)
     if ended and program.cut_output:

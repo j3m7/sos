@@ -42,6 +42,21 @@ P
 ! python3 -I tools/apart.py "$work/other" > "$work/said" || { echo "programs: apart.py takes an unknown mark" >&2; exit 1; }
 grep -q 'the note of a program for SOS' "$work/said"
 echo "programs: -private-code marks programs and libraries, and the loader knows it"
+# -runs-lines: the same for a program, alone and beside the other mark; a library can't have it, nor say that it does
+tools/cc.sh "$tcc" -runs-lines examples/hello.c -o "$work/lines"
+tools/cc.sh "$tcc" -runs-lines -private-code examples/hello.c -o "$work/both"
+[[ $(tests/marked.sh "$work"/{hello,lines,both} | tr '\n' ',') == "open,open lines,private lines," ]]
+[[ $(cmp -l "$work/hello" "$work/lines" | wc -l) == 1 ]]
+python3 -I tools/apart.py "$work"/{lines,both}
+python3 -I - "$work/mark.so" <<'P'
+import sys
+b = bytearray(open(sys.argv[1], "rb").read())
+b[b.index(bytes((1, 0, 0, 0)) + b"SOS\0") + 19] = 0x20
+open(sys.argv[1], "wb").write(b)
+P
+tools/lib-hash.py "$work/mark.so"
+! python3 -I tools/apart.py "$work/mark.so" > "$work/said" || { echo "programs: apart.py takes a library that runs lines" >&2; exit 1; }
+echo "programs: -runs-lines marks programs, and the loader knows it"
 
 # tools/run.py takes GCC's files too: those of the firmware's own tests (tests/data/native/README.md).
 for name in hello args tables; do
