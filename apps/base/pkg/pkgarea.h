@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Where packages are installed (docs/design/packages.md §4), and the step that puts one in place (§5). An area is
-// the system's (/var/apps, /var/bin, /var/tab, /var/man, /var/lib, /var/include) or a user's (~/apps, ~/bin, ~/tab). Through the
+// the system's (/var/apps, /var/bin, /var/tab, /var/man, /var/lib, /var/include, and /sys/man for SOS's own pages) or a user's (~/apps, ~/bin, ~/tab). Through the
 // file layer as whoever runs the command: tests/test_pkg_cmd.c, on the card in memory and over ext4, with a cut at every change.
 //
 // The working directories, in the area's `apps`, private to the installer:
@@ -34,7 +34,7 @@ typedef struct {
 void pkgarea_system(pkgarea_t *a, const fs_cred_t *who);
 bool pkgarea_home(pkgarea_t *a, const fs_cred_t *who, const char *home);    // false: too long
 
-// "<top>/<in><rest>". An empty path when it doesn't fit, which every call of the file layer refuses.
+// "<top>/<in><rest>", and "/sys/man/..." for an `in` of sys/man/. An empty path when it doesn't fit, which every call of the file layer refuses.
 const char *pkgarea_path(const pkgarea_t *a, char out[PKGAREA_PATH], const char *in, const char *rest);
 
 // Whether the file at `path`, listed in a PKG, goes into this area: all but pages, libraries and headers in a user's.

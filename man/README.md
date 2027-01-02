@@ -3,7 +3,7 @@
 One plain-text page per command, `man/<topic>.txt`, read on the board with `man <topic>`
 (`man` alone lists them), and rendered into [`docs/commands.md`](../docs/commands.md) as the
 command reference, so each command is documented once. The firmware holds no page: they live on the SD card in `/sys/man`,
-where root copies them over SFTP ([manual pages](../docs/editor.md#manual-pages)). There is no package of them yet.
+from the package `man-pages`, or copied there over SFTP on a Pico 2 W ([manual pages](../docs/editor.md#manual-pages)).
 
 ## Writing a page
 

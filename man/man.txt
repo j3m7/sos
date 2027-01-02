@@ -28,7 +28,7 @@ OTHER PAGES
     NAME ('    <topic> - what it is') is what the list shows.
 
 FILES
-    /sys/man/<topic>.txt   SOS's own pages
+    /sys/man/<topic>.txt   SOS's own pages (the package man-pages, 'man pkg')
     /var/man/<topic>.txt   packages' pages and your own
 
 SEE ALSO

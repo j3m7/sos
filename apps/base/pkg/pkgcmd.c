@@ -157,6 +157,7 @@ typedef struct {
 
 // The same of headers, which only the file list tells.
 #define HEADERS_ROOT "it brings headers for everybody, which only root can install"
+#define SYSTEM_ROOT  "only root can install it: it has pages of SOS's own manual, for everybody"
 
 #define SAY(...) pkg_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
 
@@ -259,12 +260,15 @@ static const pkg_t *installed(const job_t *j, const char *name) {
     return NULL;
 }
 
-static bool has_headers(const coming_t *c) {
+// What only root installs, whole: why, or NULL.
+static const char *for_root(const coming_t *c) {
     pkg_file_t f;
     for (size_t at = 0; pkg_next_file(c->text, c->len, &at, &f);)
         if (!strncmp(f.path, "include/", 8))
-            return true;
-    return false;
+            return HEADERS_ROOT;
+        else if (pkg_path_system(f.path))
+            return SYSTEM_ROOT;
+    return NULL;
 }
 
 // A home is complete in itself but for shared libraries: those are the system's, and a program needs the one that is there.
@@ -957,8 +961,9 @@ static bool read_whole(shell_t *sh, job_t *j) {
         return refuse_archive(sh, j, v->why);
     if (from_system(j, c->pkg.name))
         return refuse_archive(sh, j, &ONLY_ROOT[2]);
-    if (!j->area.pages && has_headers(c))
-        return refuse_archive(sh, j, HEADERS_ROOT);
+    const char *roots = j->area.pages ? NULL : for_root(c);
+    if (roots)
+        return refuse_archive(sh, j, roots);
     if (v->is != PKGSIG_GOOD) {
         // Not what was found beside it: whoever can write there would choose what is installed.
         bool may = j->take_unsigned && c->named && !c->archive[0];

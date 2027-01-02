@@ -23,7 +23,8 @@ bool pkgarea_home(pkgarea_t *a, const fs_cred_t *who, const char *home) {
 }
 
 const char *pkgarea_path(const pkgarea_t *a, char out[PKGAREA_PATH], const char *in, const char *rest) {
-    if (snprintf(out, PKGAREA_PATH, "%s/%s%s", a->top, in, rest) >= PKGAREA_PATH)
+    const char *top = pkg_path_system(in) ? "" : a->top;        // it is not below the area's top, whoever asks
+    if (snprintf(out, PKGAREA_PATH, "%s/%s%s", top, in, rest) >= PKGAREA_PATH)
         out[0] = '\0';
     return out;
 }
@@ -97,7 +98,7 @@ fs_err_t pkgarea_lock(const pkgarea_t *a, fs_file_t *f, bool make) {
 
 // --- putting in place ----------------------------------------------------------------------------
 
-enum { LOOK, OLD_OUT, NEW_IN, UNDO, READ, STALE, LIBRARIES, HEADERS, PAGES, TABS, PROGRAMS, WIPE, IDLE };
+enum { LOOK, OLD_OUT, NEW_IN, UNDO, READ, STALE, LIBRARIES, HEADERS, PAGES, SYSTEM_PAGES, TABS, PROGRAMS, WIPE, IDLE };
 
 static const char *const working[] = {".old", ".ready", ".new", ".get"};
 #define WIPE_NEW 2u
@@ -331,7 +332,7 @@ static pkgput_result_t stale(pkgput_t *p) {
     return err == FS_OK || missing(err) || err == FS_NOTEMPTY || err == FS_ISDIR ? PKGPUT_MORE : failed(p, err);
 }
 
-// The next file of .ready/lib, .ready/man, .ready/tab or .ready/bin over its namesake: libraries before the programs that need them.
+// The next file of .ready/lib, .ready/man, .ready/sys/man, .ready/tab or .ready/bin over its namesake: libraries before the programs that need them.
 static pkgput_result_t place(pkgput_t *p, const char *kind) {
     char from[PKGAREA_PATH], name[PKG_PATH_MAX + 1], rest[PKG_PATH_MAX + 16];
     snprintf(rest, sizeof(rest), ".ready/%s", kind);
@@ -339,13 +340,13 @@ static pkgput_result_t place(pkgput_t *p, const char *kind) {
     if (err != FS_OK)
         return failed(p, err);
     if (!name[0]) {
-        p->state = p->state == LIBRARIES ? HEADERS : p->state == PAGES ? TABS : p->state == TABS ? PROGRAMS : WIPE;
+        p->state = p->state == LIBRARIES ? HEADERS : p->state == PAGES ? SYSTEM_PAGES : p->state == SYSTEM_PAGES ? TABS : p->state == TABS ? PROGRAMS : WIPE;
         return PKGPUT_MORE;
     }
     snprintf(rest, sizeof(rest), ".ready/%s%s", kind, name);
     pkgarea_path(p->area, from, "apps/", rest);
     pkgarea_path(p->area, p->at, kind, name);
-    if (p->state == TABS)           // made with the first one: most homes need none
+    if (p->state == TABS || p->state == SYSTEM_PAGES)   // made with the first one: most homes need none, and a new card has no /sys/man
         err = files_make_dirs(p->area->who, p->at, false);
     if (err == FS_OK)
         err = p->state == PROGRAMS ? pkg_put_program(p->area->who, from, p->at)
@@ -440,6 +441,8 @@ pkgput_result_t pkgput_step(pkgput_t *p) {
         return place_header(p);
     case PAGES:
         return place(p, "man/");
+    case SYSTEM_PAGES:
+        return place(p, PKG_SYSTEM_MAN);
     case TABS:
         return place(p, "tab/");
     case PROGRAMS:

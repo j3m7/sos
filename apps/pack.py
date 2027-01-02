@@ -14,6 +14,8 @@ Each app's PKG.in says what its package is. The first lines are PKG's own (name,
                               it, as libz.so. A package has one exactly when its
                               name begins with "lib": so a need says that root has to install it
     include: <directory>      all of it, built too, for /var/include. What git has in the app's own include/ goes there without this line
+    sys-man: <directory>      the pages of SOS's own manual that git has there, for /sys/man: root alone installs such a package. index.txt
+                              isn't one: docs/commands.md is made by it
     build-needs: <needs>      what has to be installed to build it on a board, as `needs` has it: 'pkg build' reads it, PKG hasn't it
     tree: <directory>         all of it, built too, into apps/<name>/
     source: <path>...         packed beside the package as <name>-<version>-source.tgz, to build the program from;
@@ -45,7 +47,7 @@ import tempfile
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWN = ("name", "version", "about", "needs", "board")
-ALL = OWN + ("files", "not", "bin", "lib", "include", "build-needs", "tree", "source", "source-with")
+ALL = OWN + ("files", "not", "bin", "lib", "include", "sys-man", "build-needs", "tree", "source", "source-with")
 NAMESPACE = "sos-package"
 DATE = 1766620800           # every entry's: the same contents give the same archive
 
@@ -265,6 +267,11 @@ def contents(app, r):
         if not os.path.isdir(made):
             raise NotBuilt(f"{r['include']} isn't made")
         got.update((f"include/{rel}", read(full)) for rel, full in under(made))
+    if "sys-man" in r:
+        for n in tracked(r["sys-man"]):
+            name = os.path.relpath(n, r["sys-man"])
+            if name.endswith(".txt") and name != "index.txt":
+                got[f"sys/man/{name}"] = read(os.path.join(TOP, n))
     if "tree" in r:
         tree = os.path.join(TOP, r["tree"])
         if not os.path.isdir(tree):
@@ -277,6 +284,8 @@ def contents(app, r):
             raise Bad(f"{app}: {path}: too long, or not a name that can be typed")
         if path.startswith("tab/") and f"bin/{path[4:]}" not in got:
             raise Bad(f"{app}: {path}: the package has no program of that name")
+        if path.startswith("sys/man/") and not re.fullmatch(r"sys/man/[a-z0-9][a-z0-9_-]{0,31}\.txt", path, re.A):
+            raise Bad(f"{app}: {path}: not a manual page's name")
         if path.startswith("include/") and not re.fullmatch(r"include(/[A-Za-z0-9_][A-Za-z0-9_.+-]*)+", path, re.A):
             raise Bad(f"{app}: {path}: not a header's name")
         if path.startswith("lib/") and not (re.fullmatch(r"lib/[a-z][a-z0-9_-]*\.so(\.[1-9][0-9]*)?", path, re.A) and len(path) <= 4 + 31):
@@ -355,7 +364,7 @@ def write(path, data):
 def pack(app, key, out, uncommitted):
     r = recipe(app)
     if key and not uncommitted:
-        taken = [f"apps/{app}", *committed_paths(r)]
+        taken = [f"apps/{app}", *committed_paths(r), *([r["sys-man"]] if "sys-man" in r else [])]
         changed = git("status", "--porcelain", "-z", "--untracked-files=no", "--", *taken)
         if changed:
             raise Bad(f"{app}: not committed: {changed[0][3:]}")

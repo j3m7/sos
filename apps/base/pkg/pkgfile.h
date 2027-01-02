@@ -42,8 +42,12 @@ typedef struct {
 typedef struct {
     uint8_t sha256[32];
     char path[PKG_PATH_MAX + 1];    // "apps/<name>/...", "bin/<name to type>", "tab/<the same>", "man/<topic>.txt"
-                                    // or "lib/<name>.so.<number>"
+                                    // "sys/man/<topic>.txt", or "lib/<name>.so.<number>"
 } pkg_file_t;
+
+// A page of SOS's own manual: the one place that isn't below the area's top. It goes to /sys/man, and nothing else goes into /sys.
+#define PKG_SYSTEM_MAN "sys/man/"
+bool pkg_path_system(const char *path);
 
 // Read the PKG file `text`. NULL, or why it can't be used (static text), with *line the line it is in.
 const char *pkg_read(const char *text, size_t len, pkg_t *p, unsigned *line);

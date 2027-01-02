@@ -60,6 +60,9 @@ DESCRIPTION
 WHERE
     root          /var/apps/<name>, /var/bin, /var/tab, /var/man: for everyone
     other users   ~/apps/<name>, ~/bin, ~/tab: their own; no manual pages
+    /sys/man      SOS's own manual, which the package man-pages brings; only
+                  root installs it. Pages copied there by hand go first:
+                  'rm /sys/man/*.txt'
 
     Only root installs, updates or removes the system's packages. The two
     don't mix: what a package needs must be in the same place. 'pkg list'

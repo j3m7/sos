@@ -49,6 +49,8 @@ static const char *read_line(pkgrecipe_t *r, const char *s, size_t n) {
         return "a shared library is made by a build on a computer: pack it there";
     if (k == 7 && !memcmp(s, "include", 7))
         return "only a build on a computer has this line: headers in the directory include/ are taken without it";
+    if (k == 7 && !memcmp(s, "sys-man", 7))
+        return "SOS's own manual is packed on a computer, from its source";
     if (key == RECIPE_KEYS || n < k + 2 || s[k + 1] != ' ')
         return "unknown line";
     if (r->value[key])

@@ -72,8 +72,17 @@ has its lines. Their pages are [grep](../man/grep.txt), [head](../man/head.txt),
 ## Manual pages
 
 `man` lists the manual pages and `man <topic>` reads one in the pager (on a Pico 2 W: `ls /sys/man`, and `more /sys/man/<topic>.txt`): one page per command,
-written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`. There is no package of them yet:
-root copies them there over SFTP, from a checkout of this repository:
+written in [`man/`](../man/README.md) and kept on the SD card as `/sys/man/<topic>.txt`.
+
+On a Pico Plus 2 W they are the package `man-pages`. It isn't published yet: `just packages` makes it in `apps/out`, and root installs it
+from a file on the card. Pages that were copied to the card by hand have to go first, as `pkg` doesn't replace a file that is no package's:
+
+```text
+root@sos# rm /sys/man/*.txt
+root@sos# pkg install --unsigned /incoming/man-pages-1.0.0.tgz
+```
+
+A Pico 2 W has no `pkg`: root copies them there over SFTP, from a checkout of this repository:
 
 ```sh
 sftp root@<host>

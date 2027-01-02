@@ -30,9 +30,18 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C 'a test' -f "$d/key"
 pack() { "$pack" --uncommitted --out "$d/repo" "$@"; }
-pack --key "$d/key" files tui airfoils foil geom vlm vpnconf web "$@" > /dev/null     # more: cc, tetris, if built
+pack --key "$d/key" files tui airfoils foil geom vlm vpnconf web man-pages "$@" > /dev/null     # more: cc, tetris, if built
 cp "$d/key.pub" "$d/repo/"
 PKG_PACKED=$d/repo "$test" the_apps_as_packed
+
+# The package man-pages has the pages of man/, every one and as they are, and nothing else.
+root=$(cd "$(dirname "$pack")/.." && pwd)
+mkdir "$d/manual"
+tar xzf "$d/repo"/man-pages-[0-9]*.tgz -C "$d/manual"
+git -C "$root" ls-files -- 'man/*.txt' | sed -n 's,^man/,,p' | grep -vx index.txt | LC_ALL=C sort > "$d/pages"
+(cd "$d/manual" && find . -type f ! -path ./apps/man-pages/PKG ! -path ./apps/man-pages/PKG.sig) | sed 's,^\./sys/man/,,' | LC_ALL=C sort | diff "$d/pages" -
+while read -r page; do cmp "$root/man/$page" "$d/manual/sys/man/$page"; done < "$d/pages"
+[[ $(wc -l < "$d/pages") -gt 100 ]]
 
 # `pkg pack` on the board makes the same PKG from the same files. (Their tests, which no package has, stay out.)
 mkdir "$d/src"
@@ -148,6 +157,19 @@ refused 'no program of that name' base
 rm -r "$top/apps/base/tab"
 git -C "$top" add apps
 cp "$d/base.in" "$top/apps/base/PKG.in"
+
+# The system's manual: what git has in the directory, without the list for docs/commands.md.
+mkdir "$top/man" "$top/apps/pages"
+echo 'NAME' | tee "$top/man/ls.txt" "$top/man/index.txt" "$top/man/README.md" > "$top/man/notes.txt"
+printf '%s\n' 'name: pages' 'version: 1.0.0' 'sys-man: man' > "$top/apps/pages/PKG.in"
+git -C "$top" add apps man/ls.txt man/index.txt man/README.md
+small pages > /dev/null
+[[ $(tar tzf "$d/small/pages-1.0.0.tgz" | xargs) == 'apps/pages/PKG sys/man/ls.txt' ]]
+mv "$top/man/ls.txt" "$top/man/Ls.txt"
+git -C "$top" add man/Ls.txt
+refused "not a manual page's name" pages
+rm -r "$top/man" "$top/apps/pages"
+git -C "$top" add -A apps man
 
 mkdir "$top"/apps/{libbase,libnone}
 echo 'code' > "$top/made/libbase.so.1"
