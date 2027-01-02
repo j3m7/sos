@@ -948,7 +948,7 @@ TEST(in_lua_is_said) {
     CHECK(there("/var/apps/tui/tui.lua"));
     run("pkg install /p/tui-2.tgz");
     CHECK(failed_calls == 0 && !strstr(out, said));
-    static const entry_t text[] = {{"apps/notes/lua.txt", "x\n"}, {0}};     // no script
+    static const entry_t text[] = {{"apps/notes/LICENCE.lua", "x\n"}, {"apps/notes/lua.txt", "x\n"}, {0}};     // no script
     pack_to("/p/notes-1.tgz", "notes", "1", "", text, &key_mine);
     run("pkg install /p/notes-1.tgz");
     CHECK(failed_calls == 0 && !strstr(out, "in Lua"));

@@ -1207,7 +1207,8 @@ static bool in_lua(const coming_t *c) {
     pkg_file_t f;
     for (size_t at = 0; pkg_next_file(c->text, c->len, &at, &f);) {
         const size_t n = strlen(f.path);
-        if (n > 4 && !strcmp(f.path + n - 4, ".lua"))
+        const char *slash = strrchr(f.path, '/');
+        if (n > 4 && !strcmp(f.path + n - 4, ".lua") && strcmp(slash ? slash + 1 : f.path, "LICENCE.lua"))
             return true;
     }
     return false;
