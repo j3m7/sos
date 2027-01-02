@@ -41,7 +41,7 @@ typedef struct {
 
 typedef struct {
     uint8_t sha256[32];
-    char path[PKG_PATH_MAX + 1];    // "apps/<name>/...", "bin/<name to type>", "man/<topic>.txt"
+    char path[PKG_PATH_MAX + 1];    // "apps/<name>/...", "bin/<name to type>", "tab/<the same>", "man/<topic>.txt"
                                     // or "lib/<name>.so.<number>"
 } pkg_file_t;
 

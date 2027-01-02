@@ -464,6 +464,7 @@ add_test(NAME byname COMMAND test_byname)
 # src/shell/tabfile.c: what Tab offers after a program's name (docs/design/program-tab.md).
 add_executable(test_tabfile test_tabfile.c ${SOS_ROOT}/src/shell/tabfile.c)
 target_include_directories(test_tabfile PRIVATE ${SOS_ROOT}/src)
+target_compile_definitions(test_tabfile PRIVATE APPS="${SOS_ROOT}/apps")
 add_test(NAME tabfile COMMAND test_tabfile)
 
 # src/shell/holdbuf.c: output held for a terminal that isn't there (#701).

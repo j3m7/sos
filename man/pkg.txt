@@ -58,8 +58,8 @@ DESCRIPTION
     only on an SOS that has Lua".
 
 WHERE
-    root          /var/apps/<name>, /var/bin, /var/man: for everyone
-    other users   ~/apps/<name>, ~/bin: their own; no manual pages
+    root          /var/apps/<name>, /var/bin, /var/tab, /var/man: for everyone
+    other users   ~/apps/<name>, ~/bin, ~/tab: their own; no manual pages
 
     Only root installs, updates or removes the system's packages. The two
     don't mix: what a package needs must be in the same place. 'pkg list'
@@ -143,11 +143,24 @@ MAKING ONE
         not: test.lua
 
     'files' go to apps/hello/; '*' and '?' don't pass a '/'. 'not' leaves
-    some of them out, by name. What is in the directory's bin/, man/ and
-    include/ is taken too, as the programs, pages and headers. 'needs',
-    'files', 'not' and 'about' may be left out. A file whose name starts with
+    some of them out, by name. What is in the directory's bin/, tab/,
+    man/ and include/ is taken too, as the programs, what Tab offers after
+    their names, pages and headers. 'needs', 'files', 'not' and 'about' may
+    be left out. A file whose name starts with
     a '.' is taken only by a pattern that does too. Whatever matches is taken:
     look at the list.
+
+    tab/<program> is a text, if Tab is to offer more than file names after
+    the program's name. A line has the words typed so far, a colon and what
+    may follow:
+
+        : list show add
+        show: {file}
+        add: {/var/man/*.txt} https://+
+
+    {file} is file names; {<folder>/*<ending>} the names in that folder
+    without the ending; '+' behind a word leaves out the space after it, and
+    '!' offers it to root only.
 
     For a program in C, 'bin: <name> <file>' takes the program <name> beside
     PKG.in. <file> is where a computer's build has it. 'pkg pack' takes the

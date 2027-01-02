@@ -37,6 +37,7 @@ apps/foil/PKG          what it is, and every file's hash: the archive's first en
 apps/foil/PKG.sig      PKG's signature: the second
 apps/foil/foil.lua     the app and its modules
 bin/foil               its launchers
+tab/foil               what Tab offers after that launcher's name (program-tab.md)
 man/foil.txt           its manual pages (system installs only: man reads /var/man)
 lib/libfoil.so.1       a shared library for native programs (§4; only root installs such a package)
 lib/libfoil.so         what the compiler reads for -lfoil
@@ -60,7 +61,7 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 - **`needs`:** up to 8 names, each with `>= <version>` or without.
 - **`board: psram`:** for a board with PSRAM. `pkg` runs on no other.
 - **`file`:** every other file but `PKG.sig`, with its SHA-256, sorted by path as bytes. A path is
-  `apps/<name>/...`, `bin/<name to type>`, `man/<topic>.txt`, `lib/<name>.so.<number>`, `lib/<name>.so` or `include/...`; nothing else can be listed.
+  `apps/<name>/...`, `bin/<name to type>`, `tab/<the same>`, `man/<topic>.txt`, `lib/<name>.so.<number>`, `lib/<name>.so` or `include/...`; nothing else can be listed.
 - **The archive must match the list.** An entry that isn't listed, a link, a file whose hash differs or
   a listed file that is missing refuses the whole package.
 - An unknown key is refused, so an older SOS doesn't half understand a newer package.
@@ -68,10 +69,10 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 
 ## 4. Where it goes
 
-| Shell | Apps | Launchers | Pages | Shared libraries | Headers |
-|---|---|---|---|---|---|
-| root | `/var/apps/<name>` | `/var/bin` | `/var/man` | `/var/lib` | `/var/include` |
-| a user | `~/apps/<name>` | `~/bin` | none, said once | refused: only root installs them | refused: the same |
+| Shell | Apps | Launchers | For Tab | Pages | Shared libraries | Headers |
+|---|---|---|---|---|---|---|
+| root | `/var/apps/<name>` | `/var/bin` | `/var/tab` | `/var/man` | `/var/lib` | `/var/include` |
+| a user | `~/apps/<name>` | `~/bin` | `~/tab` | none, said once | refused: only root installs them | refused: the same |
 
 - **Only root installs, updates or removes a system package.** The file layer enforces it as well:
   those directories are root's, 0755.
@@ -96,6 +97,10 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 - **Any package may bring headers** (the user, 2027-01-01), not only a library's. They are for everybody, in `/var/include`, where `cc` looks, so root
   installs such a package. The file list says that it is one; a user's install is refused before anything is changed. No two packages have the same header, or
   one a file where the other has a directory. Directories there belong to no package: they are made with a header, and go when the last file in them goes.
+- **A program can say what Tab offers after its name** in a text file, `tab/<program>`: how to write one is in
+  [program-tab.md](program-tab.md) §4. It goes beside the directory of the launchers, in a user's area too. Two packages can't have
+  the same one. `pack.py` and `pkg pack` refuse one for a program that the package hasn't. A `pkg` from before this refuses such a package, whole,
+  and `base` is one, which `pkg` itself comes in: on a board with the older one, copy the new `pkg` to `/var/bin` first.
 - **`apps/<name>/PKG` is the record.** The installed packages are the directories in `apps` that have
   one; there is no database to disagree with the card.
 - **Modes are `pkg`'s, not the archive's:** directories and launchers 0755, files 0644, owned by
@@ -270,5 +275,5 @@ once in them. A power cut in the middle of a write is the file system's to survi
 - **A passphrase is typed on a full screen** of `pkg`'s own, as a program can't keep what is typed elsewhere from showing. Without a terminal there is none.
 - **Random bytes for a key** come from `SOS_CALL_RANDOM_KEY`, which gives none if a health check of the generator failed.
 - **`pkg build` doesn't start `make`:** no program can, until `make` is one. For a program in C it ends as failed and shows the lines to type.
-- **Gone:** the lines in the system's log about what root installed and removed, Tab for `pkg`'s own words (#2253), "the built-in comes first" behind a
+- **Gone:** the lines in the system's log about what root installed and removed, "the built-in comes first" behind a
   program's name, and the refusal of apps in Lua where SOS has none: a program can't know either. A new key without a name is called after its user alone.

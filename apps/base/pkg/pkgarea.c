@@ -29,7 +29,7 @@ const char *pkgarea_path(const pkgarea_t *a, char out[PKGAREA_PATH], const char 
 }
 
 bool pkgarea_takes(const pkgarea_t *a, const char *path) {
-    return a->pages || (path[0] == 'a' || path[0] == 'b');
+    return a->pages || path[0] == 'a' || path[0] == 'b' || path[0] == 't';
 }
 
 static bool missing(fs_err_t err) {
@@ -97,7 +97,7 @@ fs_err_t pkgarea_lock(const pkgarea_t *a, fs_file_t *f, bool make) {
 
 // --- putting in place ----------------------------------------------------------------------------
 
-enum { LOOK, OLD_OUT, NEW_IN, UNDO, READ, STALE, LIBRARIES, HEADERS, PAGES, PROGRAMS, WIPE, IDLE };
+enum { LOOK, OLD_OUT, NEW_IN, UNDO, READ, STALE, LIBRARIES, HEADERS, PAGES, TABS, PROGRAMS, WIPE, IDLE };
 
 static const char *const working[] = {".old", ".ready", ".new", ".get"};
 #define WIPE_NEW 2u
@@ -307,7 +307,7 @@ static fs_err_t leave_none_empty(pkgput_t *p, const char *path) {
     return FS_OK;
 }
 
-// A launcher, page, header or library of the old version that the new one hasn't; of a package removed, each.
+// A launcher, page, header, library or file for Tab of the old version that the new one hasn't; of a package removed, each.
 static pkgput_result_t stale(pkgput_t *p) {
     pkg_file_t f;
     const size_t at = p->file_at;
@@ -331,7 +331,7 @@ static pkgput_result_t stale(pkgput_t *p) {
     return err == FS_OK || missing(err) || err == FS_NOTEMPTY || err == FS_ISDIR ? PKGPUT_MORE : failed(p, err);
 }
 
-// The next file of .ready/lib, .ready/man or .ready/bin over its namesake: libraries before the programs that need them.
+// The next file of .ready/lib, .ready/man, .ready/tab or .ready/bin over its namesake: libraries before the programs that need them.
 static pkgput_result_t place(pkgput_t *p, const char *kind) {
     char from[PKGAREA_PATH], name[PKG_PATH_MAX + 1], rest[PKG_PATH_MAX + 16];
     snprintf(rest, sizeof(rest), ".ready/%s", kind);
@@ -339,14 +339,17 @@ static pkgput_result_t place(pkgput_t *p, const char *kind) {
     if (err != FS_OK)
         return failed(p, err);
     if (!name[0]) {
-        p->state = p->state == LIBRARIES ? HEADERS : p->state == PAGES ? PROGRAMS : WIPE;
+        p->state = p->state == LIBRARIES ? HEADERS : p->state == PAGES ? TABS : p->state == TABS ? PROGRAMS : WIPE;
         return PKGPUT_MORE;
     }
     snprintf(rest, sizeof(rest), ".ready/%s%s", kind, name);
     pkgarea_path(p->area, from, "apps/", rest);
     pkgarea_path(p->area, p->at, kind, name);
-    err = p->state == PROGRAMS ? pkg_put_program(p->area->who, from, p->at)
-                               : fs_rename(p->area->who, from, p->at, FS_RENAME_REPLACE);
+    if (p->state == TABS)           // made with the first one: most homes need none
+        err = files_make_dirs(p->area->who, p->at, false);
+    if (err == FS_OK)
+        err = p->state == PROGRAMS ? pkg_put_program(p->area->who, from, p->at)
+                                   : fs_rename(p->area->who, from, p->at, FS_RENAME_REPLACE);
     if (err == FS_BUSY && p->state == LIBRARIES) {
         p->err = err;
         return PKGPUT_BUSY;
@@ -437,6 +440,8 @@ pkgput_result_t pkgput_step(pkgput_t *p) {
         return place_header(p);
     case PAGES:
         return place(p, "man/");
+    case TABS:
+        return place(p, "tab/");
     case PROGRAMS:
         return place(p, "bin/");
     case WIPE:

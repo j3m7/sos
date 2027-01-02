@@ -318,6 +318,21 @@ static bool can_be_built(shell_t *sh, const job_t *j) {
     return all;
 }
 
+// A file for Tab (docs/design/program-tab.md) whose program isn't among the files, or NULL.
+static const char *tab_alone(const job_t *j) {
+    for (unsigned i = 0; i < j->files; i++) {
+        const char *tab = j->file[i]->path;
+        if (strncmp(tab, "tab/", 4) != 0)
+            continue;
+        unsigned k = 0;
+        while (k < j->files && (strncmp(j->file[k]->path, "bin/", 4) != 0 || strcmp(j->file[k]->path + 4, tab + 4) != 0))
+            k++;
+        if (k == j->files)
+            return tab;
+    }
+    return NULL;
+}
+
 static bool looked(shell_t *sh, job_t *j) {
     walk_stop(&j->walk);
     j->walking = false;
@@ -339,6 +354,9 @@ static bool looked(shell_t *sh, job_t *j) {
             return give_up(sh, j, "the program", "not up to date");
         }
     }
+    const char *alone = tab_alone(j);
+    if (alone)
+        return give_up(sh, j, alone, "the package has no program of that name");
     j->at = 0;
     j->state = HASH;
     if (!j->recipe.licences)

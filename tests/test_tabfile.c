@@ -114,7 +114,46 @@ TEST(the_file_beside_the_program) {
     }
 }
 
+// The files that our packages bring, as the shell reads them.
+static const char *real(const char *file, const char *typed) {
+    static char text[TABFILE_MAX + 1];
+    char path[256];
+    snprintf(path, sizeof(path), "%s/%s", APPS, file);
+    FILE *f = fopen(path, "rb");
+    const size_t n = f ? fread(text, 1, sizeof(text), f) : 0;
+    if (f)
+        fclose(f);
+    CHECK(n > 0 && n <= TABFILE_MAX);
+    return offers_of(text, n, typed);
+}
+#define REAL(file, typed, want) CHECK(!strcmp(real(file, typed), want))
+
+TEST(the_files_of_our_packages) {
+    REAL("mail/tab/mail", "", "read add check accounts remove sync drafts send");
+    static const char *const verbs[] = {"read", "check", "remove", "sync", "drafts", "send"};
+    for (size_t i = 0; i < sizeof(verbs) / sizeof(verbs[0]); i++)
+        REAL("mail/tab/mail", verbs[i], "{/var/mail/1000/_accounts/|}");
+    REAL("mail/tab/mail", "add", "");
+    REAL("mail/tab/mail", "sync me", "");
+    REAL("irc/tab/irc", "", "setup show forget");
+    REAL("irc/tab/irc", "show", "");
+    REAL("http/tab/http", "", "get head post");
+    REAL("http/tab/http", "get", "https://+");
+    REAL("http/tab/http", "post", "https://+");
+    REAL("base/tab/man", "", "{/sys/man/|.txt} {/var/man/|.txt}");
+    REAL("base/tab/man", "wifi", "");
+    REAL("base/tab/pkg", "", "install update available remove list info key pack build");
+    REAL("base/tab/pkg", "install -f", "-f --unsigned {file}");
+    REAL("base/tab/pkg", "install a.tgz", "{file}");
+    REAL("base/tab/pkg", "key", "add! remove! new");
+    REAL("base/tab/pkg", "key add", "{file}");
+    REAL("base/tab/pkg", "pack -s", "-f -s {file}");
+    REAL("base/tab/pkg", "list", "");
+    REAL("base/tab/pkg", "remove", "");     // not -f: as the only match, Tab would type it
+}
+
 TEST_MAIN(
+    RUN(the_files_of_our_packages);
     RUN(the_line_with_the_most_of_the_words_typed);
     RUN(options_do_not_count);
     RUN(more_words_than_the_line_has_leave_file_names_only);

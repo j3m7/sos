@@ -52,7 +52,7 @@ size_t pkgrecipe_head(const pkgrecipe_t *r, char *out);
 typedef enum {
     RECIPE_LEFT,                    // left out
     RECIPE_APP,                     // goes to apps/<name>/<rel>
-    RECIPE_PLACE,                   // a launcher, a page or a header: bin/, man/ or include/, as it is
+    RECIPE_PLACE,                   // a launcher, a file for Tab, a page or a header: bin/, tab/, man/ or include/, as it is
 } pkgrecipe_take_t;
 pkgrecipe_take_t pkgrecipe_takes(pkgrecipe_t *r, const char *rel);
 
