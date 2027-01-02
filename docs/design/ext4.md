@@ -2455,8 +2455,9 @@ the commit.
 mode when the close gives one, `fs_close_as()`; and `fs_set_times()`); `fs_remove()` of an
 empty directory, or of a file short enough to go in
 the call (decision 29's long ones go to the background as before); `fs_mkdir()`; a plain
-`fs_rename()`; `fs_set_mode()` and `fs_set_owner()` (#1457). Every other writing call is a
-transaction of its own as before, and commits the open group first: a replace, a truncation,
+`fs_rename()`; `fs_set_mode()` and `fs_set_owner()` (#1457); since 2027-01 a replace (below).
+Every other writing call is a
+transaction of its own as before, and commits the open group first: a truncation,
 an emptying open, each step of the background removal.
 
 **What commits a group:**
@@ -2523,6 +2524,28 @@ included. The second is a fault upstream. Both are fixed in lwext4
 **Renames.** A staged file (`.part`, close, rename) is safe because its data is on the card
 before the commit that names it, and the commit is whole or absent: after a reset the old
 state, or the whole file under its final name. The cut test holds exactly that (§10).
+
+**Replaces** (since 2027-01; before, three commits: the open group, the replace, the old file's
+removal). A replace joins the open group, which mostly holds the new file, and the group is
+committed before the call returns: a replace that returned is on the card, as before. (The
+commit's write doesn't stay open in the driver: the checkpoint after it writes elsewhere, and the
+driver ends the one before that and asks the card how it went. What can stay open
+is the checkpoint's own end, which the log still holds. The cut test takes it away.) The
+old file's removal then joins the next group, as a delete does, and waits for its commit.
+
+- *The removal isn't in the replace's transaction.* Refused there, it would take the rename with it
+  and leave the card read-only. As it is, the rename stands whatever the removal meets.
+- *A replace that fails after its first change* leaves the card read-only, as before, and takes the
+  open group with it, as every joining call does. By default that is at most 1 s or 256 KB of
+  changes that had returned, modes and owners among them; longer while a command holds the main loop
+  or the heap has no room for the commit; up to 30 s and 4 MB by the settings. Nothing older goes.
+- *Memory:* the commit at the end can't be refused, so the heap must hold the call's most and
+  a commit's on top before the replace joins an open group. Otherwise it is a transaction of its
+  own, which commits the group first or is refused with the card writable. The part for the commit
+  is a margin: no case was found that needs it.
+- *Card writes* of a 600-byte save over a file, counted on the host: 18 in the rename (40 before). Saves
+  without a pause are two commits each, since the next create commits the removal first: 34
+  writes for a whole save (42 before).
 
 **Errors.** A failure inside a joined call abandons the group, and decisions 32 and 34 apply:
 the card is read-only until the next mount. Calls earlier in the group that had returned
@@ -2640,7 +2663,7 @@ is the soak's part. The prototype's per-setting tables are in #1324.
   taught about ext4 cards afterwards (§9.5: 112 of 112).
 
 **Not in this change:** an SFTP `fsync` request and a Lua `sos.sync()` (decision 46); a
-replace joining a group; anything for files whose removal goes to the background; the
+replace joining a group (since 2027-01 it does, above); anything for files whose removal goes to the background; the
 review's random workload as a test of the suite (it found both of the emptying open's
 faults; the suite has a fixed workload for each instead).
 

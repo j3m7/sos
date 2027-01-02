@@ -234,7 +234,7 @@ A build directory from before 2027-01-01 keeps all three off, and `just build` d
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
 
-**Only the programs, without the commands they replace:** `tar`, `unzip`, `less`, `edit`, `man` and `http` are in the firmware and
+**Only the programs, without the commands they replace:** `tar`, `unzip`, `gzip`, `gunzip`, `zcat`, `less`, `edit`, `man` and `http` are in the firmware and
 are also programs that a Pico Plus 2 W starts from the card. The built-in ones come first, so the programs are only used in
 a build that leaves those out. `SOS_FEATURE_PROGRAMS_ONLY` is that build. It is there to try the programs before the built-in
 commands go, off by default and in no preset, and needs `SOS_FEATURE_NATIVE`:
@@ -244,19 +244,19 @@ cmake --preset plus2w-release -DSOS_FEATURE_PROGRAMS_ONLY=ON
 cmake --build --preset plus2w-release
 ```
 
-The programs are in the packages `tar` (`tar`, `unzip`), `base` (`less`, `edit`, `man`) and `http`, which aren't published yet.
+The programs are in the packages `tar` (`tar`, `unzip`), `base` (`less`, `edit`, `man`), `gzip` (`gzip`, `gunzip`, `zcat`) and `http`, which aren't published yet.
 Install them first, then flash, and the board is never without an editor. Make them on a PC and install them from the card:
 
 ```sh
 just packages                                         # on the PC: apps/out/<name>-<version>.tgz, not signed
-scp apps/out/{libc,libcompress,libscreen,tar,base,http}-*[0-9].tgz <user>@<board>:        # without the -source ones
+scp apps/out/{libc,libcompress,libscreen,tar,gzip,base,http}-*[0-9].tgz <user>@<board>:        # without the -source ones
 ```
 
 ```
-sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz base-<version>.tgz http-<version>.tgz
+sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz gzip-<version>.tgz base-<version>.tgz http-<version>.tgz
 ```
 
-`pkg` says of each of the six that the built-in command comes first, until a firmware without it. Then flash the image. A firmware from
+`pkg` says of each of these commands that the built-in command comes first, until a firmware without it. Then flash the image. A firmware from
 before 1 January 2027 has a `pkg` that refuses these names: there, flash first and install then.
 
 What is different in such a build:
@@ -276,7 +276,7 @@ way. The Pico 2 W always has that one.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager, `gzip`, and, without `SOS_FEATURE_PROGRAMS_ONLY`, the editor, `man`, `tar`, `unzip` and the command `http`.
+commands, `who`/`wall`/`chat`, the pager, and, without `SOS_FEATURE_PROGRAMS_ONLY`, the editor, `man`, `tar`, `unzip`, `gzip` and the command `http`.
 Nothing else needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 

@@ -19,6 +19,8 @@ NET_ERROR is what a connection that is refused is said to have failed for, NET_I
 and `?some_words` among the keys waits until the screen shows "some words".
 FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an open to write, and "14:1:do" runs $DO before that call. CUT=<n>: the power goes before the n-th call that changes files, status 99.
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
+THEIRS="x y": root runs the program, and these files in <directory> are another user's, as is each that $DO makes. At the end stderr says
+`theirs: ` and the names of those that are then.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
 one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call, nor 24, 25 and 49.
@@ -206,6 +208,9 @@ class Program:
         self.served = {}                # how many of each, for $FAIL
         self.card = 1
         self.marked = {}                # inode: path, of the unfinished files
+        self.owned = None               # inodes of another user's files; None: one owner
+        if "THEIRS" in os.environ:
+            self.owned = {os.stat(os.path.join(root, name)).st_ino for name in os.environ["THEIRS"].split()}
         self.cut_output = False
         self.calls = self.most = self.use = self.refused = 0
         with open(argv[0], "rb") as f:
@@ -375,7 +380,7 @@ class Program:
             self.print_screen(k == "marks")
             return self.screen(n, a)
         if k == "do":                       # somebody else's change to the files meanwhile
-            subprocess.run(["sh", "-c", os.environ["DO"]], cwd=self.root, check=True)
+            self.meanwhile()
             return self.screen(n, a)
         if k == "card":
             self.card += 1
@@ -614,9 +619,24 @@ class Program:
             raise OSError(9, "")
         return self.files[n]
 
+    def here(self):
+        return {e.inode(): e.name for e in os.scandir(self.root)}
+
+    def meanwhile(self):
+        before = self.here()
+        subprocess.run(["sh", "-c", os.environ["DO"]], cwd=self.root, check=True)
+        if self.owned is not None:
+            now = self.here().keys()
+            self.owned = self.owned & now | now - before.keys()
+
+    def owner(self, s):
+        if self.owned is not None:
+            return (1001, 1001) if s.st_ino in self.owned else (0, 0)
+        return int(os.environ.get("OWNER", s.st_uid)), s.st_gid
+
     def stat(self, s, at, room):
         self.put(at, struct.pack("<IIQqIIIIII", min(room, 48), s.st_mode, s.st_size, s.st_mtime_ns // 10**9, s.st_ino & 0xFFFFFFFF, 0,
-                                 int(os.environ.get("OWNER", s.st_uid)), s.st_gid, s.st_mtime_ns % 10**9, self.card)[:room])
+                                 *self.owner(s), s.st_mtime_ns % 10**9, self.card)[:room])
         return 0
 
     def marks(self):                    # the unfinished files that are still there
@@ -630,7 +650,7 @@ class Program:
             if which == name and nth in ("*", str(self.served[name])):
                 if err != "do":
                     return -int(err)
-                subprocess.run(["sh", "-c", os.environ["DO"]], cwd=self.root, check=True)
+                self.meanwhile()
         if name == "1w" or n in (9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 23, 24, 25) or n == 4 and a[0] > 2:
             self.changes += 1
             if self.changes == int(os.environ.get("CUT", 0)):
@@ -664,6 +684,8 @@ class Program:
             self.files[m] = fd
             if unfinished:
                 self.marked[os.fstat(fd).st_ino] = name
+                if self.owned is not None:          # the PC may give a removed file's number again
+                    self.owned.discard(os.fstat(fd).st_ino)
             self.most = max(self.most, len(self.files))
             return m
         if n == 2:
@@ -766,21 +788,32 @@ class Program:
             return -38
         if n == 25 and a[3] & ~1:
             return -22
-        if n == 25:                     # an unfinished file takes an open one's mode (the owner is the same here)
+        if n == 25:                     # an unfinished file takes an open one's mode, and its owner with THEIRS
             mode = os.fstat(self.fd(a[2])).st_mode
             if os.stat(path(a[0], a[1])).st_ino not in self.marks():
                 return -116
             if any(self.same(fd, path(a[0], a[1])) for fd in self.files.values()):
                 return -16
             os.chmod(path(a[0], a[1]), mode & (0o777 if a[3] & 1 else 0o755))
+            if self.owned is not None:
+                was, ino = os.fstat(self.fd(a[2])).st_ino, os.stat(path(a[0], a[1])).st_ino
+                (self.owned.add if was in self.owned else self.owned.discard)(ino)
             return 0
         if n == 24:                     # a file goes, if it is still that one
             at = path(a[0], a[1])
-            ino, gen, card = struct.unpack("<3I", self.uc.mem_read(a[2], 12)) if a[3] == 12 else (0,) * 3
+            if a[3] not in (12, 32):
+                return -22
+            ino, gen, card = struct.unpack("<3I", self.uc.mem_read(a[2], 12))
             if not card:
                 return -22
             if (ino, gen, card) != (os.stat(at).st_ino & 0xffffffff, 0, self.card):
                 return -116
+            if a[3] == 32:              # and as it was
+                nsec, sec, size = struct.unpack("<IqQ", self.uc.mem_read(a[2] + 12, 20))
+                if (sec * 10**9 + nsec, size) != (os.stat(at).st_mtime_ns, os.stat(at).st_size):
+                    return -116
+            if os.path.isdir(at):
+                return -21
             if any(self.same(fd, at) for fd in self.files.values()):
                 return -16
             os.unlink(at)
@@ -866,6 +899,8 @@ if __name__ == "__main__":
         os.unlink(unfinished)
     if ended and program.cut_output:
         print("its output is cut", file=sys.stderr)
+    if program.owned is not None:
+        print("theirs:", *sorted(name for ino, name in program.here().items() if ino in program.owned), file=sys.stderr)
     if program.dcp:
         print(f"{program.dcp.used} instructions for the coprocessor", file=sys.stderr)
     sys.exit(ended)

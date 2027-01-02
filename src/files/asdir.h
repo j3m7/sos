@@ -16,6 +16,10 @@
 #include "fs/fs.h"
 #include "fs/fs_backend.h"
 
+#ifdef SOS_PROGRAM
+fs_err_t files_may_pass(const char *dir);       // apps/tar/card.c
+#endif
+
 // FS_OK if the first `len` bytes of `typed`, from `cwd`, are a directory `who` may pass through,
 // else why not. Not inlined: the path and the fs_stat_t (296 bytes) are this frame's alone.
 static __attribute__((noinline, unused)) fs_err_t asdir_passes(const fs_cred_t *who,
@@ -32,7 +36,11 @@ static __attribute__((noinline, unused)) fs_err_t asdir_passes(const fs_cred_t *
         return err;
     if (st.kind != FS_KIND_DIR)
         return FS_NOTDIR;
+#ifdef SOS_PROGRAM                      // it doesn't know its groups: SOS says
+    return files_may_pass(dir);
+#else
     return fs_access_ok(who, st.uid, st.gid, st.mode, true, FS_ACC_X) ? FS_OK : FS_ACCES;
+#endif
 }
 
 // Whether every ".." in `typed` can be followed: what stands left of it must be a directory `who`

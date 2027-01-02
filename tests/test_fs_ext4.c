@@ -187,6 +187,7 @@ static void card_fails_writes(void) {
 
 static void card_works(void) {
     rd.fail_write_from = rd.fail_write_count = 0;
+    rd.fail_read_from = rd.fail_read_count = 0;
 }
 
 // While read-only: the calls that write are FS_ROFS and change nothing.
@@ -3147,6 +3148,289 @@ TEST(close_as_on_a_card_that_fails_leaves_the_mode) {
     }
 }
 
+static void heap_leaves(size_t left);
+
+// --- the card's open write -------------------------------------------------------------------
+//
+// The card's driver leaves a write open behind its last block, until a write elsewhere or its sync
+// ends it (a read does not always get to the card). What is in it may be lost with the power.
+static struct { uint64_t sector; uint32_t count; uint8_t *was; } open_w[256];
+static unsigned open_n;
+static uint64_t open_end;
+static unsigned commit_blocks;              // of the journal, seen
+
+static void open_write_ends(void) {
+    while (open_n)
+        free(open_w[--open_n].was);
+}
+
+static void watch_open_write(void *ctx, uint64_t sector, uint32_t count, const void *buf) {
+    (void)ctx;
+    static const uint8_t commit[8] = { 0xc0, 0x3b, 0x39, 0x98, 0, 0, 0, 2 };
+    commit_blocks += !memcmp(buf, commit, sizeof commit);
+    if (sector != open_end || open_n == sizeof open_w / sizeof open_w[0])
+        open_write_ends();
+    open_end = sector + count;
+    open_w[open_n].sector = sector;
+    open_w[open_n].count = count;
+    CHECK((open_w[open_n].was = malloc(count * 512u)) != NULL);
+    memcpy(open_w[open_n++].was, rd.image + sector * 512, count * 512u);    // before it lands
+}
+
+static void power_cut_in_the_open_write(void) {
+    rd.on_write = NULL;
+    CHECK(open_n > 0);
+    for (unsigned i = open_n; i--;)
+        memcpy(rd.image + open_w[i].sector * 512, open_w[i].was, open_w[i].count * 512u);
+    open_write_ends();
+    power_cut();
+}
+
+static fs_err_t by_age(void) {
+    bool more;
+    ticks_now += 5000;
+    return fs_background(&more);
+}
+static fs_err_t by_close(void) { return write_file("/closed", big, 100); }
+static fs_err_t by_replace(void) { return fs_rename(&FS_USER, "/new", "/old", FS_RENAME_REPLACE); }
+static fs_err_t by_a_call_that_doesnt_join(void) {
+    fs_err_t err = cut_to("/keep", 50);
+    cut_close();
+    return err;
+}
+
+// Whatever commits a group, the group outlives the open write, without the driver's sync: what
+// lwext4 writes after each commit, elsewhere, has ended the commit's own. With little in the group
+// and with much; the log is empty before the first commit and not before the next.
+TEST(a_commit_outlives_the_open_write) {
+    static const struct {
+        const char *name;
+        fs_err_t (*run)(void);
+        fs_ext4_group_mode_t mode;
+    } ways[] = {
+        { "its age", by_age, FS_EXT4_GROUP_SYNC },
+        { "a close", by_close, FS_EXT4_GROUP_CLOSE },
+        { "a replace", by_replace, FS_EXT4_GROUP_SYNC },
+        { "a call that doesn't join", by_a_call_that_doesnt_join, FS_EXT4_GROUP_SYNC },
+    };
+    fill_big();
+    for (size_t w = 0; w < sizeof ways / sizeof ways[0]; w++)
+        for (int much = 0; much < 2; much++)
+            for (int again = 0; again < 2; again++) {
+                setup_grouped(FS_EXT4_GROUP_SYNC, 256, 64);
+                CHECK_EQ(write_file("/keep", big, 100), FS_OK);
+                CHECK_EQ(write_file("/old", big, 5000), FS_OK);
+                CHECK_EQ(write_file("/new", big, 7000), FS_OK);
+                CHECK_EQ(fs_sync_all(), FS_OK);
+                if (!again) {                   // a new mount: the log is empty
+                    fs_unmount();
+                    mount_or_die();
+                }
+                CHECK_EQ(fs_set_mode(&FS_USER, "/keep", 0600), FS_OK);
+                for (int i = 0; much && i < 10; i++) {
+                    char name[16];
+                    snprintf(name, sizeof name, "/d%d", i);
+                    CHECK_EQ(fs_mkdir(&FS_USER, name), FS_OK);
+                }
+                CHECK(ext4_trans_group_blocks("/") > 0);
+                fs_ext4_group_set(&(fs_ext4_group_t){ ways[w].mode, 256, FS_EXT4_GROUP_MS, 64 });
+                unsigned f = flushes;
+                open_end = commit_blocks = 0;
+                rd.on_write = watch_open_write;
+                CHECK_EQ(ways[w].run(), FS_OK);
+                CHECK(commit_blocks > 0);
+                CHECK_EQ(flushes, f);
+                power_cut_in_the_open_write();
+                fs_stat_t st;
+                CHECK_EQ(fs_stat(&FS_USER, "/keep", &st), FS_OK);
+                bool kept = st.mode == 0600 && (!much || (exists("/d0") && exists("/d9")));
+                if (ways[w].run == by_close)
+                    kept = kept && holds("/closed", 100);
+                if (ways[w].run == by_replace)
+                    kept = kept && holds("/old", 7000);
+                if (ways[w].run == by_a_call_that_doesnt_join)
+                    kept = kept && holds("/keep", 50);      // its own commit, after the group's
+                if (!kept)
+                    printf("  committed by %s, %s, %s: lost\n", ways[w].name,
+                           much ? "much" : "little", again ? "again" : "the first");
+                CHECK(kept);
+                fs_unmount();
+                CHECK_EQ(fsck(), 0);
+            }
+}
+
+// --- a replace in the open group -------------------------------------------------------------
+
+static fs_err_t over(const char *from, const char *to) {
+    return fs_rename(&FS_USER, from, to, FS_RENAME_REPLACE);
+}
+
+// The removal directory is there (the first replace makes it, a transaction of its own), /older and
+// /state are on the card, and a group is open with /g and the new file.
+static void setup_replace(void) {
+    setup_default();
+    fill_big();
+    CHECK_EQ(write_file("/older", big, 10), FS_OK);
+    CHECK_EQ(write_file("/part", big, 9000), FS_OK);
+    CHECK_EQ(over("/part", "/older"), FS_OK);
+    CHECK_EQ(write_file("/state", big, 5000), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    CHECK_EQ(write_file("/g", big, 3000), FS_OK);
+    CHECK_EQ(write_file("/part", big, 7000), FS_OK);
+    CHECK(ext4_trans_group_blocks("/") > 0);
+}
+
+// One commit before the answer, with what was in the group; the removal in the next group, which
+// goes to the card before the next call that may allocate: a create, or another replace.
+TEST(a_replace_is_one_commit) {
+    setup_replace();
+    uint32_t c = commits();
+    CHECK_EQ(over("/part", "/state"), FS_OK);
+    CHECK_EQ(commits(), c + 1);
+    power_cut();
+    CHECK(holds("/state", 7000) && holds("/g", 3000) && !exists("/part"));
+    // Saves without a pause: two commits each.
+    for (int i = 0; i < 2; i++) {
+        CHECK_EQ(write_file("/part", big, 7000), FS_OK);
+        CHECK_EQ(over("/part", "/state"), FS_OK);
+    }
+    c = commits();
+    for (int i = 0; i < 10; i++) {
+        CHECK_EQ(write_file("/part", big, 7000), FS_OK);
+        CHECK_EQ(commits(), c + 1);
+        CHECK_EQ(over("/part", "/state"), FS_OK);
+        CHECK_EQ(commits(), c + 2);
+        c += 2;
+    }
+    // Two replaces with no create between.
+    CHECK_EQ(write_file("/one", big, 100), FS_OK);
+    CHECK_EQ(write_file("/two", big, 200), FS_OK);
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    c = commits();
+    CHECK_EQ(over("/one", "/state"), FS_OK);
+    CHECK_EQ(commits(), c + 1);
+    CHECK_EQ(over("/two", "/state"), FS_OK);
+    CHECK_EQ(commits(), c + 3);
+    power_cut();
+    CHECK(holds("/state", 200));
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// The old file's removal is refused (its flags forbid it): the save stands, with what was in the
+// group, and the card stays writable.
+TEST(a_replaced_file_that_cant_be_removed) {
+    setup_replace();
+    CHECK_EQ(fs_sync_all(), FS_OK);
+    inode_edit("/state", EXT4_INODE_FLAG_IMMUTABLE, NULL);
+    CHECK_EQ(write_file("/g2", big, 3000), FS_OK);          // the group it joins
+    CHECK(ext4_trans_group_blocks("/") > 0);
+    CHECK_EQ(over("/part", "/state"), FS_OK);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    power_cut();
+    CHECK(holds("/state", 7000) && holds("/g2", 3000) && holds("/older", 9000));
+    CHECK_EQ(write_file("/after", big, 100), FS_OK);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+}
+
+// lwext4 asks the time as it changes a directory: the cache's clean blocks given back there, as a
+// short heap does in the middle of a call, so that what the call needs next is read again.
+static fs_time_t now_and_trim(void) {
+    ext4_cache_trim("/", false);
+    return fs_time_s(1700000000);
+}
+
+// Each card write, then each read, of a replace fails in turn. After the next mount there is the old
+// file or the new one, whole. Where the old one stands because the call failed partway, the open
+// group went with it, and nothing older.
+TEST(a_replace_that_fails_partway_takes_the_open_group) {
+    static const char *const from = "/from/part", *const to = "/to/state";
+    setup_replace();
+    CHECK_EQ(fs_mkdir(&FS_USER, "/from"), FS_OK);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/to"), FS_OK);
+    for (int i = 0; i < 400; i++) {
+        char name[64];
+        snprintf(name, sizeof name, "/%s/a-name-of-some-length-%03d", i & 1 ? "from" : "to", i);
+        CHECK_EQ(write_file(name, "", 0), FS_OK);
+    }
+    CHECK_EQ(write_file(to, big, 5000), FS_OK);
+    fs_unmount();
+    uint8_t *card = malloc(IMAGE_BYTES);
+    CHECK(card);
+    memcpy(card, rd.image, IMAGE_BYTES);
+    for (int reads = 0; reads < 2; reads++) {
+        unsigned ro_cases = 0, refused = 0, with_group = 0, k = 1;
+        for (bool met = true; met; k++) {
+            memcpy(rd.image, card, IMAGE_BYTES);
+            fs_ext4_device_t d = device(test_params);
+            d.now = now_and_trim;
+            fs_ext4_attach(&d);
+            mount_or_die();
+            CHECK_EQ(write_file("/g2", big, 3000), FS_OK);          // the open group
+            CHECK_EQ(write_file(from, big, 7000), FS_OK);
+            CHECK(ext4_trans_group_blocks("/") > 0);
+            ext4_cache_trim("/", true);
+            uint64_t *at = reads ? &rd.reads : &rd.writes, first = *at + k;
+            *(reads ? &rd.fail_read_from : &rd.fail_write_from) = first;
+            *(reads ? &rd.fail_read_count : &rd.fail_write_count) = 1;
+            fs_err_t err = over(from, to);
+            met = *at >= first;
+            card_works();
+            bool lost = fs_ext4_read_only() != FS_EXT4_WRITABLE;
+            fs_ext4_group_stats_t g = fs_ext4_group_stats();
+            if (!lost)                          // refused: the group is still there
+                CHECK_EQ(fs_sync_all(), FS_OK);
+            power_cut();
+            CHECK(holds("/older", 9000));
+            bool was = holds(to, 5000), is = holds(to, 7000);
+            CHECK(was != is);
+            CHECK(err != FS_OK || is);
+            CHECK(holds("/g2", 3000) == !(lost && was));
+            if (met) {
+                ro_cases += lost;
+                refused += !lost && err != FS_OK;
+                if (lost && was) {
+                    with_group++;
+                    CHECK(g.lost_changes > 0 && g.lost_bytes == 10000);     // decision 45
+                }
+            }
+            fs_unmount();
+            CHECK_EQ(fsck(), 0);
+        }
+        printf("  %s: %u fail, read-only %u, refused %u; the open group lost %u\n",
+               reads ? "reads" : "writes", k - 2, ro_cases, refused, with_group);
+        CHECK(with_group > 0);
+    }
+    free(card);
+}
+
+// On a heap short of any length, a group open: saved, or refused with the card writable and nothing
+// of the group lost (a refused replace may have committed it).
+TEST(a_replace_on_a_short_heap) {
+    unsigned saved = 0, refused = 0, joined = 0;
+    for (size_t left = 1024; left < 200 * 1024; left += 2048) {
+        setup_replace();
+        uint32_t c = commits();
+        heap_leaves(left);
+        fs_err_t err = over("/part", "/state");
+        heap_has_all();
+        CHECK(err == FS_OK || err == FS_NOMEM);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        saved += err == FS_OK;
+        refused += err != FS_OK;
+        joined += err == FS_OK && commits() == c + 1;
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        power_cut();
+        CHECK(holds("/g", 3000) && holds("/older", 9000));
+        CHECK(holds("/state", err == FS_OK ? 7000 : 5000));
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+    }
+    printf("  saved %u, refused %u\n", saved, refused);
+    CHECK(saved && refused && joined);
+}
+
 // Deletes share a group; a group that holds what they freed is committed before a call that
 // may allocate, so that nothing is written into blocks the card still gives to the deleted.
 TEST(freed_blocks_wait_for_their_commit) {
@@ -3606,7 +3890,6 @@ TEST(small_calls_share_commits) {
     CHECK_EQ(fsck(), 0);
 }
 
-static void heap_leaves(size_t left);
 
 // 40 directories renamed: the card reads it took. Between the calls lwext4 stays in its budget.
 static uint64_t renames_read(size_t heap) {
@@ -6098,6 +6381,45 @@ TEST(a_move_to_the_removal_directory_needs_no_more_than_is_held) {
     large_card_done(small);
 }
 
+// A replace that joins an open group, the same: with the commit at its end.
+TEST(a_replace_in_a_group_needs_no_more_than_is_held) {
+    ramdisk_t small = card_of(60ull << 30);
+    fs_ext4_group_set(&(fs_ext4_group_t){ FS_EXT4_GROUP_SYNC, 4096, FS_EXT4_GROUP_MS, 64 });
+    CHECK_EQ(fs_mkdir(&FS_USER, "/p"), FS_OK);
+    CHECK_EQ(write_file("/p/a", "a", 1), FS_OK);
+    CHECK_EQ(write_file("/p/b", "b", 1), FS_OK);
+    CHECK_EQ(over("/p/a", "/p/b"), FS_OK);          // makes the removal directory
+    scatter_rand = 79;
+    scatter_apart = 1;
+    scatter = true;
+    unsigned failed = 0, joined = 0;
+    for (unsigned i = 0; i < 800 && !failed; i++) {
+        ramdisk_heap_closes = false;
+        ramdisk_heap = 0;
+        CHECK_EQ(write_file("/p/old", big, 4 * 4096), FS_OK);       // stays in the removal directory
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        CHECK_EQ(write_file("/p/new", big, 2 * 4096), FS_OK);
+        CHECK(ext4_trans_group_blocks("/") > 0);
+        uint32_t c = commits();
+        ramdisk_heap_closes = true;
+        fs_err_t e = over("/p/new", "/p/old");
+        joined += commits() == c + 1;
+        failed += e != FS_OK;
+        if (failed)
+            printf("  call %u: %s, read-only %d\n", i, fs_strerror(e), (int)fs_ext4_read_only());
+    }
+    ramdisk_heap_closes = scatter = false;
+    ramdisk_heap = 0;
+    scatter_apart = 0;
+    CHECK_EQ(failed, 0u);
+    printf("  %u of 800 joined\n", joined);
+    CHECK(joined > 700);
+    CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+    fs_unmount();
+    CHECK_EQ(fsck(), 0);
+    large_card_done(small);
+}
+
 // A small directory without an index, as Linux makes them: a mkdir with room for its name
 // there asks for no more than in one with an index.
 TEST(a_directory_without_an_index_asks_for_no_more) {
@@ -6164,6 +6486,44 @@ TEST(a_removal_in_the_call_needs_no_more_than_is_held) {
     fs_unmount();
     CHECK_EQ(fsck(), 0);
     large_card_done(small);
+}
+
+// The same of a file that is replaced, in as many block groups as go in the call: it is removed
+// there, in the group after the replace's.
+TEST(a_replaced_files_removal_needs_no_more_than_is_held) {
+    unsigned removed = 0;
+    for (unsigned blocks = 1; blocks <= 8; blocks++) {
+        ramdisk_t small = card_of(60ull << 30);
+        CHECK_EQ(write_file("/a", "a", 1), FS_OK);
+        CHECK_EQ(write_file("/b", "b", 1), FS_OK);
+        CHECK_EQ(over("/a", "/b"), FS_OK);              // makes the removal directory
+        scatter_rand = 78 + blocks;
+        scatter_apart = 1;
+        write_scattered("/old", blocks);
+        CHECK_EQ(write_file("/new", "new", 3), FS_OK);
+        CHECK_EQ(fs_sync_all(), FS_OK);
+        ext4_mem_set_budget(64u * 1024u);
+        ext4_cache_trim("/", true);
+        ramdisk_heap_closes = true;
+        fs_err_t e = over("/new", "/old");
+        ramdisk_heap_closes = false;
+        ramdisk_heap = 0;
+        char left[300];
+        first_queued(left, sizeof left);
+        printf("  %u blocks apart: %s, read-only %d, %s\n", blocks, fs_strerror(e),
+               (int)fs_ext4_read_only(), left[0] ? "left to the background" : "removed");
+        removed += !left[0];
+        CHECK_EQ(e, FS_OK);
+        CHECK_EQ(fs_ext4_read_only(), FS_EXT4_WRITABLE);
+        fs_stat_t st;
+        CHECK(fs_stat(&FS_USER, "/old", &st) == FS_OK && st.size == 3);
+        scatter_apart = 0;
+        ext4_mem_set_budget(0);
+        fs_unmount();
+        CHECK_EQ(fsck(), 0);
+        large_card_done(small);
+    }
+    CHECK(removed >= 2);
 }
 
 // The background's steps of a long scattered file, and its last, which frees the extent tree.
@@ -6982,6 +7342,11 @@ TEST_MAIN(
     RUN(close_as_is_lost_or_kept_with_the_files_group);
     RUN(close_as_on_a_card_that_fails_leaves_the_mode);
     RUN(freed_blocks_wait_for_their_commit);
+    RUN(a_commit_outlives_the_open_write);
+    RUN(a_replace_is_one_commit);
+    RUN(a_replaced_file_that_cant_be_removed);
+    RUN(a_replace_that_fails_partway_takes_the_open_group);
+    RUN(a_replace_on_a_short_heap);
     RUN(staged_file_is_whole_or_absent);
     RUN(a_lost_group_is_counted);
     RUN(grouped_readonly_close_of_written_handle);
@@ -7006,8 +7371,10 @@ TEST_MAIN(
     RUN(a_directory_whose_flags_forbid_it_is_not_removed);
     RUN(sparse_files_are_removed_whole);
     RUN(a_move_to_the_removal_directory_needs_no_more_than_is_held);
+    RUN(a_replace_in_a_group_needs_no_more_than_is_held);
     RUN(a_directory_without_an_index_asks_for_no_more);
     RUN(a_removal_in_the_call_needs_no_more_than_is_held);
+    RUN(a_replaced_files_removal_needs_no_more_than_is_held);
     RUN(a_background_removal_needs_no_more_than_is_held);
     RUN(a_large_directory_grows_in_what_is_held_create);
     RUN(a_large_directory_grows_in_what_is_held_rename);

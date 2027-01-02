@@ -44,7 +44,7 @@ enum {
     SOS_CALL_READDIR = 21,              // directory, to, bytes: how many, 0 at the end
     SOS_CALL_CLOSEDIR = 22,             // directory
     SOS_CALL_MKDIR_STAT = 23,           // path, mode | bytes << 16, to: as MKDIR, and the new directory's sos_stat_t; how many bytes
-    SOS_CALL_UNLINK_IF = 24,            // path of a file, sos_file_is_t; its bytes in r3: as UNLINK, if the name still leads to that file
+    SOS_CALL_UNLINK_IF = 24,            // path of a file, sos_file_is_t or sos_file_same_t; its bytes in r3: as UNLINK, if the name still leads to that file
     SOS_CALL_TAKE_PERM = 25,            // path of an unfinished file of this program's, closed; a file it has open; 0 or SOS_PERM_SAME:
                                         // the first takes the second's mode without write permission for group and others, and a group that isn't the
                                         // user's own gets no more than others; for root's program its owner and group too. SOS_PERM_SAME: the mode as
@@ -129,6 +129,14 @@ typedef struct {
 typedef struct {
     uint32_t ino, gen, card;            // a card of 0 is refused
 } sos_file_is_t;
+// ... and it is as that stat found it: for a command that deletes what it has read, as it may be written to once it is closed.
+typedef struct {
+    uint32_t ino, gen, card;
+    uint32_t mtime_nsec;
+    int64_t mtime;
+    uint64_t size;
+} sos_file_same_t;
+_Static_assert(offsetof(sos_file_same_t, mtime_nsec) == sizeof(sos_file_is_t) && sizeof(sos_file_same_t) == 32, "a promise to programs");
 
 // What a readdir gives: entries one after another, each `bytes` long (a multiple of 4), its name
 // with a zero byte `name_at` bytes from its start (new fields come before the name). There is no

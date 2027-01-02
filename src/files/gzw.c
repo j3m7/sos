@@ -40,6 +40,12 @@ bool gzw_init(gzw_t *w, int level) {
     w->z.zfree = gz_zfree;
     if (level < 1 || level > 9)
         return fail(w, "bad level");
+#ifdef GZW_LARGE_BEST                   // the program gzip (apps/gzip): -9 has gzip's whole window of 32 KB, if there is room
+    if (level == 9 && deflateInit2(&w->z, level, Z_DEFLATED, MAX_WBITS + 16, gzw_mem_level(), Z_DEFAULT_STRATEGY) == Z_OK) {
+        w->inited = true;
+        return true;
+    }
+#endif
     if (deflateInit2(&w->z, level, Z_DEFLATED, gzw_window_bits() + 16, gzw_mem_level(),
                      Z_DEFAULT_STRATEGY) != Z_OK)
         return fail(w, "out of memory");

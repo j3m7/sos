@@ -3765,6 +3765,38 @@ TEST(cp_r_stops_at_a_full_card) {
     CHECK(!card_has("/t/a.part") && !card_has("/t/d/b.part") && !card_has("/t/d/big.part"));
 }
 
+// The input of gzip and gunzip goes if it is the file that was read, and as it was then.
+TEST(a_file_is_removed_only_as_it_was_seen) {
+    for (int what = 0; what < 6; what++) {
+        setup();
+        const fs_time_t then = { 1700000000, 5 };
+        CHECK_EQ(fs_mem_put("/in", "text", 4), FS_OK);
+        CHECK_EQ(fs_set_times(&FS_SYSTEM, "/in", then), FS_OK);
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_ROOT, "/in", &st), FS_OK);
+        const files_seen_t seen = { st.id, st.size, st.mtime };
+        fs_time_t date = then;
+        switch (what) {
+        case 1:                             // longer, of the same date
+            CHECK_EQ(fs_mem_put("/in", "text and more", 13), FS_OK);
+            break;
+        case 2: date.sec++; break;           // another text as long
+        case 3: date.nsec++; break;
+        case 4:                             // another file, as long and of the same date
+            CHECK_EQ(fs_rename(&FS_ROOT, "/in", "/away", 0), FS_OK);
+            CHECK_EQ(fs_mem_put("/in", "TEXT", 4), FS_OK);
+            break;
+        case 5:
+            CHECK_EQ(fs_rename(&FS_ROOT, "/in", "/away", 0), FS_OK);
+            break;
+        }
+        if (what != 5)
+            CHECK_EQ(fs_set_times(&FS_SYSTEM, "/in", date), FS_OK);
+        CHECK_EQ(files_remove_same(&FS_ROOT, "/in", &seen), what == 0 ? FS_OK : what == 5 ? FS_NOENT : FS_REVOKED);
+        CHECK_EQ(fs_stat(&FS_ROOT, "/in", &st), what == 0 || what == 5 ? FS_NOENT : FS_OK);
+    }
+}
+
 TEST_MAIN(
     RUN(a_recursive_change_is_worked_out_from_what_is_there);
     RUN(chmod_changes_a_directory_it_cant_open);
@@ -3874,4 +3906,5 @@ TEST_MAIN(
     RUN(cp_r_stopped_at_any_step_leaves_whole_files);
     RUN(cp_r_has_the_walks_limits_and_the_paths);
     RUN(cp_r_stops_at_a_full_card);
+    RUN(a_file_is_removed_only_as_it_was_seen);
 )

@@ -1245,6 +1245,45 @@ TEST(a_file_goes_only_if_it_is_still_that_one) {
     CHECK_EQ(unlink_if("", is), -SOS_ENOENT);
 }
 
+// ... and, asked for it, if nobody has written to it since.
+TEST(a_file_goes_only_if_it_is_as_it_was_read) {
+    for (int what = 0; what < 7; what++) {
+        setup_pub(&ALICE);
+        CHECK_EQ(c_open("f", SOS_O_WRONLY | SOS_O_CREAT | SOS_O_EXCL, 0600), 3);
+        CHECK_EQ(c_close(3), 0);
+        CHECK_EQ(fs_mem_put("/pub/f", "text", 4), FS_OK);
+        fs_time_t was = { 1700000000, 5 };
+        CHECK_EQ(fs_set_times(&FS_SYSTEM, "/pub/f", was), FS_OK);
+        sos_stat_t st = { 0 };
+        CHECK_EQ(c_open("f", SOS_O_RDONLY, 0), 3);
+        CHECK_EQ(serve(SOS_CALL_FSTAT, 3, sizeof st, 0, 0, 0), sizeof st);
+        memcpy(&st, data, sizeof st);
+        CHECK_EQ(c_close(3), 0);
+        sos_file_same_t is = { st.ino, st.gen, st.card, st.mtime_nsec, st.mtime, st.size };
+        int32_t want = -SOS_ESTALE;
+        switch (what) {
+        case 0: want = 0; break;
+        case 1:                                 // longer, and the date put back
+            CHECK_EQ(fs_mem_put("/pub/f", "text and more", 13), FS_OK);
+            CHECK_EQ(fs_set_times(&FS_SYSTEM, "/pub/f", was), FS_OK);
+            break;
+        case 2: was.nsec++; CHECK_EQ(fs_set_times(&FS_SYSTEM, "/pub/f", was), FS_OK); break;     // another text as long
+        case 3: was.sec++; CHECK_EQ(fs_set_times(&FS_SYSTEM, "/pub/f", was), FS_OK); break;
+        case 4: is.card++; break;
+        case 5: is.gen++; break;
+        case 6: is.card = 0; want = -SOS_EINVAL; break;
+        }
+        memcpy(data, "f", 1);
+        memcpy(data + 1, &is, sizeof is);
+        CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 1, 0, 0, 0, 1 + sizeof is), want);
+        CHECK_EQ(is_there("/pub/f"), want != 0);
+        for (uint32_t n = 0; n < 40; n++)
+            if (n != sizeof(sos_file_is_t) && n != sizeof is)
+                CHECK_EQ(serve(SOS_CALL_UNLINK_IF, 1, 0, 0, 0, 1 + n), -SOS_EINVAL);
+        ends();
+    }
+}
+
 // What the built-in gzip gives its output: fs_take_perm(). Private until then, and by the open file, whatever its name leads to.
 TEST(a_file_takes_the_mode_and_owner_of_an_open_one) {
     static const struct { const fs_cred_t *who; unsigned mode; uint16_t uid, gid; unsigned want, same; } S[] = {
@@ -1443,6 +1482,7 @@ TEST_MAIN(
     RUN(a_rename_that_takes_the_permissions_of_a_file);
     RUN(a_directory_is_finished_only_if_it_is_still_that_one);
     RUN(a_file_goes_only_if_it_is_still_that_one);
+    RUN(a_file_goes_only_if_it_is_as_it_was_read);
     RUN(a_file_takes_the_mode_and_owner_of_an_open_one);
     RUN(a_mode_that_only_loses_bits);
     RUN(hostile_looks_and_changes);

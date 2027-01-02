@@ -120,9 +120,9 @@ static int card_now(uint32_t *in) {
     return r;
 }
 
-// That file, and no other that has come to its name.
+// That file as it was seen, and no other that has come to its name.
 static int removes(const char *path, const seen_t *known) {
-    sos_file_is_t is = { known->ino, known->gen, known->card };
+    sos_file_same_t is = { known->ino, known->gen, known->card, known->nsec, known->sec, known->size };
     return sos_call(SOS_CALL_UNLINK_IF, (int)path, (int)strlen(path), (int)&is, sizeof is);
 }
 
@@ -388,7 +388,10 @@ int main(int argc, char **argv) {
         return fputs("usage: edit <file>\n", stderr), 2;
     name = argv[1];
     base = last_of(name);
-    if (sos_call(SOS_CALL_TAKE_PERM, (int)"/", 1, -1, 0) == -SOS_ENOSYS)
+    // An SOS that came before the longer form of this call doesn't know the form, or not the call; for the newest it is another file.
+    sos_file_same_t none = { .card = 1 };
+    int knows = sos_call(SOS_CALL_UNLINK_IF, (int)"/", 1, (int)&none, sizeof none);
+    if (knows == -SOS_ENOSYS || knows == -SOS_EINVAL)
         return fails("this SOS is too old for it: a save wouldn't work");
     size_t n = strlen(name);
     if (n >= PATH_MAX)
