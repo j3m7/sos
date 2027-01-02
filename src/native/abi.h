@@ -77,6 +77,10 @@ enum {
     // SOS_CALL_POLL waits for that; SOS_CALL_CLOSE ends it if it still runs. So does the end of the screen or the program.
     SOS_CALL_RUN = 50,
     SOS_CALL_RUN_INFO = 51,             // handle, to, bytes (sos_run_info_t): how many
+    // As SOS_CALL_RANDOM (net/progconn_abi.h), for a key or a secret that is to last: first SOS looks at its own checks of random numbers
+    // and ciphers and takes fresh bits from the chip. -SOS_EIO: one of them failed (`health` says which). Then make no key, and don't
+    // take SOS_CALL_RANDOM's in its place, which doesn't look.
+    SOS_CALL_RANDOM_KEY = 52,           // to, bytes: how many, SOS_RANDOM_MAX at most
 };
 #define SOS_HEAP_ASKS 0xc1ea20adu       // no address in any memory, so that nobody says it by chance
 #define SOS_PROGRESS_MAX 160u

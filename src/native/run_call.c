@@ -201,6 +201,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         }
         return l;
     case SOS_CALL_RANDOM:
+    case SOS_CALL_RANDOM_KEY:
         return into(mem, by_number(number, cut(a[1]), 0), a[0], a[1]);
     default:
         return answer(-SOS_ENOSYS);

@@ -21,6 +21,7 @@
 #include "core/core1_box_chip.h"
 #include "core/core1_mem.h"
 #include "core/core1_places.h"
+#include "core/health.h"
 #include "core/heap.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -847,7 +848,7 @@ static const char *call_name(prog_t *p) {
         [SOS_CALL_SCREEN_DRAW] = "screen draw", [SOS_CALL_SCREEN_KEY] = "screen key",
         [SOS_CALL_SCREEN_CLOSE] = "screen close", [SOS_CALL_CONNECT] = "connect", [SOS_CALL_START_TLS] = "start tls",
         [SOS_CALL_CONN_INFO] = "conn info", [SOS_CALL_POLL] = "poll", [SOS_CALL_SECRET_SEND] = "secret send",
-        [SOS_CALL_RANDOM] = "random",
+        [SOS_CALL_RANDOM] = "random", [SOS_CALL_RANDOM_KEY] = "random key",
     };
     if (p->req.number == SOS_CALL_READ && p->req.arg[0] == 0)
         return "input";
@@ -963,9 +964,9 @@ static int32_t open_secret(void *of, const char *name, const char *host, uint16_
 
 // The calls on connections; false: not one. One that waits stays the request being served.
 static bool serve_conns(prog_t *p) {
-    if (p->req.number == SOS_CALL_RANDOM) {
+    if (p->req.number == SOS_CALL_RANDOM || p->req.number == SOS_CALL_RANDOM_KEY) {
         uint32_t n = p->req.arg[0] < SOS_RANDOM_MAX ? p->req.arg[0] : SOS_RANDOM_MAX;
-        bool ok = random_bytes(NULL, p->aside->data, n);
+        bool ok = (p->req.number == SOS_CALL_RANDOM || !health_keys_ready(HEALTH_GATE_KEYS)) && random_bytes(NULL, p->aside->data, n);
         answered(p, ok ? (int32_t)n : -SOS_EIO, ok ? n : 0);
         return true;
     }

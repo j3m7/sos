@@ -43,6 +43,7 @@
 #include "shell/keys.h"
 #include "time/timesync.h"
 
+#include "core/health.h"
 #include "core/random.h"
 #include "core/runid.h"
 #include "core/secrets.h"
@@ -3403,6 +3404,14 @@ TEST(screen_stops) {
     nothing_held();
 }
 
+static unsigned keys_asked;
+static const char *keys_not_ready;
+const char *health_keys_ready(uint32_t gates) {
+    CHECK_EQ(gates, HEALTH_GATE_KEYS);
+    keys_asked++;
+    return keys_not_ready;
+}
+
 static bool no_random;
 bool random_bytes(void *ctx, uint8_t *to, size_t len) {
     (void)ctx;
@@ -3495,7 +3504,18 @@ TEST(connections) {
     no_random = true;
     r = call(SOS_CALL_RANDOM, 10, 0, NULL);
     CHECK(r.value == -SOS_EIO && !r.len);
+    r = call(SOS_CALL_RANDOM_KEY, 10, 0, NULL);
+    CHECK(r.value == -SOS_EIO && !r.len);
     no_random = false;
+    CHECK_EQ(keys_asked, 1);            // RANDOM doesn't ask
+    r = call(SOS_CALL_RANDOM_KEY, 1000, 0, NULL);
+    CHECK(r.value == 256 && r.len == 256 && t->aside->data[255] == 0x5a);
+    keys_not_ready = "trng";            // the check failed: nothing, though there would be numbers
+    memset(t->aside->data, 0, 32);
+    r = call(SOS_CALL_RANDOM_KEY, 32, 0, NULL);
+    CHECK(r.value == -SOS_EIO && !r.len && !t->aside->data[0] && keys_asked == 3);
+    CHECK_EQ(call(SOS_CALL_RANDOM, 32, 0, NULL).value, 32);
+    keys_not_ready = NULL;
     core1_ends(NATIVE_EXITED, 0);       // left open
     while (step(false)) {}
     CHECK_EQ(fake_tls_opened, 1);

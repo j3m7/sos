@@ -31,6 +31,7 @@ step 2), not assumed.
 | 44 | `POLL` | list, how many, ms | how many are ready, 0 when the time is over |
 | 45 | `SECRET_SEND` | `sos_secret_send_t`, its bytes | 0 once it is taken; `POLL` says when it is out |
 | 46 | `RANDOM` | to, bytes (256 at most) | how many |
+| 52 | `RANDOM_KEY` | to, bytes (256 at most) | how many: for a key that is to last. `-SOS_EIO`, and no bytes, when a health check of the random numbers or ciphers failed; `RANDOM` doesn't look |
 
 `READ`, `WRITE` and `CLOSE` are the ones there are. The numbers follow the screen's (37 to 40). They were
 provisional, in test builds only, until the IRC client and the mail program were written over them (`START_TLS` only the

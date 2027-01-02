@@ -723,8 +723,8 @@ host's wolfCrypt by `tests/test_selftest.c`).
   `rootsecret.c` stays pure), `secure`'s root secret (`secure_board.c`'s random source), the
   owner secret and the sealing of the configuration (`settings.c`; the reason
   `settings_change()` returns names the check), the console password's salt, the host key
-  (`hostkey.c`, asked again once the gate opens), and an encrypted card format (`sdcard.c`,
-  before anything is written). On a fresh board whose root secret was refused, the console's
+  (`hostkey.c`, asked again once the gate opens), an encrypted card format (`sdcard.c`,
+  before anything is written), and a program that asks for random numbers for a key (`SOS_CALL_RANDOM_KEY`, `native/run_host.c`). On a fresh board whose root secret was refused, the console's
   rescue state names the check (`rootflash_refused_by()`) and allows `health`. Reading what is
   stored is never gated.
 - **Seed checks** (phase 1): `resets` (boot), `glitch`, `stack`, `heap` (with hysteresis:

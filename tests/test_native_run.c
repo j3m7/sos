@@ -25,7 +25,7 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 26, 29, 52, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 26, 29, 53, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
 }
@@ -114,6 +114,7 @@ TEST(asks) {
         { SOS_CALL_CONN_INFO, { 64, D, 9999 }, { 64, 4096 }, { { 0 } }, { D, 4096 } },
         { SOS_CALL_POLL, { END - 64, 8, 500 }, { 500 }, { { END - 64, 64 } }, { END - 64, 64 } },
         { SOS_CALL_RANDOM, { D, 9999 }, { 4096 }, { { 0 } }, { D, 4096 } },
+        { SOS_CALL_RANDOM_KEY, { D, 9999 }, { 4096 }, { { 0 } }, { D, 4096 } },
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
         native_look_t l = native_look(&MEM, S[i].number, S[i].a);
@@ -164,6 +165,7 @@ TEST(asks_with_bad_spans) {
         { SOS_CALL_CLOCK, 0, -1, true }, { SOS_CALL_HEAP, 0, -1, true }, { SOS_CALL_SCREEN_OPEN, 0, 1, true },
         { SOS_CALL_SCREEN_DRAW, 0, 1, false }, { SOS_CALL_SCREEN_KEY, 0, 1, true },
         { SOS_CALL_CONNECT, 0, 1, false }, { SOS_CALL_SECRET_SEND, 0, 1, false }, { SOS_CALL_CONN_INFO, 1, 2, true }, { SOS_CALL_RANDOM, 0, 1, true },
+        { SOS_CALL_RANDOM_KEY, 0, 1, true },
     };
     // The three whose numbers stand elsewhere.
     for (size_t k = 0; k < sizeof BAD / sizeof *BAD; k++) {

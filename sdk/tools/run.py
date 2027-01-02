@@ -882,6 +882,8 @@ class Program:
                 return -12
             self.asked += 1
             return self.opened(a[0])
+        if n == 52 and not os.environ.get("SOS_OLD"):       # for a key; FAIL=52:1:5 is a board whose check failed
+            return put(a[0], os.urandom(min(a[1], 256)))
         if n == 49 and not os.environ.get("SOS_OLD"):       # its output is cut: said at the end
             self.cut_output = True
             return 0
