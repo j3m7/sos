@@ -583,7 +583,7 @@ static void notes_change(void *of, const char *path) {
 static bool somebody_works_in(void *of, const char *path) {
     const prog_t *p = of;
     const char *who;
-    return rm_cwd_used(p->calls->who, NULL, path, &who) != NULL;
+    return rm_cwd_used_by_others(p->calls->who, path, &who) != NULL;
 }
 
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.

@@ -220,11 +220,12 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
 
 // A running make's (make.c's make_cwd_nth()).
 static const char *make_cwd;    // NULL: none
+static const shell_t *make_sh;
 
 const char *make_cwd_nth(unsigned i, const shell_t **s) {
     if (i || !make_cwd)
         return NULL;
-    *s = NULL;
+    *s = make_sh;
     return make_cwd;
 }
 
@@ -986,6 +987,36 @@ TEST(rm_r_refuses_a_working_directory_however_spelled) {
     card_end();
 }
 
+// A program's calls: root's isn't held up by where another user works, in a shell, a script or a make; a user's is, and root's by root.
+TEST(a_program_of_roots_passes_other_users_directories) {
+    card();
+    deep(2);
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    other.io = &io_ssh;
+    const char *who;
+    const fs_cred_t alice = {.uid = 1000, .gid = 1000};
+    others[0] = &other;
+    for (int root = 0; root < 2; root++) {
+        other.login_uid = root ? SHELL_UID_ROOT : 1000;
+        for (int k = 0; k < 3; k++) {
+            snprintf(other.cwd, sizeof(other.cwd), "%s", k ? "/" : "/t/d0");
+            script_cwd = k == 1 ? "/t/d0" : NULL;
+            script_sh = &other;
+            make_cwd = k == 2 ? "/t/d0" : NULL;
+            make_sh = &other;
+            CHECK_EQ(rm_cwd_used_by_others(&FS_ROOT, "/t", &who) != NULL, root);
+            CHECK(rm_cwd_used_by_others(&alice, "/t", &who) != NULL);
+            CHECK(rm_cwd_used(&FS_ROOT, NULL, "/t", &who) != NULL);     // rm and mv: as ever
+            CHECK(!rm_cwd_used_by_others(&alice, "/long_directory_name", &who));
+        }
+    }
+    others[0] = NULL;
+    script_cwd = make_cwd = NULL;
+    script_sh = make_sh = NULL;
+    card_end();
+}
+
 // A make works where it was started, whatever its shell does meanwhile.
 TEST(rm_r_refuses_a_running_makes_directory) {
     card();
@@ -1705,6 +1736,7 @@ TEST(rmdir_removes_empty_directories_only) {
 
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
+    RUN(a_program_of_roots_passes_other_users_directories);
     RUN(cp_to_a_254_character_name);
     RUN(long_names_are_never_cut_from_a_line);
     RUN(rm_r_deletes_a_tree);

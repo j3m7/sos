@@ -363,8 +363,8 @@ bool shell_output_piped(const shell_t *s) { (void)s; return out_pipe; }
 unsigned shell_width(shell_t *s) { (void)s; return 40; }
 void shell_term_ctl(shell_t *s, const char *seq) { shell_eprintf(s, "%s", seq); }
 static const char *worked_in;           // somebody's working directory
-const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *s, const char *path, const char **who) {
-    CHECK(cred && !s);
+const char *rm_cwd_used_by_others(const fs_cred_t *cred, const char *path, const char **who) {
+    CHECK(cred);
     *who = "ana";
     return worked_in && !strcmp(worked_in, path) ? "another shell's working directory is in it" : NULL;
 }
