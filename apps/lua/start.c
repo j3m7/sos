@@ -5,9 +5,10 @@
 // the libraries, as Lua as it comes does, and then sets three things:
 // - the collector starts sooner;
 // - `require` looks in the script's directory and in ~/lib too, as the firmware's Lua does (src/lua/lua_script.c);
-// - for root it loads only modules that nobody else can change, as there (src/files/untrusted.c).
+// - what root runs is root's alone: the script and its modules are files that nobody else can change (src/files/untrusted.c has the rule).
 // README.md has the reasons and the measurements.
 
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,18 +26,23 @@ static int may_be_root(void) {
     return !user || !*user || !strcmp(user, "root") || !strcmp(user, "nobody");
 }
 
+static const char the_file[] = "isn't root's, or group or others can write it";
+static const char no_card[] = "is on a card that isn't adopted, or root has no /root";
+static const char unseen[] = "can't be looked at";
+
 // How someone other than root can change the file, or put another in its place; NULL: nobody can. Once all of it is root's alone it stays
-// so until the file is opened. SOS follows no links.
+// so until the file is opened: only root could change that. The one exception is who still has it open for writing from before a chmod, and until
+// that is closed SOS opens it for nobody else. SOS follows no links.
 static const char *others_change(const char *file) {
     char path[PATH_MAX];
     struct stat st;
     // On a card that isn't adopted an owner says nothing. SOS tells a program only this of it: root has no $HOME there (files_home_dir()).
     if (!getenv("HOME"))
-        return "is on a card that isn't adopted, or root has no /root";
+        return no_card;
     if (!realpath(file, path) || stat(path, &st))
-        return "can't be looked at";
+        return unseen;
     if (st.st_uid || (st.st_mode & 022))
-        return "isn't root's, or group or others can write it";
+        return the_file;
     const char *why = "is in a directory that isn't root's alone";
     for (char *slash; (slash = strrchr(path, '/')) && path[1]; why = "is below a directory that isn't root's alone") {
         slash[slash == path] = '\0';
@@ -77,8 +83,31 @@ static void look_in(lua_State *L, const char *dir) {
     lua_concat(L, 2);
 }
 
+// The script's file that the command line names, or NULL. "-" is what is piped in, but for `lua -- -`: lua.c's handle_script().
+static const char *script_file(char **argv, int script) {
+    return script > 0 && (strcmp(argv[script], "-") || !strcmp(argv[script - 1], "--")) ? argv[script] : NULL;
+}
+
+// The script that root starts, by the rule for its modules, before -e and -l run anything. The firmware's Lua refuses one in root's schedule
+// and warns about one that is typed; which of the two it is, a program can't tell, so it refuses both.
+static void check_script(lua_State *L, const char *file) {
+    struct stat st;
+    if (stat(file, &st))                // at once, in Lua's words: nobody puts one there while -e runs
+        luaL_error(L, "cannot open %s: %s", file, strerror(errno));
+    const char *why = others_change(file);
+    if (!why)
+        return;
+    const char *first = why == the_file                   ? ". First 'chown root' and 'chmod go-w' it"
+                      : why == no_card || why == unseen ? ""
+                                                        : ". First copy it to /root";    // a directory is the reason
+    luaL_error(L, "cannot read '%s': it %s: root's lua doesn't run it%s", file, why, first);        // as root's make says it
+}
+
 void sos_lua_open(lua_State *L, char **argv, int script) {
+    const char *file = script_file(argv, script);
     luaL_openlibs(L);
+    if (file && may_be_root())
+        check_script(L, file);
     lua_gc(L, LUA_GCPARAM, LUA_GCPPAUSE, 120);      // of 250. It holds in both of the collector's modes
 
     lua_getglobal(L, LUA_LOADLIBNAME);
@@ -90,9 +119,9 @@ void sos_lua_open(lua_State *L, char **argv, int script) {
         look_in(L, lua_tostring(L, -2));
         lua_remove(L, -2);
     }
-    // The script's own directory goes first. "-" is what is piped in, but for `lua -- -`: lua.c's handle_script().
+    // The script's own directory goes first.
     char path[PATH_MAX];
-    if (script > 0 && (strcmp(argv[script], "-") || !strcmp(argv[script - 1], "--")) && realpath(argv[script], path)) {
+    if (file && realpath(file, path)) {
         *strrchr(path, '/') = '\0';
         look_in(L, path);
     }
