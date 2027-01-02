@@ -11,6 +11,8 @@
 
 #include "shell/tabfile.h"
 
+#include "fuzz.h"
+
 #define MUST(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); abort(); } } while (0)
 
 static void printable(const char *s, size_t most) {
