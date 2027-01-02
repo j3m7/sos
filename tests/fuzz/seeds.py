@@ -1108,6 +1108,35 @@ def lua_bridge():
     }.items():
         write("lua_bridge", name, data)
 
+# --- taskscreen: [how], then steps: [what] and what act() of fuzz_taskscreen.c reads for it ------
+
+def taskscreen():
+    def draw(flags, *rows, row=0, column=0):
+        out = bytes([0, flags]) + struct.pack("<HH", row, column) + bytes([len(rows)])
+        for r, times, text in rows:
+            out += bytes([r, len(text), times - 1]) + text
+        return out
+    # A step in which nothing happens first: SOS asks for the size there.
+    size = lambda rows, cols: bytes([12, 1, 8]) + struct.pack("<HH", rows, cols)
+    keys = lambda text: bytes([5, len(text)]) + text
+    ask = bytes([4, 0, 64])
+    end = bytes([12, 0, 1])
+    bold = b"\x00\x01\x00"
+    seeds = {
+        "draw": size(24, 80) + draw(3, (0, 1, bold + b"title"), (1, 30, "\u4e00\u0301 \U0001f600".encode()), row=1, column=2) + ask + end,
+        "controls": size(10, 20) + draw(1, (0, 1, b"\x1b[2J\x9b\xc2\x9b\x07\r\n\t\x7f"), (9, 1, "\u202e\u200b".encode() + b"\xff\xe4\xb8")) + end,
+        "attributes": size(24, 80) + draw(1, (0, 32, b"\x00\xff\xffa\x00\x00\x00b"), (23, 1, b"\x00\x10")) + end,
+        "crowded": size(24, 300) + draw(1, *((r, 32, b"\x00\x8f\x08a\x00\x8f\x07b" * 8) for r in range(3))) * 2 + end,
+        "keys": size(24, 80) + keys("a\u00e9\u4e00\U0001f600\x03\x0c".encode()) + bytes([7, 3]) + ask + bytes([6, 255, 97]) + ask * 3 + end,
+        "resized": size(50, 300) + draw(1, (49, 32, b"wide ")) + size(5, 20) + ask + size(999, 999) + draw(1, (4, 32, b"x")) + end,
+        "changing": size(24, 80) + bytes([11, 7]) + draw(1, *((r, 20, b"row") for r in range(7))) * 2 + end,
+        "killed": size(24, 80) + draw(1, (0, 1, b"x")) + bytes([12, 0, 0]) + ask,
+    }
+    for name, steps in seeds.items():
+        for how in (0, 1, 7, 8):
+            write("taskscreen", f"{name}-{how}", bytes([how]) + (steps if how != 7 else steps.replace(ask, ask + b"\xff")))
+
+
 # --- python: [mode][when], then a script; see fuzz_python.c -------------------------------------
 
 def python():
@@ -1332,6 +1361,6 @@ def sftpc():
 
 for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, globexp, complete, shell, tzrule,
           sums, gz, tar, unzip, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
-          mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, python,
+          mail_pick, mime_message, mime_roundtrip, lua_la, lua_bridge, taskscreen, python,
           sshc, sshc_known, sftpc, sshc_term):
     f()

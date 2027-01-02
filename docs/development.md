@@ -1838,6 +1838,13 @@ only code there that writes the shared state) and stand-ins for the shell, HTTP 
 input also drives the shell, the main loop, the card and the clock. It aborts unless a script that
 is over is collected, with nothing of it still held: memory, files, HTTP, a question, the screen.
 
+`taskscreen` is a program's full screen (`src/edit/taskscreen.c` with the real host, frame driver and terminal
+side) against a program that asks for anything: draws of any bytes, some changing while core 0 reads them,
+requests of any number and size, its end at any moment, with any keys and sizes of the terminal, a slow
+channel and memory that runs out. A model terminal reads what comes out. It aborts on a control or a sequence that
+SOS doesn't send, on a row wider than the screen, on an answer that breaks `edit/taskscreen_abi.h`'s promise,
+and if anything is kept after the end.
+
 `python` runs any Python script through the real MicroPython with SOS's configuration
 (`src/python/py_run.c`): the lexer, the compiler, the interpreter and its modules, `json` and `re`
 among them. The heap is 16 to 128 KB, the C stack has a limit as on core 1, and the input's first two
