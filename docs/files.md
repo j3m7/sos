@@ -176,6 +176,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/lua/lib/` | Lua modules, root's ([the program `lua`](../apps/lua/README.md)) |
 | `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`) (`man intro`) |
 | `/var/lib/` | shared libraries for native programs, root's ([design](design/shared-code.md#11-shared-libraries)); empty until there is a package of one |
+| `/var/include/` | headers for programs in C, root's, from packages; `cc` looks here |
 | `/var/apps/` | apps of several files, one directory each, with a launcher in a `bin` (root's; a user's own go in `~/apps`): [packages](design/packages.md) |
 | `/var/www/` | root's pages for the web server; a user's own go in `~/public_html` (`man httpd`) |
 | `/var/conf/httpd.conf` | the web server's rules, if you want any: types, headers, names, `.gz` copies (`man httpd`) |

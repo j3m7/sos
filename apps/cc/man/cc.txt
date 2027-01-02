@@ -19,6 +19,10 @@ DESCRIPTION
     which keeps them small. Without that file they don't start, and cc itself
     doesn't either.
 
+    Headers come with the package of their library, in /var/include:
+    <stdio.h> and the like with libc. cc looks there without an option, and
+    for -l<name> in /var/lib.
+
     With -static the library is in the program, which then needs no other
     file:
 
@@ -31,7 +35,15 @@ DESCRIPTION
         alice$ cc pack.c -o pack -lz
 
     zlib's functions for files (gzopen() and so on) and inflateBack() aren't
-    there. With -static it needs no package.
+    there. With -static the program needs no package; cc needs it for the
+    header.
+
+    For lists, a pager and an editor on the whole screen there is libscreen:
+    '#include <libscreen.h>' and -lscreen. The header says how it is used.
+    Not with -static.
+
+        root# pkg install libscreen
+        alice$ cc pick.c -o pick -lscreen
 
   Memory
     A program has a heap of 1 MB for malloc(), unless you say another size in

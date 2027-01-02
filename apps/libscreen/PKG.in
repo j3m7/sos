@@ -1,9 +1,10 @@
 name: libscreen
-version: 1.2.0
+version: 1.3.0
 about: lists, pager and editor that programs share
-needs: libc >= 1.0
+needs: libc >= 1.2
 board: psram
-lib: libscreen.so.1 sdk/out/libscreen.so.1
+lib: libscreen.so.1 sdk/out/libscreen.so.1 libscreen.so sdk/out/card/ld/libscreen.so
+include: sdk/out/card/include/libscreen
 tree: sdk/out/card/licences
 source: apps/libscreen apps/libscreen/README.md=README.md LICENSE sdk/view src/edit src/shell/charwidth.c src/shell/charwidth.h src/shell/charwidth_table.h src/shell/keys.c src/shell/keys.h src/shell/lineedit.c src/shell/lineedit.h src/shell/termtext.c src/shell/termtext.h src/core/heaptag.h src/core/utf8cut.h src/native/abi.h
 source-with: cc

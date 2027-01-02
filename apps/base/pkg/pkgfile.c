@@ -99,14 +99,16 @@ static void copy(char *to, span_t s) {              // the caller has checked th
 // --- needs -------------------------------------------------------------------------------------
 
 // "airfoils >= 1.0.0, tui"
-static const char *read_needs(pkg_t *p, span_t v) {
+const char *pkg_needs_read(const char *s, size_t n, const char *self, pkg_need_t *needs, uint8_t *count) {
     static const char at_least[] = " >= ";
+    span_t v = {s, n};
+    *count = 0;
     for (;;) {
         const char *comma = memchr(v.s, ',', v.n);
         span_t one = {v.s, comma ? (size_t)(comma - v.s) : v.n};
-        if (p->needs_n == PKG_NEEDS_MAX)
+        if (*count == PKG_NEEDS_MAX)
             return "too many needs";
-        pkg_need_t *need = &p->needs[p->needs_n];
+        pkg_need_t *need = &needs[*count];
         const char *space = memchr(one.s, ' ', one.n);
         span_t name = {one.s, space ? (size_t)(space - one.s) : one.n};
         if (!name_n_ok(name.s, name.n))
@@ -118,12 +120,12 @@ static const char *read_needs(pkg_t *p, span_t v) {
                 !pkg_version_read(one.s + skip, one.n - skip, &need->least))
                 return "bad needs";
         }
-        if (!strcmp(need->name, p->name))
+        if (!strcmp(need->name, self))
             return "needs itself";
-        for (unsigned i = 0; i < p->needs_n; i++)
-            if (!strcmp(p->needs[i].name, need->name))
+        for (unsigned i = 0; i < *count; i++)
+            if (!strcmp(needs[i].name, need->name))
                 return "a need given twice";
-        p->needs_n++;
+        ++*count;
         if (!comma)
             return NULL;
         if (v.n < one.n + 2 || comma[1] != ' ')
@@ -153,16 +155,30 @@ static bool plain_path(const char *path) {
     }
 }
 
-// "<name>.so.<number>", as the loader of programs takes it: a number without a 0 in front, 31 bytes at most.
+// "<name>.so.<number>", as the loader of programs takes it: a number without a 0 in front, 31 bytes at most. Or "<name>.so", which the
+// compiler reads for -l<name>: a line of text that says which library that is.
 static bool library_ok(const char *s) {
     size_t n = 0;
     while ((s[n] >= 'a' && s[n] <= 'z') || (n && ((s[n] >= '0' && s[n] <= '9') || s[n] == '-' || s[n] == '_')))
         n++;
+    if (n && !strcmp(s + n, ".so"))
+        return n + 3 <= 31;
     if (!n || strncmp(s + n, ".so.", 4) != 0)
         return false;
     const char *number = s + n + 4;
     size_t digits = strspn(number, "0123456789");
     return digits && number[0] != '0' && !number[digits] && n + 4 + digits <= 31;
+}
+
+// Below include/: words of letters, digits, '_', '.', '+' and '-', the first no '.' or '-', so that `#include <...>` can name it.
+static bool header_ok(const char *s) {
+    for (bool first = true; *s; s++) {
+        const bool word = (*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') || *s == '_';
+        if (!word && (first || !strchr("+-./", *s)))
+            return false;
+        first = *s == '/';
+    }
+    return true;
 }
 
 static const char *path_why(const char *path, const char *name) {
@@ -172,6 +188,8 @@ static const char *path_why(const char *path, const char *name) {
         return library_ok(path + 4) ? NULL : "not a shared library's name";
     if (!strncmp(path, "bin/", 4))
         return byname_name_ok(path + 4) ? NULL : "not a name that can be typed";
+    if (!strncmp(path, "include/", 8))
+        return header_ok(path + 8) ? NULL : "not a header's name";
     if (!strncmp(path, "man/", 4)) {
         char topic[MAN_TOPIC_MAX + 1];
         return man_topic_of(path + 4, topic, sizeof(topic)) ? NULL : "not a manual page's name";
@@ -240,7 +258,7 @@ static const char *read_key(pkg_t *p, span_t line, unsigned number) {
         return NULL;
     }
     if (keyed(line, "needs", &v))
-        return p->needs_n ? "a key given twice" : read_needs(p, v);
+        return p->needs_n ? "a key given twice" : pkg_needs_read(v.s, v.n, p->name, p->needs, &p->needs_n);
     if (keyed(line, "board", &v)) {
         if (p->psram)
             return "a key given twice";

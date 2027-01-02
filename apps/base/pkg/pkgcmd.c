@@ -155,6 +155,9 @@ typedef struct {
 
 #define ONLY_ROOT ": a shared library, which only root can install, for everybody"
 
+// The same of headers, which only the file list tells.
+#define HEADERS_ROOT "it brings headers for everybody, which only root can install"
+
 #define SAY(...) pkg_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
 
 // A reason against the run; more may follow.
@@ -254,6 +257,14 @@ static const pkg_t *installed(const job_t *j, const char *name) {
         if (!strcmp(j->there[i]->pkg.name, name))
             return &j->there[i]->pkg;
     return NULL;
+}
+
+static bool has_headers(const coming_t *c) {
+    pkg_file_t f;
+    for (size_t at = 0; pkg_next_file(c->text, c->len, &at, &f);)
+        if (!strncmp(f.path, "include/", 8))
+            return true;
+    return false;
 }
 
 // A home is complete in itself but for shared libraries: those are the system's, and a program needs the one that is there.
@@ -946,6 +957,8 @@ static bool read_whole(shell_t *sh, job_t *j) {
         return refuse_archive(sh, j, v->why);
     if (from_system(j, c->pkg.name))
         return refuse_archive(sh, j, &ONLY_ROOT[2]);
+    if (!j->area.pages && has_headers(c))
+        return refuse_archive(sh, j, HEADERS_ROOT);
     if (v->is != PKGSIG_GOOD) {
         // Not what was found beside it: whoever can write there would choose what is installed.
         bool may = j->take_unsigned && c->named && !c->archive[0];
@@ -1128,7 +1141,21 @@ static bool load_text(shell_t *sh, job_t *j, const char *name) {
     return j->out_text != NULL;
 }
 
-// The launchers and pages of `c` that another package has, whether they are there or not: the two would take them from
+// Whether two packages can't have both: the same file, or a file where the other has a directory (headers alone have any).
+static bool clash(const char *text, size_t len, const char *path) {
+    pkg_file_t f;
+    if (path[0] != 'i')
+        return lists(text, len, path);
+    const size_t n = strlen(path);
+    for (size_t at = 0; pkg_next_file(text, len, &at, &f);) {
+        const size_t m = strlen(f.path), least = m < n ? m : n;
+        if (!strncmp(f.path, path, least) && (m == n || (m > n ? f.path : path)[least] == '/'))
+            return true;
+    }
+    return false;
+}
+
+// The launchers, pages and headers of `c` that another package has, whether they are there or not: the two would take them from
 // each other. One that gives a file up in this very run counts too, as the two could be put in place in either order.
 // A package begun, or a file compared, a call: two long lists take a while.
 static void judge_others(shell_t *sh, job_t *j, const coming_t *c) {
@@ -1145,7 +1172,7 @@ static void judge_others(shell_t *sh, job_t *j, const coming_t *c) {
         unsigned n = j->file_n++;
         if (!outside(j, &f) || j->seen[n / 32] >> (n % 32) & 1)
             continue;
-        if (!lists(text, len, f.path))
+        if (!clash(text, len, f.path))
             return;
         j->seen[n / 32] |= 1u << (n % 32);
         FAULT(c->pkg.name, ": ", f.path, " is ", other->name, "'s");
@@ -1314,6 +1341,8 @@ static bool judge(shell_t *sh, job_t *j) {
         for (unsigned a = 0; a < j->args; a++)
             if (!installed(j, j->arg[a]))
                 FAULT(j->arg[a], ": not installed");
+            else if (!strcmp(j->arg[a], "base") && j->area.pages && !j->force)
+                FAULT("base has pkg itself: without it nothing can be installed until a computer brings it back (-f removes it)");
     } else if (j->at < j->coming_n) {
         if (!judge_one(sh, j, j->coming[j->at]))
             j->at++;
@@ -1837,7 +1866,7 @@ static void usage(shell_t *sh) {
                       "       pkg install [-f] [--unsigned] <archive>...\n"
                       "       pkg update [<name>...]\n");
     shell_eprintf(sh, "       pkg available [<text>]\n"
-                      "       pkg remove <name>...\n"
+                      "       pkg remove [-f] <name>...\n"
                       "       pkg list\n"
                       "       pkg info <name>|<archive>\n");
     shell_eprintf(sh, "       pkg key [add <file> | remove <name> | new <file> [<name>]]\n"
@@ -1881,7 +1910,7 @@ static bool parse(shell_t *sh, job_t *j, int argc, char **argv) {
     j->what = (what_t)w;
     for (int i = 2; i < argc; i++) {
         bool option = argv[i][0] == '-' && j->what == DO_INSTALL;
-        if (option && !strcmp(argv[i], "-f")) {
+        if ((option || j->what == DO_REMOVE) && !strcmp(argv[i], "-f")) {
             j->force = true;
         } else if (option && !strcmp(argv[i], "--unsigned")) {
             j->take_unsigned = true;

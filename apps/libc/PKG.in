@@ -1,8 +1,9 @@
 name: libc
-version: 1.1.2
+version: 1.2.0
 about: the C library that programs share
 board: psram
 lib: libc.so.1 sdk/out/libc.so.1
+include: sdk/out/card/include/libc
 tree: sdk/out/card/licences
 source: apps/libc apps/libc/README.md=README.md LICENSE
 source-with: cc

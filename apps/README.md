@@ -49,7 +49,7 @@ in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to 
 
 ## Packages
 
-`PKG.in` in an app's directory says what its package is: name, version, what it needs, which files. `./pack.py` makes them
+`PKG.in` in an app's directory says what its package is: name, version, what it needs, what building it needs, and which files. `./pack.py` makes them
 (`./pack.py --help` has the format). Its tests are `tests/pkg-packed.sh`, with SOS's host tests.
 
 On a board, `pkg pack <directory>` makes one from the same `PKG.in`, signed with `-s <key>`; a program in C is made there
