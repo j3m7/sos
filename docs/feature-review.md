@@ -239,7 +239,7 @@ Write down any WARN or FAIL with its reason.
     logged once, `skipped: cron is off (said once until cron is on again)`, not each minute.
     Then `cron: on`.
 14. **[console]** `cron add every 1d -- lua /var/conf/hi.lua`
-    You should see: `cron: give the path (...)`, unless the program `lua` is installed.
+    You should see: `cron: give the path (...)`, unless the program `lua` is installed: then an entry is added, which step 15 removes too.
 15. Clean up: `cron del N`, `cron del M`, `rm /var/conf/p.sh`, `cron`
     You should see: `cron: no entries` (unless the board had its own before).
 

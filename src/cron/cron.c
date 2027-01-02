@@ -768,7 +768,7 @@ static void latch_marker(void) {
     }
 }
 
-// Starts entry n now; a refusal (no memory, a command that is a program now) is logged.
+// Starts entry n now; a refusal (no memory) is logged.
 static void task_start(unsigned n) {
     // Nothing runs from a card that isn't adopted (docs/design/permissions.md §6), root's
     // entries or anyone's, `cron run` too: said once a card.

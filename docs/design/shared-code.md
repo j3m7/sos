@@ -400,7 +400,7 @@ search path, no variable, no name with a `/`. Everything is opened as the user w
 
 | | What happens |
 |---|---|
-| it isn't there | `it needs /var/lib/libc.so.1, which isn't there ('pkg install libc')` |
+| it isn't there | `it needs /var/lib/libc.so.1, which isn't there` |
 | others than root can write it, or a directory above it (§5) | not used, for root neither |
 | its hash, or its own name, is another | not used |
 | more than four | not started |
