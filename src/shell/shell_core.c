@@ -608,11 +608,28 @@ static __attribute__((noinline)) void term_write(shell_t *sh, const char *buf,
         sh->io->write(sh->ctx, out, (int)n);
 }
 
+// What is said of a program's line beside its output: the first line of it is kept, safe to show.
+static void program_says(shell_t *sh, const char *buf, size_t len) {
+    if (!sh->program_says || !sh->program_room)
+        return;
+    size_t n = strlen(sh->program_says);
+    for (size_t i = 0; i < len && n + 1 < sh->program_room; i++) {
+        if (buf[i] == '\n') {
+            sh->program_room = 0;           // the rest isn't the first line
+            return;
+        }
+        sh->program_says[n++] = (unsigned char)buf[i] < ' ' || buf[i] == 0x7f ? '?' : buf[i];
+        sh->program_says[n] = '\0';
+    }
+}
+
 static void term_out(shell_t *sh, const char *buf, size_t len) {
     if (routed(sh))                 // a script's line: where the script's output goes
         route_out(sh, buf, len, false);
     else if (bg_holds(sh))          // a background job: kept until shown (jobs.md §3.3)
         bg_put(sh, buf, len);
+    else if (sh->program_line)      // the screen is its program's
+        program_says(sh, buf, len);
     else
         term_write(sh, buf, len);
 }
@@ -799,6 +816,8 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
         p->out(sh, buf, len);               // watch's line: part of its frame (capture_append())
     else if (holds_words(sh))
         hold_words(sh->job.chain, buf, len);
+    else if (sh->program_line && !bg_holds(sh))
+        program_says(sh, buf, len);
     else if (sh->io->write_err && !bg_holds(sh))
         sh->io->write_err(sh->ctx, buf, (int)len);
     else
@@ -1812,6 +1831,8 @@ static void capture_full(shell_t *sh, shell_job_fn fn, void *arg) {
     ending_quietly = was;
 }
 
+const char shell_capture_no_memory[] = "not enough free memory for its output";
+
 // First half of a capture: the block of `cap` bytes (never grows), and the line's pipeline made
 // the capture's. NULL, or why not; nothing is changed then, but the filters shell_capture_start()
 // opened, which its caller closes.
@@ -1822,7 +1843,7 @@ static const char *capture_open(shell_t *sh, size_t cap) {
     // fallback leaves HEAP_RESERVE (#541), as before.
     p->buf = heap_alloc_or_reclaim_in(HEAP_EDIT, HEAP_BULK, cap ? cap : 1);
     if (!p->buf)
-        return "not enough free memory for its output";
+        return shell_capture_no_memory;
     p->cap = cap;
     p->len = 0;
     p->sink = PIPE_SINK_CAPTURE;
@@ -2049,6 +2070,50 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
     *failed = p->failed;
     pipe_reset(p);
     return SHELL_CAPTURE_DONE;
+}
+
+// Everything that a program's line does on its shell happens between these two.
+typedef struct {
+    bool line;
+    char *says;
+    size_t room;
+} program_line_t;
+
+static program_line_t program_line_begins(shell_t *sh, char *says, size_t room) {
+    const program_line_t was = {sh->program_line, sh->program_says, sh->program_room};
+    sh->program_line = true;
+    sh->program_says = says;
+    sh->program_room = room;
+    return was;
+}
+
+static void program_line_ends(shell_t *sh, program_line_t was) {
+    sh->program_line = was.line;
+    sh->program_says = was.says;
+    sh->program_room = was.room;
+}
+
+const char *shell_program_line_start(shell_t *sh, char *line, size_t size, size_t cap, char *says, size_t room) {
+    if (room)
+        says[0] = '\0';
+    const program_line_t was = program_line_begins(sh, says, room);
+    static char no[128];
+    const char *why = words_list_check(line);
+    // Of several parts each is looked at before the first runs, as a script's lines; one alone by shell_capture_start().
+    if (!why && words_many(line))
+        why = shell_line_amp(line) ? "a line ending in '&' can't be watched: it runs in the foreground"
+                                   : shell_sub_check(sh, line, false, no, sizeof(no));
+    if (!why)
+        why = shell_capture_start(sh, line, size, cap);
+    program_line_ends(sh, was);
+    return why;
+}
+
+shell_capture_t shell_program_line_feed(shell_t *sh, bool cancel, char **text, size_t *len, bool *failed, const char **why) {
+    const program_line_t was = program_line_begins(sh, NULL, 0);
+    const shell_capture_t r = shell_capture_feed(sh, cancel, text, len, failed, why);
+    program_line_ends(sh, was);
+    return r;
 }
 
 // The line's stages from w->v[from] (the last command's filters and sink) as sh->job.pipe. False

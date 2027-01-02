@@ -10993,6 +10993,167 @@ TEST(a_remembered_password_waits_for_nobody) {
     shell_end(&sh);
 }
 
+// --- a program's line (shell_program_line_start(), native/progrun.h) --------------------------------
+
+static char pl_says[128];
+static const char *pl_why;
+static bool pl_failed;
+static char pl_text[2048];              // what it gave
+
+static shell_capture_t program_line(const char *line) {
+    static char buf[SHELL_LINE_MAX + 1];
+    char *text = NULL;
+    size_t len = 0;
+    snprintf(buf, sizeof(buf), "%s", line);
+    pl_text[0] = '\0';
+    pl_why = shell_program_line_start(&sh, buf, sizeof(buf), 1024, pl_says, sizeof(pl_says));
+    CHECK(!sh.program_line && !sh.program_says);
+    shell_capture_t r = pl_why ? SHELL_CAPTURE_GONE : SHELL_CAPTURE_MORE;
+    for (int i = 0; i < 100 && r == SHELL_CAPTURE_MORE; i++) {
+        r = shell_program_line_feed(&sh, false, &text, &len, &pl_failed, &pl_why);
+        CHECK(!sh.program_line);
+    }
+    if (r == SHELL_CAPTURE_DONE) {
+        snprintf(pl_text, sizeof(pl_text), "%.*s", (int)len, text);
+        heap_release(HEAP_EDIT, text);
+    }
+    CHECK(shell_raw_mode(&sh) && sh.job.key == fake_raw_key);
+    return r;
+}
+
+// Root at the serial console: what only that console may do is refused in a line that a program runs, whatever
+// stands around it, and is allowed again right behind it.
+TEST(a_programs_line_hasnt_the_consoles_rights) {
+    start(&io_admin);
+    type("gatedc\r");
+    CHECK_HAS("<gatedc>");
+    type("needconsole\r");
+    CHECK_LACKS("only on the serial console");
+    ff_reset();
+    ff_write("/s", "needconsole\n", 12, false);
+    ff_write("/t", "consolecmd\n", 11, false);
+    ff_write("/u", "sh /s\n", 6, false);
+    type("raw\r");
+    clear_out();
+    static const char *const lines[] = {"gatedc", "needconsole", "quiet; needconsole", "fails || needconsole", "quiet; consolecmd",
+                                        "sh /s", "sh /t", "sh /u", "quiet; sh /u", "needconsole | head 3"};
+    for (size_t i = 0; i < sizeof(lines) / sizeof(*lines); i++) {
+        shell_capture_t r = program_line(lines[i]);
+        const char *said = r == SHELL_CAPTURE_DONE ? pl_text : pl_why ? pl_why : "";
+        CHECK(strstr(said, "only on the serial console"));
+        CHECK(!strstr(pl_text, "<gatedc>") && !strstr(pl_text, "<consolecmd>"));
+        CHECK(shell_is_console(&sh));
+        CHECK(shell_rights(&sh) == (SHELL_ROOT | SHELL_CONSOLE));
+    }
+    CHECK_OUT("");
+    // Root's own right stays, and the record still names the channel.
+    CHECK_EQ(program_line("gated"), SHELL_CAPTURE_DONE);
+    CHECK(strstr(pl_text, "<gated>"));
+    sh.program_line = true;
+    char by[80];
+    shell_by_as(&sh, SHELL_UID_ROOT, by, sizeof(by));
+    CHECK(!strcmp(by, "root on the console"));
+    CHECK(!shell_is_console(&sh) && shell_is_root(&sh));
+    sh.program_line = false;
+    type("\x11");
+    shell_end(&sh);
+}
+
+// Within the minute that the password is remembered: no line of a program's runs as root, asks, or begins the minute again.
+TEST(a_programs_line_cant_sudo) {
+    static const char *const card[] = {"/sudo", NULL};
+    static const char *const lines[] = {
+        "sudo who", "\"sudo\" who", "'su'do who", "time sudo who", "who; sudo who", "sudo who; who", "fails || sudo who", "who && sudo who",
+        "who | sudo who", "sud* who", "who; sud* who", "sh /s", "sh /u", "who; sh /s"};
+    start_remembered();
+    ff_reset();
+    ff_write("/s", "sudo who\n", 9, false);
+    ff_write("/u", "sh /s\n", 6, false);
+    stub_glob_fs_set(card);
+    type("raw\r");
+    clear_out();
+    const uint64_t until = sh.sudo_until_us;
+    const int begun = sc_begun;
+    CHECK(until);
+    for (size_t i = 0; i < sizeof(lines) / sizeof(*lines); i++) {
+        memset(acted, 0, sizeof(acted));
+        fake_now_us += 1000;
+        (void)program_line(lines[i]);
+        CHECK(!strchr(acted, 'r') && !strstr(pl_text, "root"));
+        CHECK(!sh.root_line && !sh.ask.fn && !shell_any_elevated(&sh));
+        CHECK(sh.sudo_until_us == until && sc_begun == begun);
+    }
+    CHECK_OUT("");
+    type("\x11");
+    idle(3);
+    CHECK_ALICES();
+    stub_glob_fs_set(NULL);
+    shell_end(&sh);
+}
+
+// A program that `sudo` started: its lines are root's, and nothing of that stays.
+TEST(a_programs_line_has_its_jobs_rights) {
+    start_sudo(&io_sudo);
+    as_root("raw");
+    CHECK(shell_raw_mode(&sh));
+    CHECK_EQ(program_line("who; who"), SHELL_CAPTURE_DONE);
+    CHECK(strstr(pl_text, "who: root 0"));
+    type("\x11");
+    idle(3);
+    CHECK_ALICES();
+    shell_end(&sh);
+}
+
+// What can't run in one, and that the terminal hears nothing of it.
+TEST(a_programs_line_refuses_what_watch_does) {
+    static const struct {
+        const char *line, *why;
+    } rows[] = {
+        {"ask", "it asks a question"},     {"raw", "it takes the whole screen"}, {"quiet; raw", NULL},
+        {"cmd | more", "'| more'"},        {"cmd | nofilter", "nofilter"},       {"cmd |", "a filter must follow"},
+        {"cmd > ", "usage: <command> > <path>"},    {"; cmd", "a command before it"},     {"job &", "'&'"},
+        {"who; job &", "'&'"},             {"fg", "can't be watched"},           {"fg; who", "only at the prompt"},
+        {"kill %1; who", "only at the prompt"}, {"chat", "can't be watched"},  {"who; chat", "only at the prompt"},
+        {"", "nothing to run"},            {"who 'x", NULL},
+    };
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    for (size_t i = 0; i < sizeof(rows) / sizeof(*rows); i++) {
+        const int before = n_executed;
+        const shell_capture_t r = program_line(rows[i].line);
+        CHECK(!sh.ask.fn && !piped_now());
+        if (rows[i].why) {
+            CHECK_EQ(r, SHELL_CAPTURE_GONE);
+            if (!(strstr(pl_says, rows[i].why) || (pl_why && strstr(pl_why, rows[i].why))))
+                printf("%s: says '%s', why '%s'\n", rows[i].line, pl_says, pl_why ? pl_why : "");
+            CHECK(strstr(pl_says, rows[i].why) || (pl_why && strstr(pl_why, rows[i].why)));
+        }
+        if (i >= 3 && rows[i].why)
+            CHECK_EQ(n_executed, before);
+    }
+    CHECK_OUT("");
+    // Behind the console's lock, where no command is offered: the same line runs, the same is refused.
+    no_tables = true;
+    CHECK_EQ(program_line("who"), SHELL_CAPTURE_DONE);
+    CHECK(strstr(pl_text, "who: "));
+    CHECK_EQ(program_line("fg"), SHELL_CAPTURE_GONE);
+    no_tables = false;
+    // Its session goes to another channel meanwhile (a detached session): it runs on.
+    job_steps = 3;
+    char line[] = "job", *text;
+    size_t len;
+    CHECK(!shell_program_line_start(&sh, line, sizeof(line), 1024, pl_says, sizeof(pl_says)));
+    CHECK_EQ(shell_program_line_feed(&sh, false, &text, &len, &pl_failed, &pl_why), SHELL_CAPTURE_MORE);
+    shell_rebind(&sh, &io_noterm, sh.ctx);
+    while (shell_program_line_feed(&sh, false, &text, &len, &pl_failed, &pl_why) == SHELL_CAPTURE_MORE) {}
+    CHECK(len && strstr(text, "step 3"));
+    heap_release(HEAP_EDIT, text);
+    shell_rebind(&sh, &io_plain, sh.ctx);
+    type("\x11");
+    raw_cancels = 0;                            // the captured one's
+}
+
 TEST(sudo_k_says_nothing_and_a_root_shell_takes_it) {
     start_sudo(&io_sudo);
     type("sudo -k\r");
@@ -16683,6 +16844,46 @@ TEST(exec_has_messages_apart) {
     APART("hello", SHELL_OK, "<hello>\n", "");
 }
 
+// A full-screen program in a part of `a; b`: its line runs, without the console's rights, and the parts behind it still run.
+TEST(a_programs_line_in_a_part_of_a_list) {
+    start(&io_admin);
+    type("quiet; raw; hello\r");
+    idle(3);
+    CHECK(shell_raw_mode(&sh));
+    clear_out();
+    CHECK_EQ(program_line("who"), SHELL_CAPTURE_DONE);
+    CHECK(strstr(pl_text, "who: "));
+    const shell_capture_t r = program_line("needconsole");
+    CHECK(strstr(r == SHELL_CAPTURE_DONE ? pl_text : pl_why ? pl_why : "", "only on the serial console"));
+    CHECK(shell_is_console(&sh));
+    CHECK_OUT("");
+    type("\x11");
+    idle(3);
+    CHECK_HAS("<hello>");
+}
+
+// What is said of a program's line beside its output goes to that program, on a channel with messages apart too.
+TEST(a_programs_line_is_silent) {
+    static const char *const lines[] = {"cmd | nofilter", "fails | nofilter", "cmd > "};
+    start(&io_plain);
+    type("raw\r");
+    shell_io_t io = io_plain;
+    for (int k = 0; k < 2; k++) {
+        clear_out();
+        apart_len = 0;
+        for (size_t i = 0; i < sizeof(lines) / sizeof(*lines); i++) {
+            CHECK_EQ(program_line(lines[i]), SHELL_CAPTURE_GONE);
+            CHECK(pl_says[0] || pl_why);
+        }
+        CHECK_OUT("");
+        CHECK_EQ(apart_len, 0);
+        io.write_err = fake_write_err;
+        shell_rebind(&sh, &io, sh.ctx);
+    }
+    shell_rebind(&sh, &io_plain, sh.ctx);
+    type("\x11");
+}
+
 TEST(exec_logs_out) {
     exec_line("logout");
     CHECK_EQ(fake.logouts, 1);
@@ -16836,6 +17037,7 @@ TEST(a_ported_command_that_is_not_installed_names_its_package) {
     CHECK(!sh.job.chain);
     CHECK(!strstr(fake.out, "filter"));
     CHECK(!strcmp(checked("unzip a.zip"), "unzip is a program now: sudo pkg install tar"));
+    CHECK(!byname_package("gunzip"));                    // on trial: the built-in one comes first
     CHECK(!strcmp(checked("edit a"), "edit is a program now: sudo pkg install base"));
     CHECK(!strcmp(checked("http get https://a/"), "http is a program now: sudo pkg install http"));
     CHECK(!strcmp(checked("less a"), ""));              // a script may start it, as any program
@@ -17381,6 +17583,12 @@ TEST_MAIN(
     RUN(nothing_else_has_the_remembered_password);
     RUN(a_paste_within_the_minute_runs);
     RUN(a_remembered_password_waits_for_nobody);
+    RUN(a_programs_line_hasnt_the_consoles_rights);
+    RUN(a_programs_line_cant_sudo);
+    RUN(a_programs_line_has_its_jobs_rights);
+    RUN(a_programs_line_refuses_what_watch_does);
+    RUN(a_programs_line_is_silent);
+    RUN(a_programs_line_in_a_part_of_a_list);
     RUN(sudo_k_says_nothing_and_a_root_shell_takes_it);
     RUN(needs_root_names_sudo_where_it_works);
     RUN(a_dropped_connection_ends_what_a_root_line_could_be_told);

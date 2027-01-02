@@ -441,6 +441,11 @@ struct shell {
     // command input meanwhile, its pipeline and chain, what it is timed and owned as.
     shell_job_t job;
     bool ending;                // shell_end() is cancelling the job (shell_ending())
+    // A line that a program runs is being started, stepped or ended (shell_program_line_start()), and everything that it
+    // does on this shell happens meanwhile, whatever context it has made for itself: it hasn't the console's rights.
+    bool program_line;
+    char *program_says;         // ... and there goes what would be said on the terminal: `program_room` bytes, the first line
+    size_t program_room;
     const char *end_why;        // and why, if not the session's end (shell_end_because())
     const char *stop_why;       // why the job being cancelled stops, when not Ctrl-C (`kill`)
     shell_question_t ask;       // the pending question (shell_ask); ask.fn NULL: none
@@ -512,7 +517,7 @@ static inline bool shell_user_is_root(uint16_t uid) {
     return uid == SHELL_UID_ROOT;
 }
 static inline bool shell_is_console(const shell_t *sh) {
-    return sh && sh->io && sh->io->console;
+    return sh && sh->io && sh->io->console && !sh->program_line;      // (a program's line: never, also for root there)
 }
 // A shell with no channel is no one's (a zeroed shell_t has uid 0).
 static inline bool shell_is_root(const shell_t *sh) {
@@ -762,6 +767,14 @@ typedef enum {
 // block is full never runs: it is ended, and the capture is DONE.
 shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t *len,
                                    bool *failed, const char **why);
+
+// The same two for a line that a program runs (native/progrun.h). It has the rights of the job in whose step they are called,
+// but never the console's (shell_is_console()), and `sudo` is refused as in any captured line. Nothing of it reaches the
+// terminal: the first line of what the shell says beside its output goes to `says` (`room` bytes, "" when there was nothing).
+const char *shell_program_line_start(shell_t *sh, char *line, size_t size, size_t cap, char *says, size_t room);
+shell_capture_t shell_program_line_feed(shell_t *sh, bool cancel, char **text, size_t *len, bool *failed, const char **why);
+// What shell_capture_start() answers, this very text, when there was no memory: another try may have some.
+extern const char shell_capture_no_memory[];
 
 // What shell_pipe_feed() does to the command under the pager.
 typedef enum {

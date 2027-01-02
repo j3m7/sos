@@ -12,6 +12,7 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`mail/`](mail/README.md) | mail as a program, `mail` ([design](../docs/design/mail-program.md)). In C, for a Pico Plus 2 W |
 | [`irc/`](irc/README.md) | a small IRC client, `irc`. In C, for a Pico Plus 2 W |
 | [`base/`](base/README.md) | `less`, `edit` and `man`. In C, for a Pico Plus 2 W |
+| [`gzip/`](gzip/README.md) | `gzip`, `gunzip` and `zcat` as programs. In C, for a Pico Plus 2 W. As long as the firmware has them, its own come first |
 | [`http/`](http/README.md) | `http` as a program. In C, for a Pico Plus 2 W |
 | [`libc/`](libc/README.md) | the C library that programs can share |
 | [`libcompress/`](libcompress/README.md) | compression that programs can share: zlib |

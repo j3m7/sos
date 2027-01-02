@@ -241,11 +241,11 @@ commands, and the board is never without an editor:
 
 ```sh
 just packages                                         # on the PC: apps/out/<name>-<version>.tgz, not signed
-scp apps/out/{libc,libcompress,libscreen,tar,base,http}-*[0-9].tgz <user>@<board>:        # without the -source ones
+scp apps/out/{libc,libcompress,libscreen,tar,gzip,base,http}-*[0-9].tgz <user>@<board>:        # without the -source ones
 ```
 
 ```
-sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz base-<version>.tgz http-<version>.tgz
+sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz gzip-<version>.tgz base-<version>.tgz http-<version>.tgz
 ```
 
 A firmware that still has the six commands says of each that the built-in one comes first. One from before 1 January 2027 has a `pkg` that
@@ -261,7 +261,7 @@ refuses these names: there, flash first and install then.
 
 **A command on trial:** before a built-in command goes, its program is tried. `SOS_FEATURE_PROGRAMS_ONLY` builds an image without the
 built-in ones that are on trial, so that their names start the programs. It is off by default and in no preset, and needs
-`SOS_FEATURE_NATIVE`. `ported_commands` in `src/shell/byname.h` says which are on trial: none at the moment, and the option changes nothing then.
+`SOS_FEATURE_NATIVE`. `ported_commands` in `src/shell/byname.h` says which are on trial: `gzip`, `gunzip` and `zcat` at the moment, in the package `gzip`.
 
 ```sh
 cmake --preset plus2w-release -DSOS_FEATURE_PROGRAMS_ONLY=ON
@@ -274,7 +274,7 @@ way. The Pico 2 W always has that one.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager `more` and `gzip`.
+commands, `who`/`wall`/`chat`, the pager `more` and, without `SOS_FEATURE_PROGRAMS_ONLY`, `gzip`.
 Nothing else needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 

@@ -62,7 +62,7 @@ static inline const char *byname_ported(const char *name) {
         bool trial;
     } ported_commands[] = {
         {"tar", "tar", false}, {"unzip", "tar", false}, {"less", "base", false}, {"edit", "base", false},
-        {"http", "http", false},
+        {"http", "http", false}, {"gzip", "gzip", true}, {"gunzip", "gzip", true}, {"zcat", "gzip", true},
     };
     for (size_t i = 0; i < sizeof(ported_commands) / sizeof(ported_commands[0]); i++)
         if (!strcmp(name, ported_commands[i].name))

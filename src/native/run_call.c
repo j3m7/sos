@@ -137,7 +137,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         l = with_path(mem, number, a, a[1], 0);
         if (l.what != NATIVE_ASK)
             return l;
-        if (a[3] != sizeof(sos_file_is_t))
+        if (a[3] != sizeof(sos_file_is_t) && a[3] != sizeof(sos_file_same_t))
             return answer(-SOS_EINVAL);
         if (!box_may(mem, a[2], a[3], false))
             return answer(-SOS_EFAULT);
@@ -176,6 +176,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         return by_number(number, 0, 0);
     // Connections (net/progconn_abi.h). Core 0 answers -SOS_ENOSYS where it has none.
     case SOS_CALL_SECRET_SEND:
+    case SOS_CALL_RUN:
     case SOS_CALL_CONNECT:              // too long is refused, not cut: half a structure is none
         if (!box_may(mem, a[0], a[1], false))
             return answer(-SOS_EFAULT);
@@ -187,6 +188,7 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         return l;
     case SOS_CALL_START_TLS:            // the other words are kept for a later version: 0 until then
         return a[1] || a[2] ? answer(-SOS_EINVAL) : by_number(number, a[0], 0);
+    case SOS_CALL_RUN_INFO:
     case SOS_CALL_CONN_INFO:
         return into(mem, by_number(number, a[0], cut(a[2])), a[1], a[2]);
     case SOS_CALL_POLL:

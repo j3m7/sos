@@ -56,6 +56,8 @@ typedef struct {
     // Work that goes on beside the screen, in each step: when it is next due, FSHOST_NOW to FSHOST_NONE, and what may bring that
     // earlier (fshost_wake_on()). NULL: none.
     uint64_t (*beside)(void *job, uint32_t *wake_on);
+    // The screen goes, in its shell's step or as the session ends: what runs for the task on this shell ends first. NULL: nothing.
+    void (*ends)(void *job);
     fshost_then_fn then;                // the screen has closed (fshost_then()), with the job as its argument
 } taskscreen_ops_t;
 
