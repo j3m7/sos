@@ -123,6 +123,13 @@ TEST(files_refused) {
     WHY(F("man/foil"), "not a manual page's name");
     WHY(F("man/Foil.txt"), "not a manual page's name");
     WHY(F("man/a/b.txt"), "not a manual page's name");
+    WHY(F("sys/man/foil.txt"), "");
+    WHY(F("sys/man/foil"), "not a manual page's name");
+    WHY(F("sys/man/a/b.txt"), "not a manual page's name");
+    WHY(F("sys/man/../bin/native"), "unsafe path");
+    WHY(F("sys/man"), "a file outside the package's places");
+    WHY(F("sys/bin/native"), "a file outside the package's places");
+    WHY(F("sys/owners"), "a file outside the package's places");
     WHY(F("apps/foil/PKG"), "PKG lists itself");
     WHY(F("apps/foil/PKG.sig"), "PKG lists itself");
 #define L(name, file) "name: " name "\nversion: 1\nfile: " H0 " " file "\n"

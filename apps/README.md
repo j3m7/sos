@@ -108,7 +108,8 @@ its number can stay as it is.
 Example: give `tui` a second function and keep the old one.
 
 **What counts** is what goes into the package. Documentation and tests that aren't in it need no new number:
-a new test in `web/tests/`, or a new paragraph in this file. A manual page in an app's `man/`, or a file for Tab in its `tab/`, is in the package.
+a new test in `web/tests/`, or a new paragraph in this file. A manual page in an app's `man/`, or a file for Tab in its `tab/`, is in the package. The pages in the
+repository's `man/` are the package `man-pages`: once it is published, a changed page needs a new number in `apps/man-pages/PKG.in`.
 
 **Programs in C** (`tetris`, `mail`, `irc`, `cc`) also count their sources, `sdk/` among them: the C library is
 part of each program. Example: a repair in `sdk/libc` is a patch number for all four. A file of the firmware that a

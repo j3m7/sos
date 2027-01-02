@@ -1,0 +1,4 @@
+name: man-pages
+version: 1.0.0
+about: the manual of SOS: a page for each command
+sys-man: man

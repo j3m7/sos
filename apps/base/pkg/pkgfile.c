@@ -181,6 +181,10 @@ static bool header_ok(const char *s) {
     return true;
 }
 
+bool pkg_path_system(const char *path) {
+    return !strncmp(path, PKG_SYSTEM_MAN, sizeof(PKG_SYSTEM_MAN) - 1);
+}
+
 static const char *path_why(const char *path, const char *name) {
     if (!plain_path(path))
         return "unsafe path";
@@ -192,9 +196,10 @@ static const char *path_why(const char *path, const char *name) {
         return byname_name_ok(path + 4) ? NULL : "not a name that can be typed";
     if (!strncmp(path, "include/", 8))
         return header_ok(path + 8) ? NULL : "not a header's name";
-    if (!strncmp(path, "man/", 4)) {
+    const size_t page = !strncmp(path, "man/", 4) ? 4 : pkg_path_system(path) ? sizeof(PKG_SYSTEM_MAN) - 1 : 0;
+    if (page) {
         char topic[MAN_TOPIC_MAX + 1];
-        return man_topic_of(path + 4, topic, sizeof(topic)) ? NULL : "not a manual page's name";
+        return man_topic_of(path + page, topic, sizeof(topic)) ? NULL : "not a manual page's name";
     }
     size_t n = strlen(name);
     if (strncmp(path, "apps/", 5) != 0 || strncmp(path + 5, name, n) != 0 || path[5 + n] != '/')

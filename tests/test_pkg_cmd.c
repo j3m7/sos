@@ -1485,6 +1485,81 @@ TEST(files_for_tab) {
     clean("/var");
 }
 
+// --- SOS's own manual ------------------------------------------------------------------------------
+
+static const entry_t pages1[] = {{"sys/man/ls.txt", "ls 1\n"}, {"sys/man/old.txt", "old\n"}, {0}};
+static const entry_t pages2[] = {{"sys/man/ls.txt", "ls 2\n"}, {"sys/man/new.txt", "new\n"}, {0}};
+
+// Its pages are the only files that go outside the area, into /sys/man, and root alone installs them.
+TEST(pages_of_the_system) {
+    static const entry_t thief[] = {{"sys/man/ls.txt", "mine\n"}, {0}}, own[] = {{"man/ls.txt", "a package's\n"}, {0}};
+    setup();
+    pack_to("/p/pages-1.tgz", "pages", "1", "", pages1, &key_mine);
+    pack_to("/p/pages-2.tgz", "pages", "2", "", pages2, &key_mine);
+    pack_to("/p/thief-1.tgz", "thief", "1", "", thief, &key_mine);
+    pack_to("/p/own-1.tgz", "own", "1", "", own, &key_mine);
+    as_alice();
+    run("pkg install /p/pages-1.tgz");
+    HAS("only root can install it: it has pages of SOS's own manual");
+    CHECK(failed_calls == 1 && !there("/sys/man/ls.txt") && !there("/home/alice/sys") && !there("/home/alice/apps/pages"));
+    sh.login_uid = SHELL_UID_ROOT;
+    // One copied there by hand is no package's.
+    fs_mem_put("/sys/man/ls.txt", "by hand\n", 8);
+    run("pkg install /p/pages-1.tgz");
+    HAS("pages: /sys/man/ls.txt is there and no package's (-f replaces it)\n");
+    CHECK(failed_calls == 1 && holds("/sys/man/ls.txt", "by hand\n"));
+    run("pkg install -f /p/pages-1.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/sys/man/ls.txt", "ls 1\n") && mode_of("/sys/man/ls.txt", 0) == 0644 && mode_of("/sys/man", 0) == 0755);
+    CHECK(!there("/var/sys") && !there("/var/man/ls.txt"));
+    clean("/var");
+    // Another package can't have the same page; one in /var/man is another.
+    run("pkg install -f /p/thief-1.tgz");
+    HAS("thief: sys/man/ls.txt is pages's\n");
+    CHECK(failed_calls == 1 && holds("/sys/man/ls.txt", "ls 1\n"));
+    run("pkg install /p/own-1.tgz");
+    CHECK(failed_calls == 0 && holds("/var/man/ls.txt", "a package's\n") && holds("/sys/man/ls.txt", "ls 1\n"));
+    // A page that the new version hasn't goes; one that root put there stays.
+    fs_mem_put("/sys/man/mine.txt", "root's\n", 7);
+    run("pkg install /p/pages-2.tgz");
+    CHECK(failed_calls == 0 && holds("/sys/man/ls.txt", "ls 2\n") && there("/sys/man/new.txt") && !there("/sys/man/old.txt"));
+    run("pkg remove pages");
+    CHECK(failed_calls == 0 && !there("/sys/man/ls.txt") && !there("/sys/man/new.txt"));
+    CHECK(there("/sys/man/mine.txt") && there("/var/man/ls.txt"));
+    clean("/var");
+}
+
+// An update, a removal and a first install, each stopped after every piece of work: the next run leaves one version's pages, or none.
+TEST(pages_of_the_system_stopped_anywhere) {
+    for (int what = 0; what < 3; what++) {
+        unsigned as[3] = {0};
+        for (int n = 1;; n++) {
+            setup();
+            pack_to("/p/pages-1.tgz", "pages", "1", "", pages1, &key_mine);
+            pack_to("/p/pages-2.tgz", "pages", "2", "", pages2, &key_mine);
+            pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
+            if (what < 2)
+                run("pkg install /p/pages-1.tgz");
+            tick = 30000;
+            cancel_after = n;
+            run(what == 1 ? "pkg remove pages" : "pkg install /p/pages-2.tgz");
+            const bool stopped = strstr(out, "stopped: ") != NULL;
+            cancel_after = 0;
+            run("pkg install /p/tui-1.tgz");
+            CHECK_EQ(failed_calls, 0);
+            const unsigned is = !there("/var/apps/pages") ? 0 : there("/sys/man/new.txt") ? 2 : 1;
+            CHECK(there("/sys/man/ls.txt") == (is != 0) && (!is || holds("/sys/man/ls.txt", is == 1 ? "ls 1\n" : "ls 2\n")));
+            CHECK(there("/sys/man/old.txt") == (is == 1) && there("/sys/man/new.txt") == (is == 2));
+            as[is]++;
+            clean("/var");
+            if (!stopped)
+                break;
+        }
+        const unsigned before = what < 2, after = what == 1 ? 0 : 2;
+        CHECK(as[before] > 2 && as[after] > 2 && !as[3 - before - after]);
+    }
+}
+
 // --- headers -----------------------------------------------------------------------------------------
 
 static const entry_t stb1[] = {{"apps/stb/LICENSE", "free\n"}, {"include/old/deep/a.h", "1\n"}, {"include/stb.h", "1\n"}, {"include/sys/stb.h", "1\n"}, {"tab/stb", "1\n"}, {"tab/stbold", "1\n"}, {0}};
@@ -2210,9 +2285,12 @@ TEST(the_apps_as_packed) {
     snprintf(line, sizeof(line), "pkg install -f%s", all);  // the rest of them, if it has more, and all again
     run(line);
     CHECK_EQ(failed_calls, 0);
+    const bool manual = strstr(all, " man-pages") != NULL;
+    CHECK(there("/sys/man/wifi.txt") == manual && !there("/sys/man/index.txt"));
     snprintf(line, sizeof(line), "pkg remove%s", all);
     run(line);
     CHECK_EQ(failed_calls, 0);
+    CHECK(!there("/sys/man/wifi.txt"));
     run("pkg list");
     HAS("no packages");
     clean("/var");
@@ -2315,6 +2393,8 @@ TEST(not_packed_and_why) {
     not_packed("pkg pack foil/lib", "/p/foil/lib/PKG.in: ");
     app_file("PKG.in", "name: foil\nversion: 1.0\nfiles: *.lua\nwhat: x\n");
     not_packed("pkg pack foil", "/p/foil/PKG.in: line 4: unknown line");
+    app_file("PKG.in", "name: foil\nversion: 1.0\nsys-man: man\n");
+    not_packed("pkg pack foil", "PKG.in: line 3: SOS's own manual is packed on a computer");
     app_file("PKG.in", "name: foil\nversion: 1.0\nfiles: *.lua *.json\n");
     not_packed("pkg pack foil", "*.json: PKG.in names it, and there is no such file");
     // What an install would refuse isn't made.
@@ -2890,7 +2970,7 @@ TEST(the_apps_packed_here) {
     CHECK_EQ(apps, listed);
 }
 
-TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_by_hand); RUN(libraries_are_needed); RUN(files_for_tab); RUN(headers); RUN(headers_stopped_anywhere); RUN(a_header_that_is_being_read); RUN(base_stays_without_f); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
+TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_by_hand); RUN(libraries_are_needed); RUN(files_for_tab); RUN(pages_of_the_system); RUN(pages_of_the_system_stopped_anywhere); RUN(headers); RUN(headers_stopped_anywhere); RUN(a_header_that_is_being_read); RUN(base_stays_without_f); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
           RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
           RUN(root_installs_for_everyone); RUN(in_lua_is_said); RUN(one_at_a_time); RUN(a_user_installs_at_home); RUN(an_update_keeps_a_program_closed); RUN(a_program_stays_closed_over_an_unfinished_update); RUN(an_update_takes_the_old_files_away);

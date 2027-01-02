@@ -39,6 +39,7 @@ apps/foil/foil.lua     the app and its modules
 bin/foil               its launchers
 tab/foil               what Tab offers after that launcher's name (program-tab.md)
 man/foil.txt           its manual pages (system installs only: man reads /var/man)
+sys/man/ls.txt         a page of SOS's own manual, for /sys/man (§4; only root installs such a package)
 lib/libfoil.so.1       a shared library for native programs (§4; only root installs such a package)
 lib/libfoil.so         what the compiler reads for -lfoil
 include/foil.h         headers, in directories or not (§4; only root installs such a package)
@@ -61,7 +62,7 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 - **`needs`:** up to 8 names, each with `>= <version>` or without.
 - **`board: psram`:** for a board with PSRAM. `pkg` runs on no other.
 - **`file`:** every other file but `PKG.sig`, with its SHA-256, sorted by path as bytes. A path is
-  `apps/<name>/...`, `bin/<name to type>`, `tab/<the same>`, `man/<topic>.txt`, `lib/<name>.so.<number>`, `lib/<name>.so` or `include/...`; nothing else can be listed.
+  `apps/<name>/...`, `bin/<name to type>`, `tab/<the same>`, `man/<topic>.txt`, `sys/man/<topic>.txt`, `lib/<name>.so.<number>`, `lib/<name>.so` or `include/...`; nothing else can be listed.
 - **The archive must match the list.** An entry that isn't listed, a link, a file whose hash differs or
   a listed file that is missing refuses the whole package.
 - An unknown key is refused, so an older SOS doesn't half understand a newer package.
@@ -97,6 +98,13 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 - **Any package may bring headers** (the user, 2027-01-01), not only a library's. They are for everybody, in `/var/include`, where `cc` looks, so root
   installs such a package. The file list says that it is one; a user's install is refused before anything is changed. No two packages have the same header, or
   one a file where the other has a directory. Directories there belong to no package: they are made with a header, and go when the last file in them goes.
+- **SOS's own manual is a package too, and its pages go to `/sys/man`** (the user, 2027-01-01: `/sys` is for the system's own files). A page is listed as
+  `sys/man/<topic>.txt`; no other path in `/sys` can be listed, so no package reaches the logs or the runtimes' gates there.
+  - Root alone installs such a package: a user's install is refused before anything is changed.
+  - Nothing says which package may have such pages. No two have the same one, and a file there that is no package's is replaced only with `-f`.
+  - The package is `man-pages` (`apps/man-pages/PKG.in`). `sys-man: man` takes the pages from `man/`, so a new page is in it without a line anywhere. Only
+    `pack.py` knows that line. Once the package is published, a changed page needs a new version number there, as any app's file does.
+  - A `pkg` from before this refuses it: `base` has to be updated first.
 - **A program can say what Tab offers after its name** in a text file, `tab/<program>`: how to write one is in
   [program-tab.md](program-tab.md) §4. It goes beside the directory of the launchers, in a user's area too. Two packages can't have
   the same one. `pack.py` and `pkg pack` refuse one for a program that the package hasn't. A `pkg` from before this refuses such a package, whole,
