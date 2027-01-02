@@ -17,7 +17,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 r=$work/root
 mkdir -p "$r/sys/man" "$r/var/man"
-run() { PYTHONUNBUFFERED=1 timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$r" out/base/man "$@"; }
+# The memory: its heap of 64 KB (build.sh), and what the emulator counts besides
+run() { PYTHONUNBUFFERED=1 MEM=${MEM:-$((136 << 10))} timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$r" out/base/man "$@"; }
 # says <status> [<argument>...]: without a terminal
 says() {
     local wanted=$1 status=0
@@ -59,7 +60,7 @@ for t in nosuch notes dir empty; do says 1 "$t"; done
 for t in "$(printf 'y%.0s' {1..33})" ../man/wifi "" -x; do says 2 "$t"; has "usage: man"; done
 says 1 empty; has "/sys/man/empty.txt: not a page"
 says 1 nosuch; has "man: no page for 'nosuch'"
-says 1 dir; has "/sys/man/dir.txt: not a page"
+says 1 dir; has "/sys/man/dir.txt: Is a directory"
 page sys/man more "the pager"; for t in less LESS; do says 0 "$t"; has "the pager"; done; rm "$r/sys/man/more.txt"
 says 2 a b; has "usage: man"
 says 1 install; has "the firmware's own"

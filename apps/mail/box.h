@@ -41,13 +41,9 @@ typedef struct {
     box_row_t row[STORE_FILES];
     index_t index;
     bool hold;                          // the caller's: box_load() holds the index, and lets go of the one before
-    // Only while it is read.
-    store_state_t st;
-    uint8_t buf[STATE_FILE_MAX];
-    store_files_t files;
 } box_t;
 
-// About 160 KB, so not on the stack, and with `hold` up to 352 KB more in its index. Anything but OK: no rows. Again after a sync,
+// About 70 KB, so not on the stack, 50 KB more while it is read, and with `hold` up to 352 KB in its index. Anything but OK: no rows. Again after a sync,
 // or to see what others changed. b is all zeros the first time; with `hold`, index_let_go(&b->index) before it is freed.
 box_status_t box_load(box_t *b, const box_place_t *at);
 // The row of message uid; b->n: it has gone.

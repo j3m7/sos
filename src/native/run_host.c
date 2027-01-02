@@ -50,8 +50,8 @@
 #include "shell/termtext.h"
 #include "time/timesync.h"
 
-#define NATIVE_MEM (2u * 1024 * 1024)   // the arena without -m, unless the program says what heap it needs
-#define NATIVE_LEAST (64u * 1024)       // ... and at least so much, if its code takes the most of that
+#define NATIVE_HEAP (1024u * 1024)      // of a program that doesn't say what heap it needs; its code, data and stack come on top
+#define NATIVE_LEAST (64u * 1024)       // the smallest arena without -m
 #define LOAD_US 20000u                  // work per pass while it is loaded, as the file commands'
 #define LOAD_ROOM (8 * 1024u)           // read at once, if the SRAM has it to spare: a start is about a sixth shorter than with 4 KB
 #define LOAD_LEAVES HEAP_RESERVE        // ... so much then stays free beyond what is kept for SSH and TLS
@@ -268,6 +268,8 @@ static void note_memory(const prog_t *p) {
         return;
     meter_memory_t m = { .most = u.most, .given = u.given, .heap = u.heap, .blocks = u.blocks, .stack = u.stack,
                          .at_least = at_least && u.stack < whole };
+    const uint32_t needs = native_needed(&p->task->at, p->task->refused);
+    m.refused = needs && needs != NATIVE_TOO_MUCH ? needs + (u.given - native_arena(&p->task->at)) : needs;
     utf8_copy(m.name, sizeof m.name, short_name(p));
     termtext_line(m.name, sizeof m.name - 1, m.name);
     meter_memory(p->meter, &m);
@@ -338,12 +340,10 @@ static bool read_at(fs_file_t *f, uint32_t at, void *to, uint32_t n) {
 }
 
 // The arena without -m. What is wrong with the file is prepare()'s to say.
-// `code`: what of it lies beside the arena, so that a program that says nothing takes no more memory for that.
+// `code`: what of it lies beside the arena.
 static uint32_t own_size(const prog_t *p, const codeload_heads_t *is, uint32_t code) {
-    uint32_t n = load_wish(is->head, is->more, fs_size(&p->file), NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
-    if (!n)
-        n = NATIVE_MEM;
-    return n - code >= NATIVE_LEAST && n > code ? n - code : NATIVE_LEAST;
+    uint32_t n = load_wish(is->head, is->more, fs_size(&p->file), NATIVE_HEAP, NATIVE_ARGS_MAX, MEMLIMIT_LUA_MAX);
+    return n > code && n - code >= NATIVE_LEAST ? n - code : NATIVE_LEAST;
 }
 
 // What of a program's or a library's file its layout needs. NULL, or why it can't be run.
@@ -529,11 +529,16 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     return why;
 }
 
+// `beside`: bytes that are taken first.
+static bool arena_fits(size_t arena, size_t beside) {
+    return heap_psram_top_fits(beside + core1_mem_arena_piece(arena) + core1_mem_arena_piece(sizeof(native_aside_t)) - CORE1_ARENA_WAY);
+}
+
 static const char *no_memory(size_t arena, bool apart) {
     static char why[128];
     char is[16], wants[16];
     const size_t aside = core1_mem_arena_piece(sizeof(native_aside_t)) - CORE1_ARENA_WAY;      // below the arena, in the same piece
-    if (heap_psram_top_fits(core1_mem_arena_piece(arena) + aside))      // it is SRAM that lacks
+    if (arena_fits(arena, 0))              // it is SRAM that lacks
         return "not enough memory";
     size_t most = heap_pool_largest_free(HEAP_POOL_PSRAM);
     most = most > CORE1_ARENA_WAY + aside ? most - CORE1_ARENA_WAY - aside : 0;     // what is left for an arena (core1_mem.h)
@@ -1630,6 +1635,52 @@ static void progress_step(prog_t *p, shell_t *sh) {
     answered(p, since < PROGLINE_EVERY_US ? (int32_t)((PROGLINE_EVERY_US - since + 999) / 1000) : PROGLINE_EVERY_US / 1000, 0);
 }
 
+// By itself, not because somebody stopped it: 130 is how a program ends that answers a Ctrl-C.
+static bool failed_by_itself(const prog_t *p) {
+    const native_end_t end = p->task->end;
+    return end == NATIVE_EXITED ? p->task->status != 0 && p->task->status != 130 : end == NATIVE_FAULTED || end == NATIVE_BAD_STACK;
+}
+
+typedef struct {
+    uint32_t has, needs;                // its arena, and what that should have been; 0: nothing to say
+    uint32_t code;                      // what its next start takes beside it, as nobody else has it in memory
+    bool may;                           // who started it may say `native -m`
+} refused_t;
+
+static refused_t look_refused(const prog_t *p) {
+    refused_t r = { .has = native_arena(&p->task->at), .needs = failed_by_itself(p) ? native_needed(&p->task->at, p->task->refused) : 0 };
+    fs_err_t err;
+    if (!r.needs)
+        return r;
+    for (unsigned i = 0; i < MODULES; i++) {
+        const part_t *part = p->has[i].part.part;
+        r.code += part ? (parts_users(part) < 2 ? part->bytes : 0) : p->has[i].bytes;
+    }
+    const fs_cred_t *who = files_cred_of(p->starter_uid);
+    r.may = who && native_may_start(who, false, NULL, NULL, &err);
+    return r;
+}
+
+// It failed, and had been refused memory: most likely that is why, and the person can give it more. Nobody can say that it will be
+// enough. Once its memory is given back, as the next start would find it.
+static void hint(shell_t *sh, const prog_t *p, const refused_t *r) {
+    const unsigned long had = (r->has + 1023) / 1024, kb = (r->needs + 1023ul) / 1024, step = 256;
+    if (r->needs == NATIVE_TOO_MUCH) {
+        shell_eprintf(sh, "native: %s: was refused memory: it has %lu KB and asked for more than a program can have\n", p->desc, had);
+        return;
+    }
+    const unsigned long give = (kb + step - 1) / step * step;       // at most the 8 MB that r->needs is at most
+    shell_eprintf(sh, "native: %s: was refused memory: it has %lu KB and asked for %lu KB", p->desc, had, kb);
+    if (!arena_fits(give * 1024, 0))
+        shell_eprintf(sh, ", which isn't free now\n");
+    else if (!arena_fits(give * 1024, r->code))         // its code may find another place, or not
+        shell_eprintf(sh, "\n");
+    else if (r->may)
+        shell_eprintf(sh, " (native -m %luK gives it more, or cc -heap-size=<bytes>)\n", give);
+    else
+        shell_eprintf(sh, " (root can give it more: native -m %luK)\n", give);
+}
+
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p) {
@@ -1656,7 +1707,10 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return true;
     note_end(p);
     report(p, sh);
+    const refused_t r = look_refused(p);
     finish(p);
+    if (r.needs)
+        hint(sh, p, &r);
     return false;
 }
 

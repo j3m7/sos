@@ -12,7 +12,7 @@ names they come first, which `pkg install` says too, and the programs are starte
 ```
 
 They need the packages `libc`, and `libscreen` 1.2.0 or later (1.1.0 for `less`, 1.0.0 for `man`): with an older one they don't start, and SOS says what is missing. `edit`
-needs a firmware that knows unfinished files (after 1 January 2027), or it saves nothing.
+needs a firmware with the call `SOS_CALL_TAKE_PERM` (after 1 January 2027). With an older one it says so and doesn't start.
 
 ## less
 
@@ -29,12 +29,17 @@ It has the keys of the built-in `edit` (`man edit`), as its editor is the same s
 named `<file>.~edit` once it is whole and on the card, and then replaces the file. So whenever the power goes, the last text saved is whole under one name or another,
 and the next start opens it or, if it is in a `.~save`, names it. What differs from the built-in:
 
+- **It needs an SOS whose `SOS_CALL_UNLINK_IF` takes size and date** (2 January 2027 or newer). On an older one it says `this SOS is too old for it` before the screen
+  opens, and no text is written that can't be saved.
 - **The text may grow to 128 KB,** whatever its size was when it was opened.
 - **It opens every file that its user may read,** also those under `/sys` and `/var/conf`. The text is then in the PSRAM while it is edited, where the built-in keeps those in the chip's own memory.
 - **A program that is ended in the middle of a save** leaves no half `.~save`: SOS removes it. After a power cut it stays, as with the built-in.
 - **Ctrl-\ ends it at once,** as every program, and so do `kill` and `core1 stop`: what wasn't saved is gone. The built-in ignores that key.
 - **Somebody else's change while a save writes** is asked about as well, up to the last rename: nothing of the refused save stays beside the file. If the power goes
   just between the last two renames, the next start offers a `.~edit` that may be made from the text before such a change.
+- **Another file at the name,** and not the one that was opened with something else in it, is said as such: `another file has that name now`. Ctrl-S again
+  replaces it, and the text has the mode of the file that was opened; root's is then root's own. The answer is for that one file: for a later one `edit` asks again.
+- **A file that another user's program is writing** isn't replaced, as it would change hands: the text is in the `.~edit`, and the next Ctrl-S tries again.
 - **If SOS has no memory left for the screen,** `edit` ends, and what wasn't saved is in `<file>.~save`. It says so.
 - **A file that was deleted while root edited it** comes back as root's, with its old mode. `edit` says so when the file's owner has changed.
 
@@ -63,7 +68,7 @@ On a board with the package `cc`, from the source package's `apps/base`:
 ```
 cc -O2 -I../../src -I../../sdk/view -heap-size=327680 less.c /var/lib/libscreen.so.1 -o less
 cc -O2 -I../../src -I../../sdk/view -heap-size=262144 edit.c /var/lib/libscreen.so.1 -o edit
-cc -O2 -I../../src -I../../sdk/view -heap-size=131072 man.c ../../src/man/man_topic.c ../../src/shell/termtext.c /var/lib/libscreen.so.1 -o man
+cc -O2 -I../../src -I../../sdk/view -heap-size=65536 man.c ../../src/man/man_topic.c ../../src/shell/termtext.c /var/lib/libscreen.so.1 -o man
 ```
 
 The tests are `tests/less.sh`, `tests/edit.sh` and `tests/man.sh`, part of `just test-sdk`.

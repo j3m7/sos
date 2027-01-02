@@ -145,7 +145,10 @@ const char *core1_place_start(core1_place_t *p, const core1_place_job_t *j) {
     p->state = CORE1_RUNNING;
     return NULL;
 }
+static bool line_said;                  // about refused memory, at the time a program's memory came back
+static bool has_line(void);
 void core1_place_give(core1_place_t *p) {
+    line_said = has_line();
     unsigned n = no(p);
     CHECK(p->state != CORE1_RUNNING && p->state != CORE1_START);
     ends += p->state == CORE1_DONE;
@@ -254,6 +257,7 @@ static bool failed_cut;                 // ... and not by shell_job_failed_whole
 void shell_job_failed(shell_t *s) { failed = true; failed_cut |= !s->job.whole; }
 
 static char said[4096], out[8192];
+static bool has_line(void) { return strstr(said, "was refused memory") != NULL; }
 static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
 static void in_part(shell_sub_t *s) { sh.job.route = s; }
 static shell_job_fn jobs[CORE1_PLACES];
@@ -906,16 +910,64 @@ static uint32_t note_at(void) {         // SOS's note in `file`
     abort();
 }
 
+static void more_tables(uint32_t n) {   // variables that are 0 at the start: nothing of them is in the file
+    for (uint32_t at = 52; at < 52 + 32u * file[44]; at += 32)
+        if (file[at] == 1 && (file[at + 24] & 2)) {
+            uint32_t takes;
+            memcpy(&takes, file + at + 20, 4);
+            takes += n;
+            memcpy(file + at + 20, &takes, 4);
+        }
+}
+
 static void wish(uint32_t heap) {       // the note's field: `cc -heap-size=N`
     memcpy(file + note_at() + 20, &heap, 4);
     CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0755), FS_OK);
 }
 
+// The arena of `file` with 1 MB of heap: what it gets if it doesn't say.
+static uint32_t usual(void) { return load_wish(file, file + note_at(), file_len, 1u << 20, NATIVE_ARGS_MAX, 8u << 20); }
+
+static uint32_t heap_room(const native_task_t *of) { return of->at.stack_low - of->at.heap; }
+
+// One that doesn't say gets 1 MB of heap, as if it had said that; what its variables take comes on top.
+TEST(memory_of_one_that_does_not_say) {
+    static const struct { uint32_t heap, tables; } S[] = {
+        { 0, 0 }, { 1u << 20, 0 }, { (1u << 20) - 4096, 0 }, { (1u << 20) + 4096, 0 }, { 0, 2u << 20 },
+    };
+    size_t got[sizeof S / sizeof *S];
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        fresh();
+        more_tables(S[i].tables);
+        wish(S[i].heap);
+        native("native /prog");
+        CHECK(t != NULL);
+        got[i] = asked;
+        uint32_t heap = S[i].heap ? S[i].heap : 1u << 20;
+        CHECK(heap_room(t) >= heap && heap_room(t) < heap + 16384);
+        loaded();
+        core1_ends(NATIVE_EXITED, 0);
+        CHECK(!step(false) && !failed);
+        nothing_held();
+    }
+    CHECK_EQ(got[1], got[0]);
+    CHECK_EQ(got[2], got[0] - 4096);
+    CHECK_EQ(got[3], got[0] + 4096);
+    CHECK_EQ(got[4], got[0] + (2u << 20));
+    fresh();                            // tables that no board has room for
+    more_tables(9u << 20);
+    wish(0);
+    native("native /prog");
+    CHECK_EQ(asked, 8 * 1024 * 1024);
+    CHECK(failed && strstr(said, "not enough memory"));
+    nothing_held();
+}
+
 TEST(memory_a_program_asks_for) {
     static const struct { uint32_t heap; const char *line; uint32_t from, to; } S[] = {
         { 3u << 20, "native /prog", 3u << 20, (3u << 20) + 100000 }, { 1000, "native /prog", 32 * 1024, 100000 },
-        { 0, "native /prog", 2u << 20, 2u << 20 },             // it doesn't say
+        { 0, "native /prog", 1u << 20, (1u << 20) + 100000 },  // it doesn't say
         { 3u << 20, "native -m 256K /prog", 256 * 1024, 256 * 1024 },   // `-m` has the last word
     };
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
@@ -1121,7 +1173,7 @@ TEST(how_it_ends) {
     for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
         fresh();
         native("native /prog");
-        CHECK_EQ(asked, 2 * 1024 * 1024);
+        CHECK_EQ(asked, usual());
         loaded();
         core1_ends(S[i].end, S[i].status);
         CHECK(!step(false));
@@ -3971,7 +4023,7 @@ TEST(the_rows_of_two) {
     CHECK(row(0, &r) && row(1, &q) && !row(2, &q) && row(1, &q));
     CHECK(r.id >= 100 && q.id == r.id + 1);
     CHECK(r.uid == sh.login_uid && !strcmp(r.user, "ann") && r.shell == &sh && r.line == &sh.cwd && !r.cron);
-    CHECK(r.age_s == 5 && q.age_s == 6 && r.cpu_us == 7000 && q.cpu_us == 7001 && r.mem_bytes == 2 * 1024 * 1024);
+    CHECK(r.age_s == 5 && q.age_s == 6 && r.cpu_us == 7000 && q.cpu_us == 7001 && r.mem_bytes == usual());
     CHECK(!strcmp(r.what, "/prog") && r.name_at == 1 && r.name_len == 4);
     places[0].waiting = CORE1_WAIT_NONE;
     CHECK(row(0, &r) && r.state == CORE1_ROW_RUNS);
@@ -3992,6 +4044,86 @@ TEST(the_rows_of_two) {
     all_over();
 }
 
+// It was refused memory. If it then failed by itself, a line says so, with SOS's own figures; `time` always has it.
+TEST(refused_memory) {
+#define GIVES(s) " (native -m " s " gives it more, or cc -heap-size=<bytes>)\n"
+    static const struct { native_end_t end; int status; uint32_t more; const char *asked; } S[] = {
+        { NATIVE_EXITED, 1, 1, GIVES("256K") }, { NATIVE_FAULTED, 0, 192 * 1024, GIVES("256K") }, { NATIVE_BAD_STACK, 0, 192 * 1024 + 1, GIVES("512K") },
+        { NATIVE_EXITED, -1, 192 * 1024 + 1, " KB, which isn't free now\n" },
+        { NATIVE_EXITED, 2, (7u << 20) + 960 * 1024, " KB, which isn't free now\n" },     // the last that is possible
+        { NATIVE_EXITED, 1, (7u << 20) + 960 * 1024 + 1, " asked for more than a program can have\n" },
+        { NATIVE_EXITED, 1, UINT32_MAX, " asked for more than a program can have\n" },
+        // Nothing to say: it ended well, somebody stopped it, or it was refused nothing.
+        { NATIVE_EXITED, 0, 1, NULL }, { NATIVE_EXITED, 130, 1, NULL }, { NATIVE_STOPPED, 0, 1, NULL }, { NATIVE_CUT, 0, 1, NULL },
+        { NATIVE_DAMAGED, 0, 1, NULL }, { NATIVE_EXITED, 1, 0, NULL }, { NATIVE_FAULTED, 0, 0, NULL },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++)
+        for (int from = 0; from < 2; from++) {          // at a prompt; in a pipe
+            fresh();
+            in_pipe = from;
+            n_used = 0;
+            native("native -m 64K /prog secret words");
+            loaded();
+            const load_t *l = &t->at;
+            const uint32_t has = 64, wish = S[i].more > UINT32_MAX - l->stack_low ? UINT32_MAX : l->stack_low + S[i].more;
+            t->use_at = l->heap;
+            t->use.to = l->heap + 1000;
+            t->refused = S[i].more ? wish : l->stack_low;
+            void *taken = i == 3 ? psheap_alloc(POOL_BYTES * 5 / 8) : NULL;
+            core1_ends(S[i].end, S[i].status);
+            CHECK(!step(false));
+            char want[120];
+            snprintf(want, sizeof want, "native: /prog: was refused memory: it has %u KB and asked for %s", (unsigned)has, S[i].more == 1 ? "65 KB" : "");
+            const char *line = strstr(said, "was refused");
+            CHECK(!line == !S[i].asked && !strstr(said, "secret"));
+            if (line) {
+                CHECK(strstr(said, want) && strstr(said, S[i].asked) && !strstr(line + 1, "was refused"));
+                CHECK(!strcmp(strstr(said, S[i].asked), S[i].asked));   // the last thing that is said
+            }
+            CHECK_EQ(n_used, 1);
+            CHECK_EQ(used_most.refused, !S[i].more ? 0 : S[i].more > (7u << 20) + 960 * 1024 ? UINT32_MAX : 65536 + S[i].more);
+            if (taken)
+                psheap_free(taken);
+            nothing_held();
+        }
+#undef GIVES
+    for (int may = 0; may < 2; may++) {                 // who may not say `native` started an installed one by its name
+        fresh();
+        fs_mkdir(&FS_SYSTEM, "/var");
+        fs_mkdir(&FS_SYSTEM, "/var/bin");
+        wish(16384);
+        CHECK_EQ(fs_mem_put("/var/bin/prog", file, file_len), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/", 0755), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var", 0755), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin", 0755), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/prog", 0755), FS_OK);
+        fs_set_card_owners(FS_OWNERS_OURS);
+        gate_shut = !may;
+        sh.by_name = true;
+        native("native /var/bin/prog");
+        CHECK(!failed && t);
+        loaded();
+        t->refused = t->at.stack_low + 1;
+        core1_ends(NATIVE_EXITED, 1);
+        CHECK(!step(false));
+        CHECK(strstr(said, may ? " (native -m 256K gives it more, or cc -heap-size=<bytes>)\n" : " (root can give it more: native -m 256K)\n"));
+        nothing_held();
+    }
+    fresh();                                            // Ctrl-C: the line has gone
+    native("native /prog");
+    loaded();
+    t->refused = UINT32_MAX;
+    CHECK(!step(true));
+    core1_ends(NATIVE_EXITED, 1);
+    polls(3);
+    CHECK(!strstr(said, "refused"));
+    nothing_held();
+    native("native /prog");                             // nothing of it is the next one's
+    loaded();
+    CHECK(!t->refused);
+    all_over();
+}
+
 // What `ps` and `time` get of a program's memory; nothing of it goes to the next one in its place.
 TEST(the_memory_it_uses) {
     core1_row_t r = {0};
@@ -3999,7 +4131,7 @@ TEST(the_memory_it_uses) {
     n_used = 0;
     native("native /prog");
     kind->look(jobs_of_places[0].of);           // nothing of it runs yet
-    CHECK(row(0, &r) && r.mem_bytes == 2 * 1024 * 1024 && !r.used_bytes);
+    CHECK(row(0, &r) && r.mem_bytes == usual() && !r.used_bytes);
     loaded();
     kind->look(jobs_of_places[0].of);
     CHECK(row(0, &r) && !r.used_bytes);          // it has said nothing
@@ -4015,7 +4147,7 @@ TEST(the_memory_it_uses) {
     memset((void *)(uintptr_t)(l->stack_top - 5000), 1, 4);
     CHECK(row(0, &r) && r.used_bytes == rest + 30000);          // nobody has looked
     kind->look(jobs_of_places[0].of);
-    CHECK(row(0, &r) && r.used_bytes == rest + 35000 && r.mem_bytes == 2 * 1024 * 1024);
+    CHECK(row(0, &r) && r.used_bytes == rest + 35000 && r.mem_bytes == usual());
     t->use.now = t->use.most = t->use.to = 0xffffffff;
     CHECK(row(0, &r) && r.used_bytes <= r.mem_bytes);
     t->use.now = 0;
@@ -4024,7 +4156,7 @@ TEST(the_memory_it_uses) {
     t->stack_used = 7000;
     core1_ends(NATIVE_EXITED, 0);
     CHECK(!n_used && !step(false));
-    CHECK(n_used == 1 && !strcmp(used_most.name, "prog") && used_most.most == rest + 67000 && used_most.given == 2 * 1024 * 1024);
+    CHECK(n_used == 1 && !strcmp(used_most.name, "prog") && used_most.most == rest + 67000 && used_most.given == usual());
     CHECK(used_most.heap == 60000 && used_most.blocks == 50000 && used_most.stack == 7000 && !used_most.at_least);
     native("native /prog");                     // the next one: nothing of the last one's, not even how deep its stack was
     memset((void *)(uintptr_t)t->at.stack_low, 1, 64);          // the loader's
@@ -4358,6 +4490,44 @@ static int version_of(unsigned i) {
     return found;
 }
 
+static bool is_loaded(unsigned i);
+static void load_all(void);
+
+// Its code lies beside its arena: the next start needs room for both, and `time` counts what is its own of it.
+TEST(refused_memory_beside_code) {
+    unsigned free_for_arena = 0, other_has_it = 0;
+    for (int others = 0; others < 2; others++)
+        for (uint32_t n = POOL_BYTES / 4; n < POOL_BYTES * 3 / 4; n += 512) {
+            shared_fresh();
+            native("native -m 64K /var/bin/x");
+            if (others)
+                native("native -m 64K /var/bin/x");
+            load_all();
+            CHECK(is_loaded(0) && !others == !is_loaded(1) && parts_at(0) && !parts_at(1));
+            const uint32_t code = parts_at(0)->bytes;
+            const size_t piece = core1_mem_arena_piece(256 * 1024) + core1_mem_arena_piece(sizeof(native_aside_t)) - CORE1_ARENA_WAY;
+            cur = 0;
+            t->refused = t->at.stack_low + 1;
+            void *taken = psheap_alloc(n);
+            said[0] = '\0';
+            core1_ends(NATIVE_EXITED, 1);
+            CHECK(!step(false));
+            CHECK(has_line() && !line_said);                    // its own memory is free when the line says what is
+            const bool alone = heap_psram_top_fits(piece), both = heap_psram_top_fits(piece + code);
+            const bool fits = others ? alone : both, says_no = strstr(said, "isn't free now") != NULL, says_yes = strstr(said, "native -m 256K") != NULL;
+            CHECK(says_yes == fits && says_no != alone);
+            *(others ? &other_has_it : &free_for_arena) += alone && !both;
+            if (taken)
+                psheap_free(taken);
+            if (others) {
+                cur = 1;
+                core1_ends(NATIVE_EXITED, 0);
+                CHECK(!step(false));
+            }
+        }
+    CHECK(free_for_arena && other_has_it);              // the range had the sizes that tell the two apart
+}
+
 static void clears(unsigned i) {
     cur = i;
     if (t->stage == NATIVE_CLEARING)
@@ -4387,7 +4557,8 @@ TEST(two_share_their_code) {
         native("native /var/bin/x");
         CHECK(!failed && tasks[0]);
         uint32_t arena_bytes = (uint32_t)asked;
-        CHECK_EQ(arena_bytes + (tasks[0]->at.mem.code.end - tasks[0]->at.mem.code.start), 2 * 1024 * 1024);
+        CHECK_EQ(arena_bytes + (tasks[0]->at.mem.code.end - tasks[0]->at.mem.code.start), usual());
+        CHECK(heap_room(tasks[0]) >= 1u << 20 && heap_room(tasks[0]) < (1u << 20) + 16384);
         CHECK_EQ(parts_users(parts_at(0)), 1);
         CHECK(!parts_at(0)->ready);
         load_all();
@@ -4626,6 +4797,21 @@ TEST(without_a_hash) {
         CHECK(tasks[0]->at.mem.code.start != tasks[1]->at.mem.code.start);
         all_over();
     }
+    // Such code is in both of `time`'s figures: what it had, and what it was refused.
+    shared_fresh();
+    no_hash = true;
+    n_used = 0;
+    native("native -m 64K /var/bin/x");
+    load_all();
+    cur = 0;
+    t->use_at = t->at.heap;
+    t->use.to = t->at.heap + 1000;
+    t->refused = t->at.stack_low + 5000;
+    core1_ends(NATIVE_EXITED, 1);
+    CHECK(!step(false));
+    CHECK(n_used == 1 && used_most.given > 65536 && used_most.refused == used_most.given + 5000);
+    CHECK(strstr(said, "it has 64 KB and asked for 69 KB (native -m 256K"));
+    nothing_held();
 }
 
 TEST(no_place_for_it) {
@@ -7118,6 +7304,7 @@ TEST_MAIN(
     RUN(ends_of_a_screen_and_a_pipe);
     RUN(keys_and_connections);
     RUN(a_run);
+    RUN(memory_of_one_that_does_not_say);
     RUN(memory_a_program_asks_for);
     RUN(loads_in_shares);
     RUN(loads_block_by_block);
@@ -7167,6 +7354,7 @@ TEST_MAIN(
     RUN(all_places_taken);
     RUN(kill_with_two);
     RUN(the_rows_of_two);
+    RUN(refused_memory);
     RUN(the_memory_it_uses);
     RUN(the_name_of_a_long_path);
     RUN(ctrl_c_and_user_del_with_two);
@@ -7176,6 +7364,7 @@ TEST_MAIN(
     RUN(room_for_another);
     RUN(two_in_a_line);
     RUN(one_is_still_ending);
+    RUN(refused_memory_beside_code);
     RUN(two_share_their_code);
     RUN(two_names_of_one_file);
     RUN(a_start_waits_for_another);

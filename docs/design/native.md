@@ -272,7 +272,7 @@ For either:
 - **If the fix-up touches code** (YAFF's doesn't), that code is writable and not executable until
   it is done, and a system call ("seal") then makes it read-only and executable, once. The code
   doing the fix-up is in a region of its own, read-only and executable from the start.
-- **Sizes:** the arena is what the file asks for, or 2 MB, as for a script, if it says nothing (§12.1); an
+- **Sizes:** the arena is what the file asks for, or what a heap of 1 MB needs if it says nothing (§12.1; 2 MB in all until 2027-01-01); an
   option on the command line gives another.
 - **Checked by the runner:** the machine, the entry inside the code, sizes without overflow,
   nothing asking to be both writable and executable, and a mark with the version of §5's calls.
@@ -546,7 +546,7 @@ way to a DMA channel, so what was checked stays as it was.
 | `SOS_CALL_RENAME_AS` | a rename that replaces nothing, or only of an unfinished file of this program's. With `SOS_RENAME_PERM` the file first takes the mode of one in the directory it goes to, and for root's program its owner and group (`fs_take_mode()`): so a file that root saves stays its owner's |
 | `SOS_CALL_SETATTR_IF` | a date and a mode, if the name still leads to the file that a `stat` gave. `SOS_ATTR_NARROW`: the mode only loses bits |
 | `SOS_CALL_MKDIR_STAT` | makes a directory and says which one |
-| `SOS_CALL_UNLINK_IF` | removes a file, if the name still leads to the one that a `stat` or `fstat` gave. For a command that deletes what it has read, as `gunzip` does |
+| `SOS_CALL_UNLINK_IF` | removes a file, if the name still leads to the one that a `stat` or `fstat` gave, and with size and date (`sos_file_same_t`) only as that one was then. For a command that deletes what it has read, as `gunzip` does |
 | `SOS_CALL_TAKE_PERM` | an unfinished file takes mode and, for root's program, owner of a file that the program has open, by the rule `gunzip` has (`fs_take_perm()`), or with `SOS_PERM_SAME` its whole mode, for a copy that is to replace it. Not by a name: with `SOS_RENAME_PERM` somebody could put a file of their own there and would get root's output |
 
   A path in a call may have 511 bytes, as on the card; the C library's `PATH_MAX` stays 256. `SOS_CALL_PROGRESS` shows a
@@ -561,7 +561,7 @@ way to a DMA channel, so what was checked stays as it was.
 - **From cron, not from the boot script:** an entry's program runs as the entry's user, and is skipped while core 1 is
   taken ([program-net.md](program-net.md) §6). The boot script is Lua's and can't start one.
 - **Memory:** what the file's header asks for in PSRAM (the heap, `-heap-size=<bytes>` of the compiler; its code,
-  data and stack are added), 2 MB if it doesn't say, or what `-m` gives, 16 KB to 8 MB, as for a script and with
+  data and stack are added), with a heap of 1 MB if it doesn't say, or what `-m` gives, 16 KB to 8 MB, as for a script and with
   the same reserve for the rest of the system. A program can't take more while it runs.
 - **On a Pico 2 W**, and in any image without the option, there is no such command: the shell says
   "unknown command", and the help has no line for it.
@@ -647,7 +647,7 @@ Nothing was reset.
 
 ### 12.9 What is cleared, and when
 
-A program gets 2 MB unless its file says otherwise, and most use little of it. Clearing all of it took about 65 ms of every start.
+A program got 2 MB unless its file said otherwise, and most used little of it. Clearing all of it took about 65 ms of every start.
 
 - **Before the start** core 1 clears its data, its stack, and 64 KB behind the data (`native_first_clear()`). Between those and
   the stack lies **the gap** (`box_mem_t.gap`): what others left is still in it.

@@ -77,13 +77,13 @@ jobs:
               case $f in
                 .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
                 apps/irc/irc_*.[ch] | apps/mail/*.[ch] | apps/tar/*.[ch] | apps/tar/pico/* | apps/http/*.[ch] | apps/http/pico/* | sdk/view/*.[ch]) sdk=true ;;      # host tests build them too
-                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/base/* | apps/tar/* | apps/http/* | apps/lua/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
+                apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/base/* | apps/tar/* | apps/http/* | apps/gzip/* | apps/lua/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
                 src/native/* | src/core/core1_regions.* | \
                 src/make/make.* | src/make/makefile.* | src/shell/words.* | src/shell/shell.h | src/shell/byname.h | tests/test_make.c | \
                 src/files/openfiles_abi.h | src/files/path.* | src/shell/termtext.* | src/shell/keys.* | \
-                src/files/extract* | src/files/tar* | src/files/gz.* | src/files/gzw.* | src/files/unz* | src/files/zip_parse.* | \
+                src/files/extract* | src/files/tar* | src/files/gz.* | src/files/gzw.* | src/files/gzip.* | src/files/asdir.h | src/files/unz* | src/files/zip_parse.* | \
                 src/shell/progline.* | src/time/tzshow.* | \
                 src/shell/charwidth* | src/edit/* | src/time/timeconv.* | src/time/tzrule.* | \
                 src/net/http.* | src/net/http_msg.* | src/tls/tls.h | src/tls/tls_admit.h | src/core/loopwake.h | \
