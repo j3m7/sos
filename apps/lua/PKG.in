@@ -1,0 +1,10 @@
+name: lua
+version: 1.0.0
+about: Lua 5.5 as it comes from lua.org, with all its libraries
+needs: libc >= 1.0
+board: psram
+bin: lua sdk/out/lua
+files: LICENCE.lua
+tree: sdk/out/card/licences
+source: apps/lua apps/lua/README.md=README.md LICENSE sdk/out/lua-source/=apps/lua/upstream
+source-with: cc

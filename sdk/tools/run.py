@@ -11,7 +11,7 @@ With KEYS set there is a full screen of 24 x 80 (SIZE=100x50: 50 rows of 100), a
 a space between: a character, `space`, `left` and the like, `.500` for 500 ms without a key, `left*3` for three; `show` prints the screen as it is
 (`marks`: with each attribute switch as <bits>), `!x` is typed while the program works, `[ a b ]` is there all at once, and
 `40x12` makes the terminal 40 columns by 12 rows. At its end
-the program is ended, as by Ctrl-\\; `ctrl-c` is a key. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. TAKEN=3: SOS says nothing of the place in the first file, as when another user took it over. ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
+the program is ended, as by Ctrl-\\; `ctrl-c` is a key. The clock then begins in 2001, or at CLOCK, in seconds since 1970. NO_TIME: the calendar isn't set. TAKEN=3: SOS says nothing of the place in the first file, as when another user took it over. OWNER=0: whose every file is. RUN_USER and RUN_HOME: the program's $USER (`ann`) and $HOME (`/`; empty: none). ZONE: the board's time zone, a rule. The last frame is printed when the screen closes, with a letter for each colour.
 With NET=<port> too, the calls on connections work: each goes to that port of this PC, or, with NET="<port> 465=<other>", one to
 their port 465 to the other, SECRETS="name=secret name@port=secret ..." are the user's (one with a port is for no other),
 NAME is the program's argv[0], as typed on a board, if not its bare name.
@@ -21,8 +21,8 @@ FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an op
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
 With LINES_RUN set, command lines that the program runs (SOS_CALL_RUN) are run by this PC's sh in <directory>, and each is said as it starts;
 `refused <why>` and `nomem` are answered as SOS answers a line that it can't run or has no memory for. A mark is needed as on a board.
-THEIRS="x y": root runs the program, and these files in <directory> are another user's, as is each that $DO makes. At the end stderr says
-`theirs: ` and the names of those that are then.
+THEIRS="x y": root runs the program, and these files and directories in <directory> (`x`, `d/y`) are another user's, whatever OWNER says, as is each that $DO makes. At the end stderr says
+`theirs: ` and the paths of those that are then.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
 one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call, nor 24, 25 and 49.
@@ -222,7 +222,7 @@ class Program:
         self.arena_size = SIZE + self.apart
         self.room = room = 1 << 20 if self.apart else 0       # behind the arena, for the code of libraries: to be read only
         strings = [os.environ.get("NAME", os.path.basename(argv[0]))] + argv[1:]
-        env = ["USER=ann", "HOME=/"] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
+        env = ["USER=" + os.environ.get("RUN_USER", "ann")] + [f"HOME={home}" for home in [os.environ.get("RUN_HOME", "/")] if home] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
         block = b"".join(s.encode() + b"\0" for s in strings + env)
         words = len(strings) + len(env) + 2
         args = (4 * words + len(block) + 7) & ~7
@@ -689,7 +689,11 @@ class Program:
         return self.files[n]
 
     def here(self):
-        return {e.inode(): e.name for e in os.scandir(self.root)}
+        found = {os.stat(self.root).st_ino: "."}
+        for at, dirs, files in os.walk(self.root):
+            for path in (os.path.join(at, name) for name in dirs + files):
+                found[os.lstat(path).st_ino] = os.path.relpath(path, self.root)
+        return found
 
     def meanwhile(self):
         before = self.here()

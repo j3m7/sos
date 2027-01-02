@@ -93,8 +93,9 @@ test-sdk cc="build-cc":
     apps/tar/tests/test.sh {{ quote(cc) }}
     apps/http/tests/test.sh {{ quote(cc) }}
     apps/gzip/tests/test.sh {{ quote(cc) }}
+    apps/lua/tests/test.sh {{ quote(cc) }}
 
-# Every app's package, Tetris, mail, irc, cc, tar, gzip and http built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
+# Every app's package, Tetris, mail, irc, cc, tar, gzip, http, lua, less, edit and man built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
 packages key="" directory="":
     apps/packages.sh {{ if key + directory == "" { "" } else { quote(key) + " " + quote(directory) } }}
 
