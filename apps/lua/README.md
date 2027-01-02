@@ -178,7 +178,7 @@ So 56 KB, 21 %, are to spare in the worst case. A level takes about 3.1 KB, of w
 
 ## Tests
 
-- `tests/test.sh`, part of `just test-sdk`, 4 to 6 s on an idle PC and about 43 s of processor time: what the settings above and `start.c` change, and that the jobs of "Memory" fit.
+- `tests/test.sh`, part of `just test-sdk`, 4 to 6 s on an idle PC and about 40 s of processor time: what the settings above and `start.c` change, and that the jobs of "Memory" fit.
 - `tests/stack.sh`, by hand, 20 s: the table above. It fails with less than a tenth of the stack to spare.
 - `tests/upstream.sh`, by hand, over 2 minutes: Lua's own tests, in the emulator. Of 32 files 22 pass with the program as it is, and `nextvar` with a little more than 1 MB. `big`, `coroutine`, `cstack`, `gc`,
   `locals` and `verybig` pass with 128 MB, and `errors` and `heavy` with the limit of 200. `files` stops where it opens a file twice; the rest of it passes.
