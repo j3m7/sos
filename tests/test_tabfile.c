@@ -149,6 +149,7 @@ TEST(the_files_of_our_packages) {
     REAL("base/tab/pkg", "key add", "{file}");
     REAL("base/tab/pkg", "pack -s", "-f -s {file}");
     REAL("base/tab/pkg", "list", "");
+    REAL("base/tab/pkg", "remove", "-f");
 }
 
 TEST_MAIN(

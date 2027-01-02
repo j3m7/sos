@@ -2303,6 +2303,9 @@ TEST(not_packed_and_why) {
     app_file("man/Foil.txt", "x\n");
     not_packed("pkg pack foil", "man/Foil.txt: not a manual page's name");
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/p/foil/man/Foil.txt"), FS_OK);
+    app_file("tab/fiol", ": a\n");
+    not_packed("pkg pack foil", "tab/fiol: the package has no program of that name");
+    CHECK_EQ(fs_remove(&FS_SYSTEM, "/p/foil/tab/fiol"), FS_OK);
     app_file("x\nabout: evil\nneeds: a.lua", "x\n");
     not_packed("pkg pack foil", "control character in its name");
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/p/foil/x\nabout: evil\nneeds: a.lua"), FS_OK);

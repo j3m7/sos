@@ -99,7 +99,8 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
   one a file where the other has a directory. Directories there belong to no package: they are made with a header, and go when the last file in them goes.
 - **A program can say what Tab offers after its name** in a text file, `tab/<program>`: how to write one is in
   [program-tab.md](program-tab.md) §4. It goes beside the directory of the launchers, in a user's area too. Two packages can't have
-  the same one. `pack.py` refuses one for a program that the package hasn't. A `pkg` from before this refuses such a package, whole.
+  the same one. `pack.py` and `pkg pack` refuse one for a program that the package hasn't. A `pkg` from before this refuses such a package, whole,
+  and `base` is one, which `pkg` itself comes in: on a board with the older one, copy the new `pkg` to `/var/bin` first.
 - **`apps/<name>/PKG` is the record.** The installed packages are the directories in `apps` that have
   one; there is no database to disagree with the card.
 - **Modes are `pkg`'s, not the archive's:** directories and launchers 0755, files 0644, owned by
