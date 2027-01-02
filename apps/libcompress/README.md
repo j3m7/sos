@@ -17,7 +17,7 @@ cc pack.c -o pack -lz
 version, if something needs it, and none goes away.
 
 **What it offers** is the list [`sdk/compress/offers.txt`](../../sdk/compress/offers.txt), with the version each name came with. Left out: zlib's functions
-for files (`gzopen()` and so on) and `inflateBack()`. A program that uses one gets an error from `cc`. A new name raises the second number of the version
+for files (`gzopen()` and so on) and `inflateBack()`. A program that uses one gets an error from `cc`. A new name, or anything else new, raises the second number of the version
 here; a repair, or a newer zlib, raises the third. What programs can't use any more would be `libcompress.so.2`, in the package `libcompress2`
 ([design](../../docs/design/shared-code.md)).
 
