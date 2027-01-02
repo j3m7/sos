@@ -46,7 +46,7 @@ _Static_assert((int)BGCHECK_WAIT_CORE0 == (int)CORE1_WAIT_CORE0 &&
 
 CORE1_READS core1_task_t core1_task;
 #ifdef CORE1_HAS_PRIV
-CORE1_PRIV core1_pulse_t core1_pulse;   // a script counts in its own memory (script/script_bridge.h)
+CORE1_PRIV core1_pulse_t core1_pulse;   // core 1's own; core 0 only reads it
 #else
 CORE1_STATIC core1_pulse_t core1_pulse;
 #endif

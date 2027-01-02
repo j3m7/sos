@@ -9,7 +9,7 @@
 # and each branch of a `cond ? "a" : "b"` format is measured on its own. Bytes are counted after
 # C escapes, as the board sees them; conversions such as %s count as written.
 #
-#   tools/lint-printf.py            check src/ under the repository (`just lint`, CI)
+#   tools/lint-printf.py            check src/ and pkg's sources under the repository (`just lint`, CI)
 #   tools/lint-printf.py <root>     check src/ under <root> (the test)
 #
 # Exits 0 when clean, 1 naming each call.
@@ -123,10 +123,10 @@ def runs(arg, macros):
 
 def main():
     root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), '..')
-    src_dir = os.path.join(root, 'src')
     files = []
-    for d, _, names in os.walk(src_dir):
-        files += [os.path.join(d, f) for f in names if f.endswith(('.c', '.h'))]
+    for tree in ('src', 'apps/base/pkg'):
+        for d, _, names in os.walk(os.path.join(root, tree)):
+            files += [os.path.join(d, f) for f in names if f.endswith(('.c', '.h'))]
     texts = {f: strip_comments(open(f, encoding='utf-8', errors='replace').read()) for f in files}
     macros = {}
     for text in texts.values():

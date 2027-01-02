@@ -1,5 +1,8 @@
 # Places for services, and decompression as the first one
 
+> **Since 2027-01-01** `man install`, `tools/man-install.sh` and `src/man/man.c` are gone, and the
+> firmware has no `man`. Where this note speaks of them it describes the time before.
+
 Status (2026-12-29): **approved by the user** (§9 has their decisions). Built: the first three pull requests of §7. The service unpacks for `gunzip` and `zcat`; the other callers follow (PR 4). Step 1 of
 [services.md](services.md). Pico Plus 2 W only; the Pico 2 W decodes as today. Figures are marked *board*, *emulator*, *worked out* or *estimated*.
 

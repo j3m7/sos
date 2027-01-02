@@ -8,9 +8,8 @@
 // and left through the switch native programs use (core/core1_box.h). What needs privilege it asks of
 // the runner with a supervisor call: its end, the clock, a sleep.
 //
-// A kind says that its entry runs so (core1_kind_t.user): Lua's and Python's. Every build for the
-// Plus 2 W runs them so and in no other way. The Pico 2 W has no arena and no box: there a script's
-// interpreter runs with privilege, as it always did.
+// A kind says that its entry runs so (core1_kind_t.user). It was made for the interpreters
+// of Lua and Python, which aren't in the firmware any more; the test image's `core1 user` uses it. Plus 2 W only.
 //
 // The interpreters' code is the same on both boards, so what differs asks core1_is_user() first:
 // what core/core1_wait.h has.

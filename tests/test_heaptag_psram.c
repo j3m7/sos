@@ -231,26 +231,26 @@ TEST(a_pool_refusal_leaves_sram_alone) {
 // A block stays in its pool: grown in place, or moved within the pool; never to SRAM (§4.2).
 TEST(realloc_stays_in_the_pool) {
     fresh();
-    char *p = heap_realloc_in(HEAP_LUA, HEAP_BULK, NULL, 100);
+    char *p = heap_realloc_in(HEAP_NATIVE, HEAP_BULK, NULL, 100);
     CHECK(p != NULL && psheap_owns(p));
     memset(p, 'x', 100);
-    char *wall = heap_alloc_in(HEAP_LUA, HEAP_BULK, 100);  // after p: p must move to grow
+    char *wall = heap_alloc_in(HEAP_NATIVE, HEAP_BULK, 100);  // after p: p must move to grow
     CHECK(psheap_owns(wall));
-    char *q = heap_realloc(HEAP_LUA, p, 20000);
+    char *q = heap_realloc(HEAP_NATIVE, p, 20000);
     CHECK(q != NULL && psheap_owns(q));
     CHECK(q[0] == 'x' && q[99] == 'x');
-    CHECK_EQ(heap_tag_used_in(HEAP_LUA, HEAP_POOL_PSRAM), heap_tag_used(HEAP_LUA));
-    CHECK_EQ(heap_tag_used(HEAP_LUA), psheap_usable(q) + psheap_usable(wall));
-    q = heap_realloc(HEAP_LUA, q, 50);                      // shrink
+    CHECK_EQ(heap_tag_used_in(HEAP_NATIVE, HEAP_POOL_PSRAM), heap_tag_used(HEAP_NATIVE));
+    CHECK_EQ(heap_tag_used(HEAP_NATIVE), psheap_usable(q) + psheap_usable(wall));
+    q = heap_realloc(HEAP_NATIVE, q, 50);                      // shrink
     CHECK(q != NULL && psheap_owns(q) && q[49] == 'x');
-    CHECK_EQ(heap_tag_used(HEAP_LUA), psheap_usable(q) + psheap_usable(wall));
-    CHECK(heap_realloc(HEAP_LUA, q, POOL * 2) == NULL);    // too big: kept, not moved to SRAM
+    CHECK_EQ(heap_tag_used(HEAP_NATIVE), psheap_usable(q) + psheap_usable(wall));
+    CHECK(heap_realloc(HEAP_NATIVE, q, POOL * 2) == NULL);    // too big: kept, not moved to SRAM
     CHECK(q[49] == 'x');
-    CHECK(heap_realloc_in(HEAP_LUA, HEAP_BULK, q, 0) == NULL);  // releases
-    heap_release(HEAP_LUA, wall);
-    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    CHECK(heap_realloc_in(HEAP_NATIVE, HEAP_BULK, q, 0) == NULL);  // releases
+    heap_release(HEAP_NATIVE, wall);
+    CHECK_EQ(heap_tag_used(HEAP_NATIVE), 0);
     CHECK_EQ(psheap_used_bytes(), 0);
-    CHECK(heap_tag_peak(HEAP_LUA) >= 20000);
+    CHECK(heap_tag_peak(HEAP_NATIVE) >= 20000);
 }
 
 // An SRAM block's resize is SRAM's as before, reserve included, with a pool present.
@@ -268,21 +268,21 @@ TEST(sram_blocks_keep_their_rules) {
 
 TEST(a_move_takes_the_lock_step_by_step) {
     fresh();
-    char *p = heap_alloc_in(HEAP_LUA, HEAP_BULK, 1000);
-    char *wall = heap_alloc_in(HEAP_LUA, HEAP_BULK, 100);  // p can't grow in place
+    char *p = heap_alloc_in(HEAP_NATIVE, HEAP_BULK, 1000);
+    char *wall = heap_alloc_in(HEAP_NATIVE, HEAP_BULK, 100);  // p can't grow in place
     CHECK(psheap_owns(p) && psheap_owns(wall));
     memset(p, 'm', 1000);
     lock_depth = lock_max = lock_takes = 0;
-    char *q = heap_realloc(HEAP_LUA, p, 50000);
+    char *q = heap_realloc(HEAP_NATIVE, p, 50000);
     CHECK(q != NULL && q != p && psheap_owns(q) && q[999] == 'm');
     CHECK_EQ(lock_depth, 0);                // released: not held across the copy
     CHECK_EQ(lock_max, 1);                  // one call at a time, never nested
     CHECK(lock_takes >= 3);                 // the try in place, the allocation, the release
     // A move counts the net change: the peak never holds both blocks.
-    CHECK(heap_tag_peak(HEAP_LUA) < psheap_usable(q) + 1000 + psheap_usable(wall));
-    heap_release(HEAP_LUA, q);
-    heap_release(HEAP_LUA, wall);
-    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    CHECK(heap_tag_peak(HEAP_NATIVE) < psheap_usable(q) + 1000 + psheap_usable(wall));
+    heap_release(HEAP_NATIVE, q);
+    heap_release(HEAP_NATIVE, wall);
+    CHECK_EQ(heap_tag_used(HEAP_NATIVE), 0);
 }
 
 TEST(alloc_or_reclaim_in) {

@@ -105,7 +105,7 @@ answer out.
 | | Why | Mind |
 |---|---|---|
 | The web server's request parser (`httpd/http_req.c`) | small, no heap, no outside state, fuzzed; it reads strangers' bytes. It proves the mechanism | `target` and `host` in its result are pointers |
-| Decompression (`files/gz.c`, zlib) | other people's code on untrusted data, used by `gunzip`, `tar`, `unzip` and `man install`. It shows what the box costs in speed | zlib's state holds its allocator's function pointers: afterwards the memory is freed as a whole, without `inflateEnd()` |
+| Decompression (`files/gz.c`, zlib) | other people's code on untrusted data, used by `gunzip`, `tar` and `unzip`. It shows what the box costs in speed | zlib's state holds its allocator's function pointers: afterwards the memory is freed as a whole, without `inflateEnd()` |
 
 Certificates (wolfSSL) would be worth the most and are the hardest: a possible third, after a look at what memory
 they need.

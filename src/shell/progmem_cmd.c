@@ -8,7 +8,7 @@
 #include "core/core1.h"
 #include "fs/fs.h"
 #include "native/codecopy.h"
-#include "script/script_rights.h"
+#include "shell/script_rights.h"
 #include "shell/progmem_text.h"
 #if CODECOPY
 #include "shell/codecopy_cmd.h"

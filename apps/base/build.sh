@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# build.sh <compiler's directory> <-O0 or -O2> <directory>: `less`, `edit`, `man` and `watch` there, with the libraries that sdk/tools/libc.sh and screen-so.sh have built.
+# build.sh <compiler's directory> <-O0 or -O2> <directory>: `less`, `edit`, `man`, `watch` and `pkg` there, with the libraries that sdk/tools/libc.sh, screen-so.sh and compress.sh
+# have built.
 set -euo pipefail
 tcc=$(cd "${1:?usage: build.sh <compiler\'s directory> <level> <directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -18,6 +19,7 @@ one less "${HEAP:-327680}"
 # The text (128 KB), the clipboard (32 KB), and the same.
 one edit 262144
 # The names of the pages, and the pager.
-one man 65536 "$sos/src/man/man_topic.c" "$sos/src/shell/termtext.c"
+one man 65536 "$sos/apps/base/man_topic.c" "$sos/src/shell/termtext.c"
 # The screen alone: the text of a run is no heap. SOS runs lines only for a program with this mark (docs/design/program-lines.md).
 one watch 32768 -runs-lines
+"$sos/apps/base/pkg/build.sh" "$tcc" "$level" "$to"

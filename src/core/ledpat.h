@@ -9,7 +9,6 @@
 //   no card (or not mounted)           3 short blinks
 //   no Wi-Fi, or no address            2 short blinks
 //   the clock not set, or not checked  1 long blink (1 s on, 1 s off)
-//   a Lua script running               on, with a short dark gap
 //   all fine                           1 brief blink (the heartbeat)
 //
 // Nothing secret: only what anyone near the board could find out anyway. Each change of the
@@ -29,7 +28,6 @@
 
 typedef enum {
     LEDPAT_HEARTBEAT,           // all fine
-    LEDPAT_LUA,                 // a Lua script running
     LEDPAT_CLOCK,               // the clock not set, or not checked
     LEDPAT_NET,                 // no Wi-Fi, or no address
     LEDPAT_CARD,                // no card, or not mounted
@@ -41,7 +39,6 @@ typedef struct {
     bool card_ok;               // a card is mounted
     bool net_ok;                // associated, with an address
     bool clock_ok;              // the clock is set and nothing asks for it to be checked
-    bool lua_running;           // a Lua script is running on core 1
 } ledpat_state_t;
 
 // A pattern: its steps' lengths in ms, on first, then off, on, ...; they add up to the period.

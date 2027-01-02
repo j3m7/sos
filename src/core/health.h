@@ -8,13 +8,12 @@
 // health_gate() first and refuse while it is closed. Nothing stops the boot.
 //
 // health.c is pure C (host tested): the registry, the results, the scheduling, the gates, the
-// text and the Lua record, and the functions that judge the seed checks' numbers. It reads the
+// text, and the functions that judge the seed checks' numbers. It reads the
 // clock through the hook given to health_init(). health_board.c has the firmware's table of
 // checks, which read the chip and the rest of SOS.
 //
 // Everything runs on core 0: the boot tier from main(), the background tier from the main loop
-// (health_poll), `health run` and `health full` as a shell job, and Lua's sos.health() through
-// core 0's LR_INFO answer.
+// (health_poll), `health run` and `health full` as a shell job.
 
 #ifndef SOS_HEALTH_H
 #define SOS_HEALTH_H

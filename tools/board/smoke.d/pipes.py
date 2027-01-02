@@ -50,6 +50,20 @@ def then_expect(before, cmd, patterns):
     return check
 
 
+def with_gzip(step):
+    """A step with gzip or zcat, which are programs of the package gzip: nothing to try where it isn't installed."""
+    def check(ssh):
+        there = re.search(r"^gzip: /\S+ \(native(?!, not)", ssh.run("which gzip", timeout=20), re.M)
+        return step(ssh) if there else (True, "left out: the package gzip isn't on this board")
+    return check
+
+
+def more_goes_on(ssh):
+    """`help | more` prints what `help` does, without a stop."""
+    plain, out = ssh.run("help"), ssh.run("help | more")
+    return out == plain and len(out) > 2000, f"{len(out)} characters, and help has {len(plain)}: {out[-200:]!r}"
+
+
 def line_count(cmd, n):
     def check(ssh):
         lines = [l for l in ssh.run(cmd).splitlines() if l.strip()]
@@ -88,9 +102,9 @@ STEPS = [
     ("redirect >", same_counts("cat /smoke-pipes/h.txt | wc", "help | wc",
                                before=["help > /smoke-pipes/h.txt"])),
     ("error not piped", ("ls /smoke-pipes/nosuch | wc", [r"no such file", r"^0 0 0$"])),
-    ("refused producer", no_hash("zcat /smoke-pipes/nosuch | sha256sum")),
-    ("gzip in a pipe", then_expect("help | gzip > /smoke-pipes/d.gz",
-                                   "zcat /smoke-pipes/d.gz | head 1", [r"^help +this list"])),
+    ("refused producer", with_gzip(no_hash("zcat /smoke-pipes/nosuch | sha256sum"))),
+    ("gzip in a pipe", with_gzip(then_expect("help | gzip > /smoke-pipes/d.gz",
+                                   "zcat /smoke-pipes/d.gz | head 1", [r"^help +this list"]))),
     # #986: several files, with GNU's markers.
     ("cat several", same_counts("cat /smoke-pipes/t.txt /smoke-pipes/h.txt /smoke-pipes/t.txt | wc | grep -v x",
                                 "cat /smoke-pipes/t.txt /smoke-pipes/t.txt /smoke-pipes/h.txt | wc")),
@@ -110,6 +124,6 @@ STEPS = [
     ("glob dirs", ("ls /smoke-pip*/", [r"\bt\.txt\b", r"\bh\.txt\b"])),
     ("glob no match", ("cat /smoke-pipes/*.none", [r"\*\.none: no such file"])),
     ("glob ambiguous", ("help > /smoke-pipes/*.txt", [r"ambiguous redirect: /smoke-pipes/\*\.txt"])),
-    ("binary to terminal", ("help | gzip", [r"compressed data not written to the terminal"])),
-    ("pager", ("help | more", [r"\bhelp\b", r"q quits"], {"keys": "q"})),
+    # No terminal here: nothing to stop for. With one: smoke.py's console steps.
+    ("more, no terminal", more_goes_on),
 ]

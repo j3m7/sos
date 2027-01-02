@@ -122,9 +122,6 @@ STEPS = [
     ("logs in /sys/log", only_for("log", {"root": ("ls /sys/log", [r"daemon\.log", r"auth\.log"]),
                                           "user": refused("ls /sys/log")})),
     ("health card: /sys/log", card_health),
-    # A user's own ~/lib comes first for a user's login (run-by-name.md §7); root's has none.
-    ("Lua modules in /var/lua/lib", ("lua -e 'print(package.path)'", [
-        r"^(/home/[a-z0-9_-]+/lib/\?\.lua;/home/[a-z0-9_-]+/lib/\?/init\.lua;)?/var/lua/lib/\?\.lua;"])),
     ("old store paths gone", old_paths_gone),
     ("the prompt follows the user", prompt_follows_user),
     ("/sys refused over SSH (not for root)", conf_step("mkdir /sys/smoke-fs")),
@@ -134,9 +131,6 @@ STEPS = [
         "user": refused("mkdir /var/conf/smoke-fs"), "root": root_writes_conf})),
     ("/var/inbox writable", inbox_writable),
     # An ordinary login is told root is needed; root is told the serial console is.
-    ("man --from needs root", only_for("man", {
-        "user": ("man install --from /var/inbox/none", [r"needs root"]),
-        "root": ("man install --from /var/inbox/none", [r"no such file"])})),   # any path: §7
     ("tz --from needs root", only_for("tz", {
         "user": ("timectl zone install --from /var/inbox/none", [r"needs root"]),
         "root": ("timectl zone install --from /var/inbox/none", [r"no such file"])})),

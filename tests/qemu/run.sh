@@ -77,7 +77,7 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         more=("${elf%.elf}.S" "$native"/{run_core1,box_check,load_fix,link_fix}.c "$src"/native/{run_call,load,load_elf}.c ../stub_core1_clear.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1 -DLOAD_APART=36864u -DSOS_SHARED_LIBS=1)
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
-        -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST -DSOS_HAVE_LUA=1 -DSOS_HAVE_PYTHON=1 -DSOS_HAVE_PROGRAMS_ONLY=0 \
+        -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST -DSOS_HAVE_NATIVE=1 \
         -Istub -I. "-I$src" "-I$sdk/src/rp2350/hardware_structs/include" "-I$sdk/src/rp2350/hardware_regs/include" \
         "-I$sdk/src/rp2_common/hardware_base/include" "-I$sdk/src/common/pico_base_headers/include" \
         -nostartfiles --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -Wl,-T,link.ld \
@@ -85,20 +85,6 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         "$src/core/core1_regions.c" "$src/core/mpu.c" -o "$elf"
     # One instruction, one tick: every one of them can be interrupted, and each run is the same.
     timeout "${limit:-600}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none -icount shift=5 \
-        -semihosting-config enable=on,target=native -kernel "$elf"
-}
-
-# The C library's float conversions on the Pico 2 W's state for them, with each of their allocations failing in turn.
-fp_heap() {             # <the directory of lua_fp_heap.c>
-    local src=$root/src elf=$out/fp_heap.elf
-    arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -O2 -g -Wall -Wextra -Werror \
-        -ffunction-sections -Istub -I. "-I$src" "-I$sdk/src/rp2350/hardware_structs/include" \
-        "-I$sdk/src/rp2350/hardware_regs/include" "-I$sdk/src/rp2_common/hardware_base/include" \
-        "-I$sdk/src/common/pico_base_headers/include" -DPICO_RP2350=1 -nostartfiles --specs=nosys.specs \
-        -Wl,--gc-sections -Wl,-T,link.ld -Wl,--defsym=__exidx_start=0,--defsym=__exidx_end=0 \
-        "-Wl,--wrap=_malloc_r,--wrap=_calloc_r,--wrap=_realloc_r,--wrap=_free_r" \
-        machine.c test_fp_heap.c "$1/lua_fp_heap.c" "$src/lua/lua_fp_pool.c" -o "$elf" > "$elf.err" 2>&1 || { cat "$elf.err"; return 1; }
-    timeout "${limit:-240}" qemu-system-arm -M mps3-an524 -display none -monitor none -serial none \
         -semihosting-config enable=on,target=native -kernel "$elf"
 }
 
@@ -138,10 +124,9 @@ case "${1:-}" in
     for t in program_end script_end script_beside several_scripts two_programs several_programs one_that_stays slots programs nmi0 nmi1 nmi2 nmi3 nmi4 nmi5; do
         build_and_run "$root/src/core" $t $t > "$out/$t.log" 2>&1 & jobs+=($!)
     done
-    fp_heap "$root/src/lua" > "$out/fp_heap.log" 2>&1 & jobs+=($!)
     for j in "${jobs[@]}"; do wait "$j" || bad=1; done
     [ $bad = 0 ] || echo "NOT ALL OF THEM PASSED OR BUILT:"
-    cat "$out"/{program_end,script_end,script_beside,several_scripts,two_programs,several_programs,one_that_stays,slots,programs,fp_heap,nmi0,nmi1,nmi2,nmi3,nmi4,nmi5}.log
+    cat "$out"/{program_end,script_end,script_beside,several_scripts,two_programs,several_programs,one_that_stays,slots,programs,nmi0,nmi1,nmi2,nmi3,nmi4,nmi5}.log
     exit $bad
     ;;
 repairs)

@@ -1,13 +1,13 @@
 # http: the command as a program
 
-The `http` that SOS has as a command of its own, made from the same source ([`src/net/http.c`](../../src/net/http.c)) as a program for a
-Pico Plus 2 W. Words, messages and results are the same, so `man http` holds, but for what is below. It runs without privilege, with the
+The `http` that was in the firmware until 1 January 2027, made from the same source ([`src/net/http.c`](../../src/net/http.c)) as a program for a
+Pico Plus 2 W. `man http` describes it. It runs without privilege, with the
 rights of whoever starts it: what a server sends is read there. Names, TCP, TLS and the check of the certificate stay SOS's.
 
-As long as the firmware has an `http` of its own, that comes first, which `pkg install` says too, and the program is started by its path,
+A firmware from before has an `http` of its own, which comes first: there the program is started by its path,
 `/var/bin/http`. It needs the package `libc`.
 
-**What is different**
+**What is different** from the command that was in the firmware
 
 - **The last line but one** doesn't say how much memory TLS took: programs aren't told.
 - **No line in the log** for a request.

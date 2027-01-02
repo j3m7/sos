@@ -194,9 +194,6 @@ static const count_t expected[] = {
     {"ssh/group_cmd.c", 2, 0, 0, 0, 0},            // group add and del, join and leave (groups.md §7)
     {"net/wifi_cmd.c", 14, 0, 1, 0, 0},            // is_root: `wifi connect` with a network of the board's own
     {"net/wifi_ap_cmd.c", 1, 1, 0, 0, 0},          // `wifi ap`: root; on, off and key: at the console too
-    {"pkg/pkgcmd.c", 0, 0, 2, 0, 0},     // the system's area for root, else the user's own home; whose connection
-    {"pkg/pkgpack.c", 0, 0, 2, 0, 0},    // where the installed cc is looked for: root has no own packages; root builds nothing
-    {"pkg/pkgkeys.c", 0, 0, 1, 0, 0},    // `pkg key add` and `remove`; anyone may list
     {"shell/codecopy_cmd.c", 2, 0, 0, 0, 0},       // `progmem empty`, and `progmem flash on` and `off`
     {"shell/console_cmd.c", 1, 0, 1, 0, 0},        // `console uart on` and `off`; and help
     {"httpd/httpd_cmd.c", 1, 0, 2, 0, 0},          // `httpd start`, `stop`, `on`, `off` and `reload`; `check` of others' pages, and help
@@ -206,23 +203,21 @@ static const count_t expected[] = {
     {"net/wg_cmd.c", 4, 0, 1, 0, 0},               // `wg setup`, `import`, `key own`, and `wg on` and `off`; help
     {"time/time_cmd.c", 10, 0, 4, 0, 0},
     {"time/tzzone.c", 2, 0, 3, 0, 0},              // (one is whose connection it is)
-    {"cron/cron.c", 1, 0, 12, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
+    {"cron/cron.c", 1, 0, 11, 0, 1},               // `cron on` and `off`: root's; the rest are the caller's own entries
                                                    // (mine(): root's every entry, a user's theirs, the table's
                                                    // -u and stop, the credential of the run); the boot
                                                    // script above root's list; a root entry's program is
                                                    // looked at as root, whom it runs as; cron_restart_allowed():
                                                    // root (a root entry's runner is root's); its channel is not the console
-    {"script/script_host.c", 0, 0, 5, 0, 0},             // whose a start without a shell is; `user del`
                                                    // never stops root's; root's schedule. Root's rights by the credential
     {"native/progrun.c", 0, 0, 1, 0, 0},               // what root's program runs is logged
     {"native/run_host.c", 0, 0, 2, 0, 0},              // `user del` never stops root's; whose connection
     // Whose connection it is (TLS_ROOT, tls/tls_admit.h): root's may be the one ordinary users leave. No command
-    // is allowed or refused by it. Also in pkgcmd.c, tzzone.c, script_host.c, run_host.c, man.c and sshc_run.c.
+    // is allowed or refused by it. Also in tzzone.c, run_host.c and sshc_run.c.
     {"net/fetch.c", 0, 0, 1, 0, 0},
     {"net/http.c", 0, 0, 1, 0, 0},
-    {"script/script_rights.c", 0, 0, 1, 0, 0},           // who may stop the script: its starter, root
+    {"shell/script_rights.c", 0, 0, 1, 0, 0},           // who may stop the script: its starter, root
     {"files/sdcard.c", 4, 0, 13, 0, 0},
-    {"man/man.c", 0, 0, 4, 0, 0},                  // (one is whose connection it is)
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},
     {"core/psramtest_board.c", 0, 0, 1, 0, 0},
@@ -232,13 +227,14 @@ static const count_t expected[] = {
     // only a root shell's change of a protected path.
     {"files/files.c", 0, 0, 3, 0, 0},
     {"files/rm.c", 0, 0, 1, 0, 0},                       // which home rm refuses: root's is /root; no right hangs on it
+    {"files/rm_cwd.c", 0, 0, 2, 0, 0},                       // a program of root's passes directories that other users work in
     {"files/untrusted_warn.c", 0, 0, 1, 0, 0},                // the warning is for a root shell only
     {"files/byname_fs.c", 0, 0, 1, 0, 0},                // root's run-by-name search has no home bin, only /var/bin
     {"shell/ps_cmd.c", 0, 0, 1, 0, 0},                   // whose a row is, in words; what is hidden, and who may `kill`, is script_may_control()'s
     {"ssh/sftp_fs.c", 0, 0, 2, 0, 0},              // a client's chown is root's (permissions.md §10); a root session's changes are recorded
     {"ssh/sshc_files.c", 0, 0, 1, 0, 0},           // the client's files: root's are in /var/conf/ssh, a user's at home
     // Channels: not the user.
-    {"cron/cron_board.c", 0, 0, 1, 0, 1},          // the session name; whose a Lua task is
+    {"cron/cron_board.c", 0, 0, 0, 0, 1},          // the session name
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
     {"ssh/detach.c", 0, 0, 0, 0, 1},               // a detached shell's channel is no console
     {"ssh/sshc_run.c", 0, 0, 4, 1, 3},             // without a card only root on the console may connect out, and is asked each time; vt100; root may end another user's connection (ssh -O exit), whose shell is named by where it is; whose connection
@@ -279,7 +275,6 @@ static const flags_t expected_flags[] = {
     {"shell/shell.c", 53, 8, 0},                   // + `core1` and `sample` of the test builds; SHELL_CONSOLE: those of §8.2 that are words, named below
     {"net/wifi_cmd.c", 13, 0, 0},
     {"net/wifi_ap_cmd.c", 1, 4, 0},                // set; on, off, key and key new
-    {"pkg/pkgcmd.c", 2, 0, 0},           // `pkg key add`, `remove`
     {"shell/console_cmd.c", 2, 0, 0},              // console uart on and off
     {"httpd/httpd_cmd.c", 5, 0, 0},                // httpd start, stop, on, off and reload
     {"net/fw_cmd.c", 8, 0, 0},                     // all but `fw` and `fw test`
@@ -970,9 +965,8 @@ TEST(the_forms_of_the_design_lists_carry_the_marks_they_should) {
         // reboot, poweroff and the log (permissions.md §10)
         {"reboot", "reboot", "root"}, {"poweroff", "poweroff", "root"},
         {"dmesg", "dmesg [-T] [-f <facility>]", "root"}, {"dmesg", "dmesg -w [-T] [-f <facility>]", "root"},
-        // health run and full, the manual's installs
+        // health run and full
         {"health", "health run", "root"}, {"health", "health full", "root"},
-        {"man", "man install [--clean] --from", "root"},
         // the test builds' commands that are in the pages
         {"crash", "crash fault", "root"},
     };

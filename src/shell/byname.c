@@ -8,22 +8,6 @@
 #include <stdio.h>
 #include <string.h>
 
-// `pkg` and `ssh` are to become programs of packages too: the change that moves one takes its name off this list.
-bool byname_is_sos_only(const char *name) {
-    static const char *const names[] = {
-        // They ask for a password, a passphrase or a key, or keep one.
-        "login", "passwd", "rootsecret", "scp", "sd", "secret", "setup", "sftp", "sign", "signkey", "ssh", "ssh-keygen", "su", "sudo", "doas", "wg", "wifi",
-        // They say who may do what, who gets in and by which way, and what is trusted or installed.
-        "bootkey", "chgrp", "chmod", "chown", "config", "console", "fw", "group", "key", "native", "pin", "pkg", "route", "secure", "shred", "tls", "update", "user", "verify",
-        // They say what a name means and whose the shell is, or run other commands.
-        "attach", "exit", "groups", "help", "id", "logout", "sh", "time", "which", "who", "whoami",
-    };
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
-        if (!strcmp(name, names[i]))
-            return true;
-    return false;
-}
-
 bool byname_prefix_ok(const char *prefix) {
     if (!prefix || !*prefix)
         return prefix != NULL;
@@ -137,9 +121,7 @@ static byname_kind_t classify(const char *word, int nwords, const byname_card_t 
         return BYNAME_REFUSED;
     }
     if (kind == BYNAME_REFUSED)
-        snprintf(msg, msize, "%.32s: unknown interpreter '%s' (#!" BYNAME_LUA_PATH " " SCRIPT_OPTS_USE
-                 " runs Lua)",
-                 word, shown);
+        snprintf(msg, msize, "%.32s: unknown interpreter '%s'", word, shown);
     else if (kind == BYNAME_SH && nwords > 0) {
         snprintf(msg, msize, "%.32s: a shell script takes no words", word);
         kind = BYNAME_REFUSED;

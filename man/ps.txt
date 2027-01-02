@@ -6,12 +6,10 @@ SYNOPSIS
 
 DESCRIPTION
     The board has two cores. The first runs SOS itself: the shells, the
-    network, the files. The second, core 1, runs a Lua script ('man lua') or
-    a job on the SD card such as 'sd check', one at a time. On a Pico Plus 2 W
-    it has four places, for scripts and compiled programs ('man native')
-    together, all at once; a card job needs the core for itself.
-    Beside those, gunzip and zcat unpack there on that board, listed as
-    'unpacking (gunzip)': the same command waits for it on the first core.
+    network, the files. The second, core 1, runs a job on the SD card
+    such as 'sd check', one at a time. On a Pico Plus 2 W it has four places
+    for programs ('man native'), all at once; a card job needs the core for
+    itself.
 
     'ps' lists what runs on core 1, whoever started it and in whichever
     session:
@@ -24,30 +22,27 @@ DESCRIPTION
     ID      Its number. No other gets the same before the board restarts.
     WHERE   The session, by its number in 'who': 0 is the console, d1 a
             detached one. '%1' says that it is background job 1 there ('jobs').
-            'cron': cron started it. '-': no session holds it, as for 'lua -b',
-            or no longer: it has ended, or Ctrl-C has let it go.
+            'cron': cron started it. '-': no session holds it any more: it
+            has ended, or Ctrl-C has let it go.
     STATE   'runs', 'waits' (for the card, the network, a key, a time), 'asks'
             (for a line from the person), 'stopping', or 'ends': it is over,
             but its last output hasn't been taken yet.
     AGE     How long ago it started.
     CPU     How long it has computed on core 1. What SOS does for it on the
-            first core isn't in it ('man time'). For a card job, and for a
-            script on a Pico 2 W, it is sampled, so less exact.
-    MEMORY  What it uses, of what it has been given; for a script, of its
-            limit. For a program: its code and variables, its stack at the
-            deepest so far, and what it had from malloc() at its last call to
-            SOS, such as a print or a read. 'time' shows the most it used. One
-            size alone is what it was given: the program doesn't say what it
-            uses. That is so for one that never called malloc(), one built
-            before this or without our C library, and a script in Python. Code
-            that several programs can share isn't in it: 'progmem' lists that.
-            'slow stack' behind it: the heap was short when the script
-            started, so its stack is in PSRAM too and it runs slower
-            ('man lua').
-    WHAT    A program's path, a script's path and arguments, or how far a card
+            first core isn't in it ('man time'). For a card job it is
+            sampled, so less exact.
+    MEMORY  What it uses, of what it has been given: its code and variables,
+            its stack at the deepest so far, and what it had from malloc() at
+            its last call to SOS, such as a print or a read. 'time' shows the
+            most it used. One size alone is what it was given: the program
+            doesn't say what it uses. That is so for one that never called
+            malloc(), one built before this or without our C library. Code
+            that several programs can share isn't in it: 'progmem' lists
+            that.
+    WHAT    A program's path and arguments, or how far a card
             job has got; the first 95 bytes of a path. Only its user and root
             see all of this. Others see the name alone: the last part of the
-            path, 'lua -e' without the code, 'sd check'. It is '-' when the
+            path, 'sd check'. It is '-' when the
             directories alone fill the 95 bytes.
 
     On a terminal WHAT is cut to what is left of the line, in a pipe it isn't:
@@ -56,7 +51,7 @@ DESCRIPTION
 
     'ps aux' and 'ps -ef' show the same list. 'watch ps' repeats it. 'kill
     <id>' stops what is in the list. Commands that run on the first core, such
-    as 'tar', aren't listed: 'jobs' shows those of your own session.
+    as 'rm -r', aren't listed: 'jobs' shows those of your own session.
 
 SEE ALSO
     kill, progmem, jobs, watch, who, time, load

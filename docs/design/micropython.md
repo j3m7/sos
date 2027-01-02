@@ -1,5 +1,9 @@
 # MicroPython on core 1, beside Lua: design note
 
+> **Since 2027-01-01** Lua and Python are out of the firmware: `src/lua`, `src/script` and `src/python` are gone
+> ([#2204](https://github.com/j3m7/sos/issues/2204)). Lua is a program now ([apps/lua](../../apps/lua/README.md)). Where this note speaks of
+> them it describes the time before; commit `4442babfd` is the last with that code.
+
 Status (2026-12-23): **a design; nothing of it is built into SOS.** It adds Python
 as a second language for scripts: the same `sos` functions, rights and limits as Lua's, on the core 1
 parts that [lua-arena.md](lua-arena.md) builds. The interpreter was compiled for the board's CPU,

@@ -1,5 +1,8 @@
 # Compressed answers in the HTTPS client: design note
 
+> **Since 2027-01-01** `man install`, `tools/man-install.sh` and `src/man/man.c` are gone, and the
+> firmware has no `man`. Where this note speaks of them it describes the time before.
+
 Status (2026-12-25): **both steps built and merged** (`http_opts_t.gzip`, `take_decoder()` and
 `read_decoded()` in `src/net/http.c`, the `gzip` option and `decoded` in `sos.http`,
 `tests/test_http_gzip.c`; the browser of sos-apps asks for it). Run on a Pico Plus 2 W: it

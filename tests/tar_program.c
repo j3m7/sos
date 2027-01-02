@@ -117,6 +117,7 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     case SOS_CALL_OPEN:
     case SOS_CALL_UNLINK:
     case SOS_CALL_RMDIR:
+    case SOS_CALL_CHMOD:
     case SOS_CALL_KEEP:
     case SOS_CALL_TAKE_PERM:
     case SOS_CALL_OPENDIR:
@@ -162,7 +163,7 @@ int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
 static bool works_in(void *of, const char *path) {      // native/run_host.c, somebody_works_in()
     const char *who;
     const fs_cred_t *cred = ((const openfiles_t *)of)->who;
-    return rm_cwd_within(cred, path, shell->cwd) || rm_cwd_used(cred, NULL, path, &who) != NULL;
+    return rm_cwd_within(cred, path, shell->cwd) || rm_cwd_used_by_others(cred, path, &who) != NULL;
 }
 
 int tar_program_run(const char *module, shell_t *sh, int argc, char **argv) {

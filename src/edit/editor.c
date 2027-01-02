@@ -65,7 +65,7 @@ static void move_gap(editor_t *ed, size_t pos) {
 
 // Room for n more bytes. The buffer is allocated at its limit when the editor opens, so it never
 // grows: a realloc would hold the old and the new block at once, twice the text, when the limit
-// (what the heap could spare, see edit.c) was set for one copy.
+// (what the heap could spare) was set for one copy.
 // The limit is on the text as saved, so that a file saved here opens here again: a CRLF file's
 // line ends take two bytes there, one in the buffer. How many more bytes fit:
 static size_t room(const editor_t *ed) {
@@ -251,14 +251,14 @@ char *editor_open(editor_t *ed, const char *name, size_t len, size_t limit, bool
         snprintf(ed->name, sizeof(ed->name), "...%s",     // from a character's start (#886)
                  name + utf8_tail(name, nl, sizeof(ed->name) - 4));
     screen_init(&ed->scr, begin_frame, render_row, cursor_at, ed);
-    size_t most = editor_max_text();        // `mem limit edit` in a test build, at each open
+    size_t most = EDITOR_MAX_TEXT;
     ed->limit = limit > most ? most : limit;
     if (len > ed->limit)
         return NULL;
     size_t cap = ed->limit;                 // all of it at once: see reserve()
     // The pool when the caller allows it and the board has one (psram.md §3.3, §5; #1167): the
-    // card layer sends a pool buffer through SRAM, so fs_read() may fill it (edit.c). Else SRAM,
-    // with no reserve kept, as before: the caller sized `limit` with it (fsedit.c).
+    // card layer sends a pool buffer through SRAM, so fs_read() may fill it. Else SRAM,
+    // with no reserve kept: the caller sized `limit` with it.
     bool pool = bulk && heap_pool_ready(HEAP_POOL_PSRAM);
     ed->buf = heap_alloc_in(HEAP_EDIT, pool ? HEAP_BULK : HEAP_INTERNAL, cap ? cap : 1);
     if (!ed->buf)
@@ -294,7 +294,7 @@ void editor_opened(editor_t *ed) {
 }
 
 bool editor_init(editor_t *ed, const char *name, const char *text, size_t len) {
-    char *fill = editor_open(ed, name, len, editor_max_text(), false);
+    char *fill = editor_open(ed, name, len, EDITOR_MAX_TEXT, false);
     if (!fill)
         return false;
     memcpy(fill, text, len);

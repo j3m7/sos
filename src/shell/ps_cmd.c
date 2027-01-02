@@ -16,8 +16,8 @@
 #if SOS_HAVE_FILES
 #include "cron/cron.h"
 #endif
-#include "script/script_opts.h"
-#include "script/script_rights.h"
+#include "shell/script_opts.h"
+#include "shell/script_rights.h"
 #include "shell/termtext.h"
 #include "ssh/sshd.h"
 

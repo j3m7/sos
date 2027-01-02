@@ -348,6 +348,8 @@ static void run_tar(shell_t *sh, int argc, char **argv) {
         } else if (mode == 'c' && argv[i][0] && strcmp(argv[i], "-C")) {
             argv[first + n++] = argv[i];
         } else {
+            if (mode != 'c' && argv[i][0] && argv[i][0] != '-')     // `tar xf *.tar`: every match comes
+                shell_eprintf(sh, "tar: %.200s: one archive at a time, and no names of entries after it\n", argv[i]);
             usage(sh);
             return;
         }

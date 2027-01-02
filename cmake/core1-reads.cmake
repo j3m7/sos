@@ -1,4 +1,4 @@
-# Does the code of a script's task on core 1 keep to the RAM it may have (docs/design/script-box.md
+# Does the code that a task on core 1 runs in the image keep to the RAM it may have (docs/design/script-box.md
 # §4)? Such a task is to run without privilege, and then reaches only the statics core 1 writes
 # (.core1_statics) and the span it may read (.core1_reads with the code in RAM,
 # config/ld/section_default_data.incl). Run after every link of sos for the Plus 2 W.
@@ -29,18 +29,8 @@ function(fail why)
             "docs/design/script-box.md §4. The outputs were deleted, so the next build links again.")
 endfunction()
 
-# The script side: a language's library, its folder here (whole: the few functions of core 0's in
-# it are held to the same rule), the allocator, and the mailbox's core 1 half with the packing code
-# both halves share.
-set(side "/lua(-[0-9a-f]+)?/l[a-z]+\\.c\\.o$|/src/lua/|/src/python/|/micropython/|/tlsf|/src/time/datefmt\\.c\\.o$|/src/core/core1_wait\\.c\\.o$")
-set(side "${side}|/src/script/script_(core1|codec|http_ask)\\.c\\.o$")
-# Names the script side holds without reading what is there:
-#   __sf         the C library's three streams: lua_fp.c stores their addresses in its own state,
-#                whose conversions never use a stream;
-#   _impure_ptr  Lua's luaL_loadfilex(), for standard input in place of a file: nothing calls it, so
-#                the linker leaves it out, but its object still names this.
-set(named_only "^(__sf|_impure_ptr)$")
-
+# The script side, as it was called when the image had languages: the allocator, dates and the waits.
+set(side "/tlsf|/src/time/datefmt\\.c\\.o$|/src/core/core1_wait\\.c\\.o$")
 execute_process(COMMAND "${NM}" "${ELF}" OUTPUT_VARIABLE symbols ERROR_VARIABLE error
                 RESULT_VARIABLE status)
 if (NOT status EQUAL 0 OR NOT symbols MATCHES " [Tt] main\n")
@@ -74,7 +64,6 @@ string(SUBSTRING "${map}" ${from} -1 map)
 string(REGEX MATCHALL "\n ([^ \n]+)[ \n]+0x0*(200[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) +0x([0-9a-f]+) ([^\n]+)"
        rows "${map}")
 set(bad "")
-set(seen 0)
 foreach(row IN LISTS rows)
     string(REGEX MATCH "^\n ([^ \n]+)[ \n]+0x0*([0-9a-f]+) +0x([0-9a-f]+) ([^\n]+)$" m "${row}")
     set(section "${CMAKE_MATCH_1}")
@@ -82,9 +71,7 @@ foreach(row IN LISTS rows)
     set(hex "${CMAKE_MATCH_2}")
     math(EXPR at "0x${hex}")
     math(EXPR size "0x${CMAKE_MATCH_3}")
-    string(REGEX REPLACE "^.*libmicropython\\.a\\((.*)\\)$" "/micropython/\\1" file "${object}")
-    if (size GREATER 0 AND "${file}" MATCHES "${side}")
-        math(EXPR seen "${seen} + 1")
+    if (size GREATER 0 AND "${object}" MATCHES "${side}")
         inside(${at} ok)
         if (NOT ok)
             get_filename_component(name "${object}" NAME)
@@ -103,14 +90,6 @@ endforeach()
 if (NOT objects)
     return()                            # an image without scripts
 endif()
-# Lua's library is found by its folder's name: if that changes, say so instead of checking less.
-if ("${objects}" MATCHES "/src/lua/" AND NOT "${objects}" MATCHES "/lua(-[0-9a-f]+)?/lvm\\.c\\.o")
-    fail("Lua's own objects (lvm.c.o) aren't among the script side's: has its folder's name changed?")
-endif()
-if (seen EQUAL 0 AND "${objects}" MATCHES "/lua(-[0-9a-f]+)?/lvm\\.c\\.o")   # (an image without Lua may have none)
-    fail("the map ${MAP} names nothing of the script side's in RAM: has its form changed?")
-endif()
-
 # What runs with privilege must not follow the script's own pointer to its memory: core 0's side of a script, the
 # runner, the fault handler. So only the script side's objects may name it.
 set(others "")
@@ -120,18 +99,11 @@ foreach(o IN LISTS all)
     endif()
 endforeach()
 execute_process(COMMAND "${NM}" -A -u ${others} OUTPUT_VARIABLE follows ERROR_VARIABLE error RESULT_VARIABLE status)
-# (An image without a language has the waits' code and no script_host.c.)
-if (NOT status EQUAL 0 OR ("${all}" MATCHES "script_host\\.c\\.o" AND NOT follows MATCHES "script_host\\.c\\.o: "))
+if (NOT status EQUAL 0)
     fail("the other objects can't be read (${NM}: ${status} ${error})")
 endif()
 if (follows MATCHES "([^\n]*): +[Uw] script_me\n")
     fail("\n  ${CMAKE_MATCH_1} runs with privilege and uses script_me, which a script can change")
-endif()
-
-# A script reaches its own language's statics only. The C library's wrappers in lua_fp.c serve both, so nothing
-# of that file may lie in Lua's part.
-if (map MATCHES "\n \\.core1_statics\\.lua[^\n]*[ \n]+0x[0-9a-f]+ +0x[0-9a-f]+ [^\n]*lua_fp\\.c\\.o")
-    fail("\n  lua_fp.c.o has a static in Lua's part, and Python runs its code too")
 endif()
 
 execute_process(COMMAND "${NM}" -u ${objects} OUTPUT_VARIABLE wanted RESULT_VARIABLE status)
@@ -159,8 +131,7 @@ foreach(row IN LISTS rows)
     if (NOT hex STREQUAL "")
         math(EXPR at "0x${hex}")
         inside(${at} ok)
-        if (at GREATER_EQUAL 0x20000000 AND at LESS 0x20082000 AND NOT ok
-            AND NOT name MATCHES "${named_only}")
+        if (at GREATER_EQUAL 0x20000000 AND at LESS 0x20082000 AND NOT ok)
             string(APPEND bad "\n  ${name} at 0x${hex} is used by the script side")
         endif()
     endif()

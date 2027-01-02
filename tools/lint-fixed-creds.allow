@@ -11,11 +11,6 @@ src/files/files.c:files_cred_of | a uid with no record is "nobody", never anothe
 src/files/files.c:files_cred | no shell, or one on no channel, is "nobody"
 src/ssh/sshd.c:user_cred | reads the flag of the user's own record to tell root: the test, never a grant (§11)
 src/ssh/sftp_fs.c:sftp_fs_cred | no session served (a host tool): "nobody"
-src/script/script_host.c:cred_of | no script has set one: "nobody", never the NULL that tests nothing
-src/script/script_held.c:held_who | a handle no script set (the host tests): "nobody"
-src/script/script_host.c:autorun_check | CARD_AUTORUN, the boot script's fixed path: is it there
-src/script/script_host.c:script_host_boot_refused | CARD_AUTORUN, the same: can someone other than root change it (§8.1)
-src/cron/cron_board.c:cron_port_boot_refused | CARD_AUTORUN, in a build without Lua: is it there, so that root hears why it does not start
 
 # The log files: LOGFILE_DIR and its fixed names, written by the firmware.
 src/core/logfile_fat.c:make_dirs | the log's directory, LOGFILE_DIR
@@ -49,7 +44,6 @@ src/files/owners.c:adopt_gates | the runtimes' gates, put back to root's and the
 src/files/owners.c:no_wider | /var/bin and /var/lib, whose modes the mount doesn't widen
 src/files/owners.c:set_aside | /var/apps/.ready and .old, renamed by `sd adopt` (root's, owners_adopt() asks)
 src/files/owners.c:close_dir | /var/bin and /var/lib, closed by `sd adopt` (root's, owners_adopt() asks)
-src/files/owners.c:adopt_boot | CARD_AUTORUN, /var/lua/autorun.lua, no longer marked to run by `sd adopt` (root's, owners_adopt() asks)
 src/files/stage.c:stage_gate_allows | a runtime's gate (stage_gates(): /sys/bin/<runtime>) read as the system, so a narrowed /sys/bin hides nothing; the starter's own credential is what is tested against it
 src/files/owners.c:user_dir | /home/<name> and /var/tmp/<uid>, made and put right for their user
 src/files/owners.c:sweep | /var/tmp's directories, each swept as its user, root's and no user's as the system
@@ -72,14 +66,6 @@ src/files/owners.c:drop_old_state | /var/mail/_state, the old shape's, removed w
 src/files/owners.c:home_kept | a user's home, looked at as the system by `sd adopt` (root's): the card is not adopted yet
 src/files/owners.c:adopt_mail | every entry of /var/mail, given to root: the firmware's own path, after owners_adopt() checked the caller is root
 
-# The manual's install: MAN_DIR and its kept archive, from the firmware's own commit (checked by
-# its SHA-256); a --from file is read as its shell (files_cred()).
-src/man/man.c:start_page | MAN_DIR/<topic>.txt, a page of the checked archive
-src/man/man.c:keep_open | MAN_KEPT, the install's kept archive
-src/man/man.c:scan_start | MAN_DIR, the install's own directory
-src/man/man.c:install_end | MAN_OLD_KEPT, the install's own
-src/man/man.c:download_done | the install's own staged download (keep_open())
-
 # The zones: TZZONE_BUNDLE, the firmware's fixed path; a --from file is read as its shell.
 src/time/tzzone.c:look_up | TZZONE_BUNDLE (its callers' only path)
 src/time/tzzone.c:list | TZZONE_BUNDLE
@@ -91,8 +77,6 @@ src/files/stage.c:stage_make_user_dir | a user's directory, made under /var/conf
 src/files/stage.c:make_own_dir | a user's staging directory /var/tmp/<uid>: root's /var/tmp is not theirs to write, so the firmware makes the path it named from the uid, private, and gives it to the user
 src/httpd/httpd_rules.c:"#define RULES_CRED (&FS_ROOT)" | /var/conf/httpd.conf, a fixed path only root changes: the server's rules, whoever starts it or asks `httpd check`
 src/httpd/httpd_file.c:begin | /var/www, read as "nobody" (httpd.md decision 9): a file others can't read is never served; ~/public_html is read as its owner
-src/pkg/pkgkeys.c:pkgkeys_load | /var/conf/pkg/keys, a fixed path only root changes: the keys trusted to sign packages, whoever installs
-src/pkg/pkgcmd.c:repository | /var/conf/pkg/source, a fixed path only root changes: the repository's address, whoever installs
 
 # Code that programs share (docs/design/shared-code.md §5): whose a file is, never what is in it.
 src/files/rootalone.c:files_root_alone | owner, mode and identity of a file its starter has opened with their own rights, and of the directories above it: the starter may be unable to look there, and a no would then hide who could change it. The answer is only whether its code is shared, and whether everybody may start it (maystart.h)

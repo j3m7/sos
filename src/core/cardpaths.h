@@ -20,15 +20,13 @@
 // --- /sys -------------------------------------------------------------------------------------
 #define CARD_SYS            "/sys"
 #define CARD_LOG_DIR        CARD_SYS "/log"         // kern.log, auth.log, ... (core/logfile.h)
-#define CARD_MAN_DIR        CARD_SYS "/man"         // <topic>.txt (man/man.c)
-#define CARD_MAN_ARCHIVE    CARD_SYS "/man.tgz"     // the last complete install's archive (#979)
+#define CARD_MAN_DIR        CARD_SYS "/man"         // manual pages installed by `pkg`
 #define CARD_TZ_DIR         CARD_SYS "/tz"          // zones.bundle (time/tzzone.h)
 #define CARD_SYS_TMP        CARD_SYS "/tmp"         // staging for /sys
 #define CARD_OWNERS         CARD_SYS "/owners"      // the configuration's id (files/owners.h)
 #define CARD_SD_TEST_FILE   CARD_SYS_TMP "/sd-test" // `sd test`'s file (files/sdcard.c)
 #define CARD_SYS_BIN        CARD_SYS "/bin"         // the runtimes' gates, one file each (files/stage.h)
 #define CARD_GATE_NATIVE    CARD_SYS_BIN "/native"  // ... programs compiled from C: root only, until root opens it
-#define CARD_GATE_PYTHON    CARD_SYS_BIN "/python"  // ... Python: the same (micropython.md §6)
 #define CARD_GATE_LUA       CARD_SYS_BIN "/lua"     // who may start Lua: by its mode (groups.md §5)
 
 // --- the top ----------------------------------------------------------------------------------
@@ -43,7 +41,7 @@
 #define CARD_ROOTS_FILE     CARD_TLS_DIR "/roots.pem"   // extra trusted roots (tls/certstore.h)
 #define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // an account's file: <this>/<uid>/<name> (apps/mail/proto/)
 #define CARD_HTTPD_CONF     CARD_CONF "/httpd.conf"  // the web server's rules (httpd/httpd_rules.c)
-#define CARD_PKG_CONF       CARD_CONF "/pkg"        // packages (src/pkg/): root's
+#define CARD_PKG_CONF       CARD_CONF "/pkg"        // packages (apps/base/pkg/): root's
 #define CARD_PKG_KEYS       CARD_PKG_CONF "/keys"   // ... the keys trusted to sign them
 #define CARD_PKG_SOURCE     CARD_PKG_CONF "/source" // ... the repository's URL, if not the built-in one
 #define CARD_SECRETS        CARD_CONF "/secrets"    // users' secrets for servers: <this>/<uid>/<name> (core/secrets.h)
@@ -63,12 +61,9 @@
 #define CARD_LIB            CARD_VAR "/lib"         // shared libraries, root's: the only place they are looked for (shared-code.md)
 #define CARD_WWW            CARD_VAR "/www"         // the web server's own pages, root's (docs/design/httpd.md)
 #define CARD_LUA            CARD_VAR "/lua"
-#define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (lua/lua_port.h)
-#define CARD_PYTHON         CARD_VAR "/python"
-#define CARD_PYTHON_LIB     CARD_PYTHON "/lib"      // Python's modules (python/py_core1.c)
-#define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (script/script_host.c)
+#define CARD_LUA_LIB        CARD_LUA "/lib"         // modules (apps/lua)
 #define CARD_INBOX          CARD_VAR "/inbox"       // uploads: every user may write here
-#define CARD_USER_MAN       CARD_VAR "/man"         // the user's own pages (man/man.c, #979)
+#define CARD_USER_MAN       CARD_VAR "/man"         // packages' manual pages (apps/base/pkg/pkgarea.h)
 #define CARD_VAR_TMP        CARD_VAR "/tmp"         // staging for /var/mail and /var/lua: <this>/<uid>
 
 #endif

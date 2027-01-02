@@ -1,5 +1,9 @@
 # Lua and Python without privilege on the Plus 2 W: design note
 
+> **Since 2027-01-01** Lua and Python are out of the firmware: `src/lua`, `src/script` and `src/python` are gone
+> ([#2204](https://github.com/j3m7/sos/issues/2204)). Lua is a program now ([apps/lua](../../apps/lua/README.md)). Where this note speaks of
+> them it describes the time before; commit `4442babfd` is the last with that code.
+
 Status (2026-12-25): steps 0 to 5 of §10 are built. Every Plus 2 W image runs Lua and Python
 without privilege and in no other way; the Pico 2 W is as it was. Step 6, core 0's side read again, was done on 2026-12-26 (§8). The user's decisions are in §1. A throwaway
 prototype ran on a Pico Plus 2 W the same day, before any code for main; its figures are in §2

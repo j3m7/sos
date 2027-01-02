@@ -11,6 +11,7 @@
 #include "shell/console_hold.h"
 #include "shell/console_uart.h"
 #include "shell/login.h"
+#include "shell/more.h"
 #include "shell/clear_cmd.h"
 #ifdef SOS_TEST_COMMANDS
 #include "shell/core1_cmd.h"
@@ -103,8 +104,6 @@
 #endif
 #include "core/version.h"
 #include "core/wdog.h"
-#include "edit/edit.h"
-#include "edit/watch.h"
 #if SOS_HAVE_FILES
 #include "core/logfile.h"
 #include "cron/cron.h"
@@ -113,7 +112,6 @@
 #include "files/find.h"
 #include "files/files.h"
 #include "files/ls.h"
-#include "files/gzip.h"
 #include "files/modes.h"
 #include "files/motd.h"
 #include "files/rm.h"
@@ -132,20 +130,8 @@
 #include "files/sums.h"
 #include "files/verify.h"
 #include "files/tail.h"
-#include "files/tar.h"
-#include "files/unzip.h"
-#include "pkg/pkgcmd.h"
-#include "man/man.h"
 #endif
 #include "native/native.h"
-#include "python/py_lang.h"
-#if SOS_HAVE_LUA
-#include "lua/lua_fp.h"
-#include "lua/lua_lang.h"
-#include "lua/lua_mem.h"
-#include "script/script_bridge.h"
-#include "script/script_host.h"
-#endif
 #include "net/fetch.h"
 #include "net/http.h"
 #include "net/net_check.h"
@@ -503,12 +489,6 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_FILES
     shell_printf(sh, "sd [info]         SD card status ('clocks sd': its clock)\n");
     files_help(sh);
-#if !SOS_HAVE_PROGRAMS_ONLY
-    gzip_help(sh);
-    tar_help(sh);
-    unzip_help(sh);
-#endif
-    pkg_help(sh);
 #endif
 #if SOS_HAVE_HTTPD
     httpd_help(sh);
@@ -519,15 +499,9 @@ static void cmd_help(shell_t *sh) {
     wg_help(sh);
 #endif
 #if SOS_HAVE_FILES
-#if !SOS_HAVE_PROGRAMS_ONLY
-    shell_printf(sh, "edit <file>       full-screen text editor (Ctrl-S saves, Ctrl-Q quits)\n");
-#endif
-    shell_printf(sh, "more <file>       read a file a screen at a time (q quits, h lists the keys)\n");
+    shell_printf(sh, "more <file>       read a file a screen at a time (q quits)\n");
 #endif
     shell_printf(sh, "<command> | more  read any command's output the same way (help | more)\n");
-#if !SOS_HAVE_PROGRAMS_ONLY
-    shell_printf(sh, "watch [-n <s>] <line>  run a line every 2 s (or <s>), full screen (q quits)\n");
-#endif
     shell_printf(sh, "<command> | grep [-vinq] <text>  only the lines with the text\n");
     shell_printf(sh, "<command> | head|tail [-n <n>]  the first / last n lines (10); | wc counts\n");
 #if SOS_HAVE_FILES
@@ -538,36 +512,13 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "                  stages chain: help | grep file | tail 5 | more\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "* and ? in a path   the names that match: cat /sys/log/*.log (man intro)\n");
-#if SOS_HAVE_PROGRAMS_ONLY
-    shell_printf(sh, "man install       fetch the manual's pages ('man', a program, shows them)\n");
-#else
-    shell_printf(sh, "man [<topic>]     the manual: list pages or read one (man install fetches them)\n");
-#endif
-#endif
-#if SOS_HAVE_LUA && SOS_HAVE_FILES
-    shell_printf(sh, "lua <file> [<arg>...] | lua -e <code>  run a Lua script (on core 1; Ctrl-C stops)\n");
-#elif SOS_HAVE_LUA
-    shell_printf(sh, "lua -e <code>     run Lua code (on core 1; Ctrl-C stops)\n");
-#endif
-#if SOS_HAVE_LUA
-    shell_printf(sh, "lua               interactive Lua prompt (Ctrl-D or exit leaves)\n");
 #endif
 #if SOS_HAVE_NATIVE
     shell_printf(sh, "native [-m <size>] <file> [<arg>...]  run a compiled program (on core 1)\n");
     shell_printf(sh, "make [-n] [-B] [-f <file>] [<target>...]  run a Makefile's commands where files are out of date\n");
     shell_printf(sh, "secret add <name> <host>:<port>... | list | remove <name>  passwords that programs log in with\n");
 #endif
-#if SOS_HAVE_PYTHON
-    shell_printf(sh, "python <file> [<arg>...] | python -e <code>  run a Python script (on core 1)\n");
-    shell_printf(sh, "python            interactive Python prompt (Ctrl-D or exit leaves)\n");
-#endif
-#if SOS_HAVE_LUA && SOS_HAVE_FILES
-    shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
-#endif
     shell_printf(sh, "ps                what runs on core 1, and whose it is\n");
-#if !SOS_HAVE_PROGRAMS_ONLY
-    shell_printf(sh, "http get|head <url>, http post <url> <text>  HTTPS request (testing)\n");
-#endif
 #if SOS_HAVE_FILES
     shell_printf(sh, "fetch [-f] <url> [<file>]  download to a file (Ctrl-C stops); - for a pipe\n");
 #else
@@ -979,17 +930,7 @@ static void cmd_mem(shell_t *sh) {
             shell_printf(sh, ", %u of %u in a program's place", (unsigned)c1.place_peak, (unsigned)c1.place_size);
         shell_printf(sh, " (last task: %s%s)\n", c1.kind, core1_up() ? "" : ", parked: the stack is given back");
     }
-#if SOS_HAVE_LUA || SOS_HAVE_PYTHON
-    size_t own_size, own = script_host_stack_peak(&own_size);
-    if (own)
-        shell_printf(sh, "script: %u peak of %u bytes of the last script's own stack\n", (unsigned)own, (unsigned)own_size);
-#endif
 #ifdef SOS_TEST_COMMANDS
-#if SOS_HAVE_LUA && LUA_ARENA
-    if (script_host_float_peak())
-        shell_printf(sh, "float: %u peak of the %u bytes float conversions have on core 1\n",
-                     (unsigned)script_host_float_peak(), (unsigned)lua_fp_size());
-#endif
     if (memhold_count_in(HEAP_POOL_SRAM))
         shell_printf(sh, "held:  %u in %d blocks by 'mem hold' (counted in other above)\n",
                      (unsigned)memhold_bytes_in(HEAP_POOL_SRAM), memhold_count_in(HEAP_POOL_SRAM));
@@ -1052,8 +993,8 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                          (unsigned)in->min, (unsigned)in->max, in->unit,
                          memlimit_changed((memlimit_t)i) ? " (changed)" : "");
         }
-        shell_printf(sh, "In RAM only: a reboot restores the defaults. A script, tar, gzip or "
-                         "the editor takes its limit when it starts.\n");
+        shell_printf(sh, "In RAM only: a reboot restores the defaults. A script takes "
+                         "its limit when it starts.\n");
         return;
     }
     if (!strcmp(name, "reset") && !value) {
@@ -1084,8 +1025,8 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                           (unsigned)in->max, in->unit);
         else
             shell_eprintf(sh, "usage: mem limit [<name> <value>[K|M] | <name> default | reset]; "
-                              "the names: lua lua-psram tar gzip-window gzip-mem ext4-cache "
-                              "ext4-budget edit\n");
+                              "the names: tar gzip-window gzip-mem ext4-cache "
+                              "ext4-budget\n");
         shell_job_misused(sh);
         return;
     }
@@ -1589,12 +1530,12 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
         return;
     }
     int old_temp_offset = settings()->temp_offset;
-    // The users go and their uids start over: a script of theirs is stopped and their credential
+    // The users go and their uids start over: a program of theirs is stopped and their credential
     // records become "nobody"'s first (docs/design/permissions.md §8), so nothing keeps running as
     // a uid that a new user will be given.
-    unsigned scripts = user_reset_all();
-    if (scripts)
-        shell_printf(sh, "stopping a user's script\n");
+    unsigned programs = user_reset_all();
+    if (programs)
+        shell_printf(sh, "stopping a user's program\n");
     bool erased = settings_reset();
     // The live configuration is gone either way, the owner secret with it: an encrypted card
     // doesn't stay open under it, and the SSH host key was that owner's (the hooks the files and
@@ -2703,7 +2644,7 @@ static void run_hostname(shell_t *sh, char *args) {
 // puts the register back to its default (0.946 V), so the next boot is ordinary, and the boot
 // says `last reset: brownout`. Like a power dip it clears the POWMAN and watchdog scratch
 // registers. Refused while anything writes the card or flash: open files, a card job or a
-// format, a Lua script (it writes through core 0). Flash writes are synchronous on core 0
+// format, a program's write (through core 0). Flash writes are synchronous on core 0
 // (flashop.h), so none is in progress while a command runs; the log files are flushed first, as
 // `reboot` does.
 static void crash_brownout(shell_t *sh) {
@@ -2715,9 +2656,6 @@ static void crash_brownout(shell_t *sh) {
 #if SOS_HAVE_FILES
                        files_busy() ? "files are open (SFTP, cp, tee or a > redirection)"
                      : sd.busy ? sd.busy :
-#endif
-#if SOS_HAVE_LUA
-                       script_host_running() ? "a script is running" :
 #endif
                        NULL;
     if (busy) {
@@ -3289,10 +3227,6 @@ static void cmd_health(shell_t *sh, char *args) {
 
 // --- values Tab asks for (shell.h: SHELL_VALUES_OF) ---
 
-#if SOS_HAVE_FILES
-static const shell_values_t man_topics = SHELL_VALUES_INIT(man_tab_topics);
-#endif
-
 // `health run <name>`: the checks' names, with their latest status.
 static void tab_health_names(shell_t *sh, shell_value_fn fn, void *arg) {
     if (!shell_is_root(sh))
@@ -3401,46 +3335,6 @@ static const shell_word_t sd_words[] = {
 #endif
     END};
 #endif
-#if SOS_HAVE_LUA
-// -p and -m <size> in either order (script_opts.h, #1137): -m offers sizes, never paths (a size not
-// listed completes nothing after it), and each option offers the other.
-#if SOS_HAVE_FILES
-#define LUA_FILE_FLAGS SHELL_PATH
-static const shell_word_t lua_pm_words[] = {W("-e"), {"-b", NULL, SHELL_PATH}, END};
-#else // no script files: lua_command() refuses <file> and -b
-#define LUA_FILE_FLAGS 0
-static const shell_word_t lua_pm_words[] = {W("-e"), END};
-#endif
-#define LUA_SIZES(next)                                                                         \
-    (const shell_word_t[]) {                                                                    \
-        {"128K", next, LUA_FILE_FLAGS}, {"512K", next, LUA_FILE_FLAGS},                         \
-            {"2M", next, LUA_FILE_FLAGS}, {"4M", next, LUA_FILE_FLAGS}, END                     \
-    }
-static const shell_word_t lua_p_words[] = {
-    W("-e"),
-#if SOS_HAVE_FILES
-    {"-b", NULL, SHELL_PATH},
-#endif
-    {"-m", LUA_SIZES(lua_pm_words), 0}, END};
-static const shell_word_t lua_m_words[] = {
-    W("-e"),
-#if SOS_HAVE_FILES
-    {"-b", NULL, SHELL_PATH},
-#endif
-    {"-p", lua_pm_words, LUA_FILE_FLAGS}, END};
-static const shell_word_t lua_words[] = {W("-e"),
-#if SOS_HAVE_FILES
-                                         {"-b", NULL, SHELL_PATH},
-#endif
-                                         {"-p", lua_p_words, LUA_FILE_FLAGS},
-                                         {"-m", LUA_SIZES(lua_m_words), 0},
-                                         END};
-#endif
-#if !SOS_HAVE_PROGRAMS_ONLY
-static const shell_word_t url_start[] = {{"https://", NULL, SHELL_NOSPACE}, END};
-static const shell_word_t http_words[] = {
-    {"get", url_start, 0}, {"head", url_start, 0}, {"post", url_start, 0}, END};
-#endif
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t mem_hold_psram_words[] = {W("leave"), END};
 static const shell_word_t mem_hold_words[] = {
@@ -3449,10 +3343,9 @@ static const shell_word_t mem_release_words[] = {W("first"), END};
 static const shell_word_t mem_stack_words[] = {W("reset"), W("sync"), END};
 static const shell_word_t mem_limit_value_words[] = {W("default"), END};
 static const shell_word_t mem_limit_words[] = {
-    {"lua", mem_limit_value_words, 0}, {"lua-psram", mem_limit_value_words, 0},
     {"tar", mem_limit_value_words, 0}, {"gzip-window", mem_limit_value_words, 0},
     {"gzip-mem", mem_limit_value_words, 0}, {"ext4-cache", mem_limit_value_words, 0},
-    {"ext4-budget", mem_limit_value_words, 0}, {"edit", mem_limit_value_words, 0}, W("reset"),
+    {"ext4-budget", mem_limit_value_words, 0}, W("reset"),
     END};
 static const shell_word_t mem_words[] = {
     {"hold", mem_hold_words, SHELL_ROOT}, {"release", mem_release_words, SHELL_ROOT},
@@ -3560,38 +3453,15 @@ static const shell_cmd_t commands[] = {
 #if SOS_HAVE_FILES
     {"sd", sdcard_command, NULL, sd_words, 0},
 #endif
-#if SOS_HAVE_LUA
-    {"lua", NULL, lua_command, lua_words, SHELL_PATH | SHELL_STDIN},
-#endif
 #if SOS_HAVE_NATIVE
     {"native", NULL, native_command, NULL, SHELL_PATH | SHELL_STDIN},
     {"progmem", NULL, progmem_command, PROGMEM_WORDS, 0},
 #endif
-#if SOS_HAVE_PYTHON
-    {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},
-#endif
 #if SOS_HAVE_FILES
-#if !SOS_HAVE_PROGRAMS_ONLY             // byname.h
-    {"edit", NULL, edit_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
-#endif
-    {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
-#if !SOS_HAVE_PROGRAMS_ONLY
-    // `less` is `more` (#989): shell_words_alias() makes it "more" before this table is asked;
-    // the entry is for Tab. Not in `help` (the user's decision, 2026-12-06).
-    {"less", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
-#endif
-#endif
-#if !SOS_HAVE_PROGRAMS_ONLY
-    {"watch", NULL, watch_command, NULL, SHELL_SCREEN | SHELL_KEEPS},
+    {"more", NULL, more_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
 #endif
 #if defined(SOS_TEST_COMMANDS) && SOS_HAVE_FILES
     {"k1time", NULL, k1time_command, NULL, SHELL_ROOT | SHELL_HIDDEN},  // core/k1time.c
-#endif
-#if SOS_HAVE_FILES
-    {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), SHELL_SCREEN},
-#endif
-#if !SOS_HAVE_PROGRAMS_ONLY
-    {"http", http_command, NULL, http_words, 0},
 #endif
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
     {"passwd", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES},
@@ -3627,10 +3497,6 @@ static const shell_cmd_t *const command_tables[] = {commands, info_commands, con
                                                       du_commands, find_commands, cmp_commands, modes_commands, tail_commands,
                                                       sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
-                                                      pkg_commands,
-#if !SOS_HAVE_PROGRAMS_ONLY
-                                                      gzip_commands, tar_commands, unzip_commands,
-#endif
 #endif
 #if SOS_HAVE_HTTPD
                                                       httpd_commands,
@@ -3667,17 +3533,15 @@ const shell_cmd_t *const *shell_command_tables(const shell_t *sh) {
 }
 
 void shell_page(shell_t *sh, const char *name, char *text, size_t len) {
-    edit_view_take(sh, name, text, len);
+    more_text(sh, name, text, len);
 }
 
 bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
-    return edit_view_growing(sh, name, text, len);
+    return more_growing(sh, name, text, len);
 }
 
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     // The console's lock was checked on the raw line (run_line(), login_gate()); the rights of
     // the words are checked by shell_dispatch(), which looks the command up in the tables.
-    if (byname_passed_on(argc, argv))           // false: then it is looked for as a program
-        return false;
     return shell_dispatch(sh, command_tables, argc, argv);   // false: run_line() says so
 }

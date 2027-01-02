@@ -194,16 +194,6 @@ TEST(name_filter) {
     CHECK(!byname_name_ok(max));                // 33
 }
 
-TEST(names_that_only_sos_has) {
-    static const char *const own[] = {"sudo", "su", "login", "passwd", "secret", "pkg", "key", "user", "ssh", "wifi", "native", "which", "help", "sh", "chmod",
-                                      "groups", "fw", "console", "time", "route", "doas", "chgrp"};
-    for (unsigned i = 0; i < sizeof(own) / sizeof(*own); i++)
-        CHECK(byname_is_sos_only(own[i]));
-    static const char *const free_[] = {"less", "edit", "man", "watch", "tar", "unzip", "more", "lua", "python", "irc", "ls", "sud", "sudox", "Sudo", ""};
-    for (unsigned i = 0; i < sizeof(free_) / sizeof(*free_); i++)
-        CHECK(!byname_is_sos_only(free_[i]));
-}
-
 TEST(a_word_that_is_no_name_never_touches_the_card) {
     reset();
     file("/var/bin/-n", LUA_FILE);
@@ -507,7 +497,7 @@ TEST(a_shell_script_takes_no_words) {
     reset();
     file("/var/bin/plot", "#!/usr/bin/env lua\nprint()\n");
     CHECK_EQ(find("plot", NULL, 2), BYNAME_REFUSED);        // the interpreter is the reason
-    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)"));
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua'"));
 }
 
 TEST(an_unknown_interpreter_is_refused_with_the_line) {
@@ -515,7 +505,7 @@ TEST(an_unknown_interpreter_is_refused_with_the_line) {
     file("/home/alice/bin/plot", "#!/usr/bin/env lua\n");
     file("/var/bin/plot", LUA_FILE);
     CHECK_EQ(find("plot", "alice", 0), BYNAME_REFUSED);     // not on to /var/bin
-    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)"));
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua'"));
     reset();
     file("/var/bin/plot", "#!/sys/bin/lua -m 512\n");
     CHECK_EQ(find("plot", NULL, 0), BYNAME_REFUSED);
@@ -928,7 +918,6 @@ TEST(names_with_no_lister_or_scratch_give_nothing) {
 
 TEST_MAIN(
     RUN(name_filter);
-    RUN(names_that_only_sos_has);
     RUN(a_word_that_is_no_name_never_touches_the_card);
     RUN(a_users_bin_then_var_bin);
     RUN(root_and_a_shell_with_no_user_look_in_var_bin_only);

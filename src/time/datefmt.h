@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// A date as text by a format, as strftime() makes it in the C locale: the `date` command and Lua's
-// os.date (lua/lua_date.c). Pure computation on timeconv.c and tzrule.c, on either core, host tested.
+// A date as text by a format, as strftime() makes it in the C locale: the `date` command. Pure computation on timeconv.c and tzrule.c, on either core, host tested.
 
 #ifndef SOS_DATEFMT_H
 #define SOS_DATEFMT_H

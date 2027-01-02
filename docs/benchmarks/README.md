@@ -45,6 +45,13 @@ tens of percent on them (below), so the log makes no better-or-worse call on tho
 word the table shows. The card and processor figures (`fs.*`, `hash.*`, `pipes.*`, `dir.*`, the
 other `lua.*`, `mail.list`) repeat within a few percent, and a word on them means something.
 
+### Figures that end on 2027-01-01
+
+- `net.tls.request`, an `http head`, is `net.tls.small` since: a `fetch` of a small page, as `http` left the firmware. The two
+  don't compare, so the new one has a name of its own.
+- `dir.*` and `unpack.tar` need the program `tar` on the card. So the Pico 2 W has them no longer, and on a Pico Plus 2 W they
+  measure the program on core 1, where the runs before measured the built-in command.
+
 ### Lua only: main (b8dce834) to main (771b049f), 2026-12-28
 
 `bench.py run --only lua` with the default options, for the four figures that came with #1140

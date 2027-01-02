@@ -58,6 +58,24 @@ has "too big to edit"
 head -c 131072 /dev/zero | tr '\0' 'a' > "$r/big"
 keys 0 "delete $S ctrl-q" big
 has "saved, 131071 bytes"
+# Line ends of two bytes: the limit is the file's size with them, and what was saved at it opens again.
+for ((i = 0; i < 4096; i++)); do printf '%030d\r\n' "$i"; done > "$r/big"; cp "$r/big" "$work/big"
+keys 0 "N .100 show $S ctrl-q" big
+has "can't grow"
+[ "$(stat -c %s "$r/big")" -le 131072 ] && [ "$(grep -c $'\r$' "$r/big")" = 4096 ] || fail "big has other line ends"
+keys 0 "show ctrl-q" big
+rm "$r/big"; truncate -s 4294967301 "$r/big"                     # 5 bytes, in a size of 32 bits
+keys 1 "q" big
+has "too big to edit (4194304 KB"
+rm "$r/big"
+# It can't be read, or there is no memory for it: as it was, and nothing beside it.
+fresh
+FAIL=3:1:5 keys 1 "q" x
+has "edit: x: "
+head -c 120000 /dev/zero | tr '\0' 'a' > "$r/big"
+MEM=131072 keys 1 "q" big
+has "not enough memory"
+is x old 640; files big x
 status=0; run x < /dev/null > "$work/out" 2>&1 || status=$?
 [ "$status" = 1 ]; has "it needs the whole screen"
 status=0; run > "$work/out" 2>&1 || status=$?

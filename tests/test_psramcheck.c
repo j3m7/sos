@@ -95,12 +95,6 @@ TEST(march) {
     psramcheck_judge_march(&m, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);
     CHECK(is("pool free 0 KB: nothing to take"));
-    // Nothing beyond the piece kept for a script's arena: said as such.
-    m = (psramcheck_march_t){.pool = true, .free_before = 2300u * 1024u, .kept = 2048u * 1024u,
-                             .tlsf_ok = true};
-    psramcheck_judge_march(&m, &r);
-    CHECK_EQ(r.status, HEALTH_SKIP);
-    CHECK(is("2300 KB free, kept for a Lua script's memory (2048 KB)"));
     m = (psramcheck_march_t){0};
     psramcheck_judge_march(&m, &r);
     CHECK_EQ(r.status, HEALTH_SKIP);

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The hashes the firmware embeds for the files `man install` and `timectl zone install` download
-// (#991, #994): the header cmake/bundle_hashes.cmake generates must hold the SHA-256 of
-// man/pages.tar.gz and tz/zones.bundle.gz as committed, or every download would be refused (or a
-// stale one accepted). Generated here by the same CMake function the firmware build uses, then
-// checked against the files themselves.
+// The hash the firmware embeds for the file `timectl zone install` downloads (#994): the header
+// cmake/bundle_hashes.cmake generates must hold the SHA-256 of tz/zones.bundle.gz as committed, or
+// every download would be refused (or a stale one accepted). Generated here by the same CMake
+// function the firmware build uses, then checked against the file itself.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -44,17 +43,11 @@ static void check_file(const char *path, const uint8_t *embedded, size_t least) 
     }
 }
 
-TEST(the_embedded_hash_is_the_committed_archives) {
-    static const uint8_t embedded[WC_SHA256_DIGEST_SIZE] = SOS_MAN_ARCHIVE_SHA256;
-    check_file(MAN_ARCHIVE, embedded, 1024);
-}
-
 TEST(the_embedded_hash_is_the_committed_zone_table) {
     static const uint8_t embedded[WC_SHA256_DIGEST_SIZE] = SOS_TZ_BUNDLE_SHA256;
     check_file(TZ_BUNDLE_GZ, embedded, 1024);
 }
 
 TEST_MAIN(
-    RUN(the_embedded_hash_is_the_committed_archives);
     RUN(the_embedded_hash_is_the_committed_zone_table);
 )

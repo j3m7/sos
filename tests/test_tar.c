@@ -1422,6 +1422,12 @@ TEST(usage_dirs_memory_one_at_a_time) {
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         run(bad[i]);
         CHECK_HAS("usage: tar tf <archive>\n");
+        CHECK_NOT("one archive");
+    }
+    static const char *const two[] = {"tar xf u.tar v.tar", "tar tf u.tar v.tar", "tar xf u.tar -C / v.tar"};
+    for (size_t i = 0; i < sizeof(two) / sizeof(two[0]); i++) {
+        run(two[i]);
+        CHECK_HAS("tar: v.tar: one archive at a time, and no names of entries after it\n");
     }
     run("tar xf u.tar -C /nowhere");
     CHECK_HAS("tar: /nowhere: no such directory\n");
@@ -5956,6 +5962,40 @@ TEST(x_a_later_wider_entry_of_a_directory_made_on_the_way) {
 }
 
 #ifdef SOS_TAR_PROGRAM
+// --- pkg's last step with a program (tests/put_program.c): over the one it replaces, and no more open than root left that ---
+static int put_it(char *to) {
+    static char put[] = "put", from[] = "/new", root[] = "0";
+    char *argv[] = {put, from, to, root, NULL};
+    return tar_program_run(SOS_PUT_PROGRAM, &sh, 4, argv);
+}
+TEST(program_pkg_puts_in_place_stays_closed) {
+    static const struct { uint16_t gid; unsigned had, has; } was[] = {
+        {0, 0755, 0755}, {0, 0700, 0700}, {0, 0750, 0750}, {0, 0777, 0755}, {0, 0644, 0644},
+        {1005, 0750, 0750}, {1005, 0705, 0705}, {1005, 0755, 0755}, {1005, 0770, 0750}, {1005, 06750, 0750},
+    };
+    for (unsigned i = 0; i < sizeof(was) / sizeof(was[0]); i++) {
+        setup();
+        card_mk("/b", true, "", 0);
+        card_mk("/b/p", false, "old\n", 4);
+        card_mk("/new", false, "new\n", 4);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/new", 0755), FS_OK);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, "/b/p", 0, was[i].gid), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, "/b/p", was[i].had), FS_OK);
+        CHECK_EQ(put_it((char[]){"/b/p"}), FS_OK);
+        fs_stat_t st;
+        CHECK_EQ(fs_stat(&FS_ROOT, "/b/p", &st), FS_OK);
+        CHECK_EQ(st.mode, was[i].has);
+        CHECK_EQ(st.gid, was[i].gid);
+        CHECK_EQ(st.uid, 0);
+        CHECK(card_text("/b/p", "new\n") && !card_has("/new"));
+    }
+    setup();                                            // none there yet
+    card_mk("/new", false, "new\n", 4);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, "/new", 0755), FS_OK);
+    CHECK_EQ(put_it((char[]){"/p"}), FS_OK);
+    CHECK_EQ(mode_of("/p").mode, 0755);
+}
+
 // --- the program: what comes between two of its calls ---
 //
 // On the card each of its calls is whole and another command may run before the next. These go through a run call by call: at each one
@@ -6681,6 +6721,7 @@ TEST_MAIN(
 #ifdef SOS_TAR_PROGRAM
     RUN(program_stopped_at_each_call_leaves_whole_files);
     RUN(program_stopped_at_each_call_leaves_the_old_archive_or_the_new);
+    RUN(program_pkg_puts_in_place_stays_closed);
     RUN(program_changes_nothing_on_another_card);
     RUN(program_leaves_what_somebody_puts_there_meanwhile);
     RUN(program_writes_nothing_on_another_card);

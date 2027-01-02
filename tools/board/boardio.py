@@ -242,7 +242,7 @@ class Error(Exception):
     pass
 
 
-# The scratch directories the harness makes at the top of the card (/smoke, /smoke-lua, /bench, ...)
+# The scratch directories the harness makes at the top of the card (/smoke, /smoke-jobs, /bench, ...)
 # are root's to make: `/` is root's (docs/design/permissions.md §5). An ordinary user's session
 # keeps them in the user's home instead, /home/<name>, and the harness leaves the scripts as they
 # are: the session maps the paths on the way out and back (Ssh.top, below).

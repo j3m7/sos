@@ -17,8 +17,9 @@ DESCRIPTION
     shows as '?'. A line with a '|', '>', ';', '&&' or '||' is quoted as a
     whole, so that it is watch's line and not a pipe of watch's own output:
     watch 'dmesg | tail 5', watch 'uptime; mem'. Several words without
-    quotes are taken as they are. A pattern (man intro) is expanded at each
-    run, and a '~' looked up: watch head 1 /sys/log/*.log.
+    quotes are taken as they are. A pattern (man intro) is expanded once, at
+    the start, as on Linux: 'watch ls *.log' always lists the files that were
+    there then. Quoted, it is expanded at each run: watch 'ls *.log'.
 
     What the command says, an error or a usage line, is part of the frame
     with its output, even past a filter: 'watch cat /nosuch' shows why.
@@ -43,15 +44,16 @@ KEYS
 
 NOTES
     Some lines can't be watched, and watch says why: a full-screen program
-    (edit, another watch), a command that asks a question, a line ending in
-    '| more', or a line of several commands joined by '|' (gunzip, tar), a
+    (another watch), a command that asks a question, a line ending in '|
+    more', or a line of several commands joined by '|' (gunzip, grep), a
     line ending in '&', and what runs only at the prompt: fg, bg, kill,
-    'jobs -o', logout, attach, chat. 'watch jobs' lists the background jobs
-    as they change. The output of watch itself can't be piped. 'watch more
-    <file>' isn't refused: under watch, more's output goes to watch's screen
-    and not the terminal, so it prints the file, as 'more <file> | tail'
-    does. In a line of several parts (watch 'a; b') jobs, man and more are
-    refused.
+    'jobs -o', logout, attach, chat. So are the serial console's own
+    commands ('passwd', 'setup') and 'sudo': start 'sudo watch <line>'.
+    'watch jobs' lists the background jobs as they change. The output of
+    watch itself can't be piped. 'watch more <file>' isn't refused: under
+    watch, more's output goes to watch's screen and not the terminal, so it
+    prints the file, as 'more <file> | tail' does. In a line of several
+    parts (watch 'a; b') jobs and more are refused.
 
 SEE ALSO
     more, mem, net, dmesg

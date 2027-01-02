@@ -25,14 +25,14 @@ root shell, 'alice@sos> ' in any other.
 Typing a line: Enter runs it, Backspace deletes, Up and Down recall the commands typed in this
 session (kept in RAM only, never answers such as passwords; Down past the newest gives back what
 you were typing). Ctrl-C discards the line, cancels a question (setup, wifi set, ...) or stops a
-running job (ls, cat, cp, a Lua script). Ctrl-D on an empty line logs out. Commands typed while a
-job runs are kept and run after it, up to 256 bytes of them. A line takes 256 bytes. Typed or
-pasted past that, the rest isn't taken (the terminal beeps once), and Enter refuses the line: 'line
-over 256 bytes; not run'. None of it runs, with or without a terminal. An answer to a question that
-long cancels the question: 'answer over 256 bytes; not used'. Input past the 256 bytes kept while a
-job runs is dropped: when the job ends, 'input over 256 bytes while a job ran; some lost' says so,
-and the line it cut is refused. If the loss came right at a line's end, the next line is refused
-too, even if it arrived whole. A line ending in '&' runs in the background instead, its output held
+running job (ls, cat, cp, a program). Ctrl-D on an empty line logs out. Commands typed while a job
+runs are kept and run after it, up to 256 bytes of them. A line takes 256 bytes. Typed or pasted
+past that, the rest isn't taken (the terminal beeps once), and Enter refuses the line: 'line over
+256 bytes; not run'. None of it runs, with or without a terminal. An answer to a question that long
+cancels the question: 'answer over 256 bytes; not used'. Input past the 256 bytes kept while a job
+runs is dropped: when the job ends, 'input over 256 bytes while a job ran; some lost' says so, and
+the line it cut is refused. If the loss came right at a line's end, the next line is refused too,
+even if it arrived whole. A line ending in '&' runs in the background instead, its output held
 until it ends ('jobs', 'kill'); Ctrl-Z stops a running job ('bg', 'fg').
 
 Editing the line (as in bash), on the console and over SSH with a terminal:
@@ -73,30 +73,28 @@ the screen and the terminal's scrollback too.
 Tab completes the command name and the subcommand words after it ('time s' Tab Tab lists 'sync
 server'; 'wifi st' Tab gives 'wifi stats '). When the matches agree no further the terminal beeps,
 and a second Tab lists them; words this shell may not run are not offered. Some values are offered
-too: the sensitivity after 'glitch watch|on', 'https://' after 'http get|head|post', the key
-numbers after 'key del', the saved networks' numbers after 'wifi remove|prefer', the NTS servers
-after 'nts ke' and 'timectl server', those and the gateway after 'ping', and the pages on the card
-after 'man'.
+too: the sensitivity after 'glitch watch|on', the key numbers after 'key del', the saved networks'
+numbers after 'wifi remove|prefer', the NTS servers after 'nts ke' and 'timectl server', those and
+the gateway after 'ping', and the pages on the card after 'man'.
 
-After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and after a '>' or '>>' on
-any line, Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab
-goes on inside it); cd and mkdir offer directories only. After a '|' it completes the stage names
-(grep, head, ...). Tab reads the line as the shell does (QUOTING): a '|' or '>' inside quotes is
-text, and quoted words count as what they spell. A name with a space, a quote or one of \ | > < & ;
-( ) * ?, or with a # or ~ in front, goes in escaped: 'cat my' Tab gives 'cat my\ file.txt '; typed
-inside a quote it goes in as it is and the quote is left open for you to close: "cat 'my f" Tab
-gives "cat 'my file.txt". Case counts, as on the card itself (a name is its bytes); names with
-control characters or invalid UTF-8, with a space at either end or two in a row, aren't offered (a
-wildcard reaches them: 'rm bad?name'), and Tab doesn't mount the card. In a directory of more than
-256 entries it lists what it read and says there is more.
+After a file command (ls, cd, cat, cp, mv, rm, mkdir, more) and after a '>' or '>>' on any line,
+Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab goes on
+inside it); cd and mkdir offer directories only. After a '|' it completes the stage names (grep,
+head, ...). Tab reads the line as the shell does (QUOTING): a '|' or '>' inside quotes is text, and
+quoted words count as what they spell. A name with a space, a quote or one of \ | > < & ; ( ) * ?,
+or with a # or ~ in front, goes in escaped: 'cat my' Tab gives 'cat my\ file.txt '; typed inside a
+quote it goes in as it is and the quote is left open for you to close: "cat 'my f" Tab gives "cat
+'my file.txt". Case counts, as on the card itself (a name is its bytes); names with control
+characters or invalid UTF-8, with a space at either end or two in a row, aren't offered (a wildcard
+reaches them: 'rm bad?name'), and Tab doesn't mount the card. In a directory of more than 256
+entries it lists what it read and says there is more.
 
 At the question for a Wi-Fi network's name ('wifi set', 'wifi add', setup), Tab completes the names
 of the networks around, strongest first, and a second Tab lists them with their signal. They come
 from a scan that starts when the question is asked and takes about half a second; until it ends Tab
 only lists what it has heard so far. Names with characters that can't be shown as they are aren't
-offered. At the chat prompt it completes /who, /quit and the names in the room. At the Lua prompt
-it completes names of globals and table fields ('string.fo'). Tab does nothing at a password or any
-other question.
+offered. At the chat prompt it completes /who, /quit and the names in the room. Tab does nothing at
+a password or any other question.
 
 A command that asks a question keeps one question open at a time (the commands that change the
 configuration, 'key add', 'user add', 'sd format', ...): a second asker is refused with 'busy:
@@ -123,9 +121,10 @@ Paths given to the file commands are relative to the shell's working directory (
 they start with '/'. A name with spaces is given quoted or escaped ('cat "my file"', 'cp my\ file
 backup'), to the file commands as to tee and a '>'.
 
-Full-screen programs: 'edit <file>' edits a file, 'more <file>' reads one a screen at a time, and
-'man <topic>' shows a page in the same viewer. Any command's output can be read that way too: end
-the line with '| more' ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
+Full-screen programs: 'more <file>' reads a file a screen at a time. On a Pico Plus 2 W, 'edit
+<file>' edits one and 'man <topic>' shows a page. Without 'man', 'more /sys/man/<topic>.txt' shows
+a page. Any command's output can be read that way too: end the line with '| more' ('dmesg | more',
+'wifi stats | more'); 'more' takes up to 32 KB of it.
 
 Pipes: a command's output can go through grep, head, tail and wc on its way, each after a '|'
 ('dmesg | grep wifi', 'ls | tail -n 3', 'cat x | grep error | more'). They take a file too ('grep
@@ -309,6 +308,7 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `more <file>`<br>`<command> \| more` | any | read a file a screen at a time, whatever its size ([page](../man/more.txt)) |
+| `less <file>`<br>`<command> \| less` | any | read a file or a command's output, back and forth, with search ([page](../man/less.txt)) |
 | `watch [-n <seconds>] <command line>` | any | run a command line every few seconds, full screen ([page](../man/watch.txt)) |
 | `grep [-vinq] <text> <file>...`<br>`<command> \| grep [-vinq] <text>` | any | only the lines of a command's output that hold a text ([page](../man/grep.txt)) |
 | `head [-n <n> \| -c <n>] <file>...`<br>`<command> \| head [-n <n> \| -c <n>]` | any | the first lines of a file or a command's output, then stop it ([page](../man/head.txt)) |
@@ -320,16 +320,4 @@ pasted are left out.
 
 | Command | Where | What it does |
 |---|---|---|
-| `man`<br>`man <topic>`<br>`man install [--clean]               (--clean: root)`<br>`man install [--clean] --from <file>` *(root)* | any (marked forms: root) | the manual: list the pages, read one, or install them ([page](../man/man.txt)) |
-
-## Lua
-
-| Command | Where | What it does |
-|---|---|---|
-| `lua [-p \| -s] [-m <size>] [-f] <file> [<arg>...]`<br>`lua [-p \| -s] [-m <size>] [-f] -e <code>`<br>`lua [-p \| -s] [-m <size>] [-f]`<br>`lua [-p \| -s] [-m <size>] [-f] -b <file> [<arg>...]`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |
-
-## Python
-
-| Command | Where | What it does |
-|---|---|---|
-| `python [-p \| -s] [-m <size>] [-f]`<br>`python [-p \| -s] [-m <size>] [-f] <file> [<arg>...]`<br>`python [-p \| -s] [-m <size>] [-f] -e <code>`<br>`python [-p \| -s] [-m <size>] [-f] -b <file> [<arg>...]`<br>`<command> \| python <file> [<arg>...]`<br>`<command> \| python -e <code>` | any | run Python scripts on the second core (Pico Plus 2 W) ([page](../man/python.txt)) |
+| `man`<br>`man <topic>` | any | the manual: list the pages, or read one ([page](../man/man.txt)) |

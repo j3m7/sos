@@ -32,7 +32,7 @@ jobs:
   # Whether a pull request changes anything but documentation: a PR whose every file is under
   # docs/ skips the host tests (`just test`, and the Fortify job), the only work that costs wall
   # time on such a PR. `just lint` still runs: lint-keys checks every file, docs/ included. The
-  # exception is docs/commands.md, generated from man/ and checked by the host test man-bundle.
+  # exception is docs/commands.md, generated from man/ and checked by the host test man-docs.
   # A skipped job satisfies a required check; any event but a pull request tests everything.
   # If this job fails, its output is empty and the host tests run (they skip only on "false").
   # Fortify is also skipped when every file is one the host job covers alone (`c`):
@@ -42,7 +42,7 @@ jobs:
   # the same, and the host tests' own sources, but not the tidy scripts.
   # The features jobs build nothing when no file goes into the firmware or its build
   # (`firmware`): not documents, the manual's pages, tests/, the justfile or scripts, but
-  # man/pages.tar.gz (the image holds its hash) and the scripts the build runs.
+  # the scripts the build runs.
   # apps/ and sdk/ start only lint and their own jobs: `apps` for the apps in Lua, `sdk` for sdk/ and the
   # apps in C (the headers programs share with the firmware, and what
   # the emulator takes from it, start it too). The justfile has both recipes: it starts both. An
@@ -76,7 +76,7 @@ jobs:
             for f in "${files[@]}"; do
               case $f in
                 .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
-                apps/irc/irc_*.[ch] | apps/mail/*.[ch] | apps/tar/*.[ch] | apps/tar/pico/* | apps/http/*.[ch] | apps/http/pico/* | sdk/view/*.[ch]) sdk=true ;;      # host tests build them too
+                apps/irc/irc_*.[ch] | apps/mail/*.[ch] | apps/tar/*.[ch] | apps/tar/pico/* | apps/http/*.[ch] | apps/http/pico/* | apps/base/pkg/*.[ch] | apps/base/man_topic.[ch] | sdk/view/*.[ch]) sdk=true ;;      # host tests build them too
                 apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/base/* | apps/tar/* | apps/http/* | apps/gzip/* | apps/lua/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
@@ -85,11 +85,12 @@ jobs:
                 src/files/openfiles_abi.h | src/files/path.* | src/shell/termtext.* | src/shell/keys.* | \
                 src/files/extract* | src/files/tar* | src/files/gz.* | src/files/gzw.* | src/files/gzip.* | src/files/asdir.h | src/files/unz* | src/files/zip_parse.* | \
                 src/shell/progline.* | src/time/tzshow.* | \
+                src/files/walk.* | src/shell/byname.* | src/shell/glob.* | src/shell/script_opts.* | \
                 src/shell/charwidth* | src/edit/* | src/time/timeconv.* | src/time/tzrule.* | \
                 src/net/http.* | src/net/http_msg.* | src/tls/tls.h | src/tls/tls_admit.h | src/core/loopwake.h | \
                 src/net/progconn_abi.h | src/net/progress.h | src/core/heaptag.* | src/core/memlimit.h | \
                 src/core/sealer.h | src/core/utf8cut.h | \
-                lib/zlib | lib/lua | tools/deps.sh | \
+                lib/zlib | lib/lua | lib/wolfssl | tools/deps.sh | \
                 tests/data/native/* | tests/data/mime/* | tests/fuzz/corpus/mail_* | tests/fuzz/corpus/mime_*) sdk=true ;;
               esac
               if [[ $f != docs/* || $f == docs/commands.md ]]; then
@@ -212,7 +213,7 @@ jobs:
     steps:
       - name: tools
         run: |
-          pacman -Syu --noconfirm base-devel git just python >/dev/null
+          pacman -Syu --noconfirm base-devel git just openssh python >/dev/null     # openssh: ssh-keygen, for pkg's test
           python -m venv /opt/emulator
           /opt/emulator/bin/pip install -q unicorn==2.1.4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

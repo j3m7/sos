@@ -3,8 +3,8 @@
 # is built from scratch, unsigned, as a check only: no image leaves the workflow, not in the
 # Release and not in an artifact, until the Pico SDK carries cyw43-driver v2.0.0
 # (docs/design/build-targets.md §6, THIRD_PARTY.md). People build their target from the tag.
-# The release is the source (this tree and its submodules), the license texts, the man and time
-# zone bundles and provision.conf.example, with SHA256SUMS, attested (build provenance) and
+# The release is the source (this tree and its submodules), the license texts, the time zone
+# bundle and provision.conf.example, with SHA256SUMS, attested (build provenance) and
 # published as a GitHub Release with curated notes. tools/release/no-image-check.py checks every
 # file before any upload, and the published ones again right before publishing. Nothing here
 # holds a key: signing for a board stays with its owner.

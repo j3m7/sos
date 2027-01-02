@@ -1,5 +1,8 @@
 # Users and root: design note
 
+> **Since 2027-01-01** `man install`, `tools/man-install.sh` and `src/man/man.c` are gone, and the
+> firmware has no `man`. Where this note speaks of them it describes the time before.
+
 > **Storage:** what this note says about schemas, tags and slots describes the record of its time.
 > The settings are stored as [settings-store.md](settings-store.md) says now.
 

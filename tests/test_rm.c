@@ -32,10 +32,8 @@
 #include "files/walk.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
-#include "script/script_host.h"
 #include "shell/pipe.h"
 #include "make/make.h"
-#include "pkg/pkgpack.h"
 #include "shell/script.h"
 #include "shell/shell.h"
 #include "longtree.h"
@@ -222,16 +220,15 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
 
 // A running make's (make.c's make_cwd_nth()).
 static const char *make_cwd;    // NULL: none
+static const shell_t *make_sh;
 
 const char *make_cwd_nth(unsigned i, const shell_t **s) {
     if (i || !make_cwd)
         return NULL;
-    *s = NULL;
+    *s = make_sh;
     return make_cwd;
 }
 
-// A running `pkg build`'s (pkgpack.c's pkgpack_cwd_nth()).
-static const char *build_cwd;   // NULL: none
 static const char *list_cwd;    // a background line's (shell_core.c's list_cwd_nth())
 
 const char *list_cwd_nth(unsigned i, const shell_t **s) {
@@ -239,22 +236,6 @@ const char *list_cwd_nth(unsigned i, const shell_t **s) {
         return NULL;
     *s = NULL;
     return list_cwd;
-}
-
-const char *pkgpack_cwd_nth(unsigned i, const shell_t **s) {
-    if (i || !build_cwd)
-        return NULL;
-    *s = NULL;
-    return build_cwd;
-}
-
-// The running Lua script's (script_host.c's script_host_cwd()): its working directory, its shell.
-static const char *lua_cwd;     // NULL: none runs
-static const shell_t *lua_sh;
-
-const char *script_host_cwd(unsigned i, const shell_t **s) {      // the second of two
-    *s = i ? lua_sh : NULL;
-    return !lua_cwd ? NULL : i == 0 ? "/elsewhere" : i == 1 ? lua_cwd : NULL;
 }
 
 // ls asks for its columns: no terminal here, so a name a line.
@@ -367,8 +348,6 @@ static void card(void) {
     room = (longtree_room_t){0};
     others[0] = others[1] = NULL;
     script_cwd = NULL;
-    lua_cwd = NULL;
-    lua_sh = NULL;
 }
 
 // Nothing left open, however the case's commands ended: no file, no directory.
@@ -1008,6 +987,36 @@ TEST(rm_r_refuses_a_working_directory_however_spelled) {
     card_end();
 }
 
+// A program's calls: root's isn't held up by where another user works, in a shell, a script or a make; a user's is, and root's by root.
+TEST(a_program_of_roots_passes_other_users_directories) {
+    card();
+    deep(2);
+    static shell_t other;
+    memset(&other, 0, sizeof(other));
+    other.io = &io_ssh;
+    const char *who;
+    const fs_cred_t alice = {.uid = 1000, .gid = 1000};
+    others[0] = &other;
+    for (int root = 0; root < 2; root++) {
+        other.login_uid = root ? SHELL_UID_ROOT : 1000;
+        for (int k = 0; k < 3; k++) {
+            snprintf(other.cwd, sizeof(other.cwd), "%s", k ? "/" : "/t/d0");
+            script_cwd = k == 1 ? "/t/d0" : NULL;
+            script_sh = &other;
+            make_cwd = k == 2 ? "/t/d0" : NULL;
+            make_sh = &other;
+            CHECK_EQ(rm_cwd_used_by_others(&FS_ROOT, "/t", &who) != NULL, root);
+            CHECK(rm_cwd_used_by_others(&alice, "/t", &who) != NULL);
+            CHECK(rm_cwd_used(&FS_ROOT, NULL, "/t", &who) != NULL);     // rm and mv: as ever
+            CHECK(!rm_cwd_used_by_others(&alice, "/long_directory_name", &who));
+        }
+    }
+    others[0] = NULL;
+    script_cwd = make_cwd = NULL;
+    script_sh = make_sh = NULL;
+    card_end();
+}
+
 // A make works where it was started, whatever its shell does meanwhile.
 TEST(rm_r_refuses_a_running_makes_directory) {
     card();
@@ -1018,11 +1027,6 @@ TEST(rm_r_refuses_a_running_makes_directory) {
     CHECK_OUT("rm: /t: a running make's working directory is in it (?)\n");
     CHECK(exists("/t/d0/before"));
     make_cwd = NULL;
-    build_cwd = "/t/d0";
-    run("rm -r /t");
-    CHECK_OUT("rm: /t: a running pkg build's working directory is in it (?)\n");
-    CHECK(exists("/t/d0/before"));
-    build_cwd = NULL;
     list_cwd = "/t/d0";
     run("rm -r /t");
     CHECK_OUT("rm: /t: a background line's working directory is in it (?)\n");
@@ -1051,29 +1055,6 @@ TEST(rm_r_refuses_a_running_scripts_working_directory) {
     run("rm -r /t/d0");
     CHECK_OUT("rm: /t/d0: a running script's working directory is in it (cron)\n");
     script_cwd = NULL;                  // the script ended
-    run("rm -r /t");
-    CHECK(!exists("/t"));
-    card_end();
-}
-
-// A Lua script resolves its relative paths against the directory it started in, for as long as
-// it runs (#881): `lua -b` (no shell) or a script sent to this shell's background, after a cd.
-TEST(rm_r_refuses_a_running_lua_scripts_working_directory) {
-    card();
-    deep(2);
-    strcpy(sh.cwd, "/");
-    lua_cwd = "/t/d0";
-    lua_sh = NULL;                      // lua -b
-    run("rm -r /t");
-    CHECK_OUT("rm: /t: a running Lua script's working directory is in it (lua -b)\n");
-    CHECK_EQ(failed_calls, 1);
-    CHECK(exists("/t/d0/before"));
-    lua_sh = &sh;                       // lua x.lua &, this shell now in /
-    run("rm -r /t/d0");
-    CHECK_OUT("rm: /t/d0: a running Lua script's working directory is in it (console)\n");
-    run("rm -r /t/d0/d1");              // below it: not in use
-    CHECK(!exists("/t/d0/d1") && exists("/t/d0/before"));
-    lua_cwd = NULL;                     // the script ended
     run("rm -r /t");
     CHECK(!exists("/t"));
     card_end();
@@ -1755,6 +1736,7 @@ TEST(rmdir_removes_empty_directories_only) {
 
 TEST_MAIN(
     RUN(walk_visits_each_entry_once);
+    RUN(a_program_of_roots_passes_other_users_directories);
     RUN(cp_to_a_254_character_name);
     RUN(long_names_are_never_cut_from_a_line);
     RUN(rm_r_deletes_a_tree);
@@ -1779,7 +1761,6 @@ TEST_MAIN(
     RUN(rm_r_refuses_a_working_directory_however_spelled);
     RUN(rm_r_refuses_a_running_makes_directory);
     RUN(rm_r_refuses_a_running_scripts_working_directory);
-    RUN(rm_r_refuses_a_running_lua_scripts_working_directory);
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
     RUN(rm_takes_several_paths);
     RUN(rm_a_path_gone_before_its_turn);

@@ -5,5 +5,5 @@ needs: libc >= 1.0
 board: psram
 lib: libscreen.so.1 sdk/out/libscreen.so.1
 tree: sdk/out/card/licences
-source: apps/libscreen apps/libscreen/README.md=README.md LICENSE sdk/view src/edit src/shell/charwidth.c src/shell/charwidth.h src/shell/charwidth_table.h src/shell/keys.c src/shell/keys.h src/shell/lineedit.c src/shell/lineedit.h src/shell/termtext.c src/shell/termtext.h src/core/heaptag.h src/core/memlimit.h src/core/utf8cut.h src/native/abi.h
+source: apps/libscreen apps/libscreen/README.md=README.md LICENSE sdk/view src/edit src/shell/charwidth.c src/shell/charwidth.h src/shell/charwidth_table.h src/shell/keys.c src/shell/keys.h src/shell/lineedit.c src/shell/lineedit.h src/shell/termtext.c src/shell/termtext.h src/core/heaptag.h src/core/utf8cut.h src/native/abi.h
 source-with: cc

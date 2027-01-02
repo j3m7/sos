@@ -180,7 +180,7 @@ typedef struct {
 // there, and a program closes it before. FS_REVOKED: it is another one or was written to since, and stays.
 fs_err_t files_remove_same(const fs_cred_t *who, const char *path, const files_seen_t *seen);
 
-// Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
+// Make every directory above `path` (absolute; "/sys/tz/zones.bundle" makes /sys and /sys/tz), and
 // with `self` true, `path` itself too, through the file layer as `who`. A directory that exists
 // already is fine, even where `who` may not change it. Returns FS_OK, or why one couldn't be
 // made (FS_EXIST if a file is in the way, FS_ACCES if `who` may not make it).

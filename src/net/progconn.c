@@ -11,7 +11,7 @@
 #include "core/heaptag.h"
 #include "core/keyprov.h"
 #include "native/abi.h"
-#include "script/script_codec.h"
+#include "net/script_codec.h"
 
 static progconn_one_t *one_of(progconn_t *p, uint32_t handle) {
     uint32_t i = handle - SOS_CONN_FIRST;       // a number below it becomes a huge one

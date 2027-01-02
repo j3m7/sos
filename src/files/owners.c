@@ -683,25 +683,6 @@ static fs_err_t adopt_programs(adopt_t *a, stage_say_fn fn, void *arg, owners_ad
     return err == FS_OK ? close_dir(a, CARD_LIB, fn, arg, &rep->libraries_closed) : err;
 }
 
-// The boot script: not marked to run any more, as root's entries are switched off. It runs as root with nobody there,
-// and a card written elsewhere can have it as root's. What isn't a file never starts.
-static fs_err_t adopt_boot(stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
-    fs_stat_t st;
-    fs_err_t err = fs_stat(&FS_SYSTEM, CARD_AUTORUN, &st);
-    if (missing(err) || err == FS_NOTDIR || (err == FS_OK && (st.kind != FS_KIND_FILE || !(st.mode & 0111))))
-        return FS_OK;
-    if (err == FS_OK)
-        err = fs_set_mode(&FS_SYSTEM, CARD_AUTORUN, st.mode & 07777 & ~0111u);
-    if (err != FS_OK) {
-        say(fn, arg, "adopt: %s can't be switched off: %s; the id is not written, so the card stays not adopted: "
-                     "root looks at it and runs 'sd adopt' again", CARD_AUTORUN, fs_strerror(err));
-        return err;
-    }
-    rep->boot_off = true;
-    say(fn, arg, "adopt: %s switched off: root looks before 'chmod +x'", CARD_AUTORUN);
-    return FS_OK;
-}
-
 // The top-level entries that aren't root's: named, and left. Root hands them out or removes them.
 static void adopt_loose(adopt_t *a, stage_say_fn fn, void *arg, owners_adopt_report_t *rep) {
     uint64_t pos = 0;
@@ -857,8 +838,6 @@ static owners_adopt_result_t adopt(const fs_cred_t *who, const uint8_t *ours, bo
                     rep->entries_removed, rep->entries_removed == 1 ? "y" : "ies");
         }
     }
-    if (err == FS_OK)
-        err = adopt_boot(fn, arg, rep);
     if (err == FS_OK)
         err = adopt_gates(fn, arg, rep);
     if (err == FS_OK)

@@ -1,5 +1,8 @@
 # Directory table: design note for an in-RAM index of large exFAT directories
 
+> **Since 2027-01-01** `man install`, `tools/man-install.sh` and `src/man/man.c` are gone, and the
+> firmware has no `man`. Where this note speaks of them it describes the time before.
+
 > **History (ext4 phase 4, 2026-12-17):** the tables, `SOS_FEATURE_DIRTABLE` and the removal
 > trace went in ext4 phase 4, step 4 (PR #1389; [ext4.md](ext4.md) §17), with FatFs after
 > them (steps 5 and 6). ext4 indexes large directories itself (`dir_index`). This note is kept

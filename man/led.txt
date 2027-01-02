@@ -8,7 +8,6 @@ DESCRIPTION
         3 short blinks      no SD card, or the card isn't mounted
         2 short blinks      no Wi-Fi, or no address
         1 long blink (1 s)  the clock isn't set, or not yet checked with NTS
-        on, short dark gap  a Lua script is running
         1 brief blink       all is well (the heartbeat)
 
     Fast, even blinking, five times a second, is not one of these: the
@@ -24,4 +23,4 @@ DESCRIPTION
     and the log lines ("led: ...") each change writes.
 
 SEE ALSO
-    health, sd, wifi, time, lua, dmesg, poweroff
+    health, sd, wifi, time, dmesg, poweroff

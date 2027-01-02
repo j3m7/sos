@@ -121,7 +121,7 @@ echo "  of the tag."
 echo "- \`sos-$tag-licenses.tar.gz\`: SOS's license, THIRD_PARTY.md and the license of each library an"
 echo "  image built from this tag links, the Wi-Fi driver's two among them. Keep them with any image"
 echo "  you pass on."
-echo "- \`sos-$tag-man.tar.gz\`, \`sos-$tag-tz.bundle.gz\`: \`man install --from\`, \`timectl zone install --from\`."
+echo "- \`sos-$tag-tz.bundle.gz\`: the time zones, for \`timectl zone install --from\`."
 echo "- \`sos-$tag-provision.conf.example\`: the board settings file \`tools/provision.sh\` reads."
 echo
 echo "### Building"
@@ -140,9 +140,9 @@ echo "Then one target, as the release workflow builds each (Release, unsigned, t
 echo
 echo "| Target | Command |"
 echo "|---|---|"
-echo "| Pico 2 W, without Lua and mail (docs/building.md, \"Build features\") | \`tools/release/build.sh release $tag dist --describe $tag\` |"
+echo "| Pico 2 W, without mail (docs/building.md, \"Build features\") | \`tools/release/build.sh release $tag dist --describe $tag\` |"
 echo "| Pico 2 W, the same, built for size (\`-Os\`) | \`tools/release/build.sh minsize $tag dist --describe $tag\` |"
-echo "| Pimoroni Pico Plus 2 W, without Lua and Python (docs/building.md, \"Build features\") | \`tools/release/build.sh plus2w $tag dist --describe $tag\` |"
+echo "| Pimoroni Pico Plus 2 W (docs/building.md, \"Build features\") | \`tools/release/build.sh plus2w $tag dist --describe $tag\` |"
 echo
 echo "Each writes \`dist/sos-$tag-<target>.uf2\`, \`.bin\`, \`.elf\` and \`.unsealed.elf\`. Without secure"
 echo "boot, flash a Pico 2 W's \`.uf2\` as it is. **For a Pico Plus 2 W use the \`.bin\`:**"

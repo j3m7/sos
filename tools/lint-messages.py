@@ -4,7 +4,7 @@
 #
 # Messages kept out of a command's output (docs/design/binary-pipes.md §5, #369): a usage line
 # or a command's own error goes to shell_eprintf(), never shell_printf(), which writes into the
-# pipe or the `>` file when the output is redirected. Two rules, on src/:
+# pipe or the `>` file when the output is redirected. Two rules, on src/ and pkg:
 #
 #   A. shell_printf(sh, "usage: ...") anywhere.
 #   B. shell_printf(sh, "<name>: ...") in the handler of command <name> (from the shell_cmd_t
@@ -27,7 +27,7 @@ root = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file
 os.chdir(root)
 
 files = {f: open(f, encoding="utf-8", errors="replace").read()
-         for f in sorted(glob.glob("src/**/*.c", recursive=True))}
+         for f in sorted(glob.glob("src/**/*.c", recursive=True) + glob.glob("apps/base/pkg/*.c"))}
 
 FDEF = re.compile(r"^(?:static\s+)?(?:__attribute__\s*\(\((?:[^()]|\([^()]*\))*\)\)\s*)?(?:inline\s+)?[\w\s\*]+?\b(\w+)\s*\(([^;{]*)\)\s*\{", re.M)
 

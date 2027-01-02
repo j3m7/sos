@@ -126,7 +126,7 @@ with tempfile.TemporaryDirectory() as tmp:
         hc.cmd_sizes(ask)
     want("two files of one name", [f"{files[i]}, core {i}: at work in 3 of 3" in got.getvalue()
                                    for i in (0, 1)], [True, True])
-    want("sizes of an image", "  gone     luaV_execute" in got.getvalue(), True)
+    want("sizes of an image", "  gone     tlsf_free.part.0:" in got.getvalue(), True)
 
 with open(hc.SIZES) as f:
     want("the recorded sizes are read", sorted(hc.recorded(f.read())), ["files", "lua"])

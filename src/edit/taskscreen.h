@@ -3,7 +3,7 @@
 //
 // The full screen of what runs on core 1, on core 0 (docs/design/native.md §13): the task's job becomes the
 // one view of a full-screen host (fshost.h). Its step answers the task's requests, its screen draws the rows
-// the task sent (script/script_screen_view.h), and its keys wait for the task to ask. The last close, the
+// the task sent (edit/script_screen_view.h), and its keys wait for the task to ask. The last close, the
 // task's or its end, gives the terminal back and the task's own job goes on. What the task prints meanwhile
 // would land in the middle of the screen: it is dropped, and counted. No mailbox and no kind of task is
 // known here: those are the table's. Core 0 only.

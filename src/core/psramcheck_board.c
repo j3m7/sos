@@ -27,9 +27,6 @@
 #include "hardware/psram.h"
 #include "hardware/regs/addressmap.h"
 #include "hardware/xip_cache.h"
-#if SOS_HAVE_LUA
-#include "script/script_host.h"
-#endif
 #include "pico/time.h"
 
 #define UNCACHED_OFFSET 0x04000000u         // 0x11... cached, 0x15... the same bytes uncached
@@ -116,7 +113,6 @@ typedef struct {
     size_t len[PSRAMCHECK_CHUNKS];
     unsigned n;                             // chunks taken
     size_t at;                              // bytes of the last chunk tested
-    unsigned scripts;                       // that had their arena in the pool when it began
     uint64_t t0;
     psramcheck_march_t r;
 } march_t;
@@ -127,40 +123,15 @@ static void give_back(march_t *m) {
     m->n = 0;
 }
 
-static unsigned scripts_in_psram(void) {
-#if SOS_HAVE_LUA
-    return script_host_in_psram();
-#else
-    return 0;
-#endif
-}
-
-// Take the next chunk: the largest the pool surely gives, at most PSRAMCHECK_CHUNK, whole steps,
-// and never one that would leave no free piece of m->r.kept bytes: a script takes its arena in
-// one piece, so one started meanwhile finds it (docs/design/lua-arena.md §5.1). Smaller chunks
-// are tried until one leaves it.
+// Take the next chunk: the largest the pool surely gives, at most PSRAMCHECK_CHUNK, whole steps.
 static bool take(march_t *m) {
     if (m->n == PSRAMCHECK_CHUNKS)
         return false;
     size_t want = heap_pool_largest_free(HEAP_POOL_PSRAM);
-    // The kept piece has gone to what it was kept for, a script started meanwhile, or to someone
-    // else: nothing more to keep, and the rest is still tested.
-    if (want < m->r.kept || scripts_in_psram() > m->scripts)
-        m->r.kept = 0;
     if (want > PSRAMCHECK_CHUNK)
         want = PSRAMCHECK_CHUNK;
     want -= want % PSRAMCHECK_STEP;
-    uint8_t *p = NULL;
-    while (want) {
-        p = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, want);
-        if (!p)
-            return false;
-        if (heap_pool_largest_free(HEAP_POOL_PSRAM) >= m->r.kept)
-            break;
-        heap_release(HEAP_HEALTH, p);
-        p = NULL;
-        want = want / 2 - want / 2 % PSRAMCHECK_STEP;
-    }
+    uint8_t *p = want ? heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, want) : NULL;
     if (!p)
         return false;
     m->chunk[m->n] = p;
@@ -215,16 +186,6 @@ health_step_t psramcheck_march_step(void **state, bool cancel, health_result_t *
         }
         m->r.pool = true;
         m->r.free_before = heap_pool_info(HEAP_POOL_PSRAM).free;
-#if SOS_HAVE_LUA
-        // The arena of a script at the default limit (2 MB, #1169) and its stack, which is there when SRAM is short, so
-        // that one can start while the march runs, beside others or not. Nothing when the pool has no such piece to
-        // keep. A script asking more than the default may be refused meanwhile ("not enough free PSRAM"), as it would
-        // be with the pool that full.
-        size_t arena = core1_mem_arena_piece(memlimit_get(MEMLIMIT_LUA_PSRAM)) + CORE1_STACK;
-        if (heap_pool_largest_free(HEAP_POOL_PSRAM) >= arena)
-            m->r.kept = arena;
-        m->scripts = scripts_in_psram();
-#endif
         m->t0 = time_us_64();
         *state = m;
         return HEALTH_MORE;

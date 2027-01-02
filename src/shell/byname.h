@@ -4,9 +4,8 @@
 // Running a script or a program by its name (docs/design/run-by-name.md): the words that may be looked up, where
 // they are looked for, and what a file's first line says it is. A first word that no command table
 // knows is looked for as a file in the caller's `bin` directories; the first regular file found
-// is read for its first bytes (a native program's magic, `#!/sys/bin/lua` for Lua, no `#!` for a shell
-// script), and the line becomes `native <file> <words>`, `lua [-p | -s] [-m <size>] [-f] <file> <words>`, with
-// the options of the first line, or `sh <file>`.
+// is read for its first bytes (a native program's magic, no `#!` for a shell script), and the line becomes
+// `native <file> <words>` or `sh <file>`. `#!/sys/bin/lua` is known as Lua's, and refused.
 //
 // Pure C over two callbacks: the card is behind byname_card_t (files/byname_fs.c implements it over
 // the file layer, as the shell's user; the host tests fake it).
@@ -19,7 +18,7 @@
 #include <string.h>
 
 #include "core/cardpaths.h"
-#include "script/script_opts.h"
+#include "shell/script_opts.h"
 
 #define BYNAME_NAME_MAX 32          // bytes in a name
 #define BYNAME_HEAD_MAX 64          // bytes a first line may have, its end of line not counted
@@ -47,52 +46,14 @@ typedef enum {
 #define BYNAME_USER_BIN "bin"
 
 // The interpreter a first line names, for the gate and for Tab: Lua's gate file itself, so
-// `#!/sys/bin/lua` runs `lua <file>` and the gate is tested where every Lua start is tested
-// (script_host.c, docs/design/groups.md §5).
+// a script with `#!/sys/bin/lua` is known as one, and refused: `lua <file>` starts it, with the program of that name.
 #define BYNAME_LUA_PATH CARD_GATE_LUA
-#define NO_LUA "this image has no Lua"      // what everything that would start a script says in a build without it
-
-// What to say of the word `name`, which no command has, if it starts a language left out of the build. NULL: it doesn't.
-static inline const char *byname_left_out(const char *name) {
-    if (!SOS_HAVE_LUA && !strcmp(name, "lua"))
-        return NO_LUA;
-    if (!SOS_HAVE_PYTHON && !strcmp(name, "python"))
-        return "this image has no Python";
-    return NULL;
-}
-
-#define BYNAME_NOW_PROGRAM "%s is a program now: sudo pkg install %s"   // the name, byname_package()
-
-// The package with the program `name`, if this build leaves that command to it (SOS_FEATURE_PROGRAMS_ONLY): the name then starts
-// the program. Else NULL. The list is of the commands that are programs on the card too. One more: a line here, and
-// `#if !SOS_HAVE_PROGRAMS_ONLY` around its entry in the command table and its lines in `help`; the linker leaves out what
-// nothing uses then. `man install` stays in the firmware: it writes /sys/man for any user.
-static inline const char *byname_package(const char *name) {
-    static const struct {
-        const char *name, *package;
-    } ported_commands[] = {
-        {"tar", "tar"}, {"unzip", "tar"}, {"less", "base"}, {"edit", "base"}, {"man", "base"}, {"watch", "base"}, {"http", "http"},
-        {"gzip", "gzip"}, {"gunzip", "gzip"}, {"zcat", "gzip"},
-    };
-    for (size_t i = 0; SOS_HAVE_PROGRAMS_ONLY && i < sizeof(ported_commands) / sizeof(ported_commands[0]); i++)
-        if (!strcmp(name, ported_commands[i].name))
-            return ported_commands[i].package;
-    return NULL;
-}
-
-// Are these words the program's, though the table has a command of that name: `man`, but for `man install`?
-static inline bool byname_passed_on(int argc, char *const *argv) {
-    return SOS_HAVE_PROGRAMS_ONLY && argc > 0 && !strcmp(argv[0], "man") && (argc < 2 || strcmp(argv[1], "install"));
-}
+#define NO_LUA "this image has no Lua"      // what is said of such a script, started by its name
 
 // What a native program's file starts with (native/load.c reads the rest). In a build without them too: such a file is
 // never taken for a shell script. Nor is one in the format before ELF, which the loader refuses in plain words.
 #define BYNAME_ELF_MAGIC "\177ELF"
 #define BYNAME_OLD_MAGIC "YAFF"
-
-// A command that no package may bring, whether or not this firmware has it: whoever types it means SOS's own, and mustn't get somebody's
-// program one day because a firmware came without it.
-bool byname_is_sos_only(const char *name);
 
 // Is `word` a name that may be looked for: ASCII letters, digits, '-', '_' and '.', not starting
 // with '-' or '.', 1 to BYNAME_NAME_MAX bytes. An option, a path, `.` and `..` are not.

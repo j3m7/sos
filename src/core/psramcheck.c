@@ -69,13 +69,7 @@ void psramcheck_judge_march(const psramcheck_march_t *in, health_result_t *out) 
         return;
     }
     if (!in->tested) {
-        // Nothing beyond the piece kept for a script's arena is not a pool without room: say
-        // which it was.
-        if (in->kept)
-            set(out, HEALTH_SKIP, "%u KB free, kept for a Lua script's memory (%u KB)",
-                kb(in->free_before), kb(in->kept));
-        else
-            set(out, HEALTH_SKIP, "pool free %u KB: nothing to take", kb(in->free_before));
+        set(out, HEALTH_SKIP, "pool free %u KB: nothing to take", kb(in->free_before));
         return;
     }
     set(out, HEALTH_PASS, "%u KB of %u KB free in %lu.%lu s: no faults", kb(in->tested),

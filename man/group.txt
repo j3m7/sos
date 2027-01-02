@@ -50,16 +50,16 @@ DESCRIPTION
     gate, a file in /sys/bin ('ls -l /sys/bin'), and a user may start the
     runtime when they may execute its gate: the owner's, the group's (the
     file's group is theirs, or one of their groups) or everyone's execute bit,
-    by 'chown' and 'chmod' as for any file. Lua's gate, /sys/bin/lua, is made
-    root:root 0755, open to all, until root narrows it:
+    by 'chown' and 'chmod' as for any file. The gate of native programs is
+    /sys/bin/native:
 
-      chown root:dev /sys/bin/lua
-      chmod 0750 /sys/bin/lua
+      chown root:dev /sys/bin/native
+      chmod 0750 /sys/bin/native
       group join dev alice
 
-    Only 'dev' and root start Lua then; 'man lua' has the rest. The programs
-    that root installed in /var/bin don't need the gate of native programs,
-    /sys/bin/native: everybody may start them by name ('man native'). A new
+    Only 'dev' and root start a program by its path then. Those that root
+    installed in /var/bin don't need the gate: everybody may start them by
+    name ('man native'). A new
     runtime's gate is made 0700, root's alone, until root gives it to a
     group. A change of membership counts at the next start: 'group leave'
     says when a user it takes out has a script running ('alice still has a
@@ -73,4 +73,4 @@ DESCRIPTION
     recorded in the auth log, as with 'user'.
 
 SEE ALSO
-    id, user, chown, chmod, ls, lua
+    id, user, chown, chmod, ls, native

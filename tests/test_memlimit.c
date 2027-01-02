@@ -17,13 +17,10 @@ TEST(defaults_until_set) {
         CHECK(!memlimit_changed((memlimit_t)i));
     }
 #if SOS_BOARD_PLUS2
-    CHECK_EQ(memlimit_get(MEMLIMIT_LUA), 64 * 1024);
     CHECK_EQ(memlimit_get(MEMLIMIT_TAR_PATHS), 16384);
 #else
-    CHECK_EQ(memlimit_get(MEMLIMIT_LUA), 128 * 1024);
     CHECK_EQ(memlimit_get(MEMLIMIT_TAR_PATHS), 4096);
 #endif
-    CHECK_EQ(memlimit_get(MEMLIMIT_EDIT_TEXT), 128 * 1024);         // the editor's, as before
     CHECK(memlimit_info(MEMLIMIT_COUNT) == NULL);
     CHECK_EQ(memlimit_get(MEMLIMIT_COUNT), 0);
 }
@@ -32,43 +29,18 @@ TEST(set_by_name_within_range) {
     memlimit_reset();
     memlimit_t id = MEMLIMIT_COUNT;
     const char *why = NULL;
-    CHECK(memlimit_set("lua", 512 * 1024, &id, &why));
-    CHECK_EQ(id, MEMLIMIT_LUA);
-    CHECK_EQ(memlimit_get(MEMLIMIT_LUA), 512 * 1024);
-    CHECK(memlimit_changed(MEMLIMIT_LUA));
+    CHECK(memlimit_set("gzip-mem", MEMLIMIT_GZIP_MEM_MAX, &id, &why));     // the ends are in
+    CHECK_EQ(id, MEMLIMIT_GZIP_MEM);
+    CHECK_EQ(memlimit_get(MEMLIMIT_GZIP_MEM), MEMLIMIT_GZIP_MEM_MAX);
+    CHECK(memlimit_changed(MEMLIMIT_GZIP_MEM));
     CHECK(!memlimit_changed(MEMLIMIT_TAR_PATHS));
-    CHECK(memlimit_set("lua", MEMLIMIT_LUA_MAX, NULL, &why));      // the ends are in
-    CHECK(memlimit_set("lua", MEMLIMIT_LUA_MIN, NULL, &why));
-    CHECK(!memlimit_set("lua", MEMLIMIT_LUA_MAX + 1, NULL, &why));
+    CHECK(memlimit_set("gzip-mem", MEMLIMIT_GZIP_MEM_MIN, NULL, &why));
+    CHECK(!memlimit_set("gzip-mem", MEMLIMIT_GZIP_MEM_MAX + 1, NULL, &why));
     CHECK(!strcmp(why, "out of range"));
-    CHECK(!memlimit_set("lua", MEMLIMIT_LUA_MIN - 1, NULL, &why));
-    CHECK_EQ(memlimit_get(MEMLIMIT_LUA_PSRAM), 2u * 1024 * 1024);  // the default (#1169)
-    CHECK(memlimit_set("lua-psram", 4 * 1024 * 1024, &id, &why));  // its own, apart from lua's
-    CHECK_EQ(id, MEMLIMIT_LUA_PSRAM);
-    CHECK_EQ(memlimit_get(MEMLIMIT_LUA_PSRAM), 4u * 1024 * 1024);
-    CHECK(memlimit_changed(MEMLIMIT_LUA_PSRAM));
-    CHECK(memlimit_get(MEMLIMIT_LUA) != 4u * 1024 * 1024);
-    CHECK_EQ(memlimit_get(MEMLIMIT_LUA), MEMLIMIT_LUA_MIN);         // a refusal changes nothing
+    CHECK(!memlimit_set("gzip-mem", MEMLIMIT_GZIP_MEM_MIN - 1, NULL, &why));
+    CHECK_EQ(memlimit_get(MEMLIMIT_GZIP_MEM), MEMLIMIT_GZIP_MEM_MIN);      // a refusal changes nothing
     CHECK(!memlimit_set("nope", 1, NULL, &why));
     CHECK(!strcmp(why, "no such limit"));
-}
-
-// The editor's text (phase 5): its own name, its range, back to the default.
-TEST(the_editors_limit) {
-    memlimit_reset();
-    memlimit_t id = MEMLIMIT_COUNT;
-    const char *why = NULL;
-    CHECK(memlimit_set("edit", 1024 * 1024, &id, &why));
-    CHECK_EQ(id, MEMLIMIT_EDIT_TEXT);
-    CHECK_EQ(memlimit_get(MEMLIMIT_EDIT_TEXT), 1024u * 1024);
-    CHECK(memlimit_changed(MEMLIMIT_EDIT_TEXT));
-    CHECK(memlimit_set("edit", MEMLIMIT_EDIT_TEXT_MAX, NULL, &why));
-    CHECK(!memlimit_set("edit", MEMLIMIT_EDIT_TEXT_MAX + 1, NULL, &why));
-    CHECK(!strcmp(why, "out of range"));
-    CHECK(!memlimit_set("edit", MEMLIMIT_EDIT_TEXT_MIN - 1, NULL, &why));
-    CHECK(!strcmp(memlimit_info(MEMLIMIT_EDIT_TEXT)->name, "edit"));
-    CHECK(memlimit_set("edit", MEMLIMIT_EDIT_TEXT_DEFAULT, NULL, &why));
-    CHECK(!memlimit_changed(MEMLIMIT_EDIT_TEXT));
 }
 
 TEST(steps) {
@@ -166,14 +138,12 @@ TEST(without_psram) {
     memlimit_reset();
     for (unsigned i = 0; i < MEMLIMIT_COUNT; i++)
         CHECK_EQ(memlimit_for((memlimit_t)i, true), memlimit_default((memlimit_t)i));
-    CHECK_EQ(memlimit_for(MEMLIMIT_EDIT_TEXT, false), memlimit_get(MEMLIMIT_EDIT_TEXT));
 }
 
 TEST_MAIN(
     RUN(without_psram);
     RUN(defaults_until_set);
     RUN(set_by_name_within_range);
-    RUN(the_editors_limit);
     RUN(steps);
     RUN(back_to_the_default_is_unchanged);
     RUN(defaults_are_in_range_and_on_steps);

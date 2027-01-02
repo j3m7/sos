@@ -241,7 +241,7 @@ else
 fi
 ends=false
 for f in "${changed[@]}"; do
-    [[ $f == src/core/@(core1_box|core1_user|core1_turns|core1_places|fault|mpu|core1_regions)* || $f == src/native/@(load|link_fix|run_core1|run_call|box_check)* || $f == sdk/tools/gcc.sh || $f == sdk/start/* || $f == sdk/tests/hostile/* || $f == src/lua/lua_fp* || $f == tests/qemu/* ]] && ends=true
+    [[ $f == src/core/@(core1_box|core1_user|core1_turns|core1_places|fault|mpu|core1_regions)* || $f == src/native/@(load|link_fix|run_core1|run_call|box_check)* || $f == sdk/tools/gcc.sh || $f == sdk/start/* || $f == sdk/tests/hostile/* || $f == tests/qemu/* ]] && ends=true
 done
 if $ends; then
     if command -v qemu-system-arm > /dev/null; then
@@ -251,7 +251,7 @@ if $ends; then
     fi
 fi
 if $man; then
-    step "man pages" tools/man-bundle.sh --check
+    step "man pages" tools/man-docs.py --check
 fi
 
 if [[ $(tree_state | git hash-object --stdin) != "$started" ]]; then

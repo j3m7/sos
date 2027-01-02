@@ -134,10 +134,10 @@ mkdir -p "$work"
 
 # SOS_BOARD_PLUS2=0: mkconfig checks only the card-detect pin, on GPIO0-29, where the board
 # families' pin tables agree (core/pins.h). The Adalogger's defines: the same record
-# serves every carrier, and the card-detect check is moot with none. Lua and mail only label heap
+# serves every carrier, and the card-detect check is moot with none. Mail only labels heap
 # use in core/heaptag.c, which the roots file's parser is built with.
 ${HOSTCC:-cc} -std=c11 -D_POSIX_C_SOURCE=200809L -DSOS_BOARD_PLUS2=0 \
-    -DSOS_CARRIER_ADALOGGER=1 -DSOS_HAVE_FILES=1 -DSOS_HAVE_LUA=0 -DSOS_HAVE_NATIVE=0 -DSOS_HAVE_PYTHON=0 -DSOS_HAVE_PROGRAMS_ONLY=0 -DSOS_HAVE_AP=0 -DSOS_HAVE_FORWARD=0 -O1 -Wall -Wextra -I"$root/src" \
+    -DSOS_CARRIER_ADALOGGER=1 -DSOS_HAVE_FILES=1 -DSOS_HAVE_NATIVE=0 -DSOS_HAVE_AP=0 -DSOS_HAVE_FORWARD=0 -O1 -Wall -Wextra -I"$root/src" \
     -I"$root/tools/host" \
     -o "$work/sos-mkconfig" "$root/tools/host/mkconfig.c" "$root/src/core/config.c" \
     "$root/src/core/setrec.c" "$root/src/core/settab.c" \

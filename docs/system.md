@@ -12,7 +12,7 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
 - Each message has a facility, which says which log it belongs to (#104): `kern` (boot, resets,
   faults, glitch detector, root secret), `auth` (console and SSH logins, passwords, and every
   configuration change), `daemon` (Wi-Fi, SSH server, time, HTTPS, SD card, chat) or `user`
-  (Lua scripts and `logger`).
+  (`logger`).
 - **Log files on the SD card:** every message the history keeps is also written to the card, to
   one file per facility: `/sys/log/kern.log`, `auth.log`, `daemon.log` and `user.log`.
   Lines read `2026-11-26T14:03:12.345Z notice
@@ -35,7 +35,7 @@ Boot, Wi-Fi, configuration and SSH server messages go to the system log:
   board was off happens at the first chance; without the clock set nothing rotates by date.
   Any file that reaches 1 MB also becomes `<name>.1`, clock or not, so a flood can't fill the
   card (`log` shows it).
-- **Protected:** `/sys/log`, like all of `/sys`, can be read from anywhere (SSH, SFTP, Lua)
+- **Protected:** `/sys/log`, like all of `/sys`, can be read from anywhere (SSH, SFTP, a program)
   but changed with file commands only by root, so a session that gets in as an ordinary user
   can't erase its traces. The logger writes it whichever shell a message comes from.
 - `logger [-p <level>] <message>` adds a line to the log from any shell (facility `user`, at
@@ -104,8 +104,7 @@ Nothing blocks the loop for long: Wi-Fi connects in the background and console q
   overrun, the check fails before the function returns and the board resets at once; the next
   boot and `uptime` say `last reset: stack smashing detected on core 0, at 0x... (sp 0x...)`,
   the address being in the function that overran. Treat one you didn't cause as a real bug.
-  Test builds (`SOS_TEST_COMMANDS`) have `crash canary`, and `sos.crash_canary()` in Lua for
-  core 1, to make one.
+  Test builds (`SOS_TEST_COMMANDS`) have `crash canary` to make one.
 - `ssh` shows the longest single SSH work step (`longest ... ms`), a guide to how much margin
   the timeout has.
 - Set the timeout when configuring, e.g. `cmake --preset debug -DSOS_WATCHDOG_MS=12000`; the
@@ -123,7 +122,6 @@ starts. From then on it repeats a pattern every 2 s, the first that applies:
 | 1 | 3 short blinks | no SD card, or it isn't mounted | `sdcard_mounted()` |
 | 2 | 2 short blinks | no Wi-Fi, or no address | `wifi_up()` |
 | 3 | 1 long blink (1 s on, 1 s off) | the clock isn't set, or the boot check asked NTS to check the RTC and no sync has been accepted yet | `timesync_clock_checked()` |
-| 4 | on, with a short dark gap | a Lua script is running | `script_job` |
 | — | 1 brief blink (50 ms) | all well: the heartbeat | |
 
 - **When a pulled card shows.** The card pattern follows `sdcard_mounted()`. With card detect
@@ -147,7 +145,7 @@ starts. From then on it repeats a pattern every 2 s, the first that applies:
   pattern changes the LED at most 6 times in 2 s (the heartbeat 2). A board whose Wi-Fi chip
   didn't start has no LED.
 - Each change of pattern is logged (`kern`, info): `led: card`, `led: net`, `led: clock`,
-  `led: lua`, `led: heartbeat`, so `dmesg` says what the LED showed and when.
+  `led: heartbeat`, so `dmesg` says what the LED showed and when.
 - **The shutdown button** (Pico Plus 2 W, `src/core/pwrbtn.h`) takes the LED over: steady on while it
   shuts down, then `poweroff --halt`'s fast, even blinks once it is safe to cut the power; or dark
   for 2 s and back to the patterns if it was refused (`man poweroff`).
@@ -168,21 +166,20 @@ healthy board logs only `health: boot checks ... in N ms`. A failed check refuse
 on it (making keys, encrypting new data), never what only reads what is stored, until a run of
 it passes: `health run` (root) checks again, and a refused configuration change fails
 its command (it holds only until a reboot). A check that couldn't run for want of memory is
-SKIP, which refuses nothing, and is tried again in 5 minutes. Lua scripts read
-the results with `sos.health()`. See `man health` and the design,
+SKIP, which refuses nothing, and is tried again in 5 minutes. See `man health` and the design,
 [`docs/design/health.md`](design/health.md).
 
 ## CPU load
 
 `load` shows how busy the two cores are and how long the main loop's passes take
-([man page](../man/load.txt)); `uptime` repeats the cores' line. Core 0 runs everything but Lua
+([man page](../man/load.txt)); `uptime` repeats the cores' line. Core 0 runs everything but programs
 as a loop of passes that each end in a sleep of at most 100 ms (`LOOP_SLEEP_MAX_US`), which ends
 early when something wakes the loop or a poll's time comes, and is skipped after a pass that has
-more work ready (`rm -r` or `tar` with a next item). Its load is the share of wall
+more work ready (`rm -r` with a next item). Its load is the share of wall
 time outside that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated
-once a second, integer arithmetic). Core 1 runs one task at a time, a Lua script for one (on a Pico Plus 2 W up to four scripts and programs that take turns), and is
-sampled every 10 ms while a task runs: busy unless it waits for core 0, output, a prompt line,
-`sos.sleep` or a timer. Interrupt time (the Wi-Fi driver, lwIP, USB) counts as idle when it lands
+once a second, integer arithmetic). Core 1 runs one task at a time, a card job for one (on a Pico Plus 2 W up to four programs that take turns), and is
+sampled every 10 ms while a task runs: busy unless it waits for core 0, output, a key
+or a time. Interrupt time (the Wi-Fi driver, lwIP, USB) counts as idle when it lands
 in the sleep and as busy when it lands in a pass. The `pass` line keeps the average and the
 longest pass of the last whole minute and of the one in progress: the longest pass is what makes
 SSH lag and, past the watchdog's 8 s, resets the board. Which part of the loop made it is shown by
@@ -193,7 +190,7 @@ The `load` health check warns when core 0's 1-minute figure is over 80 %
 (`HEALTH_LOAD_WARN_PCT`), or when SSH connections that haven't logged in, or the web server's
 connections, woke more than 200 passes a second over the last minute (`HEALTH_PEER_PASSES_WARN`;
 wake-on-event.md decision 5). Otherwise its text also gives the pass rate and the longest pass,
-without a warning on either: Lua and transfers raise the rate for good reason, and normal work
+without a warning on either: programs and transfers raise the rate for good reason, and normal work
 makes long passes (0.8 s while `tar` unpacked 16,384 files, [psram.md](design/psram.md)). The code
 is src/core/load.c, pure C with host tests.
 
@@ -265,7 +262,7 @@ slot is the limit. The three sectors above them, from `0x810000`, are `update`'s
 reaches the stores fails the build and its outputs are deleted, so nothing too large is left to
 flash. `-DSOS_IMAGE_LIMIT=<bytes>` sets a smaller limit, to try the check.
 
-On the Pico Plus 2 W the hot code of Lua and of reading files comes first in flash, in two groups in a
+On the Pico Plus 2 W the hot code of the C library and of reading files comes first in flash, in two groups in a
 fixed order, so that its speed changes less from build to build: `config/ld/plus2w/`, checked after
 every link ([design/code-placement.md](design/code-placement.md)).
 
@@ -315,34 +312,15 @@ data), shared by everything on both cores. These are the figures measured on dev
 | A fresh boot | 28 KB in use with no SSH session (20 KB of it the ext4 cache, with a card in), about 54 KB with one shell |
 | Each SSH session | a shell about 27 KB idle (82 KB for three); an SFTP session about 35 KB idle, 73 KB while it transfers; on a Pico Plus 2 W 23 KB while it transfers, with 48 KB in PSRAM, and idle less than 35 KB, not measured; all six of a Pico Plus 2 W, two of them transfers, leave 160 KB of SRAM free, and with work in every one at least 92 KB, in pieces as small as 14 KB (dev-2 and dev-3, 2026-12-19, the Plus 2 W on dev-3 2026-12-24; the shell from 31 KB measured on 2026-12-24, less the 4 KB saved since). A shell keeps small receive windows (2 TCP segments, a 4 KB SSH window); an SFTP session grows them to 8 segments and 16 KB for its transfers |
 | An `ssh` to another machine | admitted only if 100 KB is free above the 64 KB reserve and 18 KB in one block; one at a time on the board ([ssh-client.md](design/ssh-client.md) §6) |
-| A big `tar x` of a gzipped archive | its job 24 KB, zlib 40 KB, and up to 32 KB of remembered paths (4,096 at 8 bytes, taken only while 64 KB stays free); on a Pico Plus 2 W the job, zlib's 32 KB window and the paths, up to 16,384 in 128 KB, are in PSRAM while it has room (#1171); see [`man tar`](../man/tar.txt), MEMORY |
-| A TLS connection (`http`, `fetch`, Lua `sos.http`, a program's, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
+| A TLS connection (`http`, `fetch`, a program's, time sync) | admitted only if 64 KB is free (plus 64 KB for each handshake still under way; 32 KB for plain http), and if its receive buffer and wolfSSL's 18 KB record buffer fit together in the largest free block: 29.4 KB for most connections, 40.8 KB for an https `fetch` ([tls.md](tls.md)) |
 | The file system (ext4) | on a Pico 2 W about 33 KB with a card mounted (its cache), up to 64 KB while files are written; on a Pico Plus 2 W mostly in PSRAM |
 | A shell script (`sh <file>`) | 1 KB while it runs (4 KB at the nesting limit of 4), and a file handle (`fs_file_t`, 80 bytes) for the moment it reads each line |
 | Scheduled tasks (`cron`) | 0.5 KB static for the 16 entries, and their command lines (each at its own length); while a task runs, its runner (a shell and its line, about 4.5 KB; taken only while 64 KB stays free, and on a Pico Plus 2 W in PSRAM while it has room, [psram.md](design/psram.md) §5) and what the command itself takes, as typed |
-| A Lua script | 32 KB of core 1 stack while it runs and for 30 s after, 6 KB of buffers, and its state (a Pico Plus 2 W: 12 KB of core 1 stack, shared with programs, and 55 KB for each script while it runs, 32 KB of them its own stack, which is in PSRAM when the heap is short: 23 KB then). On a Pico 2 W the state grows in the heap up to 128 KB (`lua -m` gives another limit for one run, 16 KB to 8 MB, #1137): a script starts only if core 1's stack (when parked, in one block), the buffers and 30 KB for its state fit above the 64 KB reserve, 64 KB more for each TLS connection still opening (#914) ("not enough free memory to start a script"), and it grows only while the reserve stays free ("not enough memory" beyond, #710; 64 KB more for each TLS connection still opening, #763). On a Pico Plus 2 W the state is an arena taken whole at the start, 2 MB in PSRAM; the heap then holds only those 55 or 23 KB and core 1's stack. With `lua -s` the arena is in the heap too, 64 KB in one piece with the script's buffers ([lua.md](lua.md)) |
 
 On a Pico Plus 2 W ([psram.md](design/psram.md)) some of this is outside the heap: the directory
-tables live in the PSRAM pool entirely (#1127); a `tar x` of a gzipped archive keeps about 7 KB of
-zlib's state in the heap, with its own job (24 KB), the 32 KB window and the remembered paths
-(up to 128 KB, #1171) in PSRAM; a Lua script holds 41 KB in the heap and its state in PSRAM.
-`mem` shows a heap and a PSRAM column there. Measured on dev-3 (#1159, psram.md §8.1): three idle
-SSH sessions hold 168 KB; a `tar x` of 2,000 files beside them added 88 KB of SRAM before
-phase 2 and 28 KB after (its job was still in the heap then), with 60 KB in PSRAM, so the heap held 196 KB instead of 256 KB and the
-largest free block fell to 107 KB instead of 88 KB. A TLS request and a Lua `sos.http` script
-were admitted during it on both images, and on the second a `mail sync` of the firmware's
-`mail`, which it no longer has.
+tables live in the PSRAM pool entirely (#1127); a program (`tar`, `edit`) has its memory there.
+`mem` shows a heap and a PSRAM column there.
 
-During an extraction of 8,400 files with 3 SSH sessions open (#687, #707), the heap held 230 to
-259 KB and the largest free block was 37 to 160 KB. A Lua `sos.http` request and `http head`
-were refused up front ("not enough free memory for a TLS connection"), and so was the firmware's
-`mail sync` of then ("146 KB needed, 142 KB free"). Nothing failed halfway, and tar finished undisturbed. With only
-tar's session and the one running it, `mail sync` worked during the extraction. In another run
-(#687 part 2: tar, a monitor, each probe in a third session) `http head`, `timectl sync` and an SFTP
-upload worked while Lua `sos.http` and `mail sync` were refused: what fits depends on what the
-other sessions hold at that moment. A second `tar`, `gunzip` or `fetch` is refused as busy
-whatever the memory: one runs at a time.
-
-So run a big extraction alone, or log out of the SSH sessions you don't need first. `mem` shows
+A second `fetch` is refused as busy whatever the memory: one runs at a time. `mem` shows
 what is left: its first line has the heap's top (how far up it reaches now, holes included), and
 the second the largest free block, which is what one big request can get.

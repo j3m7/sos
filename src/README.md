@@ -15,10 +15,7 @@ subsystems is visible at the top of the file.
 | [`edit/`](edit/README.md) | Full-screen text editor (`edit`) |
 | [`time/`](time/README.md) | RTC, system clock, NTS (authenticated NTP) and SNTP, time zones |
 | [`tls/`](tls/README.md) | TLS client (1.3, and 1.2 for servers without it), its trusted root certificates and adding one (`tls roots add`) |
-| [`lua/`](lua/README.md) | Lua scripts on core 1 |
 | [`make/`](make/README.md) | `make`: runs a Makefile's recipes for what is out of date (Plus 2 W) |
-| [`pkg/`](pkg/README.md) | Packages: the `pkg` command, signed archives, the repository's index |
-| [`python/`](python/README.md) | MicroPython; only in the host tests so far |
 | [`cron/`](cron/README.md) | Scheduled tasks: the `cron` table, its tick, the runner that runs one task at a time with its output in the log |
 | [`chat/`](chat/README.md) | Messages between the people logged in: `wall`, `chat`, `who` |
 
@@ -39,13 +36,13 @@ boot:  stack paint, stdio, log, watchdog, clock from RTC, wolfSSL/wolfSSH,
 loop:  wdog_feed        wifi_poll          sshd_start (once Wi-Fi and a trusted key exist)
        timesync_poll    nts_poll           shell_poll + chat_deliver (console)
        sshd_poll (SSH sessions, each: shell_poll + chat_deliver)
-       script_host_poll    cron_poll          log_flush               LED blink    restart_poll    loop_sleep
+       cron_poll          log_flush               LED blink    restart_poll    loop_sleep
 ```
 
 `loop_sleep()` (`core/loopwake.h`) waits at most 100 ms, until the earliest time a poll asked for
 (`loop_due()`), and not at all when work was found ready (`loop_due_now()`, `shell_job_ready()`).
 Every poll with a timer reports it that way, so nothing timed waits for the cap. A wake ends the
-sleep early: core 1 handing core 0 a Lua request, output or a finished script; console input; SSH
+sleep early: core 1 handing core 0 a program's call, output or end; console input; SSH
 input and output room; the network (TLS, NTS, SNTP, DNS, `ping`, the Wi-Fi scan and link); and
 the loop's own work (a ring drained, held output shown, a chat post, a log message). Wakes from
 SSH connections that haven't logged in end a sleep at most once a millisecond
@@ -68,8 +65,8 @@ context, and `log_flush()` prints them later.
 
 ## Core 1
 
-Core 1 runs only Lua scripts (see [`lua/`](lua/README.md)). It never touches the card, the
-network, the log or the shells; it asks core 0 through a mailbox. Writing flash pauses core 1
+Core 1 runs programs from the card (see [native.md](../docs/design/native.md)) and jobs on it. A program never touches the card, the
+network, the log or the shells itself; it asks core 0 through a mailbox. Writing flash pauses core 1
 (`flash_safe_execute`).
 
 ## Trust boundary

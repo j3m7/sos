@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# `kill <id>` on a board (docs/design/ps-kill.md), for what isn't a program: scripts, Lua's prompt, a card job; from a script,
-# and by whom. About a minute. Programs are two-board.py's and ends-board.py's. It unmounts the card for a moment.
+# `kill <id>` on a board (docs/design/ps-kill.md), for a program that is a job, one that waits at its prompt and a card job; from
+# a script, and by whom. About a minute. It needs the package `lua`, whose interpreter is the program here. It unmounts the card for a moment.
 #
 #   python3 sdk/tests/kill-board.py --board dev-4 --who "<lock name>" [--user claude]
 
@@ -62,7 +62,7 @@ print(r.run("version").strip().splitlines()[0])
 try:
     out = p.run("core1")
     say("unknown command" in out, f"no core1 command: {out.strip()!r}")
-    r.run("lua -e 'while true do end' &")                    # root's script, a job of root's shell
+    r.run("lua -e 'while true do end' &")                    # root's program, a job of root's shell
     time.sleep(1)
     n = ids(r)
     say(len(n) == 1 and f"(ID {n[0]})" in r.run("jobs"), f"jobs shows the ID too: {r.run('jobs').strip()!r}")
@@ -71,7 +71,7 @@ try:
     out = r.run("kill 1")
     say("no program 1; for job 1 of this shell: kill %1" in out and ids(r) == n, f"a plain number is no job: {out.strip()!r}")
     out = shell("root").run(f"kill {n[0]}")
-    say(f"stopping {n[0]} lua -e" in out and gone(r), f"stopped from another session: {out.strip()!r}")
+    say(re.search(rf"stopping {n[0]} \S*lua", out) and gone(r), f"stopped from another session: {out.strip()!r}")
     out = r.run("jobs")
     say("running" not in out, f"its shell has noticed: {out.strip()!r}")
     old = n[0]
@@ -94,7 +94,7 @@ try:
     n = ids(p)
     out = p.run(f"kill {n[0]}") if n else "not listed"
     said = q.wait_for(boardio.PROMPT_RE + "$", 10)
-    say("stopped ('kill')" in boardio.clean(said) and gone(p), f"Lua's prompt: {out.strip()!r}, {boardio.clean(said).strip()[-80:]!r}")
+    say("stopped" in boardio.clean(said) and gone(p), f"Lua's prompt: {out.strip()!r}, {boardio.clean(said).strip()[-80:]!r}")
     q.close()
     out = r.run("sd unmount", 30)                           # a card job, which only reads
     r.run("sd scan &")

@@ -18,7 +18,7 @@ syslog ones (`SOS_LOG_ERR` … `SOS_LOG_DEBUG`), with separate thresholds for th
   | `SOS_LOG_KERN` | boot, resets, faults, glitch detector, root secret / OTP, key sector, heap |
   | `SOS_LOG_AUTH` | console and SSH logins and connections, passwords, **every configuration change** (anything a person sets: `config:` messages, `log` levels, Wi-Fi keepalive), host key |
   | `SOS_LOG_DAEMON` | Wi-Fi, SSH server, NTS / SNTP / RTC, HTTPS / TLS, SD card, chat |
-  | `SOS_LOG_USER` | Lua scripts, `logger` |
+  | `SOS_LOG_USER` | `logger` |
   | `SOS_LOG_NONE` (0) | not tagged yet: the last resort, ideally never used |
 
   Every caller names one; the text prefix (`wifi:`, `sd:`) names the subsystem and stays. The
@@ -27,8 +27,7 @@ syslog ones (`SOS_LOG_ERR` … `SOS_LOG_DEBUG`), with separate thresholds for th
   `dmesg -f` filters on it. pico-sshd marks its login and connection messages with syslog's
   `LOG_AUTH`, which `ssh/sshd.c` maps to `SOS_LOG_AUTH`; the rest of its messages are daemon.
 - **Rate limit for outside text:** `log_quota_t` lets at most N messages a second through and
-  counts the rest, for sources a loop can drive: Lua scripts (`sos.log` and background output
-  share one) and `logger`.
+  counts the rest, for sources a loop can drive: `logger` is one.
 
 - **Input-line redraw:** before printing, the log hides the console's input line, and redraws
   it afterwards (`log_hooks_t.hide_input`/`show_input`), so a message never mangles what's
@@ -78,7 +77,7 @@ without a facility: such a line would go to `kern.log`.
   through `sdcard_mount_retry()`, which logs nothing on failure (the library's messages
   included), so a card put back is written to without anyone typing a command. It doesn't
   after `sd unmount` (the card may be on its way out), and nothing else mounts it then either,
-  until `sd mount` (#766). Any mount, by a file command, `sd`, SFTP or Lua, starts the files.
+  until `sd mount` (#766). Any mount, by a file command, `sd`, SFTP or a program, starts the files.
 - **Level:** `logfile_set_level()` takes what's waiting under the old level first, so the
   record of `log file err` (logged just before) isn't filtered out by the change it records.
 - **Rotation:** every `log_rotate_days` days (setting; default 7) at `log_rotate_minute` after
@@ -108,7 +107,7 @@ shows them; `heap_init()` has `free()` give a free top back from 8 KB, so that f
 malloc, calloc, realloc and free in a mutex so the two cores never allocate at once, but not
 `mallinfo()`, which walks malloc's free lists. So `heap.c` also defines newlib's
 `__malloc_lock()`/`__malloc_unlock()` (no-ops by default) with a recursive mutex: reading the
-figures on core 0 can't race a Lua script allocating on core 1.
+figures on core 0 can't race an allocation on core 1.
 
 `meter.c` (pure C, host tested) keeps what a `time <line>` used (#1014): core 0's time inside the
 line's own code, which the shell brackets with `meter_enter()` and `meter_leave()`, and core 1's for
@@ -121,7 +120,7 @@ points at one that is gone.
 
 `heaptag.c` (pure C, host tested) says what the heap is used for. Features allocate with
 `heap_alloc(tag, n)`, `heap_zalloc()`, `heap_realloc()` and `heap_release(tag, p)` instead of
-malloc and free, and each tag (`ssh/tls`, `lua`, `editor`, `files`, `http`, `time`) keeps what it
+malloc and free, and each tag (`ssh/tls`, `editor`, `files`, `http`, `time`) keeps what it
 holds now and its peak; `mem` lists them. Notes:
 
 - **No per-block cost:** a block counts at its `malloc_usable_size()`, so releasing needs no size
@@ -139,8 +138,7 @@ holds now and its peak; `mem` lists them. Notes:
 
 ## The core 1 runner (`core1.c`)
 
-Core 1's one owner, whatever it runs (docs/design/card-jobs.md §3): `psram test`, card jobs, on the Pico 2 W a script (`lua/lua_core1.c`'s
-`lua_kind`), and on the Plus 2 W the places below, which have scripts and programs. A task kind is a `core1_kind_t` (a name, an
+Core 1's one owner, whatever it runs (docs/design/card-jobs.md §3): `psram test`, card jobs, and on the Plus 2 W the places below, which have programs. A task kind is a `core1_kind_t` (a name, an
 entry that runs on core 1, the stack it needs, whether it may be reset); `core1_start()` launches
 core 1 on its 32 KB stack (`HEAP_CORE1`; 12 KB for the places, below) if it is parked, waits for it to accept flash lockouts,
 and hands it the task. A task's memory is the runner's too (`core1_mem.c`): its client takes
@@ -248,7 +246,7 @@ Two layers:
     RAM by `settings.c` while the board runs: every save needs them. Without a usable root secret
     nothing sealed can be read and nothing can be saved; the log says so.
   - **Flash writes** go through `flashop_run()` (see "Flash writes" below), which pauses
-    core 1 (Lua) and holds interrupts off while flash is busy.
+    core 1 and holds interrupts off while flash is busy.
 
 Only root may change the configuration (the console, or `ssh root@<host>`); see
 `shell_require_root()` in `shell/rights.c`. What stays on the serial console whoever the user is:
@@ -577,13 +575,13 @@ GPIO40-42, the header's GP26-28 through 1k, GPIO43 VSYS sense, GPIO45 the BOOTSE
 GPIO47 the PSRAM select, under `SOS_BOARD_PLUS2` from `cmake/board.cmake`).
 `files/sdcard.c` and `time/rtc.c` take their pins from its `PINS_*` numbers, and
 `shell/pin_board.c` checks the board's at build time against the SDK's board header.
-`pins_claim()` is for pins taken at run time (the card-detect pin once it is set, Lua hardware
+`pins_claim()` is for pins taken at run time (the card-detect pin once it is set, hardware
 access, #40): a reserved pin or another owner's is refused. Pure C with no SDK, so host tools
 (mkconfig) can use it; host tested (`tests/test_pin_cmd.c`).
 
 ## The LED (`ledpat.c`, `board.c`)
 
-`ledpat.c` picks the LED's pattern from the board's state (card, network, clock, Lua), in
+`ledpat.c` picks the LED's pattern from the board's state (card, network, clock), in
 priority order from one table, and steps through it. It is pure C, tested on the host
 (`tests/test_ledpat.c`). `main.c` gathers the state and calls `ledpat_step()` when a step is
 due. `board.c`'s `board_led_set()` drives the LED: the Wi-Fi chip's pin, on both boards. The
@@ -596,7 +594,7 @@ timeout, then starts the hardware watchdog. The main loop calls `wdog_feed()` on
 If a pass takes longer than `SOS_WATCHDOG_MS` (default 8000; `0` disables it), the chip
 resets. After such a reset, `uptime` and the boot log say so.
 
-`wdog_reboot()` (`reboot`, Lua's `sos.reboot()`, which calls it at once) flushes the log files, commits what the card's
+`wdog_reboot()` (`reboot`) flushes the log files, commits what the card's
 file system holds back (`fs_sync_for_reset()`: over ext4, the open group of writes), leaves the
 Wi-Fi network if the board is on one (`wifi_leave_for_restart()`: `src/net/README.md`, "Leaving
 before a restart") and resets. A fault's or the watchdog's reset does none of this.
@@ -723,8 +721,8 @@ host's wolfCrypt by `tests/test_selftest.c`).
   `rootsecret.c` stays pure), `secure`'s root secret (`secure_board.c`'s random source), the
   owner secret and the sealing of the configuration (`settings.c`; the reason
   `settings_change()` returns names the check), the console password's salt, the host key
-  (`hostkey.c`, asked again once the gate opens), and an encrypted card format (`sdcard.c`,
-  before anything is written). On a fresh board whose root secret was refused, the console's
+  (`hostkey.c`, asked again once the gate opens), an encrypted card format (`sdcard.c`,
+  before anything is written), and a program that asks for random numbers for a key (`SOS_CALL_RANDOM_KEY`, `native/run_host.c`). On a fresh board whose root secret was refused, the console's
   rescue state names the check (`rootflash_refused_by()`) and allows `health`. Reading what is
   stored is never gated.
 - **Seed checks** (phase 1): `resets` (boot), `glitch`, `stack`, `heap` (with hysteresis:
@@ -767,13 +765,13 @@ host's wolfCrypt by `tests/test_selftest.c`).
   holds a gate:
   - `resets` (boot) uses `resetwhy.c`'s one decoding of the last reset (fault record, watchdog
     REASON, POWMAN CHIP_RESET: power-on, reboot, reset pin, brownout, watchdog timeout, fault,
-    glitch detector, debugger), which `main.c`'s boot line, `uptime`, the log files' marker and
-    `sos.health()` share; HAD_BOR beside HAD_POR is a power-on (a cold power-up trips the
+    glitch detector, debugger), which `main.c`'s boot line, `uptime`, the log files' marker
+    share; HAD_BOR beside HAD_POR is a power-on (a cold power-up trips the
     detector). It also judges the reset history (`history.c`, below): WARN on three short runs
     in a row (under 180 s, none a reboot asked for).
   - `supply` WARNs if the brownout detector's register isn't its default (on, 0.946 V).
   - `core1` (every 10 s): the heartbeat the task on core 1 keeps in the runner's `core1_task`
-    (`core1.c`; Lua's hook and wait loops count, its requests, output and prompt set `waiting`).
+    (`core1.c`; a wait for core 0 sets `waiting`).
     WARN after 30 s without a beat, FAIL 10 s after an ignored stop.
   - `heap-sum` (every 5 min): `heap_snapshot()` (mallinfo and sbrk(0) under the heap's lock)
     against the tags' sum, the arena and the stack guard (MSPLIM).
@@ -829,8 +827,7 @@ host's wolfCrypt by `tests/test_selftest.c`).
   `health heap-walk` walks newlib's chunks and free lists (`heapwalk.c`, pure,
   `tests/test_heapwalk.c`) under the allocator's lock, at most 8 ms, after a known answer;
   `health history-fill` fills the history sector with test records; `crash brownout` makes a real
-  brownout reset (refused while files are open, the card is busy or a script runs); Lua gets
-  `sos.spin(ms)`, a C loop without Lua instructions. `health fault ram once|twice` and
+  brownout reset (refused while files are open, the card is busy). `health fault ram once|twice` and
   `health fault image` arm a fault for the next run of that check (a flipped bit between a
   write and its read, a flipped byte of what is hashed). `health fault wifi timeout|bus <n>`
   counts n driver errors as the driver's hooks would; `wifi fault drop` drops the link behind

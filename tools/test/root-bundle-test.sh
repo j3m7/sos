@@ -248,7 +248,7 @@ for needed in 96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6 \
     grep -qx "$needed" <<<"$listed_fps" ||
         fail "tools/root-bundle.list: a root time sync needs is missing ($needed)"
 done
-# Nor Certum's roots: the board smoke test's untrusted site (tools/board/smoke.d/lua.py, "http
+# Nor Certum's roots: the board smoke test's untrusted site (tools/board/smoke.py, "http
 # untrusted": www.certum.pl) must stay untrusted on a board that carries this bundle.
 for certum in 5C58468D55F58E497E743982D2B50010B6D165374ACF83A7D4A32DB768C4408E \
               FE7696573855773E37A95E7AD4D9CC96C30157C15D31765BA9B15704E1AE78FD \
@@ -257,8 +257,8 @@ for certum in 5C58468D55F58E497E743982D2B50010B6D165374ACF83A7D4A32DB768C4408E \
     ! grep -qx "$certum" <<<"$listed_fps" ||
         fail "tools/root-bundle.list: lists a Certum root ($certum): the smoke test's untrusted site"
 done
-grep -q 'https://www\.certum\.pl/' "$root/tools/board/smoke.d/lua.py" ||
-    fail "tools/board/smoke.d/lua.py no longer uses www.certum.pl: update the roots kept out here"
+grep -q 'https://www\.certum\.pl/' "$root/tools/board/smoke.py" ||
+    fail "tools/board/smoke.py no longer uses www.certum.pl: update the roots kept out here"
 
 # 8. Bad usage.
 status=0

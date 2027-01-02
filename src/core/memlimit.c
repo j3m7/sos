@@ -13,9 +13,6 @@
 #include <string.h>
 
 static const memlimit_info_t info[MEMLIMIT_COUNT] = {
-    [MEMLIMIT_LUA] = {"lua", "bytes", MEMLIMIT_LUA_DEFAULT, MEMLIMIT_LUA_MIN, MEMLIMIT_LUA_MAX},
-    [MEMLIMIT_LUA_PSRAM] = {"lua-psram", "bytes", MEMLIMIT_LUA_PSRAM_DEFAULT, MEMLIMIT_LUA_MIN,
-                            MEMLIMIT_LUA_MAX},
     [MEMLIMIT_TAR_PATHS] = {"tar", "paths", MEMLIMIT_TAR_PATHS_DEFAULT, MEMLIMIT_TAR_PATHS_MIN,
                             MEMLIMIT_TAR_PATHS_MAX},
     [MEMLIMIT_GZIP_WINDOW] = {"gzip-window", "bytes", MEMLIMIT_GZIP_WINDOW_DEFAULT,
@@ -26,8 +23,6 @@ static const memlimit_info_t info[MEMLIMIT_COUNT] = {
                              MEMLIMIT_EXT4_CACHE_MIN, MEMLIMIT_EXT4_CACHE_MAX},
     [MEMLIMIT_EXT4_BUDGET] = {"ext4-budget", "bytes", MEMLIMIT_EXT4_BUDGET_DEFAULT,
                               MEMLIMIT_EXT4_BUDGET_MIN, MEMLIMIT_EXT4_BUDGET_MAX},
-    [MEMLIMIT_EDIT_TEXT] = {"edit", "bytes", MEMLIMIT_EDIT_TEXT_DEFAULT, MEMLIMIT_EDIT_TEXT_MIN,
-                            MEMLIMIT_EDIT_TEXT_MAX},
 };
 
 static uint32_t now[MEMLIMIT_COUNT];        // 0: the default

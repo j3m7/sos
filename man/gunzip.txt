@@ -33,11 +33,10 @@ DESCRIPTION
     (padding from tape and block tools) are skipped with a line saying
     'ignoring trailing zeros'; any other bytes there are an error.
 
-    A job: Ctrl-C stops it and removes the .part, as does the session
-    ending. It writes 4 KB at a time, so a small file that decompresses to a
-    lot only takes longer; a full card stops it with 'card full'. The .part
-    is synced to the card about once a second, so 'ls -l' shows how far it has
-    got.
+    Ctrl-C ends it and removes the .part, as does the session ending. It
+    writes 4 KB at a time, so a small file that decompresses to a lot only
+    takes longer; a full card stops it with 'card full'. The .part is synced
+    to the card about once a second, so 'ls -l' shows how far it has got.
 
 PIPES
     -c writes the decompressed data to gunzip's output instead of a file
@@ -72,13 +71,8 @@ OPTIONS
     them, for a file whose name starts with '-'.
 
 MEMORY
-    About 50 KB of heap while it runs (zlib's 32 KB window and its state
-    show as 'zlib' in 'mem'). On a Pico Plus 2 W it is about 36 KB:
-    the window is in PSRAM. It is refused when that would leave less than
-    64 KB free, so a TLS handshake still fits, and 64 KB more for each TLS
-    connection still opening at that moment. One of gunzip, zcat and gzip
-    runs at a time across all shells; another is refused with 'busy: gunzip
-    is running in another shell'.
+    It takes its memory from PSRAM for as long as it runs, and none of the
+    firmware's heap, so several can run at the same time.
 
 SEE ALSO
     zcat, gzip, tar, cp, ls, mem

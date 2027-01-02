@@ -27,6 +27,10 @@ FIGURES = [
 ]
 
 
+def available(b):
+    return None if b.installed("tar") else "the program tar isn't on this board"
+
+
 def run(b):
     d, top = b.data, benchlib.DIR
     n = d["files"]

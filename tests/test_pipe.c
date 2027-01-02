@@ -133,7 +133,7 @@ byname_kind_t shell_byname(shell_t *s, const char *word, int nwords, char *path,
                          BYNAME_REFUSED)
                       : BYNAME_SH;
     if (!strcmp(base, "odd")) {
-        snprintf(msg, msize, "odd: unknown interpreter '/x' (#!/sys/bin/lua runs Lua)");
+        snprintf(msg, msize, "odd: unknown interpreter '/x'");
         return BYNAME_REFUSED;
     }
     return BYNAME_NOT;

@@ -52,7 +52,7 @@ DESCRIPTION
     without the clock set nothing rotates by date. A file that reaches 1 MB
     also becomes <name>.1, clock or not.
 
-    Like all of /sys, /sys/log can be read from anywhere (SSH, SFTP, Lua)
+    Like all of /sys, /sys/log can be read from anywhere (SSH, SFTP, a program)
     but changed with file commands only by root, so a session that
     gets in as an ordinary user can't erase its traces.
 

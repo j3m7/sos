@@ -23,6 +23,7 @@ With LINES_RUN set, command lines that the program runs (SOS_CALL_RUN) are run b
 `refused <why>` and `nomem` are answered as SOS answers a line that it can't run or has no memory for. A mark is needed as on a board.
 THEIRS="x y": root runs the program, and these files and directories in <directory> (`x`, `d/y`) are another user's, whatever OWNER says, as is each that $DO makes. At the end stderr says
 `theirs: ` and the paths of those that are then.
+IN: the directory the program says it starts in, if not /.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
 one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call, nor 24, 25 and 49.
@@ -924,7 +925,8 @@ class Program:
                 return int(not self.piped)
             return int(a[0] < 3 and os.isatty(a[0]))
         if n == 32:
-            return put(a[0], b"/\0") if a[1] >= 2 else -34
+            here = os.environ.get("IN", "/").encode() + b"\0"
+            return put(a[0], here) if a[1] >= len(here) else -34
         if self.keys is None and n == 37:
             return -25                          # no terminal to open it on
         if self.keys is not None:
@@ -958,6 +960,8 @@ class Program:
                 return -12
             self.asked += 1
             return self.opened(a[0])
+        if n == 52 and not os.environ.get("SOS_OLD"):       # for a key; FAIL=52:1:5 is a board whose check failed
+            return put(a[0], os.urandom(min(a[1], 256)))
         if n == 49 and not os.environ.get("SOS_OLD"):       # its output is cut: said at the end
             self.cut_output = True
             return 0

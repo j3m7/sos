@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/script/script_codec.c: base64 (RFC 4648 section 10's vectors, the URL-safe
+// Unit tests for src/net/script_codec.c: base64 (RFC 4648 section 10's vectors, the URL-safe
 // alphabet, round trips of every byte value, what decoding refuses) and hex.
 
 #include <stdlib.h>
 #include <string.h>
 
-#include "script/script_codec.h"
+#include "net/script_codec.h"
 #include "test.h"
 
 static char enc[512];

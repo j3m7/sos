@@ -64,13 +64,12 @@ WHAT IT REFUSES
 
     A program or a script gets root's rights with sudo: it can change every
     file on the card. So start games, and programs and scripts you don't know,
-    without it ('man native', 'man lua').
+    without it ('man native').
 
-    'sudo lua' without a file opens a prompt, and that one stays root's until
-    Ctrl-D or the end of the session, for each line you type. It shows '# '
-    instead of '> '. Leave it when you are done. There is no 'sudo -s' for a
-    root shell: the prompt is one program, and the shell around it stays
-    yours.
+    A program with a prompt of its own, as 'sudo lua', stays root's until it
+    ends, for each line you type. Leave it when you are done. There is no
+    'sudo -s' for a root shell: the prompt is one program, and the shell
+    around it stays yours.
 
 WRONG PASSWORDS
     Each one is counted, also across a restart, and makes the whole board

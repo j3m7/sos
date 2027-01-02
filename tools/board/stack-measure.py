@@ -59,7 +59,7 @@ class Scenario:
         self.name = name
         self.lines = lines or []
         self.where = where          # "ssh" or "console"
-        self.needs = needs          # "cert_host": skipped without that option; "lua": without Lua in the image
+        self.needs = needs          # "cert_host": skipped without that option
         self.keys = keys            # keys typed after the last line (Ctrl-Q leaves the editor)
         self.timeout = timeout
         self.expect = expect        # a regex the output must hold, or None
@@ -87,9 +87,22 @@ def prep_unmount(c):
     return ["sd mount"]
 
 
+def need_gzip(c):
+    """`gzip` is a program from the card: without it a scenario would measure "unknown command"."""
+    out = boardio.clean(c.ssh.run("which gzip gunzip", timeout=20))
+    if len(re.findall(r"(?m)^g\w+: /\S+ \(native(?!, not)", out)) != 2:
+        raise boardio.Error("the package gzip isn't installed, or may not run: " + out.strip())
+
+
+def prep_gzip(c):
+    need_gzip(c)
+    return [f"gzip -c {TMP}/t.txt > {TMP}/t.gz", f"gunzip -c {TMP}/t.gz | wc"]
+
+
 def prep_cron(c):
     # cron's configuration changes only on the console
-    out = boardio.clean(c.con.run(f"cron add every 24h -- tar tf {TMP}/t.tar", timeout=20))
+    need_gzip(c)
+    out = boardio.clean(c.con.run(f"cron add every 24h -- 'gzip -c {TMP}/t.txt | wc'", timeout=20))
     m = re.search(r"cron: entry (\d+) added", out)
     if not m:
         raise boardio.Error("cron add: " + out.strip())
@@ -118,10 +131,11 @@ def post_roots(c, out):
 
 
 def prep_nested(c, depth=4):
-    """Shell scripts calling each other `depth` deep, the last listing a tarball."""
+    """Shell scripts calling each other `depth` deep, the last compressing a file."""
+    need_gzip(c)
     c.ssh.run(f"mkdir {TMP}/nest", timeout=20)
     for i in range(depth):
-        body = f"sh {TMP}/nest/s{i + 1}.sh" if i + 1 < depth else f"tar tf {TMP}/t.tar"
+        body = f"sh {TMP}/nest/s{i + 1}.sh" if i + 1 < depth else f"gzip -c {TMP}/t.txt | wc"
         c.ssh.run(f"echo '{body}' > {TMP}/nest/s{i}.sh", timeout=20)
     return [f"sh {TMP}/nest/s0.sh"]
 
@@ -133,12 +147,8 @@ SCENARIOS = [
     Scenario("tls roots add, an RSA-4096 chain (pending, then declined)", where="console",
              needs="cert_host", timeout=90, prep=prep_roots, post=post_roots,
              expect=r"not added"),
-    Scenario("Lua sos.http.get",
-             ["lua -e 'local r, e = sos.http.get(\"https://letsencrypt.org/robots.txt\") "
-              "print(r and r.status or e)'"],
-             needs="lua", timeout=90, expect=r"\b(200|301|302)\b"),
-    Scenario("tar czf and tar cf of the man pages",
-             [f"tar czf {TMP}/m.tgz {MAN}", f"tar cf {TMP}/t2.tar {MAN}"], timeout=180),
+    Scenario("gzip and gunzip of the man pages",
+             prep=prep_gzip, timeout=180),
     Scenario("timectl zone install (download)", ["timectl zone install"], timeout=120,
              expect=r"timectl zone install: tzdata"),
     Scenario("scripts nested 4 deep", timeout=120, prep=prep_nested),
@@ -247,8 +257,6 @@ def main():
     if a.list:
         for i, s in enumerate(SCENARIOS, 1):
             needs = f", needs --{s.needs.replace('_', '-')}" if s.needs else ""
-            if s.needs == "lua":
-                needs = ", needs an image with Lua"
             print(f"{i:2}  {s.name}  ({s.where}{needs})")
         return 0
     password = os.environ.get("SOS_CONSOLE_PASSWORD")
@@ -275,12 +283,13 @@ def main():
     reset(con)          # refuses early on an image without the test commands
     ssh = boardio.Ssh(host, a.user)
     ssh.login()
-    a.lua = "this image has no Lua" not in ssh.run("lua -e 'print(1)'", timeout=30)
     # The setup must have worked, or the scenarios below measure commands that fail at once.
     out = boardio.clean(ssh.run(f"mkdir {TMP}", timeout=10)).strip()
     if not out:
-        out = boardio.clean(ssh.run(f"tar cf {TMP}/t.tar {MAN}", timeout=120))  # nested, cron
-        out = "" if re.search(r"\d+ files", out) else (out.strip() or "tar cf said nothing")
+        # What the gzip scenario, the nested scripts and the cron entry read.
+        out = boardio.clean(ssh.run(f"cat {MAN}/*.txt > {TMP}/t.txt", timeout=120)).strip()
+        size = boardio.clean(ssh.run(f"cat {TMP}/t.txt | wc", timeout=60))
+        out = out or ("" if re.search(r"^\d+ \d+ [1-9]\d*", size, re.M) else "no manual pages")
     if out:
         print(f"stack-measure: the scratch directory {TMP} can't be set up as this SSH user "
               f"(--user root): {out.splitlines()[-1]}", file=sys.stderr)
@@ -300,7 +309,7 @@ def main():
             if only and i not in only:
                 continue
             if s.needs and not getattr(a, s.needs):
-                want = "an image with Lua" if s.needs == "lua" else "--" + s.needs.replace("_", "-")
+                want = "--" + s.needs.replace("_", "-")
                 print(f"{i:2} {s.name}: skipped (needs {want})")
                 continue
             ch = con if s.where == "console" else ssh

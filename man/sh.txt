@@ -8,12 +8,12 @@ DESCRIPTION
     Runs the command lines in the file, one after another, as if typed at
     the prompt: the same commands, quotes, pipes ('|') and '>' files. A
     script is a plain list of lines; it has no variables (but '$?', below),
-    conditions, loops or arguments (Lua is for logic, and Lua doesn't run
-    commands). A pattern ('cat /sys/log/*.log', man intro) is expanded when
-    its line runs, into the files there then.
+    conditions, loops or arguments (a program is for logic). A pattern ('cat
+    /sys/log/*.log', man intro) is expanded when its line runs, into the
+    files there then.
 
-        # /var/conf/refresh.sh: refresh the manual and the time zones
-        man install
+        # /var/conf/refresh.sh: log it, and refresh the time zones
+        logger refreshing the time zones
         timectl zone install
         -rm /tmp/old.log
         ls /sys/man | wc
@@ -27,18 +27,17 @@ DESCRIPTION
     (256 bytes, as typed lines); control characters; quotes; a line that
     ends in '&'; what SOS's shell doesn't have ('<', '>&', brackets,
     'if' and the like, and any other '&'); unknown commands; commands that
-    need the screen (edit, more, man, chat, the job commands, logout); and,
+    need the screen (more, chat, the job commands, logout); and,
     on a shell that isn't root, commands and words that only root may run.
 
     A script can be run by its name: a file with no '#!' line in
     /home/<you>/bin or /var/bin, marked to run ('chmod +x'), is run as
     'sh <file>' by typing its name. It takes no words after the name (as 'sh'
-    takes none). A '#!/sys/bin/lua' line, which may give 'lua' its -p and
-    -m <size>, makes the file a Lua script; any other '#!' line is refused.
+    takes none). A file with a '#!' line is no shell script.
     'man intro' has how a name is looked for; 'which <name>' says what a
     name runs.
     A line of a script may name a script too, as the shell that runs the
-    script does: a Lua script may take words and follow a '|', a shell
+    script does: a program may take words and follow a '|', a shell
     script takes no words and can't follow a '|'. The check before the
     script runs looks each such name up, so a missing or refused one stops
     the script with nothing run.
@@ -75,11 +74,11 @@ DESCRIPTION
 
         cp a.txt /backup || echo "cp failed: $?"
 
-    A command that asks a question (a confirmation, a password, 'lua'
-    without a file) stops the script: "asks a question; stopped". Nothing
-    typed while the script runs answers it. Where a command asks for a
-    confirmation, use its flag that skips it, if it has one. A command that
-    takes the screen stops it the same way ("needs the screen").
+    A command that asks a question (a confirmation, a password) stops the
+    script: "asks a question; stopped". Nothing typed while the script runs
+    answers it. Where a command asks for a confirmation, use its flag that
+    skips it, if it has one. A command that takes the screen stops it the
+    same way ("needs the screen").
 
     Ctrl-C stops the running line and the script, with the line's number:
     'sh: refresh.sh:2: stopped (Ctrl-C)'. 'sh <file> &' runs the script in
@@ -135,8 +134,7 @@ RIGHTS
     what root runs in root's files at 0755 or less.
 
     Root's schedule and the boot don't run such a file ('man cron'). A
-    Lua script or a program that root starts has root's rights too ('man
-    lua', 'man native').
+    program that root starts has root's rights too ('man native').
 
     A file that others can write can also change under a running script:
     the check at each line sees a file saved again, but not one rewritten
@@ -151,4 +149,4 @@ NOTES
     any running command.
 
 SEE ALSO
-    cron, jobs, kill, lua, more, which
+    cron, jobs, kill, native, more, which

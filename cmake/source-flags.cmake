@@ -5,7 +5,6 @@
 # without stack canaries, or without SOS's warnings and their limit on a function's frame. Both are
 # given file by file (CMakeLists.txt), so a file added with target_sources() alone has neither. A file
 # named in a generator expression has neither as well, since they are set by name: refused here.
-# Not checked: src/python/py_run.c, which the MicroPython library builds without both.
 # Call it after the last target_sources() and set_source_files_properties().
 
 function(sos_check_source_flags target)
@@ -14,7 +13,7 @@ function(sos_check_source_flags target)
     set(no_canary src/core/stackguard.c
         src/native/box.c src/native/box_progs.c src/native/box_user.c src/files/unz_wrong.c)
     # Upstream's code, included or copied: not SOS's to warn about.
-    set(no_warnings src/ssh/sftp_wolf.c src/lua/lstrlib_sos.c)
+    set(no_warnings src/ssh/sftp_wolf.c)
 
     get_target_property(files ${target} SOURCES)
     foreach(lib sos-ssh sos-ringbuffer)         # the copied pico-sshd

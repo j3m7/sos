@@ -40,7 +40,7 @@ DESCRIPTION
     Copies of programs' code in flash stay ('man progmem'): before you give the
     board away, erase them with 'progmem empty', or use 'shred'. If 'progmem
     flash' was off, it is on again.
-    Every user's running Lua script is stopped first, and the board says
+    Every user's running program is stopped first, and the board says
     so. The uids start over, so a user added before the board restarts is
     refused ('user add' says to restart first): a new user must never be
     handed the uid, and so the files and the credential, of one who had it

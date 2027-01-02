@@ -254,7 +254,6 @@ static unsigned what(void *ctx, const char *name, bool after_pipe) {
         unsigned flags;
     } known[] = {
         {"rm", SHELL_PATH | SHELL_GLOB},
-        {"tar", SHELL_PATH | SHELL_GLOB},
         {"grep", SHELL_PATH | SHELL_GLOB},
         {"cp", SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST},
         {"lua", SHELL_PATH},

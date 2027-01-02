@@ -292,7 +292,7 @@ bare Plus in about 100 µs (`rtc.c:71-85`), and everything downstream handles `R
 | Function | Where its state lives | On dev-3, phase 1 |
 |---|---|---|
 | Log files `/sys/log/*` | card (`cardpaths.h:22`) | none: RAM log only (`log`, `dmesg`, `log history`) |
-| Manual pages, `man install` | card `/sys/man`, `/var/man` | `man` fails: no card |
+| Manual pages | card `/sys/man`, `/var/man` | `man` fails: no card |
 | Time zone database | card `/sys/tz` | `time zone <name>` and `time zone list` fail. A zone already saved stays in the configuration and local time works (build-features.md §3: `tzrule.c` is core) |
 | Extra TLS roots | card `/var/conf/tls/roots.pem` | built-in roots only; `tls roots add` fails |
 | Cron | card `/var/conf/cron.tab` (`cron.c:27`) | no tasks |

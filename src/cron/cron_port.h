@@ -11,7 +11,6 @@
 #include <stdint.h>
 
 #include "fs/fs.h"
-#include "script/script_opts.h"
 #include "shell/shell.h"
 
 // timesync_clock_checked(): nothing is due before it (docs/design/cron.md §5.2).
@@ -38,7 +37,7 @@ cron_mount_t cron_port_mount(void);
 // no entry starts.
 bool cron_port_card_adopted(void);
 
-// Whether a script a scheduled line names (`sh <file>`, `lua <file>`; an absolute path) may run as
+// Whether a script a scheduled line names (`sh <file>`; an absolute path) may run as
 // `who`, the credential of the entry's user: NULL, or why not (the file layer's words: "not marked
 // to run: chmod +x", "permission denied", "no such file"). The test of docs/design/permissions.md
 // §3 for whoever the entry runs as.
@@ -96,28 +95,11 @@ const char *cron_port_crash(void);
 // A session's name for the log: "console", "ssh <key name>".
 const char *cron_port_session(const shell_t *sh);
 // The runner shell is about to be freed (after shell_end() and shell_forget()): whatever else
-// keeps a pointer to a shell lets go of it (Lua's prompt).
+// keeps a pointer to a shell lets go of it (a program's start).
 void cron_port_shell_gone(shell_t *sh);
 
-// A Lua task (`lua [-p | -s] [-m <size>] [-f] <file>`): started as `lua -b` starts a script, with the line's
-// options (`opts`), its log lines tagged `tag`. NULL with *handle set, or why it can't start
-// (another script runs, not enough memory, -p without PSRAM, a build without Lua). Its state by
-// handle; a stop asked for ends it at a later poll.
-enum { CRON_LUA_RUNNING, CRON_LUA_OK, CRON_LUA_FAILED, CRON_LUA_STOPPED };
-// The script runs as uid (name, for `ps`), from that user's home.
-const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
-                                uint16_t uid, const char *name, uint32_t *handle);
-// Why the boot script, as it is now, isn't run, and what to do first (script_host_boot_refused()), or NULL.
-#define CRON_BOOT_TODO 96
-const char *cron_port_boot_refused(char *todo, size_t size);
-// A card's table was read. In a build without Lua the log says once a boot that a boot script isn't started;
-// with Lua its start says what there is to say.
-void cron_port_boot_note(void);
-bool cron_port_has_lua(void);
-int cron_port_lua_state(uint32_t handle);
 // Core 1, for a line that starts a compiled program: ENDING is a program that was stopped and is gone soon.
 typedef enum { CRON_CORE1_FREE, CRON_CORE1_TAKEN, CRON_CORE1_ENDING } cron_core1_t;
 cron_core1_t cron_port_core1(void);
-void cron_port_lua_stop(uint32_t handle);
 
 #endif

@@ -27,12 +27,13 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   (Ed25519 or ECDSA P-256 keys), and SFTP and `scp` on the same port. The shell has:
   - line editing, history and Ctrl-R search, and tab completion;
   - `~` for your home directory, and `*` and `?` in every word, as on Linux;
-  - pipes and `>` redirection, and a pager (`more`), an editor (`edit`) and `watch` that work
-    over SSH and on the console;
+  - pipes and `>` redirection, and a pager (`more`) that works over SSH and on the console;
+  - on a Pico Plus 2 W, an editor (`edit`), `less`, `man`, `watch`, `tar`, `unzip`, `gzip` and `http`, as
+    [programs from packages](docs/files.md#commands-that-are-programs);
   - background jobs (`&`, `jobs`, `fg`, `bg`), and shell scripts (`sh`);
   - `ps` and `kill` (`kill -9` too), for the programs and scripts on the second core, whichever
     session started them;
-  - scripts, shell or Lua, run by their name from your `~/bin` or, for everyone, `/var/bin`;
+  - shell scripts and programs, run by their name from your `~/bin` or, for everyone, `/var/bin`;
   - `cron`, which runs command lines and scripts at set times.
 
   A shell whose connection drops is kept with its command still running, and `attach` picks it
@@ -43,28 +44,27 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
 - **Users:** root and up to 7 other users (`user add`), each with their own SSH keys
   (`key add <user>`), a home directory and their own saved secrets. Files have owners and modes
   (`chmod`, `chown`, `ls -l`) that every file call honours, from the shell, SFTP or a script.
-  Groups (`group`) share files between users, and can limit who may run Lua or C programs.
+  Groups (`group`) share files between users, and can limit who may run programs of their own.
   `sudo` runs one line as root, for a key that root has marked, after the console password.
 - **Files on the SD card:**
   - `ls`, `cp` and `cp -r`, `mv`, `rm -r`, `mkdir`, `du` and `find`;
   - `cat`, `grep`, `head`, `tail`, `tee` and `wc`, with the options people know (`head -c`,
     `tail -n +5`, `tail -f`);
   - SHA-256 (in hardware), SHA-1 and SHA-512 checksums;
-  - `gzip`, `gunzip`, `zcat` and `tar`, to make and extract archives on the card, and `unzip`.
 
   The card is encrypted with XTS-AES-128 under a key derived from the board's root secret.
   SOS uses ext4 cards, with a journal. The board formats the card itself (`sd format`,
   encrypted or plain), checks it (`sd check`) and takes over a card from another configuration
   (`sd adopt`); a damaged card is repaired with `e2fsck` on a computer.
-- **Packages:** `pkg` installs apps and what they need, from a repository or a file on the card.
+- **Packages:** `pkg`, a program of a Pico Plus 2 W, installs apps and what they need, from a repository or a file on the card.
   They must be signed with a key that root trusts, unless you name an unsigned file yourself. What
   root installs is everybody's, what a user installs is their own. A board can also make packages
-  and sign them (`pkg build`, `pkg pack`). The [apps](apps/README.md) here include a text browser,
+  and sign them (`pkg pack`). The [apps](apps/README.md) here include a text browser,
   mail, IRC, Tetris and the C compiler.
 - **HTTPS:** a TLS client (1.3, and 1.2 for servers without it) that checks certificates
   against the root certificates that root has approved on the card. The firmware brings none, so a
   new board needs them first ([docs/tls.md](docs/tls.md#a-new-board-has-no-roots)). `fetch`
-  downloads to the card or into a pipe, and `http` makes single requests.
+  downloads to the card or into a pipe, and the program `http` makes single requests.
 - **Network:** Wi-Fi with WPA2 or WPA3, several saved networks (`wifi add`, `wifi prefer`), DHCP or a fixed
   address (`net ip`, `net dns`), and `ping`. Root can also set up:
   - a WireGuard tunnel to your server or router (`wg`), to reach the board from elsewhere without
@@ -89,16 +89,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   with `native`, up to four at once. Each has a memory of its own that the processor keeps it to.
   Everybody may start those that root installed, others only whom root allows to. The compiler, `cc`, is itself such a program,
   and `make` builds from a Makefile, so a program can be written, built and packed on the board.
-- **Lua 5.5 on the second core (an [option](docs/building.md#build-features), off by default):** scripts run on core 1
-  with their own memory limit, in the foreground, in the background (`lua -b`), from `cron` or at boot. Lua is to become
-  a program of its own on the Pico Plus 2 W; the Pico 2 W's image doesn't keep it. The `sos` library lets a script:
-  - read, write and list files, and read what is piped into it;
-  - make HTTPS requests, resolve and ping hosts, and scan for Wi-Fi networks;
-  - ask questions and draw a full screen with keys;
-  - compute hashes, convert to and from base64 and JSON, and do dense linear algebra in C;
-  - set timers, log, and read the clock and the board's health.
-
-  A script works on files as the user who started it, root's with root's rights, and can't run shell commands.
+- **Lua (Pico Plus 2 W):** Lua 5.5 as it comes from lua.org, as a program ([`lua`](apps/lua/README.md)).
 - **Updates over the network (Pico Plus 2 W):** `update install` writes a new image from the card
   (copied there with `scp`, say) into the other of two firmware slots and starts it on trial. If
   it doesn't come up healthy, the board goes back to the firmware from before. A Pico 2 W is
@@ -119,8 +110,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - LED blink patterns that show a missing card, no Wi-Fi or an unchecked clock without
     logging in;
   - `pin` to read and drive the GPIO pins (root).
-- **Manual pages:** `help` lists the commands, and `man <command>` explains one. `man install`
-  downloads the pages to the card.
+- **Manual pages:** `help` lists the commands, and `man <command>` explains one (on a Pico 2 W:
+  `more /sys/man/<command>.txt`). The pages are files on the card.
 
 ## How it's built
 
@@ -134,8 +125,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   - Changes to configuration and system files need root (the console, `ssh root@<host>` or `sudo`); a
     few, such as `setup`, `passwd` and `config reset`, only the serial console. Every change is
     recorded in the log with who made it.
-  - Users are kept apart: each user's files, mail and scripts are their own, and a Lua script
-    never runs with root's rights.
+  - Users are kept apart: each user's files, mail and scripts are their own.
 - **Small:**
   - The firmware image takes 1.8 to 2.2 MB of the Pico 2 W's 4 MB flash.
   - The shared heap is about 370 KB. Each subsystem's share is shown by `mem` and documented in
@@ -143,7 +133,7 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
     and scheduled tasks put large buffers in PSRAM.
   - Large data lives on the card.
   - A build names a board and a carrier (the Adalogger, or none: no card or RTC). The web
-    server, WireGuard and C programs can be left out, and Lua, Python and the board's own Wi-Fi
+    server, WireGuard and C programs can be left out, and the board's own Wi-Fi
     network can be added; everything else is always built
     ([build features](docs/building.md#build-features)).
 - **Headless:** set up and recovered from the USB serial console. Everything else happens over
@@ -221,8 +211,8 @@ ssh <device-ip>
 HTTPS and the time sync work once root has approved root certificates for them
 ([a new board has no roots](docs/tls.md#a-new-board-has-no-roots)).
 
-`help` lists the commands. `man <command>` explains one once the manual pages are on the SD
-card; `man install` fetches them ([manual pages](docs/editor.md#manual-pages)). `just` lists
+`help` lists the commands. `man <command>` shows a manual page from the SD card, with the
+package `base` on a Pico Plus 2 W; on a Pico 2 W `more /sys/man/<command>.txt` does ([manual pages](docs/editor.md#manual-pages)). `just` lists
 the shortcuts for building, flashing, provisioning and testing. Plain CMake works too:
 `cmake --preset debug`, then `cmake --build --preset debug --target flash`.
 
@@ -240,9 +230,9 @@ the shortcuts for building, flashing, provisioning and testing. Plain CMake work
 | [Timekeeping](docs/time.md) | the RTC, authenticated network time (NTS), time zones, RTC calibration |
 | [TLS and HTTPS](docs/tls.md) | trusted root certificates and adding one (`tls roots add`), the HTTPS client, downloading files (`fetch`) |
 | [Editor, pager and manual pages](docs/editor.md) | `edit`, `more` and `\| more`, `man` and installing the pages |
-| [Lua scripts](docs/lua.md) | running scripts, also by name, autorun, the `sos` library, modules and HTTPS from Lua |
+| [Lua scripts](docs/lua.md) | the Lua that SOS had built in, until 2027-01-01 |
 | [Logging, watchdog, temperature and memory](docs/system.md) | the system log and log files, the watchdog and crash reports, health checks, chip temperature, memory layout and what runs together in the heap |
-| [Benchmarks](docs/benchmarks/README.md) | how fast each release is at logins, transfers, downloads, mail sync, file commands and Lua, per board |
+| [Benchmarks](docs/benchmarks/README.md) | how fast each release is at logins, transfers, downloads, mail sync, file commands, per board |
 | [Design notes](docs/design/) | how each subsystem was designed and why: users and permissions, ext4, PSRAM, mail, the SSH client, the web server, WireGuard, the firewall, updates and more |
 | [Feature review runbook](docs/feature-review.md) | a hands-on walk through every feature on a board, for a human review |
 | [Releasing](docs/releasing.md) | the release runbook: candidate, review, signed tag, CI's source archive and notes (no images); building and sealing a release for your board |

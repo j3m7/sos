@@ -61,10 +61,10 @@ LIMITS
     A shell with no background job can always start one, whatever the
     other shells run.
 
-    One big file job at a time on the whole board (fetch, tar, gzip,
-    gunzip, zcat): one started while another runs, in any shell
-    or job, is refused with "busy: tar is running in job 1" (in this
-    shell's job 1), "... in the foreground", or "... in another shell".
+    One big file job at a time on the whole board (fetch): one started
+    while another runs, in any shell or job, is refused with "busy: fetch is
+    running in job 1" (in this shell's job 1), "... in the foreground", or
+    "... in another shell".
 
     Each job holds at most 4 KB of output, and all jobs together 16 KB. A
     job that has filled its share pauses, as it would on a slow terminal,
@@ -77,17 +77,14 @@ LIMITS
     prints without waiting for room keeps only its newest output, and the
     notice says how much was not shown ("[... 120 bytes not shown ...]").
 
-    Not in the background: full-screen programs (edit, more, man, and a
+    Not in the background: full-screen programs ('more', and a
     line ending in '| more'), chat, logout and exit, attach, and jobs,
-    'kill %<n>', fg and bg themselves. 'man install' is
-    refused with '&' too, as all of 'man' is. A background job has
+    'kill %<n>', fg and bg themselves. A background job has
     no terminal: no progress lines, as with 'ssh -T'. A command that asks a
     question in the background (a confirmation, a password) stops, with
     "[n] stopped: ... (asks a question)", until 'fg %n' poses the question;
     one that turns into a full-screen program stops the same way ("needs
-    the screen"). A Lua script runs so too ('lua <file> &', on a Pico Plus
-    2 W several); 'lua -b' runs one that belongs to no session and writes to
-    the log.
+    the screen").
 
     'logout' (or exit, or Ctrl-D) with background jobs says how many and
     doesn't end the session; a second logout in a row ends them and the
@@ -104,4 +101,4 @@ LIMITS
     itself; their notices are shown after the next login.
 
 SEE ALSO
-    fg, bg, kill, ps, intro, attach, lua
+    fg, bg, kill, ps, intro, attach

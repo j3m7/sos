@@ -11,8 +11,8 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`vpnconf/`](vpnconf/README.md) | a WireGuard file from what a VPN provider gives |
 | [`mail/`](mail/README.md) | mail as a program, `mail` ([design](../docs/design/mail-program.md)). In C, for a Pico Plus 2 W |
 | [`irc/`](irc/README.md) | a small IRC client, `irc`. In C, for a Pico Plus 2 W |
-| [`base/`](base/README.md) | `less`, `edit` and `man`: the commands that the firmware is to do without. In C, for a Pico Plus 2 W. As long as the firmware has them, its own come first |
-| [`gzip/`](gzip/README.md) | `gzip`, `gunzip` and `zcat` as programs. In C, for a Pico Plus 2 W |
+| [`base/`](base/README.md) | `less`, `edit`, `man`, `watch` and `pkg`. In C, for a Pico Plus 2 W |
+| [`gzip/`](gzip/README.md) | `gzip`, `gunzip` and `zcat` as programs. In C, for a Pico Plus 2 W. |
 | [`http/`](http/README.md) | `http` as a program. In C, for a Pico Plus 2 W |
 | [`lua/`](lua/README.md) | Lua 5.5 from lua.org as a program, `lua`. For a Pico Plus 2 W |
 | [`libc/`](libc/README.md) | the C library that programs can share |
@@ -21,12 +21,10 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
 | [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
 
-**The apps in Lua need an image with Lua.** Neither board's has it by default
-([docs/building.md](../docs/building.md#build-features)): they run only on a board whose image was built with
-`-DSOS_FEATURE_LUA=ON`, and `web`, `geom`, `foil` and `vlm` only on a Pico Plus 2 W, whose PSRAM they need. `pkg` says
-so and doesn't install them elsewhere. The programs in C run as before.
+**The apps in Lua don't run on a board for now.** They use SOS's own library for Lua, `sos`, which went with the firmware's Lua. The program
+[`lua`](lua/README.md) is to get it ([#2204](https://github.com/j3m7/sos/issues/2204)). `pkg` says so and installs them. The programs in C run as before.
 
-The apps in Lua run on the board, and their logic also under plain Lua 5.5 on a workstation, so it can be tested
+Their logic runs under plain Lua 5.5 on a workstation, so it can be tested
 without a board: `just test-apps`. Commands below are typed in this directory. `just test-sdk` tests those in C.
 
 ## Installing on a board
@@ -54,8 +52,8 @@ in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to 
 `PKG.in` in an app's directory says what its package is: name, version, what it needs, which files. `./pack.py` makes them
 (`./pack.py --help` has the format). Its tests are `tests/pkg-packed.sh`, with SOS's host tests.
 
-On a board, `pkg pack <directory>` makes one from the same `PKG.in`, signed with `-s <key>`; `pkg build <directory>` runs `make <name>`
-there first, for a program in C (`man pkg`).
+On a board, `pkg pack <directory>` makes one from the same `PKG.in`, signed with `-s <key>`; a program in C is made there
+first with `make <name>` (`man pkg`).
 
 `just packages` builds Tetris, `mail`, `irc` and `cc` first, makes all the packages, and ends with the new ones and their directory:
 
@@ -252,5 +250,5 @@ On the board, with the state in PSRAM: `lua -p -m 4M /apps/foil/bench/lu.lua 100
 built, on the board and on a PC. `just packages` builds them; `pack.py` alone leaves them out until they are built.
 
 **Their source packages**, `<name>-<version>-source.tgz`, are made beside them, to be published with them: the licences ask
-for it. `tetris`'s has Tetris alone; `mail`'s and `irc`'s have all of their program, to build it on the board with `make`; `cc`'s has the compiler, the C library and the scripts, and builds without a download; its directory `board` is for `pkg build` on a board.
+for it. `tetris`'s has Tetris alone; `mail`'s and `irc`'s have all of their program, to build it on the board with `make`; `cc`'s has the compiler, the C library and the scripts, and builds without a download; its directory `board` is for `make` and `pkg pack` on a board.
 `pkg` doesn't install them. A change in `sdk/` needs a new version of `cc` before a new Tetris, mail or irc can be packed.

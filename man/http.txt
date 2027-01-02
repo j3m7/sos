@@ -11,7 +11,8 @@ DESCRIPTION
     the body, then its size and timings and the server's certificate (its
     name, who issued it, and when it expires); 'head' the status line and
     headers; 'post' sends the text as text/plain (UTF-8) and prints the
-    response as 'get' does. A job: Ctrl-C stops it. Quote a text that holds
+    response as 'get' does. Ctrl-C ends it at once: up to 4 KB that had come
+    may not be printed then. Quote a text that holds
     quotes, one of | > < & ; or repeated spaces, such as a JSON body: http
     post <url> '{"a":1}', and an address with a '&' (QUOTING in 'man intro').
 
@@ -45,4 +46,4 @@ DESCRIPTION
     while the heap is too low for a TLS handshake (about 64 KB free).
 
 SEE ALSO
-    tls, lua, mem
+    fetch, tls, mem, pkg

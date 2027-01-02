@@ -28,12 +28,12 @@ shell, SSH included, and each shell has its own working directory:
 | `fetch [-f] [-k] <url> [<file>]` | download a file over HTTPS (or plain HTTP), with its SHA-256 ([TLS and HTTPS](tls.md#downloading-files)) |
 | `echo [-n] <text>` | print the text (`-n`: without a newline); `> file` / `>> file` after any command (the shell's redirect) writes / appends its output to a file |
 | `sha256sum <file>...`, `sha256sum -c <list>` | print files' SHA-256, or check files against a checksum list (also `sha1sum`, `sha512sum`; [below](#checksums)) |
-| `gunzip [-k] [-f] <file>...`, `zcat <file>` | decompress `x.gz` to `x` (`x.tgz` to `x.tar`); print a gzip file decompressed ([below](#gzip-files)) |
-| `gzip [-k] [-f] [-1..-9] <file>...` | compress `x` to `x.gz` ([below](#gzip-files)) |
-| `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-k]` | list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
-| `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | make a tar archive, plain or gzipped ([below](#making-an-archive)) |
-| `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | list or extract a .zip archive ([below](#zip-archives)) |
-| `pkg install`, `update`, `remove`, `list`... | apps as signed packages, with what they need ([below](#packages)) |
+| `gunzip [-k] [-f] <file>...`, `zcat <file>` | programs: decompress `x.gz` to `x` (`x.tgz` to `x.tar`); print a gzip file decompressed ([below](#gzip-files)) |
+| `gzip [-k] [-f] [-1..-9] <file>...` | a program: compress `x` to `x.gz` ([below](#gzip-files)) |
+| `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-k]` | a program: list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
+| `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | a program: make a tar archive, plain or gzipped ([below](#making-an-archive)) |
+| `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | a program: list or extract a .zip archive ([below](#zip-archives)) |
+| `pkg install`, `update`, `remove`, `list`... | a program: apps as signed packages, with what they need ([below](#packages)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
 | `sd format [plain] [erase] [inodes <KB>]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery. `erase` first erases the whole card with its own erase command, and formats it only if it then reads as empty. `inodes <KB>` sets one inode (one file or directory) per that much card, 4 to 16384, default 256 |
 | `sd test [KB [keep]]` | root: write/read benchmark (everything else waits meanwhile) |
@@ -48,7 +48,7 @@ to their output, and `sha256sum`, `gunzip`, `gzip` and `tar` read what the comma
 writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
 [Pipes of bytes](#pipes-of-bytes).
 
-- **Long commands run in steps.** `ls`, `cat`, `cp`, `gunzip`, `zcat`, `gzip`, `tar` and `unzip` do a
+- **Long commands run in steps.** `ls`, `cat` and `cp` do a
   little work per pass of the main loop, so SSH sessions, the console and the watchdog keep
   going; Ctrl-C stops them. Commands typed meanwhile run afterwards.
 - **`cp` copies into `<to>.part`** and puts it in place only when the copy is whole, so Ctrl-C, an
@@ -70,8 +70,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   root and the file's owner go first when other users are only reading it: their command stops (`the
   file was changed or removed meanwhile`). `tar x` and `unzip` skip such an entry and delete its
   `.part`.
-- **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip`, `tar` and
-  Lua's `sos.http.download` never write over one: they refuse with `x.part: exists (move or
+- **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip` and `tar`
+  never write over one: they refuse with `x.part: exists (move or
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
 - **A name too long to take `.part`** is written to its name cut short + `.part`, in the same
   directory, by all of them (`src/files/partname.h`, #882), so that SOS can still address a
@@ -81,7 +81,7 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   path of about 247 bytes or more; a few less when the name starts with a character of several
   bytes), the write is refused up front: `path too long`. A path that needs
   quotes (a space in it) takes 2 bytes more than the line may have left; remove such a
-  left-over from Lua instead: `os.remove("<path>")` takes up to 255 bytes.
+  left-over over SFTP instead.
 - **`tar x` and `unzip` write a deep file through the target directory.** They extract entries
   into directories with longer paths than you can type (next item). A file with no room for a
   `.part` beside it is written in the directory you extract into, as `tar-<8 hex
@@ -140,11 +140,11 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   writer's try every minute), so the log files go on by themselves (#191). Run `sd unmount`
   before taking a card out anyway: nothing is cut mid-write.
 - **After `sd unmount`** the card stays unmounted until `sd mount` (root, #766):
-  nothing else mounts it, not a file command, SSH or SFTP, Lua, a TLS connection or the
+  nothing else mounts it, not a file command, SSH or SFTP, a program, a TLS connection or the
   log writer. They fail meanwhile with `the card was unmounted by 'sd unmount': 'sd mount' as
   root mounts it again`; `sd` says `unmounted by hand`. `sd format` still asks,
   and mounts the card it formatted. `sd unmount` (and `sd format`) refuses while
-  anything holds a file open: a file command, an SFTP transfer, the pager, a file a Lua script
+  anything holds a file open: a file command, an SFTP transfer, the pager, a file a program
   is reading (for up to 2 s after its last read) or a file being saved through the staging
   directory (a man page, the time zone bundle). The refusal says how many holders there are. `tail -f` opens the file only for each
   look, so it holds nothing: after the unmount it ends.
@@ -164,20 +164,19 @@ SOS keeps its own data in two trees, and each user has a home of their own
 |---|---|
 | `/home/<name>` | a user's own files: only that user (and root) may enter it (0700). The user's SSH shell and SFTP session start there |
 | `/root` | root's home (0700): root's SSH shell, SFTP session and cron tasks start there. The console starts at `/`; `cd` goes to `/root`. Root's scripts and programs run from there |
-| `/sys/bin/` | the runtimes' gates: `/sys/bin/lua` is an empty file whose owner, group and mode say who may start [Lua](lua.md#who-may-start-lua) (root's, 0755 when made; root narrows it). `/sys/bin/native` says it of native programs (root's, 0700 when made); those that root installed in `/var/bin` everybody may start by name (`man native`) |
+| `/sys/bin/` | the runtimes' gates: `/sys/bin/native` is an empty file whose owner, group and mode say who may start a native program by its path (root's, 0700 when made; `man group`); those that root installed in `/var/bin` everybody may start by name (`man native`) |
 | `/sys/log/` | the log files ([System](system.md)) |
-| `/sys/man/` | the manual pages (`man install`) |
+| `/sys/man/` | the manual pages ([how they get there](editor.md#manual-pages)) |
 | `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |
 | `/sys/tmp/` | `sd test`'s file, `sd-test` |
 | `/var/conf/motd` | a message shown at every shell login, if root writes one ([Remote access](remote-access.md#a-message-at-login)) |
 | `/var/conf/tls/roots.pem` | the trusted TLS roots ([TLS](tls.md#trusted-root-certificates)) |
 | `/var/conf/mail/` | root's: the accounts of the firmware's `mail`, which is gone, stay here with their sealed passwords until root removes them |
 | `/var/mail/<uid>/` | the mail program's ([`mail`](../apps/mail/README.md)): accounts, mail (Maildir++), drafts, in the user's own directory |
-| `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
-| `/var/python/lib/` | Python modules, root's; only an image built with Python makes it ([design](design/micropython.md)) |
-| `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |
+| `/var/lua/lib/` | Lua modules, root's ([the program `lua`](../apps/lua/README.md)) |
+| `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`) (`man intro`) |
 | `/var/lib/` | shared libraries for native programs, root's ([design](design/shared-code.md#11-shared-libraries)); empty until there is a package of one |
-| `/var/apps/` | apps of several files, one directory each, with a launcher in a `bin` (root's; a user's own go in `~/apps`): [Lua](lua.md#apps-of-several-files) |
+| `/var/apps/` | apps of several files, one directory each, with a launcher in a `bin` (root's; a user's own go in `~/apps`): [packages](design/packages.md) |
 | `/var/www/` | root's pages for the web server; a user's own go in `~/public_html` (`man httpd`) |
 | `/var/conf/httpd.conf` | the web server's rules, if you want any: types, headers, names, `.gz` copies (`man httpd`) |
 | `/var/man/` | manual pages root adds (`man man`) |
@@ -191,7 +190,7 @@ staging directory are made by `user add`, or by the next mount.
 **Who may change what.** Every file and directory has an owner and a mode, as on Unix
 (`ls -l` shows them; `chmod` changes a mode, for the owner and root, and `chown` an owner, for
 root only). The file commands,
-SFTP and Lua scripts all go through the same test: the caller's user against the file's owner
+SFTP and programs all go through the same test: the caller's user against the file's owner
 and mode, and against each directory on the way. Root passes every test but "run a file that
 has no execute bit". So:
 - `/`, `/sys`, `/var` and `/var/conf`, and what root puts in them, are root's, and readable by all
@@ -204,7 +203,7 @@ Root is the console and `ssh root@<host>`, in the shell and in SFTP (an SFTP ses
 rights of the user who logged in), and the scripts, programs and scheduled lines that root starts. A refused change says `<command>: <path>: permission denied`. New files
 are 0644 and new directories 0755: a file in a home is private because the home is. SOS's own commands still
 write `/sys` for any shell, but only from sources the caller can't choose: the logger, and
-`man install` and `timectl zone install`, which download from fixed URLs.
+`timectl zone install`, which downloads from a fixed URL.
 
 A `\` is a name's byte on the card, so the shell, `tar` and `fetch` can make a name with one.
 SFTP lists such a name but can't open, rename or remove it: the SFTP server reads `\` as `/`.
@@ -263,9 +262,9 @@ tar c logs | gzip > /backup/logs.tar.gz
   the reader has room for, so a slow reader slows the server rather than filling memory.
 - Messages (errors, usage, warnings, `fetch`'s redirects and summary, `http get`'s status line)
   go to the terminal, never down the pipe or into a `>` file, for every command (#364). Under
-  `| more` they appear in the pager's text. A command that fails tells the line, so
+  `| more` they are part of what it shows. A command that fails tells the line, so
   `ls nosuch | sha256sum` prints the error and no hash.
-- Quitting the pager with `q` in `... | tee f | more` lets the command run on to its end into
+- Leaving `more` with `q` in `... | tee f | more` lets the command run on to its end into
   `f` (the shell says `writing the rest into the file; Ctrl-C stops`), so the file is whole.
 - When a command fails or is stopped, the command after it is told (`sha256sum` then prints no
   hash), the commands before it stop quietly, and a `tee` or `>` file of the line says
@@ -279,7 +278,7 @@ tar c logs | gzip > /backup/logs.tar.gz
 
 `gunzip x.gz` decompresses to `x` and deletes `x.gz` (`-k` keeps it); `x.tgz` gives `x.tar`.
 `zcat x.gz` prints it decompressed without changing it (`zcat old.log.gz | grep error`). Both
-run as jobs (Ctrl-C stops them) and read what GNU gzip writes, including joined files
+are programs of the package `gzip`, for a Pico Plus 2 W (Ctrl-C ends them), and read what GNU gzip writes, including joined files
 (`cat a.gz b.gz > c.gz`) and zero padding after the end.
 
 - **Nothing half-written:** gunzip writes `x.part` and renames it to `x` only when the whole
@@ -287,9 +286,7 @@ run as jobs (Ctrl-C stops them) and read what GNU gzip writes, including joined 
   (`card full`) or Ctrl-C deletes the `.part` and keeps the input (an `x.part` that was already
   there is refused, never touched). An existing `x` is replaced
   only with `-f`.
-- **Memory:** about 50 KB while it runs (`zlib` in `mem` is zlib's state and 32 KB window); it
-  is refused when that would leave less than 64 KB free. One of gunzip, zcat and gzip runs at a
-  time across all shells; another is refused with `busy: gunzip is running in another shell`.
+- **Memory:** from PSRAM, and none of the firmware's heap, so several can run at the same time.
 
 `gzip x` compresses to `x.gz` and deletes `x` (`-k` keeps it); `-1` (fastest) to `-9`
 (smallest), 6 by default. The output is standard gzip with no name and date 0 in its header
@@ -298,13 +295,14 @@ run as jobs (Ctrl-C stops them) and read what GNU gzip writes, including joined 
 - **Nothing half-written:** it writes `x.gz.part` and renames it to `x.gz` at the end; an error,
   a full card (`card full`) or Ctrl-C deletes the `.part` and keeps `x`. An existing `x.gz` is
   replaced only with `-f`. Names ending in `.gz` or `.tgz` and directories are refused.
-- **Smaller memory, slightly bigger files:** a 4 KB window and zlib's memory level 6 take about
-  54 KB (about 65 KB in all while it runs, with the same 64 KB kept free), where a computer's
-  gzip settings would take 262 KB. Files come out larger than with `gzip` on a computer: about
-  5 % for logs, up to 20 % for prose and source code
-  ([measurements](design/archives.md#54-gzip)).
+- **Slightly bigger files:** with `-1` to `-8` it has a 4 KB window and zlib's memory level 6. Files
+  come out larger than with `gzip` on a computer: about 5 % for logs, up to 20 % for prose and
+  source code ([measurements](design/archives.md#54-gzip)). `-9` has a computer's window of 32 KB.
 
 ## tar archives
+
+`tar` and `unzip` are programs of a Pico Plus 2 W, from the package `tar`
+([below](#commands-that-are-programs)). A Pico 2 W doesn't have them.
 
 `tar tf pkg.tar.gz` lists an archive, `tar xf pkg.tar.gz -C /apps` extracts it (into the working
 directory without `-C`; the directory must exist). `.tar`, `.tar.gz` and `.tgz` are read alike:
@@ -321,8 +319,8 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) ย
   archived. A file that `-k` keeps is such an entry; links, devices, FIFOs and the archive itself
   are not (`man tar`, RESULT).
 - **Nothing half-written:** each file is written to `<name>.part` and renamed at its end;
-  Ctrl-C, a damaged archive or a full card stops with `stopped: <why>`, removing only the current
-  `.part`. An existing file is replaced, as on Linux, in one step, so the name has the old file or
+  a damaged archive or a full card stops with `stopped: <why>`, removing only the current
+  `.part`, and so does Ctrl-C, without a word. An existing file is replaced, as on Linux, in one step, so the name has the old file or
   the new one; `tar xkf` keeps it. A file in a directory whose path is too long for a
   `.part` beside it is written through the target directory (see "`tar x` and `unzip` write a
   deep file through the target directory" above).
@@ -330,18 +328,15 @@ Full rules in `man tar`; design: [docs/design/archives.md](design/archives.md) ย
   date on the card). Files and directories get the archive's modes, less group and others'
   write and set-uid or set-gid; the owner is whoever extracts. A directory gets its date and
   mode after the last entry, if its name still leads to the directory `tar` made (anything
-  else found there is left as it is, and the log says so once). `tar` keeps them for 87
+  else found there is left as it is). `tar` keeps them for 87
   directories with paths of 30
   bytes below the target, fewer with longer paths (15 at 260 bytes). One there is no room for
-  gets them as it is made, and may keep the time of extraction; the log says so once.
+  gets them as it is made, and may keep the time of extraction.
 - **Progress and summary:** on a terminal (the console, SSH with a pty) `tar x` and `tar c`
   keep a progress line up to date: files, size, rate, how much of the archive is read and the
   directory being written. It ends with the counts, size, time and rate (`28258 files, 0
-  directories, 0 skipped: 305 MB from 49.5 MB in 41:12 (126 KB/s, 11 files/s)`), and one log
-  line says the same for `dmesg` later.
-- **Memory:** `tar x` takes about 24 KB, plus 40 KB for a gzipped archive; one of `tar`, `gunzip`,
-  `zcat`, `gzip` and `fetch` runs at a time. On a Pico Plus 2 W, its own memory, zlib's 32 KB
-  window and the remembered paths are in PSRAM while it has room ([design](design/psram.md)).
+  directories, 0 skipped: 305 MB from 49.5 MB in 41:12 (126 KB/s, 11 files/s)`).
+- **Memory** is its own, in PSRAM, and several can run at the same time.
 
 ### Making an archive
 
@@ -359,7 +354,6 @@ too long, skipped`), never cut. GNU tar, bsdtar and `tar xf` here read names of 
 - **Nothing half-written:** it writes `<archive>.part` and renames it at the end; Ctrl-C, an
   error or a full card deletes the `.part`, and so does an archive with nothing in it. An
   existing archive is replaced only with `-f`.
-- **Memory:** about 15 KB, plus 56 KB with `z`.
 
 ## Zip archives
 
@@ -373,9 +367,25 @@ included. Encrypted entries, compression other than deflate, Zip64 and
 archives in several files aren't supported (`man unzip`;
 [design](design/archives.md#11-unzip)).
 
+## Commands that are programs
+
+`tar` and `unzip` (package `tar`), `gzip`, `gunzip` and `zcat` (`gzip`), `less`, `edit`, `man`, `watch` and `pkg` (`base`) and `http` (`http`) are programs on
+the card of a Pico Plus 2 W. Without its package such a name is an unknown command.
+
+`pkg` itself is one file, `/var/bin/pkg`, that needs nothing else on the card. Copy it there
+([building.md](building.md)), and it installs the rest.
+
+A Pico 2 W runs no programs and doesn't have these commands. There, and on a board whose packages are gone, an owner still has `cat`, `more`, `echo` with `>`,
+`cp` and `mv`, `fetch`, and SFTP and `scp` to change a file on a computer; on a Pico Plus 2 W `pkg`, copied there again if
+it is gone too, brings the programs back. Without a card there are no files, no `pkg` and no program, but the configuration, the network and the log
+(`dmesg | more`) need none.
+
+**Scheduled lines** from a firmware before 2027 that use one of these names aren't loaded: they stay in the file, root's `cron`
+shows each as "not loaded", and the log says why. On a Pico Plus 2 W, install the package, remove the line (`cron del <n>`) and add it again.
+
 ## Packages
 
-`pkg` installs apps made into packages: a `.tgz` with a list of its files and their hashes, signed. Its page
+`pkg`, a program of a Pico Plus 2 W, installs apps made into packages: a `.tgz` with a list of its files and their hashes, signed. Its page
 (`man pkg`, [reference](commands.md#packages)) has all of it.
 
 ```sh
@@ -446,7 +456,7 @@ card, went in ext4 phase 4 ([ext4.md](design/ext4.md) ยง17, step 3; their design
 
 `sd format` encrypts the card by default, so a card taken out of the device can't be read
 without it. Everything written to the card from then on is encrypted, file names included; the
-file system, the file commands, SFTP and Lua work as before. Formatting alone doesn't erase the card's
+file system, the file commands, SFTP and programs work as before. Formatting alone doesn't erase the card's
 old contents, though: files from earlier, unencrypted use stay readable on it until new data
 overwrites them. `sd format erase` erases the card first. What it can't reach is old copies that only
 the card's own controller sees, so a card that held secrets unencrypted is best replaced by a new one.

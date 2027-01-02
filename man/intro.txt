@@ -23,7 +23,7 @@ DESCRIPTION
     commands typed in this session (kept in RAM only, never answers such as
     passwords; Down past the newest gives back what you were typing). Ctrl-C
     discards the line, cancels a question (setup, wifi set, ...) or stops a
-    running job (ls, cat, cp, a Lua script). Ctrl-D on an empty line logs out.
+    running job (ls, cat, cp, a program). Ctrl-D on an empty line logs out.
     Commands typed while a job runs are kept and run after it, up to 256
     bytes of them. A line takes 256 bytes. Typed or pasted past that, the
     rest isn't taken (the terminal beeps once), and Enter refuses the line:
@@ -76,13 +76,12 @@ DESCRIPTION
     Tab Tab lists 'sync server'; 'wifi st' Tab gives 'wifi stats '). When the
     matches agree no further the terminal beeps, and a second Tab lists them;
     words this shell may not run are not offered. Some values are
-    offered too: the sensitivity after 'glitch watch|on', 'https://' after
-    'http get|head|post', the key numbers after 'key del', the saved networks'
-    numbers after 'wifi remove|prefer', the NTS servers after 'nts ke' and
-    'timectl server', those and the gateway after 'ping', and the pages on the
-    card after 'man'.
+    offered too: the sensitivity after 'glitch watch|on', the key numbers
+    after 'key del', the saved networks' numbers after 'wifi remove|prefer',
+    the NTS servers after 'nts ke' and 'timectl server', those and the
+    gateway after 'ping', and the pages on the card after 'man'.
 
-    After a file command (ls, cd, cat, cp, mv, rm, mkdir, edit, more, lua) and
+    After a file command (ls, cd, cat, cp, mv, rm, mkdir, more) and
     after a '>' or '>>' on any line, Tab completes file names on the SD card
     ('cat do' Tab gives 'cat docs/', the next Tab goes on inside it); cd and
     mkdir offer directories only. After a '|' it completes the stage names
@@ -104,9 +103,8 @@ DESCRIPTION
     starts when the question is asked and takes about half a second; until it
     ends Tab only lists what it has heard so far. Names with characters that
     can't be shown as they are aren't offered. At the chat prompt it completes
-    /who, /quit and the names in the room. At the Lua prompt it completes
-    names of globals and table fields ('string.fo'). Tab does nothing at a
-    password or any other question.
+    /who, /quit and the names in the room. Tab does nothing at a password
+    or any other question.
 
     A command that asks a question keeps one question open at a time (the
     commands that change the configuration, 'key add', 'user
@@ -140,10 +138,11 @@ DESCRIPTION
     is given quoted or escaped ('cat "my file"', 'cp my\ file backup'), to
     the file commands as to tee and a '>'.
 
-    Full-screen programs: 'edit <file>' edits a file, 'more <file>' reads one
-    a screen at a time, and 'man <topic>' shows a page in the same viewer.
+    Full-screen programs: 'more <file>' reads a file a screen at a time. On a
+    Pico Plus 2 W, 'edit <file>' edits one and 'man <topic>' shows a page.
+    Without 'man', 'more /sys/man/<topic>.txt' shows a page.
     Any command's output can be read that way too: end the line with '| more'
-    ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
+    ('dmesg | more', 'wifi stats | more'); 'more' takes up to 32 KB of it.
 
     Pipes: a command's output can go through grep, head, tail and wc on its
     way, each after a '|' ('dmesg | grep wifi', 'ls | tail -n 3', 'cat x |
@@ -181,45 +180,33 @@ RUNNING A SCRIPT BY ITS NAME
     ('./plot', '/var/bin/plot'). With no card, or one that isn't adopted
     ('man sd'), nothing is looked for and the word is an unknown command.
 
-    The file's first line says what it is. '#!/sys/bin/lua' (spaces or tabs
-    may follow the '#!' and the path, and the line may end in CR LF) is a
-    Lua script: 'plot data.csv 10' runs 'lua /var/bin/plot data.csv 10', so
-    '&', 'time', 'watch' and '>' work as they do for 'lua'. The line may
-    give -p or -s, -m <size> and -f too, as 'lua' takes them:
-    '#!/sys/bin/lua -m 4M' runs 'lua -m 4M <file>'. A file with no '#!' line
-    is a shell script, run as 'sh <file>', and takes no words after its
-    name. Any other '#!' line ('#!/usr/bin/env lua', another option, a line
-    over 64 bytes) is refused: "plot: unknown interpreter '/usr/bin/env lua'
-    (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)". A Lua file
-    without the line is a shell script, whatever its name ends in. The file
-    must be readable and marked to run for whoever runs it ('chmod +x
-    <file>': a new file isn't), as 'lua <file>' and 'sh <file>' need.
-
-    An image without Lua ('man lua') runs no Lua script and says so.
+    A file with no '#!' line is a shell script, run as 'sh <file>', and takes
+    no words after its name. One whose first line begins with '#!' is
+    refused: "plot: unknown interpreter '/usr/bin/env lua'", and with
+    '#!/sys/bin/lua' (spaces or tabs may follow the '#!') "plot: a Lua
+    script, and this image has no Lua": 'lua <file>' starts it ('man lua').
+    The file must be readable and marked to run for whoever runs it ('chmod
+    +x <file>': a new file isn't), as 'sh <file>' needs.
 
     In an image with native programs, a compiled one runs by its name in
-    the same way ('man native'): with words, and after a '|' as a Lua script.
+    the same way ('man native'): with words, and after a '|'.
 
     A name is looked for at the start of a line, also after 'time' or 'watch'
-    and with a '&' or a '>'; after a '|' too, where a Lua script reads the
-    pipe as 'lua' does ('dmesg | plot') and a shell script is refused, as
-    'sh' is; and in the lines of an 'sh' script, as the shell that runs it
-    (a Lua script may take words and follow a '|', a shell script neither).
-    A script's name is looked up when it is checked, before it runs. 'cron
-    add' takes no name: it wants the long form ('lua <file>', 'sh <file>').
-    'man lua' and 'man sh' have the rest, an app of several files
-    (/var/apps, ~/apps and a launcher) and your own modules in ~/lib among
-    them.
+    and with a '&' or a '>'; after a '|' too, where a program reads the pipe
+    ('dmesg | plot') and a shell script is refused, as 'sh' is; and in the
+    lines of an 'sh' script, as the shell that runs it. A script's name is
+    looked up when it is checked, before it runs. 'cron add' takes no name:
+    it wants the long form ('sh <file>', 'native <file>'). 'man sh' and 'man
+    native' have the rest.
 
     'which <name>' says what a name runs, and why a script that is there may
     not run for you. Tab on the first word completes the built-ins and the
-    names of the scripts you may run (marked to run for you; a Lua script
-    only if Lua's gate lets you start it), and after a Lua script's name,
-    file names, as after 'lua'; after a '|' it offers the Lua scripts. It
-    reads at most 64 matching names out of the first 256 entries of each
-    directory (Tab: 16 names in all, and it lists "more" when there are
-    others) and never mounts a card. 'help'
-    ends with the same names under "apps:".
+    names of the scripts and programs you may run (marked to run for you),
+    and after a program's name, file names; after a '|' it offers the
+    programs. It reads at most 64 matching names out of the first 256 entries
+    of each directory (Tab: 16 names in all, and it lists "more" when there
+    are others) and never mounts a card. 'help' ends with the same names
+    under "apps:".
 
 SEVERAL COMMANDS IN A LINE
     'a; b' runs a, then b. 'a && b' runs b only if a succeeded, 'a || b'
@@ -271,14 +258,14 @@ QUOTING
     ", \\ is a \ and '$?' is a number (above). Outside quotes a backslash
     takes the next character as it is ('a\ b' is one word). The quotes
     themselves don't reach the command: 'echo "a   b"' prints "a   b". The
-    commands that take paths (ls, cd, cat, cp, mv, rm, mkdir, edit, more,
-    lua) get each word whole, so a quoted path is one argument however many
+    commands that take paths (ls, cd, cat, cp, mv, rm, mkdir, more)
+    get each word whole, so a quoted path is one argument however many
     spaces it holds, and 'cd a b' is two (a usage error).
 
     A path that ends in '/' means a directory, as on Linux: 'cp notes backup/'
     and 'cat notes/' are refused when backup and notes are files ('not a
     directory'), and nothing is written by '> log/'. A '/.' or '/..' at the
-    end means the same. 'gzip', 'tar', 'unzip', 'pkg', 'make', 'python',
+    end means the same. 'gzip', 'tar', 'unzip', 'pkg', 'make',
     'native', a cron task's script, scp and sftp don't look at this.
 
     A '..' is followed as on Linux: what stands left of it must be a
@@ -344,16 +331,15 @@ PATTERNS
         fetch 'https://example.com/?q=1'
 
     A pattern that matches nothing is passed on as typed: 'echo what?' prints
-    what?, and a file command refuses it: 'cat: *.log: no such file'. 'watch'
-    and 'cron add' keep it as typed and look it up at each run (but the file
-    after cron's 'lua', 'sh' and 'native' is typed whole). '?' alone as the
-    command is help.
+    what?, and a file command refuses it: 'cat: *.log: no such file'. 'cron
+    add' keeps it as typed and looks it up at each run (but the file after
+    cron's 'sh' and 'native' is typed whole). '?' alone as the command
+    is help.
 
     A match that starts with '-' or is all digits gets './' in front, so it is
-    never taken as an option or a count. The file of '>', '>>' and '| tee',
-    tar's archive, tar's '-C' directory and the last path of cp and mv must
-    match one name; several refuse the line ('ambiguous redirect: o*'). 'rm *'
-    doesn't ask.
+    never taken as an option or a count. The file of '>', '>>' and '| tee'
+    and the last path of cp and mv must match one name; several refuse the
+    line ('ambiguous redirect: o*'). 'rm *' doesn't ask.
 
     A line reads at most 1024 directory entries, and expands to at most 256
     words and 8 KB of names. Past that, or when the card can't be read, a

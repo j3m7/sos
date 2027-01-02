@@ -336,7 +336,6 @@ void files_home_dir(uint16_t uid, const char *name, char *out, size_t cap) {
 // motd_show() (files/motd.h; test_motd.c tests it).
 void motd_show(shell_t *sh) { shell_printf(sh, "(motd)\n"); }
 void sftp_fs_set_change_hook(sftp_fs_change_fn fn) { (void)fn; }
-void script_host_forget(shell_t *sh) { (void)sh; }
 void native_forget(shell_t *sh) { (void)sh; }
 // Each session's shell is on the heap (HEAP_SHELL): calloc, so ASan sees leaks and overruns.
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }

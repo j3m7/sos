@@ -9,8 +9,7 @@ DESCRIPTION
     unless -p gives err, warning, notice, info or debug. The line says which
     shell it came from: 'logger (console): ...' or 'logger (ssh <name>): ...',
     the name as 'who' shows it. At most 10 a second from all shells
-    together; beyond that it says the message wasn't logged. Lua scripts log
-    the same way with sos.log().
+    together; beyond that it says the message wasn't logged.
 
     Quote a message that holds an apostrophe, one of | > < & ; (an '->' too)
     or repeated spaces: logger "it's 40 -> 41" (QUOTING in 'man intro').

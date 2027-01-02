@@ -133,7 +133,7 @@ in the words given, and the run counts it without failing (§9.3).
 
 | What | Who shares it | A second one |
 |---|---|---|
-| The large-job slot (`files/bigjob.h`) | `tar` in both directions, `gzip`, `gunzip`, `zcat`, `unzip`, `fetch`, `man install`, `mail send`: one on the board | is refused as busy |
+| The large-job slot (`files/bigjob.h`) | `tar` in both directions, `gzip`, `gunzip`, `zcat`, `unzip`, `fetch`, `mail send`: one on the board | is refused as busy |
 | Core 1 | a Lua script or a card job | a script is refused; so is a `cron` entry that starts one: it isn't kept for later |
 | Mail | a mail command while it works on an account: one on the board, and a sync may take 15 minutes. The mail reader holds nothing while it waits for a key, `mail list` holds nothing, nor does a `mail send` question left open | is refused as busy; in the reader, the key says so |
 | People's TLS connections | `fetch`, `http`, `sos.http`, mail, `tls roots add`: two | "too many HTTP requests at once" |

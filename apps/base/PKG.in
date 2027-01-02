@@ -1,9 +1,9 @@
 name: base
-version: 1.1.0
-about: less, edit, man and watch: a pager, an editor, the manual, a repeated command
+version: 1.2.0
+about: less, edit, man, watch and pkg
 needs: libc >= 1.0, libscreen >= 1.2
 board: psram
-bin: less sdk/out/base/less edit sdk/out/base/edit man sdk/out/base/man watch sdk/out/base/watch
-tree: sdk/out/card/licences
-source: apps/base apps/base/README.md=README.md LICENSE sdk/view/libscreen.h src/edit/taskscreen_abi.h src/files/openfiles_abi.h src/native/abi.h src/net/progconn_abi.h src/man/man_topic.c src/man/man_topic.h src/shell/termtext.c src/shell/termtext.h src/core/utf8cut.h
+bin: less sdk/out/base/less edit sdk/out/base/edit man sdk/out/base/man watch sdk/out/base/watch pkg sdk/out/base/pkg
+tree: sdk/out/card/licences-pkg
+source: apps/base apps/base/README.md=README.md LICENSE sdk/view/libscreen.h apps/http/conn.c apps/http/conn.h apps/http/pico/time.h apps/tar/card.c apps/tar/host.c apps/tar/host.h apps/tar/pico/rand.h apps/tar/pico/stdlib.h src/core/cardpaths.h src/core/core1.h src/core/core1_box.h src/core/core1_mem.h src/core/core1_mpu.h src/core/core1_places.h src/core/core1_regions.h src/core/core1_stoprule.h src/core/core1_user.h src/core/fault.h src/core/fault_rule.h src/core/heap.h src/core/heaptag.h src/core/log.h src/core/loopwake.h src/core/memlimit.h src/core/meter.h src/core/siphash.h src/core/utf8cut.h src/core/wdog.h src/edit/taskscreen_abi.h src/files/bigjob.h src/files/extract_card.h src/files/files.h src/files/gz.c src/files/gz.h src/files/gzw.c src/files/gzw.h src/files/holds.h src/files/openfiles_abi.h src/files/partname.h src/files/path.c src/files/path.h src/files/samepath.h src/files/sdcard.h src/files/sdfail.h src/files/sdstat.h src/files/tar_parse.c src/files/tar_parse.h src/files/tar_write.c src/files/tar_write.h src/files/tarread.c src/files/tarread.h src/files/unz.c src/files/unz.h src/files/unz_apart.h src/files/vendor_read.h src/files/walk.c src/files/walk.h src/fs/fs.h src/fs/fs_types.h src/native/abi.h src/native/box_check.h src/native/load.c src/native/load.h src/native/load_elf.c src/native/load_elf.h src/native/load_lib.h src/net/http.c src/net/http.h src/net/http_msg.c src/net/http_msg.h src/net/progconn_abi.h src/net/progress.h src/shell/script_opts.c src/shell/script_opts.h src/shell/byname.c src/shell/byname.h src/shell/charwidth.h src/shell/glob.c src/shell/glob.h src/shell/holdbuf.h src/shell/keys.h src/shell/lineedit.h src/shell/pipe.h src/shell/progline.c src/shell/progline.h src/shell/shell.h src/shell/termtext.c src/shell/termtext.h src/shell/words.h src/ssh/ssh_limits.h src/time/timeconv.c src/time/timeconv.h src/time/tzrule.c src/time/tzrule.h src/time/tzshow.c src/time/tzshow.h src/tls/tls.h src/tls/tls_admit.h sdk/out/wolfcrypt/=wolfcrypt
 source-with: cc

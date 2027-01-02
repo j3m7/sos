@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Name lookups through lwIP's resolver, counted (#616, net/dns_stats.h). Every SOS lookup goes
-// through net_resolve(): TLS and plain connections, ping, Lua's sos.net.resolve and NTS
+// through net_resolve(): TLS and plain connections, ping, programs and NTS
 // queries (lwIP's SNTP client resolves on its own and isn't counted).
 
 #ifndef SOS_NET_RESOLVE_H

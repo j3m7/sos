@@ -12,7 +12,7 @@ DESCRIPTION
         kern     boot, resets, faults, the glitch detector, the root secret
         auth     console and SSH logins, passwords, every configuration change
         daemon   Wi-Fi, the SSH server, time, HTTPS, the SD card, the chat
-        user     Lua scripts and 'logger'
+        user     'logger'
         none     messages not tagged with one (there should be none)
 
     The console prints messages as they happen (at the 'console' level, see

@@ -16,6 +16,16 @@ if ! git -C "$(dirname "$pack")" rev-parse 2> /dev/null; then
     echo "skipped: not a git checkout"
     exit 77
 fi
+# Every app's PKG.in is one that pack.py takes, built or not: only `just packages` reads those of the programs in C.
+python3 - "$(dirname "$pack")" << 'EOF'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+sys.dont_write_bytecode = True
+import pack
+for app in sorted(os.listdir(sys.argv[1])):
+    if os.path.exists(os.path.join(sys.argv[1], app, "PKG.in")):
+        pack.recipe(app)
+EOF
 d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 ssh-keygen -q -t ed25519 -N '' -C 'a test' -f "$d/key"
@@ -119,7 +129,7 @@ sed -i 's,^bin: .*,bin: base made/base base.static made/base.static,' "$top/apps
 small base > /dev/null
 [[ $(tar tzf "$d/small/base-1.2.0.tgz" | xargs) == 'apps/base/PKG bin/base bin/base.static' && \
    $(tar xzOf "$d/small/base-1.2.0.tgz" bin/base.static) == another ]]
-for bad in 'base made/base base.static' 'base made/base base made/base' 'a made/base b made/base a made/base' 'a made/base b made/base c made/base d made/base e made/base'; do
+for bad in 'base made/base base.static' 'base made/base base made/base' 'a made/base b made/base a made/base' 'a made/base b made/base c made/base d made/base e made/base f made/base'; do
     sed -i "s,^bin: .*,bin: $bad," "$top/apps/base/PKG.in"
     refused 'bad bin' base
 done

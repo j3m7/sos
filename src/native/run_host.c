@@ -21,6 +21,7 @@
 #include "core/core1_box_chip.h"
 #include "core/core1_mem.h"
 #include "core/core1_places.h"
+#include "core/health.h"
 #include "core/heap.h"
 #include "core/log.h"
 #include "core/loopwake.h"
@@ -45,8 +46,8 @@
 #include "native/codeload.h"
 #include "native/run.h"
 #include "net/progconn.h"
-#include "script/script_opts.h"
-#include "script/script_rights.h"
+#include "shell/script_opts.h"
+#include "shell/script_rights.h"
 #include "shell/progline.h"
 #include "shell/termtext.h"
 #include "time/timesync.h"
@@ -389,10 +390,7 @@ static const char *add_lib(prog_t *p, const fs_cred_t *who, const char *name, co
     snprintf(path, sizeof path, LIB_DIR "%s", name);
     fs_err_t err = fs_open(&lib->file, who, path, FS_O_READ);
     if (err == FS_NOENT) {
-        // libfoo.so.1 is in the package libfoo, libfoo.so.2 in libfoo2 (docs/design/packages.md)
-        const char *end = strstr(name, ".so"), *number = end && !strncmp(end, ".so.", 4) && strcmp(end, ".so.1") != 0 ? end + 4 : "";
-        snprintf(said, sizeof said, "it needs %s, which isn't there ('pkg install %.*s%s')", path, (int)(end ? end - name : (long)strlen(name)), name,
-                 number);
+        snprintf(said, sizeof said, "it needs %s, which isn't there", path);
         return said;
     }
     if (err != FS_OK)
@@ -578,11 +576,12 @@ static void notes_change(void *of, const char *path) {
     shell_log_change_as(p->owner, SHELL_UID_ROOT, "native: %.60s: asks to change %s%.100s", p->desc, more, path);
 }
 
-// The calls say only EBUSY of it: whose directory it is isn't every program's to know.
+// The calls say only EBUSY of it: whose directory it is isn't every program's to know. A program of root's isn't held up by what
+// other users' shells work in, or anybody could keep root's `pkg` from updating a package.
 static bool somebody_works_in(void *of, const char *path) {
     const prog_t *p = of;
     const char *who;
-    return rm_cwd_used(p->calls->who, NULL, path, &who) != NULL;
+    return rm_cwd_used_by_others(p->calls->who, path, &who) != NULL;
 }
 
 // argv[0] is the program as `native` was given it (by name: its whole path), `path` the same resolved.
@@ -849,7 +848,7 @@ static const char *call_name(prog_t *p) {
         [SOS_CALL_SCREEN_DRAW] = "screen draw", [SOS_CALL_SCREEN_KEY] = "screen key",
         [SOS_CALL_SCREEN_CLOSE] = "screen close", [SOS_CALL_CONNECT] = "connect", [SOS_CALL_START_TLS] = "start tls",
         [SOS_CALL_CONN_INFO] = "conn info", [SOS_CALL_POLL] = "poll", [SOS_CALL_SECRET_SEND] = "secret send",
-        [SOS_CALL_RANDOM] = "random",
+        [SOS_CALL_RANDOM] = "random", [SOS_CALL_RANDOM_KEY] = "random key",
     };
     if (p->req.number == SOS_CALL_READ && p->req.arg[0] == 0)
         return "input";
@@ -965,9 +964,9 @@ static int32_t open_secret(void *of, const char *name, const char *host, uint16_
 
 // The calls on connections; false: not one. One that waits stays the request being served.
 static bool serve_conns(prog_t *p) {
-    if (p->req.number == SOS_CALL_RANDOM) {
+    if (p->req.number == SOS_CALL_RANDOM || p->req.number == SOS_CALL_RANDOM_KEY) {
         uint32_t n = p->req.arg[0] < SOS_RANDOM_MAX ? p->req.arg[0] : SOS_RANDOM_MAX;
-        bool ok = random_bytes(NULL, p->aside->data, n);
+        bool ok = (p->req.number == SOS_CALL_RANDOM || !health_keys_ready(HEALTH_GATE_KEYS)) && random_bytes(NULL, p->aside->data, n);
         answered(p, ok ? (int32_t)n : -SOS_EIO, ok ? n : 0);
         return true;
     }

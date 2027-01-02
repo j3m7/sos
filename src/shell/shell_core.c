@@ -1579,26 +1579,28 @@ static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc
 
 // shell_execute() found no command named argv[0]: run it as a script found by that name, if there
 // is one. False when there is none (the caller says "unknown command"); true when it ran, or when
-// it was refused after saying why. The line becomes `lua <options> <path> <words>`, with
-// the options of the script's first line (-p or -s, -m <size>, -f), `native <path> <words>` or `sh <path>`, and goes
+// it was refused after saying why. The line becomes `native <path> <words>` or `sh <path>`, and goes
 // through shell_execute() again, so every rule of those commands holds. Its own frame, entered
 // only for a word no table knows: the rewritten words are not on the stack of every command's
-// start (#918). The words the long form adds are one, and the options' four at most.
+// start (#918).
 static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **argv) {
     if (argc < 1 || !argv[0])
         return false;
     char path[BYNAME_PATH_MAX];
-    script_opts_t opts;
-    byname_kind_t kind = byname_look(sh, argc, argv, path, sizeof(path), &opts);
+    byname_kind_t kind = byname_look(sh, argc, argv, path, sizeof(path), NULL);
     if (kind == BYNAME_NOT)
         return false;
     if (kind == BYNAME_REFUSED)
         return true;
+    if (kind == BYNAME_LUA) {
+        shell_eprintf(sh, "%.32s: a Lua script, and " NO_LUA "\n", argv[0]);
+        shell_job_failed(sh);
+        return true;
+    }
     char runner[8];
     snprintf(runner, sizeof(runner), "%s", byname_runner(kind));
-    char dash_pool[] = "-p", dash_m[] = "-m", dash_f[] = "-f", limit[12];
     // The handlers keep none of the words: gone after the start.
-    char **v = (char **)heap_alloc(HEAP_SHELL, ((size_t)argc + 6) * sizeof(*v));
+    char **v = (char **)heap_alloc(HEAP_SHELL, ((size_t)argc + 2) * sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%.32s: out of memory\n", argv[0]);
         shell_job_failed(sh);
@@ -1606,17 +1608,6 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     }
     int n = 0;
     v[n++] = runner;
-    if (kind == BYNAME_LUA && (opts.psram || opts.sram)) {
-        dash_pool[1] = opts.psram ? 'p' : 's';
-        v[n++] = dash_pool;
-    }
-    if (kind == BYNAME_LUA && opts.limit) {
-        snprintf(limit, sizeof(limit), "%lu", (unsigned long)opts.limit);
-        v[n++] = dash_m;
-        v[n++] = limit;
-    }
-    if (kind == BYNAME_LUA && opts.fast)
-        v[n++] = dash_f;
     v[n++] = path;
     if (byname_is_app(kind)) {                  // a shell script has been told it takes no words
         for (int i = 1; i < argc; i++)
@@ -1626,11 +1617,8 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     sh->by_name = kind == BYNAME_NATIVE;        // for native_command() in this one call: files/maystart.h
     bool known = shell_execute(sh, n, v);
     sh->by_name = false;                        // refused before it got there: not the next line's
-    if (!known) {                               // a build without Lua or native programs
-        if (kind == BYNAME_LUA)
-            shell_eprintf(sh, "%.32s: a Lua script, and " NO_LUA "\n", argv[0]);
-        else
-            shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
+    if (!known) {                               // a build without native programs
+        shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
         shell_job_failed(sh);
     }
     heap_release(HEAP_SHELL, (void *)v);
@@ -1665,8 +1653,6 @@ __attribute__((weak)) size_t shell_byname_names(shell_t *sh, const char *prefix,
 }
 
 bool shell_is_builtin(const char *name) {
-    if (byname_package(name))           // `man` has an entry, for `man install`
-        return false;
     for (const shell_cmd_t *const *t = shell_all_tables(); t && *t; t++)
         for (const shell_cmd_t *c = *t; c->name; c++)
             if (!strcmp(c->name, name))
@@ -1725,7 +1711,7 @@ const char *shell_capture_refused(shell_t *sh, const words_t *w) {
         // All the tables, whatever the console's lock: watch goes on behind it (#701).
         if (!name || !prompt_only(flags_in(shell_all_tables(), name), w->v + i))
             continue;
-        if (!strcmp(name, "more") || !strcmp(name, "man"))     // captured, they print the text
+        if (!strcmp(name, "more"))          // captured, it prints the text
             continue;
         if (!strcmp(name, "jobs") && !w->v[i + 1])  // the plain list only reads the table
             continue;
@@ -1770,19 +1756,6 @@ static void capture_unask(shell_t *sh) {
     sh->job.pipe.capturing = true;
     unask_aside(sh);
     sh->job.pipe.capturing = capturing;
-}
-
-void shell_words_alias(words_t *w) {
-    if (byname_package("less"))         // a program of its own
-        return;
-    for (int i = 0; i < w->n; i++)
-#if SOS_HAVE_FILES
-        if ((i == 0 || word_kind(w, i - 1) == WORD_PIPE) && word_kind(w, i) == WORD_PLAIN
-#else // no `more` command with no card: only the pager after a pipe (`less x` is unknown)
-        if (i > 0 && word_kind(w, i - 1) == WORD_PIPE && word_kind(w, i) == WORD_PLAIN
-#endif
-                && w->v[i] && !strcmp(w->v[i], "less"))
-            memcpy(w->v[i], "more", 4);         // the same length: the word's own bytes
 }
 
 // The caller's job, put aside while a capture's entry or step runs (and put back after), so that
@@ -1945,7 +1918,6 @@ const char *shell_capture_start(shell_t *sh, char *line, size_t size, size_t cap
     const char *why = words_split(line, &w);
     if (why)
         return why;
-    shell_words_alias(&w);
     int argc = 0;
     while (argc < w.n && w.v[argc])
         argc++;
@@ -2560,11 +2532,7 @@ bool shell_line_goes_on(shell_t *sh, bool cancel) {
 static void bg_unask(shell_t *sh, shell_bg_t *e);
 
 static void say_unknown(shell_t *sh, const char *name, void (*say)(shell_t *, const char *, ...) __attribute__((format(printf, 2, 3)))) {
-    const char *left_out = byname_left_out(name), *package = byname_package(name);
-    if (package)
-        say(sh, BYNAME_NOW_PROGRAM "\n", name, package);
-    else
-        say(sh, "%s: unknown command (%s)\n", name, left_out ? left_out : "try 'help'");
+    say(sh, "%s: unknown command (try 'help')\n", name);
 }
 
 static void no_command(shell_t *sh, const char *name) {
@@ -2969,8 +2937,6 @@ static void run_part(shell_t *sh, char *cmd, bool elevated) {
         w.v[--w.n] = NULL;
     }
     bool timed = !why && time_prefix(sh, time_typed, &w);
-    if (!why)
-        shell_words_alias(&w);
     if (timed && (!w.v[0] || (word_kind(&w, 0) == WORD_PLAIN && !strcmp(w.v[0], "time")))) {
         shell_eprintf(sh, "usage: time <command line>\n");    // `time | x`, `time time x`
         line_wrong(sh);
@@ -4983,12 +4949,7 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
         return NULL;
     if (!sh && byname_is_system_path(name))         // cron's, which looks at the file itself
         return NULL;
-    const char *left_out = byname_left_out(name), *package = byname_package(name);
-    if (package) {
-        snprintf(why, size, BYNAME_NOW_PROGRAM, name, package);
-        return why;
-    }
-    snprintf(why, size, "%.32s%s%s%s%s", name, UNKNOWN, left_out ? " (" : "", left_out ? left_out : "", left_out ? ")" : "");
+    snprintf(why, size, "%.32s%s", name, UNKNOWN);
     return why;
 }
 
@@ -5061,7 +5022,6 @@ static const char *sub_check_part(shell_t *sh, unsigned granted, bool cwd_unsure
     const char *bad = words_split(text, &w);
     if (bad)
         return bad;
-    shell_words_alias(&w);
     if (amp && w.n > 0 && word_kind(&w, w.n - 1) == WORD_PLAIN && w.v[w.n - 1] &&
         !strcmp(w.v[w.n - 1], "&")) {
         snprintf(why, size, "& runs a line in the background only at the prompt (run the "
@@ -5134,7 +5094,6 @@ unsigned shell_line_unknown_words(const char *line, char *word, size_t size) {
         words_t w;
         if (words_split(text, &w))
             return 0;
-        shell_words_alias(&w);
         for (int i = 0; i < w.n; i++) {
             const char *name = w.v[i];
             if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) ||
@@ -5281,8 +5240,6 @@ static shell_sub_result_t sub_part_start(shell_t *sh, shell_sub_t *s) {
     const bool numbered = strstr(s->line, "$?");
     const char *why = words_put_status(s->line, SIZE_MAX, sizeof(s->line), s->last) ? words_split(s->line, &w) : NO_ROOM_STATUS;
     const bool wrong = why;
-    if (!why)
-        shell_words_alias(&w);
     int argc = 0;
     while (!why && argc < w.n && w.v[argc])
         argc++;

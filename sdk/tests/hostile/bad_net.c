@@ -36,6 +36,7 @@ int main(int argc, char **argv) {
         want(SOS_CALL_CONN_INFO, SOS_CONN_FIRST, (int)AT[i], 300, -SOS_EFAULT);
         want(SOS_CALL_POLL, (int)AT[i], 2, 0, -SOS_EFAULT);
         want(SOS_CALL_RANDOM, (int)AT[i], 32, 0, -SOS_EFAULT);
+        want(SOS_CALL_RANDOM_KEY, (int)AT[i], 32, 0, -SOS_EFAULT);
     }
     want(SOS_CALL_POLL, (int)l, 0, 0, -SOS_EINVAL);
     want(SOS_CALL_POLL, (int)l, SOS_POLL_MAX + 1, 0, -SOS_EINVAL);

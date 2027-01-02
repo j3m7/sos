@@ -12,9 +12,9 @@
   ([design/sd-vendor.md](design/sd-vendor.md))
 - [lwext4](https://github.com/gkostka/lwext4) for the card's file system, ext4, copied into
   `lib/lwext4` with SOS's changes ([design/ext4.md](design/ext4.md))
-- [Lua](https://www.lua.org) 5.5 for scripts
+- [Lua](https://www.lua.org) 5.5, for the program `lua` (`apps/lua`)
 - [MicroPython](https://github.com/micropython/micropython) 1.29, copied into `lib/micropython`
-  with SOS's changes; only the host tests build it so far
+  with SOS's changes; nothing builds it for now
   ([design/micropython.md](design/micropython.md))
 - lwIP and the CYW43 Wi-Fi driver, from the Pico SDK
 - SSH server glue in `src/ssh/`, derived from [pico-sshd](https://github.com/tjko/pico-sshd)
@@ -173,8 +173,7 @@ Every build records two things in the image, both from git at build time
 
 `version` prints both, as `SOS v0.3.0 (c5cecd6d7a43)` or `SOS v0.3.0-14-gc5cecd6d7a43
 (c5cecd6d7a43)`; before any tag only the commit, `SOS c5cecd6d7a43`. The shell greeting and
-the log's boot line say the same. In Lua, `sos.version()` has `firmware` (the commit),
-`describe`, and `tag` and `since_tag` once there is a tag. A build needs the tags fetched to
+the log's boot line say the same. A build needs the tags fetched to
 see them: a shallow clone without tags gets the bare commit.
 
 How a release is made, and how to seal one for a board with secure boot:
@@ -190,34 +189,18 @@ Which number a release bumps:
 
 ### Build features
 
-Four parts of SOS can be left out of the image at compile time
+Three parts of SOS can be left out of the image at compile time
 ([design/build-targets.md](design/build-targets.md) §4). Each is a plain CMake option, on by
-default but `LUA` (and `NATIVE` on the Pico Plus 2 W with a card only):
+default (`NATIVE` on the Pico Plus 2 W with a card only):
 
 | Option | What it is |
 |---|---|
-| `SOS_FEATURE_LUA` | Lua scripts on core 1, `lua`: off by default, see below |
 | `SOS_FEATURE_HTTPD` | the web server, `httpd` ([design/httpd.md](design/httpd.md)) |
 | `SOS_FEATURE_WIREGUARD` | the WireGuard tunnel, `wg` ([design/wireguard.md](design/wireguard.md)) |
 | `SOS_FEATURE_NATIVE` | programs compiled from C, `native` ([design/native.md](design/native.md) §12): the Pico Plus 2 W with a card only, refused elsewhere |
 
-**Lua and Python:** both are to become programs of their own on the Pico Plus 2 W, and neither board's image has them by
-default. The Pico 2 W runs no programs, and its image doesn't keep Lua. Without Lua an image of the Pico Plus 2 W is
-265 KB and 2.2 KB of SRAM smaller, one of the Pico 2 W 273 KB and 4.6 KB (Release). What stops: `lua`, the
-apps in Lua (`web`, `vlm`, `foil`, `geom`, `airfoils`, `vpnconf`), `lua` entries of `cron`, and `/var/lua/autorun.lua` after boot;
-nothing on the card changes. Programs in C, `sh`, `make`, `watch` and `httpd` need neither. To have them:
-
-```sh
-cmake --preset release -DSOS_FEATURE_LUA=ON                                   # a Pico 2 W with Lua
-cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON                            # a Pico Plus 2 W with Lua
-cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON -DSOS_FEATURE_PYTHON=ON    # with both
-cmake --build --preset plus2w-release                                         # or --preset release
-```
-
-A build directory from before 2027-01-01 keeps Lua on, until it is configured with `-DSOS_FEATURE_LUA=OFF` or made again.
-
-One more is off by default, and only for the Pico Plus 2 W: `SOS_FEATURE_PYTHON`, Python scripts,
-`python` ([design/micropython.md](design/micropython.md) §7), which also needs `SOS_FEATURE_LUA`.
+**Lua and Python** aren't in the firmware since 2027-01-01. Lua is a program of the Pico Plus 2 W ([apps/lua](../apps/lua/README.md)); Python is to
+become one ([#2204](https://github.com/j3m7/sos/issues/2204)).
 
 Three parts are on in the release presets (`release`, `plus2w-release`, `pico2w-none-release`, `plus2w-none-release`) and
 off elsewhere. `-D<option>=OFF` after the preset leaves one out:
@@ -234,42 +217,32 @@ A build directory from before 2027-01-01 keeps all three off, and `just build` d
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
 
-**Only the programs, without the commands they replace:** `tar`, `unzip`, `gzip`, `gunzip`, `zcat`, `less`, `edit`, `man`, `watch` and `http` are in the firmware and
-are also programs that a Pico Plus 2 W starts from the card. The built-in ones come first, so the programs are only used in
-a build that leaves those out. `SOS_FEATURE_PROGRAMS_ONLY` is that build. It is there to try the programs before the built-in
-commands go, off by default and in no preset, and needs `SOS_FEATURE_NATIVE`:
-
-```sh
-cmake --preset plus2w-release -DSOS_FEATURE_PROGRAMS_ONLY=ON
-cmake --build --preset plus2w-release
-```
-
-The programs are in the packages `tar` (`tar`, `unzip`), `base` (`less`, `edit`, `man`, `watch`), `gzip` (`gzip`, `gunzip`, `zcat`) and `http`, which aren't published yet.
-Install them first, then flash, and the board is never without an editor. Make them on a PC and install them from the card:
+**Commands that are programs:** `tar`, `unzip`, `gzip`, `gunzip`, `zcat`, `less`, `edit`, `man`, `watch`, `pkg` and `http` aren't in the firmware of either board. They are programs that a
+Pico Plus 2 W starts from the card ([files.md](files.md#commands-that-are-programs)), in the packages `tar` (`tar`, `unzip`), `gzip` (`gzip`, `gunzip`, `zcat`), `base` (`less`, `edit`,
+`man`, `watch`, `pkg`) and `http`, which aren't published yet. Make them on a PC and install them from the card. Do it before you flash an image without the
+commands, and the board is never without an editor. `pkg` itself is one file that needs no library and no other program: copy it first,
+and it installs the rest, `base` with itself among them:
 
 ```sh
 just packages                                         # on the PC: apps/out/<name>-<version>.tgz, not signed
 scp apps/out/{libc,libcompress,libscreen,tar,gzip,base,http}-*[0-9].tgz <user>@<board>:        # without the -source ones
+scp sdk/out/base/pkg root@<board>:/var/bin/pkg        # or into your home, and there: sudo cp pkg /var/bin/pkg
 ```
 
 ```
-sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz gzip-<version>.tgz base-<version>.tgz http-<version>.tgz
+sudo chmod 755 /var/bin/pkg
+sudo /var/bin/pkg install -f --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz gzip-<version>.tgz base-<version>.tgz http-<version>.tgz
 ```
 
-`pkg` says of each of these commands that the built-in command comes first, until a firmware without it. Then flash the image. A firmware from
-before 1 January 2027 has a `pkg` that refuses these names, and one from before `watch` was a program refuses `base` 1.1.0 and later:
-there, flash first and install then.
+`-f` lets `base` replace the copied file, which is no package's until then. The path is for a firmware that still has a `pkg` of its own: its
+name would start that one, which refuses `base`. Later `sudo pkg update` and `sudo pkg install` do.
 
-What is different in such a build:
-
-- A name whose program isn't installed says which package has it: `less is a program now: sudo pkg install base`. `which` says it too.
-- `more` and `<command> | more` stay, and so does `man install`, which fetches the manual's pages for any user.
+- A name whose program isn't installed is an unknown command, as is each of them on a Pico 2 W.
+- `more` and `<command> | more` stay.
 - **Scheduled lines** from before that use one of these names don't run any more (a line `sh <file>` does: its script may use
-  them, and starts the programs). They stay in the table, `cron` shows
-  each as refused, and the log says so when the table is read and at each run. Once the package is installed, remove the entry and
-  add it again: `cron add` then writes the program's path into it.
-- The boot script is a Lua script and can't run a command line, so nothing changes for it.
-- `mem limit tar` and `mem limit edit` are still there and change nothing: a program has memory of its own.
+  them, and starts the programs). They aren't loaded and stay
+  in the file: root's `cron` shows each as "not loaded", and the log says so when the table is read. Once the package is installed,
+  remove the line and add it again: `cron add` then writes the program's path into it.
 
 `SOS_FAST_FLASH` isn't a feature but how the Pico Plus 2 W reads its flash: at half the system clock, on by
 default ([design/clocks.md](design/clocks.md) §10). `-DSOS_FAST_FLASH=OFF` goes back to the boot ROM's slower
@@ -277,7 +250,7 @@ way. The Pico 2 W always has that one.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager, and, without `SOS_FEATURE_PROGRAMS_ONLY`, the editor, `man`, `watch`, `tar`, `unzip`, `gzip` and the command `http`.
+commands, `who`/`wall`/`chat`, and the pager `more`.
 Nothing else needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 
@@ -318,14 +291,13 @@ VSYS pin (GPIO43) ([design/board-plus2w.md](design/board-plus2w.md)). `just buil
 builds any preset in its own directory (`just build plus2w-release` gives
 `build-plus2w-release/sos.bin`).
 
-On the board, `version` and `health` show the features line (`features: HTTPD WIREGUARD AP FORWARD (off: LUA NATIVE PYTHON)` on a Pico 2 W, release preset), and
-Lua scripts read it with `sos.features()`. `help` and Tab list only what the image has; a command
+On the board, `version` and `health` show the features line (`features: HTTPD WIREGUARD AP FORWARD (off: NATIVE)` on a Pico 2 W, release preset). `help` and Tab list only what the image has; a command
 left out answers as any unknown command does.
 
 `just features` builds every combination worth checking into `build-features/<name>` and prints
 the sizes; any warning fails it. Besides the debug preset as it is and with each option that is on by default turned off, it builds `release` and
 `minsize` (those presets; `minsize` with the test commands too), the Plus 2 W's two presets, the burn image and Debug images with the
-permanent commands (built only). `just features-fast` builds eight of them (`full`, `lua-release`,
+permanent commands (built only). `just features-fast` builds seven of them (`full`,
 `plus2w`, `full-test` for the code only the test commands compile, the optimised
 `release`, `minsize` and `plus2w-release`, and `pico2w-none`: without a card most of `src/files/` isn't in
 the image, and a call into that code from elsewhere fails only there): `just pr-ready` runs it when firmware changed. CI builds every combination on each pull request
@@ -486,8 +458,7 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
 - **Shell:** the line and its output (`shell_line`, with the commands faked), line editing and
   its renderer (`lineedit`, `lineedit_render`), words and quoting (`words`), pipes and
   pipe readers (`pipe`), terminal keys (`keys`), character widths (`charwidth`), the terminal
-  filter (`termtext`), the console login (`login`), the pager (`pager`) and `man` topics
-  (`man_topic`).
+  filter (`termtext`), the console login (`login`), and the pager (`pager`).
 - **Editor and messages:** `editor`; `wall`, `chat` and `who` (`chat`).
 - **SSH:** the session ring buffer (`ringbuffer`, against a reference model), detached sessions
   (`ssh_detach`), SFTP (`sftp_fs`), the host key (`hostkey`), and wolfSSH
@@ -517,8 +488,6 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
   that yield (`tls_yield`), HTTP messages (`http_msg`, including corrupted responses fed in
   random pieces), ping (`ping_msg`), Wi-Fi network names and choice (`wifi_names`,
   `wifi_pick`).
-- **Lua:** `script_codec`, `lua_date`, `script_hash`, `lua_info`, `lua_json`, `lua_complete` and
-  `lua_stdin`.
 - **Mail:** the IMAP parser and command builder (`imap`; host-only code).
 
 `tests/test.h` is a minimal harness; add a suite as `tests/test_<name>.c` and register it in
@@ -529,12 +498,7 @@ those: a slow suite can be split into several ctest cases that way.
 
 Host tests use the host's C library, so they can't catch a difference in the board's. In
 particular, on the board SOS's own code gets the Pico SDK's lightweight `snprintf`, which
-prints doubles with about 10 digits. The Lua sources get the C library's instead, through
-`-Dsnprintf=sos_lua_snprintf` in `CMakeLists.txt`. An SOS file whose output must match Lua's
-number text (`tostring`) gets that text from Lua (`lua_numbertocstring()`), as
-`src/lua/lua_json.c` does. Such a file also needs a check on the board against `tostring`: the
-host tests pass either way.
-
+prints doubles with about 10 digits. 
 ### Hardware tests
 
 Hardware tests run against a board that is flashed with SOS and on the network:

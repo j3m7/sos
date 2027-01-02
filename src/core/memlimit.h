@@ -22,14 +22,11 @@
 #include <stdint.h>
 
 typedef enum {
-    MEMLIMIT_LUA,           // bytes a script may allocate (script_job.mem_limit)
-    MEMLIMIT_LUA_PSRAM,     // the same for a script in PSRAM (psram.md §6)
     MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/extract.h), a multiple of 512
     MEMLIMIT_GZIP_WINDOW,   // deflate's window in bytes, a power of two (files/gzw.c)
     MEMLIMIT_GZIP_MEM,      // deflate's memLevel, 1 to 9 (files/gzw.c)
     MEMLIMIT_EXT4_CACHE,    // lwext4's cache threshold in blocks, read at mount (fs/ext4_card.c)
     MEMLIMIT_EXT4_BUDGET,   // bytes lwext4 may hold (fs/ext4_mem.h), set at mount
-    MEMLIMIT_EDIT_TEXT,     // bytes of text the editor may hold (edit/editor.h), read at its open
     MEMLIMIT_COUNT
 } memlimit_t;
 
@@ -39,16 +36,9 @@ typedef enum {
 #define MEMLIMIT_EXT4_CACHE_SMALL     8u
 #define MEMLIMIT_EXT4_BUDGET_SMALL    (64u * 1024u)
 
-// In SRAM. On the Plus 2 W this is an arena taken whole (docs/design/lua-arena.md §5.2): 128 KB
-// wouldn't start beside three SSH sessions; and scripts go to PSRAM there unless `lua -s`.
-#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
-#define MEMLIMIT_LUA_DEFAULT          (64u * 1024u)
-#else
-#define MEMLIMIT_LUA_DEFAULT          (128u * 1024u)
-#endif
+// The sizes that -m takes, a script's and a native program's (shell/script_opts.h).
 #define MEMLIMIT_LUA_MIN              (16u * 1024u)
 #define MEMLIMIT_LUA_MAX              (8u * 1024u * 1024u)
-#define MEMLIMIT_LUA_PSRAM_DEFAULT    (2u * 1024u * 1024u)  // the user's pick from #1169 (§8.1)
 #define MEMLIMIT_TAR_PATHS_STEP       512u        // tar's hash block (4 KB of hashes)
 // Per board (#1171): the Pico 2 W keeps 4,096 (32 KB of SRAM while a run lasts); on the Plus 2 W
 // the blocks are HEAP_BULK, in PSRAM, and 16,384 (128 KB of PSRAM) is the user's pick from dev-3's
@@ -84,25 +74,14 @@ typedef enum {
 #define MEMLIMIT_EXT4_CACHE_MAX       256u
 #define MEMLIMIT_EXT4_BUDGET_MIN      (32u * 1024u)
 #define MEMLIMIT_EXT4_BUDGET_MAX      (4u * 1024u * 1024u)
-// The editor's text (#1167 put a file's text in the Plus 2 W's pool, by path): 128 KB on every
-// board, the user's pick from dev-3's figures (psram.md §8.1, phase 5): a save of a large file
-// holds the main loop (3.1 s for 1.5 MB), so a larger cap waits for saves in steps. It caps
-// the largest file accepted and the text typed in: an open allocates the file's size plus at most
-// 32 KB of room (fsedit.c), not the limit, so a larger figure costs only for a larger file.
-#define MEMLIMIT_EDIT_TEXT_DEFAULT    (128u * 1024u)
-#define MEMLIMIT_EDIT_TEXT_MIN        (16u * 1024u)
-#define MEMLIMIT_EDIT_TEXT_MAX        (2u * 1024u * 1024u)
 
 static inline uint32_t memlimit_default(memlimit_t id) {
     switch (id) {
-    case MEMLIMIT_LUA:         return MEMLIMIT_LUA_DEFAULT;
-    case MEMLIMIT_LUA_PSRAM:   return MEMLIMIT_LUA_PSRAM_DEFAULT;
     case MEMLIMIT_TAR_PATHS:   return MEMLIMIT_TAR_PATHS_DEFAULT;
     case MEMLIMIT_GZIP_WINDOW: return MEMLIMIT_GZIP_WINDOW_DEFAULT;
     case MEMLIMIT_GZIP_MEM:    return MEMLIMIT_GZIP_MEM_DEFAULT;
     case MEMLIMIT_EXT4_CACHE:  return MEMLIMIT_EXT4_CACHE_DEFAULT;
     case MEMLIMIT_EXT4_BUDGET: return MEMLIMIT_EXT4_BUDGET_DEFAULT;
-    case MEMLIMIT_EDIT_TEXT:   return MEMLIMIT_EDIT_TEXT_DEFAULT;
     default:                   return 0;
     }
 }
@@ -115,7 +94,7 @@ uint32_t memlimit_get(memlimit_t id);
 // What `mem limit` lists and takes.
 typedef struct {
     const char *name;       // as typed: "lua", "lua-psram", "tar", "gzip-window", "gzip-mem",
-                            // "ext4-cache", "ext4-budget", "edit"
+                            // "ext4-cache", "ext4-budget"
     const char *unit;       // "bytes", "paths", "level", "blocks"
     uint32_t def, min, max;
 } memlimit_info_t;

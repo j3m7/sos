@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// The `pkg` command (src/pkg/pkgcmd.c, pkgarea.c, pkgkeys.c) over the file layer's backend in memory, and over ext4
+// The `pkg` command (apps/base/pkg/pkgcmd.c, pkgarea.c, pkgkeys.c) over the file layer's backend in memory, and over ext4
 // as its twin, with a scripted HTTP client. The archives are made and signed here (tests/test_pkg.c holds the
 // signatures to OpenSSH's own). docs/design/packages.md §4 to §7.
 
@@ -15,11 +15,9 @@
 #include <wolfssl/wolfcrypt/sha512.h>
 
 #include "pkg/pkgcmd.h"
-#include "core/health.h"
-#include "core/random.h"
 #include "pkg/opensshkey.h"
+#include "pkg/host.h"
 #include "pkg/pkgpack.h"
-#include "ssh/sshd.h"
 #define HOST_COMMANDS pkg_commands
 #include "core/cardpaths.h"
 #include "files/gz.h"
@@ -32,23 +30,11 @@
 
 // --- the rest of the shell ------------------------------------------------------------------------
 
-bool shell_is_builtin(const char *name) {
-    return !strcmp(name, "ls") || !strcmp(name, "sudo");
-}
+void shell_log_change(const shell_t *s, const char *fmt, ...) { (void)s, (void)fmt; }      // files.c's; pkg has no log
 
 void shell_refuse_root(shell_t *s, const char *what) {
     shell_eprintf(s, "%s: needs root\n", what);
     shell_job_failed(s);
-}
-
-static char logged[1024];
-void shell_log_change(const shell_t *s, const char *fmt, ...) {
-    (void)s;
-    size_t n = strlen(logged);
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(logged + n, sizeof(logged) - n, fmt, ap);
-    va_end(ap);
 }
 
 static void (*on_wait)(void);
@@ -62,48 +48,34 @@ void shell_job_wait_event(shell_t *s, uint32_t classes, uint64_t until_us) {
         unz_late_waits(classes);
 }
 
-// `pkg build`'s inner line: a `make` that takes make_steps steps, and calls make_does at the end.
-static int make_steps;
-static shell_sub_result_t make_ends;
-static void (*make_does)(void);
-static unsigned makes, makes_stopped;
-static size_t held_at_make;
-static char make_cwd[SHELL_PATH_MAX];
-
-const char *shell_sub_check(shell_t *s, const char *line, bool cwd_unsure, char *why, size_t size) {
-    (void)s, (void)cwd_unsure;
-    CHECK(!strcmp(line, "make foil") || !strcmp(line, "make foil foil.static"));
-    snprintf(why, size, "make: unknown command");
-    return make_steps < 0 ? why : NULL;
+// The two below stand in for the program's own (apps/tar/card.c, apps/base/pkg/host.c), for when pkg calls them and what it does with
+// an error. The program's pkg_put_program() has its test in test_tar.c; apps/base/tests/pkg.sh runs all of it.
+// A program (root's, 0755) before it gets its name: with the group of the one it replaces, and without what was taken from that. So one
+// that root closed, to all or to a group, stays so over an update, also if that was while the update waited to be finished.
+// Its own frame: the fs_stat_t.
+static __attribute__((noinline)) fs_err_t as_closed(const fs_cred_t *who, const char *from, const char *to) {
+    fs_stat_t st;
+    fs_err_t err = fs_stat(who, to, &st);
+    if (err != FS_OK)
+        return err == FS_NOENT || err == FS_NOPATH ? FS_OK : err;
+    if (st.kind != FS_KIND_FILE)
+        return FS_OK;
+    if (who->uid == 0 && st.gid != 0)           // in a home the files are its user's
+        err = fs_set_owner(who, from, 0, st.gid);
+    return err != FS_OK || (st.mode & 0755) == 0755 ? err : fs_set_mode(who, from, st.mode & 0755);
 }
 
-shell_sub_result_t shell_sub_start(shell_t *s, shell_sub_t *sub, const char *line) {
-    (void)line;
-    CHECK_EQ(sub->depth, 1);
-    const shell_t *who = NULL;
-    const char *in = pkgpack_cwd_nth(0, &who);
-    CHECK(in && !strcmp(in, "/home/alice") && who == s && !pkgpack_cwd_nth(1, &who));    // the prompt's, as rm asks
-    CHECK(!files_busy());                       // the card may go between make's lines
-    CHECK(!bigjob_running());                   // free for what the recipes run
-    snprintf(make_cwd, sizeof(make_cwd), "%s", s->cwd);
-    makes++;
-    held_at_make = heap_tag_used(HEAP_FILES);
-    return SHELL_SUB_RUNS;
+fs_err_t pkg_put_program(const fs_cred_t *who, const char *from, const char *to) {
+    fs_err_t err = as_closed(who, from, to);
+    return err == FS_OK ? fs_rename(who, from, to, FS_RENAME_REPLACE) : err;
 }
 
-shell_sub_result_t shell_sub_step(shell_t *s, shell_sub_t *sub, bool cancel) {
-    (void)sub;
-    CHECK(!strcmp(s->cwd, make_cwd));
-    if (cancel) {
-        CHECK(!s->stop_why == (cancel_after != 0));
-        makes_stopped++;
-        return SHELL_SUB_FAILED;
-    }
-    if (make_steps-- > 0)
-        return SHELL_SUB_RUNS;
-    if (make_does)
-        make_does();
-    return make_ends;
+static const char *not_ready;
+const char *pkg_key_random(void *to, size_t len) {
+    static uint8_t next;
+    for (size_t i = 0; i < len; i++)
+        ((uint8_t *)to)[i] = next++;
+    return not_ready;
 }
 
 static shell_answer_fn ask_fn;
@@ -128,14 +100,6 @@ static void answer(const char *text) {
         fn(&sh, text ? line : NULL, ask_arg);
     for (size_t i = 0; secret && text && i < n; i++)
         CHECK_EQ(line[i], 0);                   // the shell doesn't wipe its line: who asked for a secret does
-}
-
-void sshd_fingerprint(const uint8_t *blob, uint32_t len, char *o, size_t cap) {
-    uint8_t digest[WC_SHA256_DIGEST_SIZE], b64[64];
-    word32 n = sizeof(b64);
-    CHECK_EQ(wc_Sha256Hash(blob, len, digest), 0);
-    CHECK_EQ(Base64_Encode_NoNl(digest, sizeof(digest), b64, &n), 0);
-    snprintf(o, cap, "SHA256:%.43s", (const char *)b64);
 }
 
 // --- a scripted HTTP client ------------------------------------------------------------------------
@@ -435,7 +399,6 @@ static void setup(void) {
     host_setup();
     serve_nothing();
     repository = REPOSITORY;
-    logged[0] = '\0';
     ask_fn = NULL;
     for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, dirs[i]), FS_OK);
@@ -474,7 +437,6 @@ TEST(root_installs_for_everyone) {
     CHECK_EQ(mode_of("/var/apps/foil/foil.lua", 0), 0644);
     CHECK_EQ(mode_of("/var/bin/foil", 0), 0755);
     CHECK_EQ(mode_of("/var/man/foil.txt", 0), 0644);
-    CHECK(strstr(logged, "installed foil 1.0.0 (julio's)") != NULL);
     clean("/var");
     run("pkg list");
     HAS("the system's:\nfoil             1.0.0    aerofoils\n");
@@ -667,7 +629,6 @@ TEST(needs_are_found_beside_it) {
     run("pkg remove tui geom");
     CHECK_EQ(failed_calls, 0);
     CHECK(!there("/var/apps/tui") && !there("/var/apps/geom") && !there("/var/bin/geom") && there("/var/apps/foil"));
-    CHECK(strstr(logged, "removed geom") != NULL);
     clean("/var");
     // A file whose name lies about what is in it.
     pack_to("/p/tui-1.tgz", "tui", "0.5", "", tui, &key_mine);
@@ -891,19 +852,19 @@ TEST(names_that_are_taken) {
     pack_to("/p/ls-1.tgz", "lsx", "1", "", ls, &key_mine);
     run("pkg install -f /p/ls-1.tgz");
     CHECK_EQ(failed_calls, 0);
-    HAS("  ls (sh): the built-in command of that name comes first, until a firmware without it\n");
+    HAS("  ls (sh)\n");
     HAS("  lsx (sh)\n");
     CHECK(holds("/var/bin/ls", "echo\n"));
-    // At an update too, and it can be removed.
+    // And it can be removed.
     pack_to("/p/ls-2.tgz", "lsx", "2", "", ls, &key_mine);
     run("pkg install /p/ls-2.tgz");
-    HAS("  ls (sh): the built-in command of that name comes first");
+    HAS("  ls (sh)\n");
     run("pkg remove lsx");
     CHECK_EQ(failed_calls, 0);
     CHECK(!there("/var/bin/ls") && !there("/var/bin/lsx"));
     // What only SOS may have is refused with a built-in of that name and without, -f or not, and nothing of the package comes.
-    static const char *const own[] = {"sudo", "passwd", "pkg"};
-    for (unsigned i = 0; i < 3; i++) {
+    static const char *const own[] = {"sudo", "passwd"};
+    for (unsigned i = 0; i < 2; i++) {
         char file[16], says[64];
         snprintf(file, sizeof(file), "bin/%s", own[i]);
         const entry_t e[] = {{"bin/fine", "echo\n"}, {file, "echo\n"}, {0}};
@@ -914,6 +875,19 @@ TEST(names_that_are_taken) {
         HAS("nothing installed");
         CHECK(!there("/var/bin/fine"));
     }
+    // pkg itself: base's alone, so nothing else a user trusts can put another in its place.
+    static const entry_t self[] = {{"bin/pkg", "echo\n"}, {0}};
+    pack_to("/p/own-1.tgz", "own", "1", "", self, &key_mine);
+    run("pkg install -f /p/own-1.tgz");
+    HAS("own: pkg is a command that only the package base may have");
+    CHECK(!there("/var/bin/pkg"));
+    fs_mem_put("/var/bin/pkg", "copied", 6);            // as the first one comes onto a card
+    pack_to("/p/base-1.tgz", "base", "1", "", self, &key_mine);
+    run("pkg install /p/base-1.tgz");
+    HAS("base: /var/bin/pkg is there and no package's (-f replaces it)");
+    run("pkg install -f /p/base-1.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/bin/pkg", "echo\n"));
     // Files put there by hand are kept, unless told otherwise.
     fs_mem_put("/var/bin/foil", "mine", 4);
     fs_mem_put("/var/apps/foil/foil.lua", "mine", 4);
@@ -959,38 +933,56 @@ TEST(names_that_are_taken) {
     CHECK(!there("/var/apps/foil"));
     run("pkg install /p/foil-1.0.tgz /p/foil-1.0.tgz");
     HAS("foil: given twice");
-    pack_to("/p/tui-1.tgz", "tui", "1", "board: psram\n", tui, &key_mine);
-    run("pkg install /p/tui-1.tgz");
-    HAS("tui: only for a board with PSRAM");
     clean("/var");
 }
 
-static bool no_lua;
-bool pkg_board_has_lua(void);
-bool pkg_board_has_lua(void) { return !no_lua; }
-
-// An image without Lua takes no app in it, unless told to; one that is there is updated, listed and removed.
-TEST(in_lua_without_lua) {
+// It can't know whether this SOS has Lua, so it says it, once: when an app in Lua comes new.
+TEST(in_lua_is_said) {
+    static const char said[] = "tui: in Lua: it runs only on an SOS that has Lua";
     setup();
-    no_lua = true;
     pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
     pack_to("/p/tui-2.tgz", "tui", "2", "", tui, &key_mine);
     run("pkg install /p/tui-1.tgz");
-    HAS("tui: in Lua, and this image has no Lua (-f installs it all the same)");
-    CHECK_EQ(failed_calls, 1);
-    CHECK(!there("/var/apps/tui"));
-    run("pkg install -f /p/tui-1.tgz");
+    HAS(said);
     CHECK_EQ(failed_calls, 0);
     CHECK(there("/var/apps/tui/tui.lua"));
     run("pkg install /p/tui-2.tgz");
-    CHECK_EQ(failed_calls, 0);
-    run("pkg remove tui");
-    CHECK_EQ(failed_calls, 0);
-    static const entry_t text[] = {{"apps/notes/lua.txt", "x\n"}, {0}};     // no script
+    CHECK(failed_calls == 0 && !strstr(out, said));
+    static const entry_t text[] = {{"apps/notes/LICENCE.lua", "x\n"}, {"apps/notes/lua.txt", "x\n"}, {0}};     // no script
     pack_to("/p/notes-1.tgz", "notes", "1", "", text, &key_mine);
     run("pkg install /p/notes-1.tgz");
+    CHECK(failed_calls == 0 && !strstr(out, "in Lua"));
+    clean("/var");
+}
+
+// While another pkg has an area's .lock, this one changes nothing there and says why; what only looks goes on.
+TEST(one_at_a_time) {
+    setup();
+    pack_to("/p/foil-1.0.tgz", "foil", "1.0", "", foil1, &key_mine);
+    run("pkg install /p/foil-1.0.tgz");
     CHECK_EQ(failed_calls, 0);
-    no_lua = false;
+    CHECK_EQ(mode_of("/var/apps/.lock", 0), 0600);
+    fs_mem_put("/p/k.pub", pub_other, strlen(pub_other));
+    fs_file_t other;
+    CHECK_EQ(fs_open(&other, &FS_SYSTEM, "/var/apps/.lock", FS_O_WRITE), FS_OK);
+    static const char *const lines[] = {"pkg install -f /p/foil-1.0.tgz", "pkg remove foil", "pkg update", "pkg key add /p/k.pub", "pkg key remove julio's"};
+    for (unsigned i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        run(lines[i]);
+        if (ask_fn)
+            answer("yes");
+        HAS("another pkg is changing what is installed there");
+        CHECK_EQ(failed_calls, 1);
+        CHECK(there("/var/apps/foil/foil.lua") && holds(CARD_PKG_KEYS, pub_mine) && heap_tag_used(HEAP_FILES) == 0);
+    }
+    run("pkg list");
+    CHECK_EQ(failed_calls, 0);
+    as_alice();                                 // her own packages are another area
+    run("pkg install /p/foil-1.0.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK_EQ(fs_close(&other), FS_OK);
+    sh.login_uid = SHELL_UID_ROOT;
+    run("pkg remove foil");
+    CHECK_EQ(failed_calls, 0);
     clean("/var");
 }
 
@@ -1306,7 +1298,6 @@ TEST(what_is_in_use_stays) {
     pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
     run("pkg install /p/tui-1.tgz");
     CHECK_EQ(whole_foil(), AS_NEW);
-    CHECK(strstr(logged, "finished installing foil") != NULL);
     clean("/var");
 }
 
@@ -1359,7 +1350,7 @@ TEST(a_card_that_changes_or_is_full) {
         swap_after = n;
         run("pkg install /p/foil-1.0.tgz");
         swap_after = 0;
-        CHECK(heap_tag_used(HEAP_FILES) == 0 && !bigjob_running());
+        CHECK(heap_tag_used(HEAP_FILES) == 0);
         if (failed_calls)
             HAS("the card changed");
         run("pkg remove foil");
@@ -1891,7 +1882,6 @@ TEST(keys) {
     run("pkg key add /p/k.pub");
     answer("yes");
     HAS("packages signed by someone can be installed");
-    CHECK(strstr(logged, "someone") != NULL);
     char both[300];
     snprintf(both, sizeof(both), "%s%s", pub_mine, pub_other);
     CHECK(holds(CARD_PKG_KEYS, both));
@@ -1932,12 +1922,11 @@ TEST(keys) {
     HAS("no trusted keys");
     // All of them or none, and nothing said to be removed, when the file can't be saved.
     fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
-    logged[0] = '\0';
     fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
     run("pkg key remove julio's");
     fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
     CHECK(holds(CARD_PKG_KEYS, twice));
-    CHECK(strstr(out, "removed") == NULL && strstr(logged, "no longer trusted") == NULL);
+    CHECK(strstr(out, "removed") == NULL);
     // Spaces and line ends around a name aren't part of it.
     snprintf(twice, sizeof(twice), "%.*s  julio's \r\r\n", bare, pub_other);
     fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
@@ -1997,12 +1986,6 @@ TEST(keys) {
 }
 
 // The apps' own packages, made and signed by apps/pack.py with ssh-keygen (tests/pkg-packed.sh gives the directory).
-static bool psram;
-bool pkg_board_has_psram(void);
-bool pkg_board_has_psram(void) {
-    return psram;
-}
-
 static size_t host_file(const char *dir, const char *name, char *buf, size_t cap) {
     char path[512];
     snprintf(path, sizeof(path), "%s/%s", dir, name);
@@ -2023,7 +2006,6 @@ TEST(the_apps_as_packed) {
     static char all[512];
     all[0] = '\0';
     setup();
-    psram = true;
     fs_mem_put(CARD_PKG_KEYS, buf, host_file(dir, "key.pub", buf, sizeof(buf)));
     size_t n = host_file(dir, "index", buf, sizeof(buf) - 1);
     serve("index", buf, n);
@@ -2059,7 +2041,6 @@ TEST(the_apps_as_packed) {
     run("pkg list");
     HAS("no packages");
     clean("/var");
-    psram = false;
 }
 
 // --- making one ------------------------------------------------------------------------------------
@@ -2222,121 +2203,39 @@ TEST(a_program_in_c_is_packed) {
     CHECK(released());
 }
 
-static void make_the_program(void) {
-    app_file("foil", "\177ELF program");
-}
-
-static void setup_build(void) {
+// A program in C is make's to build, which no program can start yet: what to run is said, and nothing is made.
+TEST(built_by_hand) {
     setup();
     app_file("PKG.in", "name: foil\nversion: 1.0\nbin: foil sdk/out/foil\n");
     as_alice();
-    makes = makes_stopped = 0;
-    make_steps = 3;
-    make_ends = SHELL_SUB_DONE;
-    make_does = make_the_program;
-}
-
-TEST(built_and_packed) {
-    static const shell_sub_result_t bad[] = {SHELL_SUB_FAILED, SHELL_SUB_ASKED, SHELL_SUB_SCREEN};
-    setup_build();
     run("pkg build /p/foil");
-    CHECK_EQ(failed_calls, 0);
-    HAS("pkg: make foil, in /p/foil\n  bin/foil\npkg: made /home/alice/foil-1.0.tgz: ");
-    CHECK(!strcmp(make_cwd, "/p/foil") && !strcmp(sh.cwd, "/home/alice") && makes == 1);
-    CHECK(released() && heap_tag_used(HEAP_SHELL) == 0);
-    // There already: said before make runs, not after.
-    run("pkg build /p/foil");
-    HAS("already exists (-f replaces it)");
-    CHECK_EQ(makes, 1);
-    make_steps = 3;
-    run("pkg build -f /p/foil");
-    CHECK_EQ(failed_calls, 0);
-    CHECK_EQ(makes, 2);
-    for (unsigned i = 0; i < 3; i++) {
-        setup_build();
-        make_ends = bad[i];
-        run("pkg build /p/foil");
-        HAS("pkg: make foil: failed\npkg: nothing packed\n");
-        CHECK(failed_calls == 1 && !there("/home/alice/foil-1.0.tgz") && released());
-    }
-    setup_build();
-    app_file("foil", "\177ELF program");           // a header it doesn't use is newer: make has judged that
-    fs_mem_set_time(T_NOW + 10);
-    app_file("unused.h", "\n");
-    make_does = NULL;
-    run("pkg build /p/foil");
-    CHECK_EQ(failed_calls, 0);
-    setup_build();
-    make_does = NULL;                           // a Makefile that makes something else
-    run("pkg build /p/foil");
-    HAS("/p/foil/foil: not built yet");
-    setup_build();                              // two programs, made by one line; the second isn't there
-    app_file("PKG.in", "name: foil\nversion: 1.0\nbin: foil a foil.static b\n");
-    run("pkg build /p/foil");
-    HAS("pkg: make foil foil.static, in /p/foil\n");
-    HAS("/p/foil/foil.static: not built yet");
+    CHECK_EQ(failed_calls, 1);
+    HAS("pkg: build can't start 'make' yet. Run these instead:\n  cd /p/foil\n  make foil\n  cd /home/alice\n  pkg pack /p/foil\n");
     CHECK(!there("/home/alice/foil-1.0.tgz") && released());
-    setup_build();
+    run("pkg build -f -s k /p/foil");           // the key isn't asked for, nor its passphrase
+    HAS("  pkg pack -f -s k /p/foil\n");
+    CHECK(failed_calls == 1 && !ask_fn && released());
+    strcpy(sh.cwd, "/p/foil");
+    run("pkg build");
+    HAS("Run these instead:\n  make foil\n  pkg pack\n");
+    CHECK_EQ(failed_calls, 1);
     app_file("PKG.in", "name: foil\nversion: 1.0\nbin: foil a foil.static b\n");
-    app_file("foil.static", "ELF static");
-    run("pkg build /p/foil");
-    CHECK_EQ(failed_calls, 0);
-    HAS("  bin/foil\n  bin/foil.static\npkg: made /home/alice/foil-1.0.tgz: ");
-    sh.login_uid = SHELL_UID_ROOT;
-    run("pkg install --unsigned /home/alice/foil-1.0.tgz");
-    CHECK_EQ(failed_calls, 0);
-    CHECK(holds("/var/bin/foil", "\177ELF program") && holds("/var/bin/foil.static", "ELF static"));
-    CHECK(mode_of("/var/bin/foil.static", 0) == 0755);
-    run("pkg remove foil");
-    CHECK(failed_calls == 0 && !there("/var/bin/foil") && !there("/var/bin/foil.static"));
-    setup_build();
-    make_steps = -1;                            // a board without make
-    run("pkg build /p/foil");
-    HAS("pkg: make: unknown command\npkg: make foil: failed\n");
-    CHECK(!there("/home/alice/foil-1.0.tgz") && released() && heap_tag_used(HEAP_SHELL) == 0);
-    // Root doesn't; a package without a program in C needs no make.
-    setup_build();
+    run("pkg build");
+    HAS("  make foil foil.static\n");
+    strcpy(sh.cwd, "/home/alice");              // as it has to be typed
+    static const char recipe[] = "name: foil\nversion: 1\nbin: foil x\n";
+    CHECK_EQ(fs_mem_put("/p/it's/PKG.in", recipe, strlen(recipe)), FS_OK);
+    run("pkg build /p/it's");
+    HAS("  cd '/p/it'\\''s'\n");
+    HAS("  pkg pack '/p/it'\\''s'\n");
     sh.login_uid = SHELL_UID_ROOT;
     run("pkg build /p/foil");
     HAS("root doesn't build");
-    CHECK(failed_calls == 1 && makes == 0);
-    setup_app();
+    CHECK_EQ(failed_calls, 1);
+    setup_app();                                // nothing to compile: packed
     as_alice();
-    makes = 0;
     run("pkg build /p/foil");
-    CHECK(failed_calls == 0 && makes == 0 && there("/home/alice/foil-1.0.tgz"));
-    // A directory the shell couldn't work in.
-    setup_build();
-    char dir[200], line[220];
-    snprintf(dir, sizeof(dir), "/p/%0140d", 0);
-    snprintf(line, sizeof(line), "%s/PKG.in", dir);
-    CHECK_EQ(fs_mem_put(line, "name: foil\nversion: 1\nbin: foil x\n", 34), FS_OK);
-    snprintf(line, sizeof(line), "pkg build %s", dir);
-    run(line);
-    HAS("path too long to work in");
-    CHECK(makes == 0 && released());
-}
-
-TEST(a_build_stopped_anywhere) {
-    unsigned in_make = 0;
-    for (unsigned way = 0; way < 2; way++)
-        for (int n = 1; n < 200; n++) {
-            setup_build();
-            tick = 30000;
-            cancel_after = way ? 0 : n;
-            swap_after = way ? n : 0;
-            run("pkg build /p/foil");
-            cancel_after = swap_after = 0;
-            CHECK(heap_tag_used(HEAP_FILES) == 0 && heap_tag_used(HEAP_SHELL) == 0 && !bigjob_running());
-            const shell_t *who;
-            CHECK(!strcmp(sh.cwd, "/home/alice") && !sh.stop_why && !pkgpack_cwd_nth(0, &who));
-            in_make += makes_stopped;
-            if (!way)
-                CHECK_EQ(there("/home/alice/foil-1.0.tgz"), !failed_calls);
-            if (steps < n)
-                break;
-        }
-    CHECK(in_make > 4);
+    CHECK(failed_calls == 0 && there("/home/alice/foil-1.0.tgz") && released());
 }
 
 static unsigned change_at;
@@ -2366,10 +2265,9 @@ static void move_dirs(void) {
 TEST(packing_leaves_another_file_in_the_temporarys_place) {
     for (int way = 0; way < 4; way++) {
         bool build = way & 1;
-        if (build)
-            setup_build();
-        else
-            setup_app();
+        setup_app();
+        if (build)                              // with nothing to compile it packs
+            as_alice();
         moving = build ? "/home/alice" : "/p";
         stash = "/stash";
         stop_after_move = way & 2;
@@ -2405,7 +2303,7 @@ TEST(packing_stopped_anywhere) {
             run("pkg pack foil");
             before_step = NULL;
             cancel_after = swap_after = 0;
-            CHECK(heap_tag_used(HEAP_FILES) == 0 && heap_tag_used(HEAP_ZLIB) == 0 && !bigjob_running());
+            CHECK(heap_tag_used(HEAP_FILES) == 0 && heap_tag_used(HEAP_ZLIB) == 0);
             CHECK(fs_mem_open_files() == 0 && fs_mem_dirs_open(NULL) == 0);
             bool made = strstr(out, "pkg: made ") != NULL;
             CHECK_EQ(made, !failed_calls);
@@ -2448,26 +2346,6 @@ TEST(packing_with_an_error) {
 
 // --- signing -------------------------------------------------------------------------------------
 
-static const char *not_ready;
-const char *health_keys_ready(uint32_t gates) {
-    CHECK_EQ(gates, HEALTH_GATE_KEYS);
-    return not_ready;
-}
-
-static bool no_random;
-bool random_bytes(void *ctx, uint8_t *to, size_t len) {
-    static uint8_t next;
-    (void)ctx;
-    for (size_t i = 0; i < len; i++)
-        to[i] = next++;
-    return !no_random;
-}
-
-const char *shell_prompt(const shell_t *s, char buf[SHELL_PROMPT_MAX]) {
-    snprintf(buf, SHELL_PROMPT_MAX, shell_is_root(s) ? "root@sos# " : "alice@sos> ");
-    return buf;
-}
-
 static size_t card_file(const char *path, uint8_t *to, size_t cap) {
     fs_file_t f;
     size_t n = 0;
@@ -2489,7 +2367,7 @@ static void new_key(const char *line, const char *pass, const char *again) {
 
 static void sign_with(const char *line, const char *pass) {
     run(line);
-    CHECK(ask_fn != NULL && !files_busy() && !bigjob_running());
+    CHECK(ask_fn != NULL && !files_busy());
     if (ask_fn)
         answer(pass);
 }
@@ -2499,7 +2377,7 @@ TEST(signed_here) {
     as_alice();
     new_key("pkg key new k", "a passphrase", "a passphrase");
     CHECK_EQ(failed_calls, 0);
-    HAS("  alice@sos\n");
+    HAS("  alice\n");
     HAS("/home/alice/k, for you alone");
     CHECK_EQ(mode_of("/home/alice/k", ALICE), 0600);
     CHECK_EQ(mode_of("/home/alice/k.pub", ALICE), 0644);
@@ -2511,7 +2389,7 @@ TEST(signed_here) {
 
     sign_with("pkg pack -s k /p/foil", "a passphrase");
     CHECK_EQ(failed_calls, 0);
-    HAS("pkg: made /home/alice/foil-1.0.tgz: 1 KB, 5 files, signed by alice@sos\n");
+    HAS("pkg: made /home/alice/foil-1.0.tgz: 1 KB, 5 files, signed by alice\n");
     CHECK(released());
     CHECK(open_made("/home/alice/foil-1.0.tgz"));
     CHECK(strstr((char *)tar + 512, "file: ") && memmem(tar, tar_len, "apps/foil/PKG.sig", 17));
@@ -2530,18 +2408,6 @@ TEST(signed_here) {
     run("pkg install foil-1.0.tgz");
     CHECK_EQ(failed_calls, 0);
     CHECK(foil_is_there());
-
-    // Before make, so that nothing is asked an hour later.
-    setup_build();
-    new_key("pkg key new k", "a passphrase", "a passphrase");
-    sign_with("pkg build -s k /p/foil", "a passphrase");
-    CHECK(failed_calls == 0 && makes == 1 && released());
-    HAS("signed by alice@sos");
-    // While make runs, an hour maybe, a signed build holds the open key and room for the signature, not more.
-    size_t signing = held_at_make;
-    make_steps = 3;
-    run("pkg build -f /p/foil");
-    CHECK(failed_calls == 0 && makes == 2 && signing > held_at_make && signing - held_at_make < 2048);
 }
 
 TEST(not_signed_and_why) {
@@ -2592,7 +2458,7 @@ TEST(not_signed_and_why) {
         CHECK_EQ(failed_calls, first[i].refused);
     }
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/home/alice/foil-1.0.tgz"), FS_OK);
-    // New keys: too short, not the same twice, given up, no random numbers, the board not fit to make one.
+    // New keys: too short, not the same twice, given up, no random numbers.
     static const char *const pass[][3] = {{"short", NULL, "at least 8"}, {"a passphrase", "a passphrasE", "differ"},
                                           {NULL, NULL, "stopped"}, {"a passphrase", NULL, "stopped"}};
     for (unsigned i = 0; i < sizeof(pass) / sizeof(pass[0]); i++) {
@@ -2600,15 +2466,17 @@ TEST(not_signed_and_why) {
         CHECK(failed_calls == 1 && released() && !there("/home/alice/n") && !there("/home/alice/n.pub"));
         HAS(pass[i][2]);
     }
-    no_random = true;
-    new_key("pkg key new n", "a passphrase", "a passphrase");
-    no_random = false;
-    HAS("no random numbers");
-    CHECK(failed_calls == 1 && !there("/home/alice/n") && released());
-    not_ready = "trng";
+    not_ready = "a check failed";
     run("pkg key new n");
+    HAS("its random numbers: a check failed");
+    CHECK(failed_calls == 1 && !ask_fn && released());
     not_ready = NULL;
-    HAS("health check trng failed");
+    run("pkg key new n");
+    answer("a passphrase");
+    not_ready = "a check failed";               // between the passphrase and the key
+    answer("a passphrase");
+    not_ready = NULL;
+    HAS("a check failed");
     CHECK(failed_calls == 1 && !ask_fn);
     run("pkg key new n ' x'");
     CHECK(failed_calls == 1 && !ask_fn);
@@ -2716,7 +2584,7 @@ TEST(signing_stopped_anywhere) {
             swap_after = way ? n : 0;
             sign_with("pkg pack -s k /p/foil", "a passphrase");
             cancel_after = swap_after = 0;
-            CHECK(heap_tag_used(HEAP_FILES) == 0 && !bigjob_running() && fs_mem_open_files() == 0);
+            CHECK(heap_tag_used(HEAP_FILES) == 0 && fs_mem_open_files() == 0);
             if (!way)
                 CHECK_EQ(there("/home/alice/foil-1.0.tgz"), !failed_calls);
             none += failed_calls != 0;
@@ -2778,10 +2646,10 @@ TEST(the_apps_packed_here) {
     CHECK_EQ(apps, listed);
 }
 
-TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_and_packed); RUN(a_build_stopped_anywhere); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
+TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_by_hand); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
           RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
-          RUN(root_installs_for_everyone); RUN(in_lua_without_lua); RUN(a_user_installs_at_home); RUN(an_update_keeps_a_program_closed); RUN(a_program_stays_closed_over_an_unfinished_update); RUN(an_update_takes_the_old_files_away);
+          RUN(root_installs_for_everyone); RUN(in_lua_is_said); RUN(one_at_a_time); RUN(a_user_installs_at_home); RUN(an_update_keeps_a_program_closed); RUN(a_program_stays_closed_over_an_unfinished_update); RUN(an_update_takes_the_old_files_away);
           RUN(needs_are_found_beside_it);
           RUN(a_library_is_roots); RUN(a_library_without_a_signature); RUN(a_library_for_a_home); RUN(a_library_that_is_being_read); RUN(a_launcher_that_is_being_read); RUN(a_library_opened_too_late_to_be_asked_for); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(what_cant_be_looked_at_is_not_replaced);

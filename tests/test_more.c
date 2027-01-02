@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `more <file>` (src/edit/view.c): the pager as a view of the full-screen host. The pager and the
-// host are real, the file is on the card in memory (src/fs/fs_mem.c) and the terminal side
-// (fsterm.c) is the tiny terminal in termemu.h, so the tests see what is shown.
+// `more` (src/shell/more.c) on a model of a terminal that wraps long lines and scrolls: what it shows, where
+// it stops, its keys, and text that is hostile. The file is on the card in memory (src/fs/fs_mem.c); the
+// shell's output goes through the real terminal filter, as in shell_core.c.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -12,511 +12,674 @@
 
 #include "core/heap.h"
 #include "core/heaptag.h"
-#include "edit/edit.h"
-#include "edit/fshost.h"
-#include "edit/pager.h"
-#include "edit/fsterm.h"
 #include "files/files.h"
 #include "files/sdcard.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "shell/keys.h"
-#include "termemu.h"
-#ifdef SOS_MORE_PSRAM
-#include "core/psheap.h"
-#endif
+#include "shell/more.h"
+#include "shell/termtext.h"
 #include "test.h"
+
+// --- a terminal: rows without end, of which the last t_rows are on screen ----------------------
+
+#define MAX_ROWS 6000
+#define MAX_COLS 100
+typedef struct {
+    int cols, row, col;                     // col == cols: after the last column, the next one wraps
+    char cell[MAX_ROWS][MAX_COLS][5];
+} term_t;
+static term_t term, plain;                  // what more showed, and the same text with no stop in it
+
+// Its own idea of widths, not charwidth.c's: for the characters these tests use.
+static int width_of(uint32_t cp) {
+    if (cp >= 0x300 && cp <= 0x36F)
+        return 0;
+    return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x1F600 && cp <= 0x1F64F) ? 2 : 1;
+}
+
+static void term_reset(term_t *t, int cols) {
+    memset(t, 0, sizeof(*t));
+    t->cols = cols;
+}
+
+static void term_text(term_t *t, const char *s, size_t n) {
+    for (size_t i = 0; i < n;) {
+        unsigned char c = (unsigned char)s[i];
+        size_t l = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        CHECK(i + l <= n);                  // whole characters
+        CHECK(c == '\n' || c == '\t' || (c >= 0x20 && c != 0x7F));
+        if (i + l > n || t->row + 1 >= MAX_ROWS)
+            return;
+        uint32_t cp = l == 1 ? c : c & (0x7Fu >> l);
+        for (size_t k = 1; k < l; k++)
+            cp = cp << 6 | ((unsigned char)s[i + k] & 0x3F);
+        if (c == '\n') {
+            t->row++;
+            t->col = 0;
+        } else if (c == '\t') {
+            int stop = (t->col / 8 + 1) * 8;
+            t->col = stop < t->cols ? stop : t->cols - 1;
+        } else if (width_of(cp)) {
+            int w = width_of(cp);
+            if (t->col + w > t->cols) {
+                t->row++;
+                t->col = 0;
+            }
+            memcpy(t->cell[t->row][t->col], s + i, l);
+            t->cell[t->row][t->col][l] = '\0';
+            t->col += w;
+        }
+        i += l;
+    }
+}
+
+static const char *row_text(const term_t *t, int row) {
+    static char line[MAX_COLS * 5];
+    line[0] = '\0';
+    for (int c = 0; c < t->cols; c++)
+        strcat(line, t->cell[row][c]);
+    return line;
+}
 
 // --- the rest of the board ---------------------------------------------------------------------
 
+static shell_t sh;
 static shell_job_fn job;
 static shell_key_fn job_key;
 static void *job_arg;
-static char eprinted[256];                  // what the shell was told on its error output
-static int failed;
+static bool running;
+static char eprinted[256];
+static int failed, size_asked, rows, room;
+static bool piped, no_terminal, catted, mounted, no_block;
+static int holds;
+static uint64_t now;
+static termtext_t tt;
 
-void shell_printf(shell_t *sh, const char *fmt, ...) { (void)sh; (void)fmt; }
-void shell_eprintf(shell_t *sh, const char *fmt, ...) {
-    (void)sh;
+static int io_rows(void *ctx) { (void)ctx; return rows; }
+static int io_columns(void *ctx) { (void)ctx; return no_terminal ? -1 : term.cols; }
+static const shell_io_t ssh_io = {.rows = io_rows, .columns = io_columns};
+static const shell_io_t console_io = {.console = true};
+
+void shell_write(shell_t *s, const char *buf, size_t len) {
+    char out[512];
+    CHECK(len + 3 <= sizeof(out));
+    size_t n = termtext_filter(&tt, (const uint8_t *)buf, len, out);
+    CHECK(n == len && !memcmp(out, buf, n));        // it was filtered before it was counted
+    CHECK_EQ(tt.n, 0);
+    room -= (int)len;
+    term_text(&term, out, n);
+    if (n)
+        s->term.at_line_start = out[n - 1] == '\n';
+}
+void shell_printf(shell_t *s, const char *fmt, ...) {
+    char b[128];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(b, sizeof(b), fmt, ap);
+    va_end(ap);
+    shell_write(s, b, (size_t)n);
+}
+void shell_eprintf(shell_t *s, const char *fmt, ...) {
+    (void)s;
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(eprinted + strlen(eprinted), sizeof(eprinted) - strlen(eprinted), fmt, ap);
     va_end(ap);
 }
-void shell_job_failed(shell_t *sh) { (void)sh; failed++; }
-static bool pass_full;                      // shell_raw_pass_full(), until the step
-void shell_raw_pass_full(shell_t *sh) { (void)sh; pass_full = true; }
-void shell_input_drop(shell_t *sh, uint32_t n) { (void)sh; (void)n; }
-void shell_input_lost(shell_t *sh, uint32_t n) { (void)sh; (void)n; }
-void shell_raw_end_key(shell_t *sh, char c) { (void)sh; (void)c; }
-static bool ctrl_c_first;                   // shell_raw_ctrl_c_first()
-void shell_raw_ctrl_c_first(shell_t *sh, bool on) { (void)sh; ctrl_c_first = on; }
-void shell_run_raw(shell_t *sh, shell_job_fn step, shell_key_fn key, void *arg) {
-    (void)sh;
+// The only sequences it may send.
+void shell_term_ctl(shell_t *s, const char *seq) {
+    (void)s;
+    if (!strcmp(seq, "\r\x1b[K")) {
+        memset(term.cell[term.row], 0, sizeof(term.cell[0]));
+        term.col = 0;
+    } else {
+        CHECK(!strcmp(seq, "\x1b" "7\x1b[999;999H\x1b[6n\x1b" "8"));
+        size_asked++;
+    }
+}
+int shell_write_space(shell_t *s) { (void)s; return room; }
+unsigned shell_width(shell_t *s) { (void)s; return (unsigned)term.cols; }
+bool shell_session_terminal(shell_t *s) { (void)s; return !no_terminal; }
+bool shell_output_piped(const shell_t *s) { (void)s; return piped; }
+void shell_job_failed(shell_t *s) { (void)s; failed++; }
+uint64_t shell_now_us(void) { return now; }
+void shell_job_wait_until(shell_t *s, uint64_t at) { (void)s; (void)at; }
+void shell_job_wait_room(shell_t *s, uint64_t at) { (void)s; (void)at; }
+void shell_job_ready(shell_t *s) { (void)s; }
+void shell_run_raw(shell_t *s, shell_job_fn step, shell_key_fn key, void *arg) {
+    (void)s;
     job = step;
     job_key = key;
     job_arg = arg;
+    running = true;
 }
-bool shell_output_piped(const shell_t *sh) { (void)sh; return false; }
-void files_cat(shell_t *sh, const char *who, const char *arg) { (void)sh; (void)who; (void)arg; }
-shell_fed_t shell_pipe_feed(shell_t *sh, shell_feed_t how, char **text, size_t *len) {
-    (void)sh; (void)how; (void)text; (void)len;
-    return SHELL_FED_GONE;
-}
-uint64_t shell_now_us(void) { return 0; }
-void shell_job_wait_until(shell_t *sh, uint64_t at_us) { (void)sh; (void)at_us; }
-void shell_job_wait_event(shell_t *sh, uint32_t on, uint64_t at_us) {
-    (void)on;
-    shell_job_wait_until(sh, at_us);
-}
-
-// The terminal: every pass sends the top view's frame whole.
-void fsterm_enter(shell_t *sh, fsterm_t *t) { (void)sh; (void)t; }
-void fsterm_ask_size(fsterm_t *t) { (void)t; }
-bool fsterm_attached(shell_t *sh, fsterm_t *t, screen_t *scr, int key) {
-    (void)sh; (void)t; (void)scr; (void)key;
-    return false;
-}
-bool fsterm_resized(fsterm_t *t, int key) { (void)t; (void)key; return false; }
-static int size_rows;                       // the size KEY_CURSOR_POS answers (0: no answer)
-bool fsterm_size_key(shell_t *sh, fsterm_t *t, int key, int *rows, int *cols) {
-    (void)sh; (void)t;
-    if (key != KEY_CURSOR_POS || !size_rows)
-        return false;
-    *rows = size_rows;
-    *cols = 80;
-    return true;
-}
-bool fsterm_step(shell_t *sh, fsterm_t *t, int *log_waiting) {
-    (void)sh; (void)t;
-    *log_waiting = 0;
-    return true;
-}
-void fsterm_send(shell_t *sh, fsterm_t *t, screen_t *scr) {
-    (void)sh; (void)t;
-    static char out[65536];
-    while (!screen_drawn(scr)) {
-        size_t n = screen_draw(scr, out, sizeof(out));
-        if (!n && scr->pause)
-            return;                         // the view's share of the pass is drawn
-        CHECK(n > 0);
-        if (!n)
-            return;
-        t_feed(out, n);
-    }
-}
-void fsterm_leave(shell_t *sh, screen_t *scr, bool cancel) { (void)sh; (void)scr; (void)cancel; }
-void fsterm_finish_row(shell_t *sh, screen_t *scr) { (void)sh; (void)scr; }
-uint64_t fsterm_due(const shell_t *sh, const fsterm_t *t) { (void)sh; (void)t; return UINT64_MAX; }
-
-// The card: mounted or not, and the holds on it (view.c holds the files while it reads one).
-static bool mounted;
-static int holds;
-bool sdcard_mount(shell_t *sh) { (void)sh; return mounted; }
-bool sdcard_mounted(void) { return mounted; }
+void files_cat(shell_t *s, const char *who, const char *arg) { (void)s; (void)who; (void)arg; catted = true; }
+bool sdcard_mount(shell_t *s) { (void)s; return mounted; }
 files_hold_t files_hold(void) { holds++; return 1; }
-void files_release(files_hold_t hold) { (void)hold; holds--; }
-static const fs_cred_t *cred = &FS_USER;   // who the shell is: reset() sets FS_USER
-const fs_cred_t *files_cred(const shell_t *s) { (void)s; return cred; }
-
+void files_release(files_hold_t h) { (void)h; holds--; }
+const fs_cred_t *files_cred(const shell_t *s) { (void)s; return &FS_USER; }
 size_t heap_free(void) { return (size_t)512 * 1024; }
 
-// Memory can be refused (heap_zalloc_in() is wrapped at link time, tests/CMakeLists.txt).
-static bool no_block, no_window;
 void *__real_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n);
 void *__wrap_heap_zalloc_in(heap_tag_t tag, heap_class_t cls, size_t n) {
     return no_block ? NULL : __real_heap_zalloc_in(tag, cls, n);
 }
-// The pager's window comes from here: refused, the view is made but the pager can't start.
-void *__real_heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
-void *__wrap_heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n);
-void *__wrap_heap_alloc_or_reclaim_in(heap_tag_t tag, heap_class_t cls, size_t n) {
-    return no_window ? NULL : __real_heap_alloc_or_reclaim_in(tag, cls, n);
-}
-
-static shell_t sh;
-static bool running;
-
-// Bytes read from the file (fs_read() is wrapped at link time, tests/CMakeLists.txt).
-static size_t read_bytes;
+static int reads_left;                      // then the card fails; -1: never
 fs_err_t __real_fs_read(fs_file_t *f, void *buf, size_t len, size_t *got);
 fs_err_t __wrap_fs_read(fs_file_t *f, void *buf, size_t len, size_t *got);
 fs_err_t __wrap_fs_read(fs_file_t *f, void *buf, size_t len, size_t *got) {
-    read_bytes += len;
+    if (!reads_left)
+        return FS_IO;
+    reads_left -= reads_left > 0;
     return __real_fs_read(f, buf, len, got);
+}
+
+// A command that still runs: `live_step` bytes more of live_text a step, in a block that moves.
+static const char *live_text;
+static size_t live_len, live_at, live_step;
+static char *live_buf;
+static bool live_asks;
+static int fed[4];
+shell_fed_t shell_pipe_feed(shell_t *s, shell_feed_t how, char **text, size_t *len) {
+    (void)s;
+    fed[how]++;
+    *text = NULL;
+    *len = 0;
+    if (how == SHELL_FEED_CANCEL || how == SHELL_FEED_QUIT || live_asks) {
+        heap_release(HEAP_EDIT, live_buf);
+        live_buf = NULL;
+        return SHELL_FED_GONE;
+    }
+    if (how == SHELL_FEED_STEP)
+        live_at = live_at + live_step < live_len ? live_at + live_step : live_len;
+    char *moved = heap_alloc(HEAP_EDIT, live_at + 1);
+    memcpy(moved, live_text, live_at);
+    heap_release(HEAP_EDIT, live_buf);
+    live_buf = moved;
+    *text = moved;
+    *len = live_at;
+    if (how == SHELL_FEED_STEP && live_at < live_len)
+        return SHELL_FED_MORE;
+    live_buf = NULL;                        // more's now
+    return SHELL_FED_DONE;
 }
 
 // --- helpers -----------------------------------------------------------------------------------
 
-#define LINES 60
-#define MSG "/msg.txt"
+static size_t used;
 
-static void make_file(const char *path, int lines) {
-    char text[LINES * 24 + 1] = "";
-    for (int i = 1; i <= lines; i++)
-        snprintf(text + strlen(text), sizeof(text) - strlen(text), "line %02d of the message\n", i);
-    CHECK_EQ(fs_mem_put(path, text, strlen(text)), FS_OK);
-}
-
-// A file of `lines` lines, long enough that a search through it takes many passes.
-static void make_big_file(const char *path, int lines) {
-    char *text = malloc((size_t)lines * 32 + 1);
-    CHECK(text != NULL);
-    text[0] = '\0';
-    size_t n = 0;
-    for (int i = 1; i <= lines; i++)
-        n += (size_t)sprintf(text + n, "line %05d of the message\n", i);
-    CHECK_EQ(fs_mem_put(path, text, n), FS_OK);
-    free(text);
-}
-
-static void reset(void) {
+static void reset(int r, int cols) {
     memset(&sh, 0, sizeof(sh));
     strcpy(sh.cwd, "/");
+    sh.io = &ssh_io;
+    sh.term.at_line_start = true;
+    tt = (termtext_t)TERMTEXT_INIT;
     eprinted[0] = '\0';
-    failed = 0;
     job = NULL;
-    running = false;
+    running = piped = no_terminal = catted = no_block = live_asks = false;
     mounted = true;
-    holds = 0;
-    no_block = no_window = false;
-    pass_full = false;
-    size_rows = 0;
-    cred = &FS_USER;
+    failed = holds = size_asked = 0;
+    memset(fed, 0, sizeof(fed));
+    reads_left = -1;
+    now = 0;
+    rows = r;
     fs_mem_reset();
     fs_init(&fs_mem_backend);
-    make_file(MSG, LINES);
-    t_reset(24, 80);
+    term_reset(&term, cols);
+    used = heap_tag_used(HEAP_EDIT);
 }
 
-static bool pass(void) {
-    return running = job(&sh, job_arg, false);
+static void pass(void) {
+    room = 4096;
+    if (running)
+        running = job(&sh, job_arg, false);
+}
+
+static bool at_prompt(void) {
+    size_t n = term.cols > 8 ? 8 : (size_t)term.cols - 1;
+    return n == 8 ? !strncmp(row_text(&term, term.row), "--More--", 8)
+                  : !strncmp(row_text(&term, term.row), "--More--", n) && term.col == (int)n;
+}
+
+// Passes until it waits for a key or has ended.
+static void settle(void) {
+    for (int i = 0; i < 5000 && running && !at_prompt(); i++)
+        pass();
 }
 
 static void key(int k) {
-    job_key(&sh, k, job_arg);
+    if (running)
+        job_key(&sh, k, job_arg);
     pass();
+    settle();
 }
 
-static void type(const char *s) {
-    for (; *s; s++)
-        key((unsigned char)*s);
-}
-
-static void more(void) {
-    char a0[] = "more", a1[] = MSG;
+static void more(const char *file) {
+    char a0[] = "more", a1[64];
+    snprintf(a1, sizeof(a1), "%s", file);
     char *argv[] = {a0, a1};
-    view_command(&sh, 2, argv);
+    more_command(&sh, 2, argv);
 }
 
-// `more` on the file, its first frame out.
-static void open_more(void) {
-    reset();
-    more();
-    CHECK(job != NULL);
-    pass();
+static void more_file(const char *text, size_t len) {
+    CHECK_EQ(fs_mem_put("/f", text, len), FS_OK);
+    more("/f");
+    settle();
 }
 
-static const char *status(void) {
-    return t_line(t_rows - 1);
+static void more_live(const char *text, size_t len, size_t step) {
+    live_text = text;
+    live_len = len;
+    live_step = step;
+    live_at = 1;
+    live_buf = heap_alloc(HEAP_EDIT, 1);
+    live_buf[0] = text[0];
+    CHECK(more_growing(&sh, "x", live_buf, 1));
+    settle();
+}
+
+static void all_given_back(void) {
+    CHECK(!running);
+    CHECK_EQ(holds, 0);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), used);
+}
+
+static char *lines(int n) {
+    static char text[40000];
+    size_t at = 0;
+    for (int i = 1; i <= n; i++)
+        at += (size_t)sprintf(text + at, "line %d\n", i);
+    return text;
 }
 
 // --- tests -------------------------------------------------------------------------------------
 
-TEST(more_shows_the_file_and_q_leaves) {
-    open_more();
-    CHECK(!strcmp(t_line(0), "line 01 of the message"));
-    key('d');                                               // d scrolls
-    CHECK(!strcmp(t_line(0), "line 12 of the message"));
-    key(KEY_SHIFT_DOWN);                                    // the same as Down here
-    CHECK(!strcmp(t_line(0), "line 13 of the message"));
-    CHECK(strstr(status(), MSG) != NULL);                   // `more` shows the path
-    key('g');
-    CHECK(!strcmp(t_line(0), "line 01 of the message"));
-    key('G');
-    CHECK(!strcmp(t_line(0), "line 38 of the message"));    // the last screenful
+TEST(a_page_then_a_line_then_the_end) {
+    reset(5, 40);
+    char *t = lines(12);
+    more_file(t, strlen(t));
+    CHECK(at_prompt());
+    CHECK_EQ(term.row, 4);                          // four lines, and the prompt on the fifth
+    CHECK(!strcmp(row_text(&term, 0), "line 1"));
+    CHECK(!strcmp(row_text(&term, 4), "--More--(32%)"));
     CHECK_EQ(holds, 1);
-    key('q');
-    CHECK(!running);
-    CHECK_EQ(holds, 0);
-    CHECK_EQ(eprinted[0], '\0');
-
-    reset();                                                // a file that isn't there, as before
-    char b1[] = "/nothing.txt";
-    char a0[] = "more", *bad[] = {a0, b1};
-    view_command(&sh, 2, bad);
-    CHECK(job == NULL);
-    CHECK(!strcmp(eprinted, "more: /nothing.txt: no such file\n"));
-    CHECK_EQ(failed, 1);
-    CHECK_EQ(holds, 0);
+    key('\r');
+    CHECK_EQ(term.row, 5);
+    CHECK(!strcmp(row_text(&term, 4), "line 5"));   // where the prompt was
+    key(' ');
+    CHECK_EQ(term.row, 9);
+    CHECK(!strcmp(row_text(&term, 8), "line 9"));
+    key(' ');                                       // the last three: it ends by itself
+    CHECK_EQ(term.row, 12);
+    CHECK(!strcmp(row_text(&term, 11), "line 12"));
+    CHECK(!strcmp(row_text(&term, 12), ""));
+    CHECK(sh.term.at_line_start);
+    CHECK_EQ(failed, 0);
+    all_given_back();
 }
 
-TEST(a_file_that_cannot_be_opened_is_said_and_nothing_is_kept) {
-    reset();
-    CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_OK);
-    size_t used = heap_tag_used(HEAP_EDIT);
-    char a0[] = "more", a1[] = "/dir";
-    char *argv[] = {a0, a1};
-    view_command(&sh, 2, argv);
-    CHECK(job == NULL);
-    CHECK(!strcmp(eprinted, "more: /dir: is a directory\n"));
-    CHECK_EQ(failed, 1);
-    mounted = false;                                        // (sdcard_mount() says why itself)
-    more();
-    CHECK(job == NULL);
-    CHECK_EQ(holds, 0);
-    CHECK_EQ(heap_tag_used(HEAP_EDIT), used);
-}
-
-TEST(no_memory_is_said_and_everything_is_given_back) {
-    reset();
-    size_t used = heap_tag_used(HEAP_EDIT);
-    no_block = true;                                        // none for the view
-    more();
-    CHECK(job == NULL);
-    CHECK(strstr(eprinted, "out of memory") != NULL);
-    CHECK_EQ(failed, 1);
-    no_block = false;
-    eprinted[0] = '\0';
-    no_window = true;                                       // the view, but no window for the pager
-    more();
-    CHECK(job == NULL);
-    CHECK(strstr(eprinted, "not enough free memory for the pager") != NULL);
-    CHECK_EQ(failed, 2);
-    CHECK_EQ(holds, 0);                                     // the file closed, the card not held
-    CHECK_EQ(heap_tag_used(HEAP_EDIT), used);
-    no_window = false;
-    more();
-    CHECK(job != NULL);
-    pass();
-    CHECK_EQ(holds, 1);
-    CHECK(!job(&sh, job_arg, true));
-}
-
-TEST(the_session_ending_gives_everything_back) {
-    reset();
-    size_t used = heap_tag_used(HEAP_EDIT);
-    more();
-    pass();
-    CHECK_EQ(holds, 1);
-    CHECK(!job(&sh, job_arg, true));                        // the session's cancel
-    CHECK_EQ(holds, 0);
-    CHECK_EQ(heap_tag_used(HEAP_EDIT), used);
-}
-
-TEST(a_search_takes_the_keys_and_ctrl_c_stops_it) {
-    reset();
-    make_big_file(MSG, 20000);                              // 500 KB: a search takes many passes
-    more();
-    pass();
-    key('/');
-    key('q');                                               // text for the prompt, not the quit key
-    CHECK(running);
-    CHECK(strstr(status(), "Search: q") != NULL);
-    type("zz\r");                                           // not in the file: the whole of it
-    key('d');                                               // the scan runs: d doesn't scroll
-    CHECK(!strcmp(t_line(0), "line 00001 of the message"));
-    key(0x03);
-    CHECK(running);
-    CHECK(strstr(status(), "stopped") != NULL);
-    key('d');
-    CHECK(!strcmp(t_line(0), "line 00012 of the message"));
-    CHECK(!job(&sh, job_arg, true));
-}
-
-// 256 page keys at once on a long run without '\n': each pass of the main loop takes what its share
-// of reading allows, and they all arrive in order.
-TEST(page_keys_on_a_long_run_are_taken_over_passes) {
-    enum { SIZE = 900 * 1024, LINES_IN = SIZE / PAGER_LINE_MAX + 1, ROWS = 23, KEYS = 256 };
-    reset();
-    char *text = malloc(SIZE);
-    CHECK(text != NULL);
-    memset(text, 'A', SIZE);
-    CHECK_EQ(fs_mem_put(MSG, text, SIZE), FS_OK);
-    free(text);
-    more();
-    pass();
-    CHECK(ctrl_c_first);                        // Ctrl-C leaves: it overtakes keys that wait
-    static int in[KEYS];
-    long want = 0;                              // the top line the keys lead to
-    const long stop = LINES_IN - ROWS;
-    for (int i = 0; i < KEYS; i++) {
-        in[i] = "  b j k b"[(i * 7 + i / 9) % 9];
-        if (in[i] == ' ' || in[i] == 'b' || in[i] == 'j' || in[i] == 'k') {
-            want += in[i] == ' ' ? ROWS : in[i] == 'b' ? -ROWS : in[i] == 'j' ? 1 : -1;
-            want = want < 0 ? 0 : want > stop ? stop : want;
-        }
+TEST(a_text_that_fits_has_no_prompt) {
+    for (int n = 1; n <= 4; n++) {                  // four fill the screen but for one row
+        reset(5, 40);
+        char *t = lines(n);
+        more_file(t, strlen(t));
+        CHECK_EQ(term.row, n);
+        all_given_back();
     }
-    const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;    // view_t starts with it
-    size_t at = 0, most = 0;
-    int passes = 0;
-    pass_full = false;
-    while (running && passes++ < 20000 && (at < KEYS || pager_keys_wait(pg))) {
-        size_t before = read_bytes;
-        while (!pass_full && at < KEYS)         // as poll_raw(): keys, then the step
-            job_key(&sh, in[at++], job_arg);
-        pass_full = false;
-        pass();
-        if (read_bytes - before > most)
-            most = read_bytes - before;
-    }
-    CHECK_EQ(at, KEYS);
-    CHECK(!pager_keys_wait(pg));
-    CHECK(most <= 2 * (PAGER_PASS_READ + 2 * PAGER_WINDOW));
-    CHECK_EQ(pg->top_line, want);
-    CHECK_EQ(pg->top, (size_t)want * PAGER_LINE_MAX);
-    CHECK(!job(&sh, job_arg, true));
+    reset(5, 40);
+    more_file("", 0);
+    CHECK_EQ(term.row, 0);
+    all_given_back();
+    reset(5, 40);
+    more_file("no end of line", 14);
+    CHECK(!strcmp(row_text(&term, 0), "no end of line"));
+    CHECK(!sh.term.at_line_start);                  // the shell ends the line
+    all_given_back();
 }
 
-// A size answer that leaves the pager work to do (a taller terminal, the view past the new end):
-// the key behind it in the same pass waits for that, and isn't lost.
-TEST(a_key_behind_a_size_answer_waits_for_the_resize) {
-    enum { SIZE = 900 * 1024, LINES_IN = SIZE / PAGER_LINE_MAX + 1 };
-    reset();
-    char *text = malloc(SIZE);
-    CHECK(text != NULL);
-    memset(text, 'A', SIZE);
-    CHECK_EQ(fs_mem_put(MSG, text, SIZE), FS_OK);
-    free(text);
-    more();
-    pass();
-    const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;
-    for (int i = 0; i < 100 && (i < 2 || pager_keys_wait(pg)); i++) {
-        if (i == 0)
-            job_key(&sh, 'G', job_arg);
-        pass_full = false;
-        pass();
-    }
-    for (int i = 0; i < 100 && (pager_busy(pg) || pager_keys_wait(pg)); i++)
-        pass();
-    CHECK_EQ(pg->top_line, LINES_IN - 23);
-    size_rows = 50;
-    t_reset(50, 80);
-    pass_full = false;
-    job_key(&sh, KEY_CURSOR_POS, job_arg);
-    CHECK(pass_full);                       // so poll_raw() keeps what follows
-    for (int i = 0; i < 100 && (i < 1 || pager_keys_wait(pg)); i++) {
-        pass_full = false;
-        pass();
-    }
-    CHECK_EQ(pg->top_line, LINES_IN - 49);
-    key('k');
-    CHECK_EQ(pg->top_line, LINES_IN - 50);
-    CHECK(!job(&sh, job_arg, true));
-}
-
-#ifdef SOS_MORE_PSRAM
-// --- over a PSRAM pool, as on the Plus 2 W (test_more_psram; psram.md §5, #1162, #1167) -----
-
-#define POOL (1u << 20)
-static _Alignas(16) uint8_t region[POOL];
-static void *fill[64];
-
-// The window of a file source is the pool's; the view's own block (1.9 KB, hot) stays in SRAM.
-TEST(more_reads_a_file_into_a_window_in_the_pool) {
-    reset();
-    psheap_reset_for_test();
-    CHECK(psheap_init(region, POOL));
-    size_t fb = heap_bulk_fallbacks();
-    make_big_file("/big.txt", 2000);
-    char a0[] = "more", a1[] = "/big.txt";
-    char *argv[] = {a0, a1};
-    view_command(&sh, 2, argv);
-    CHECK(job != NULL);
-    pass();
-    const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;    // view_t starts with it
-    CHECK_EQ(heap_pool_of(pg), HEAP_POOL_SRAM);
-    CHECK_EQ(heap_pool_of(pg->win), HEAP_POOL_PSRAM);
-    CHECK_EQ(heap_bulk_fallbacks(), fb);
-    CHECK(!strcmp(t_line(0), "line 00001 of the message"));
-    key('G');
-    CHECK(!strcmp(t_line(t_rows - 2), "line 02000 of the message"));
-    key('g');
-    CHECK(!strcmp(t_line(0), "line 00001 of the message"));
-    key('q');
-    CHECK(!running);
-    CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
-    psheap_reset_for_test();
-}
-
-// A protected file's window stays in SRAM, whatever pool there is (psram.md §3.3): `more` as
-// root on /var/conf and /sys. No bulk request, so no fallback counted.
-TEST(a_protected_files_window_stays_in_sram) {
-    reset();
-    psheap_reset_for_test();
-    CHECK(psheap_init(region, POOL));
-    cred = &FS_ROOT;
-    make_big_file("/var/conf/x.conf", 2000);
-    make_big_file("/sys/x", 2000);
-    size_t fb = heap_bulk_fallbacks();
-    const char *paths[] = {"/var/conf/x.conf", "/sys/x"};
+TEST(q_and_ctrl_c_end_it_and_other_keys_do_nothing) {
+    const int ends[] = {'q', 0x03};
     for (int i = 0; i < 2; i++) {
-        char a0[] = "more", a1[64];
-        snprintf(a1, sizeof(a1), "%s", paths[i]);
-        char *argv[] = {a0, a1};
-        view_command(&sh, 2, argv);
-        CHECK(job != NULL);
-        pass();
-        const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;
-        CHECK_EQ(heap_pool_of(pg->win), HEAP_POOL_SRAM);
-        CHECK_EQ(heap_tag_used_in(HEAP_EDIT, HEAP_POOL_PSRAM), 0);
-        key('G');
-        CHECK(!strcmp(t_line(t_rows - 2), "line 02000 of the message"));
-        key('q');
-        CHECK(!running);
+        reset(5, 40);
+        char *t = lines(50);
+        more_file(t, strlen(t));
+        const int others[] = {'b', 'j', 'G', '/', 'h', 'Q', 0x1b, '\t', KEY_UP, KEY_DOWN, KEY_RESIZED, 0xff, 0};
+        for (size_t k = 0; k < sizeof(others) / sizeof(others[0]); k++) {
+            key(others[k]);
+            CHECK(running && at_prompt());
+            CHECK_EQ(term.row, 4);
+        }
+        key(ends[i]);
+        CHECK_EQ(term.row, 4);
+        CHECK(!strcmp(row_text(&term, 4), ""));     // the prompt is gone, the text stays
+        CHECK(!strcmp(row_text(&term, 3), "line 4"));
+        CHECK(sh.term.at_line_start);
+        all_given_back();
     }
-    CHECK_EQ(heap_bulk_fallbacks(), fb);
-    psheap_reset_for_test();
 }
 
-// A full pool: the window falls back to SRAM (counted), and the pager reads the same.
-TEST(a_full_pool_puts_the_window_in_sram) {
-    reset();
-    psheap_reset_for_test();
-    CHECK(psheap_init(region, POOL));
-    for (int i = 0; i < 64 && psheap_largest_free(); i++)
-        fill[i] = heap_alloc_from(HEAP_HEALTH, HEAP_POOL_PSRAM, psheap_largest_free());
-    size_t fb = heap_bulk_fallbacks();
-    make_big_file("/big.txt", 2000);
-    char a0[] = "more", a1[] = "/big.txt";
-    char *argv[] = {a0, a1};
-    view_command(&sh, 2, argv);
-    CHECK(job != NULL);
+TEST(keys_typed_ahead_count_for_the_next_page) {
+    reset(5, 40);
+    char *t = lines(50);
+    CHECK_EQ(fs_mem_put("/f", t, strlen(t)), FS_OK);
+    more("/f");
+    job_key(&sh, ' ', job_arg);
+    job_key(&sh, '\r', job_arg);
+    settle();
+    CHECK_EQ(term.row, 9);                          // 4 + 4 + 1
+    for (int i = 0; i < 1000; i++)                  // a key held down: no more than ten pages and one
+        job_key(&sh, ' ', job_arg);
     pass();
-    const pager_t *pg = ((const fshost_t *)job_arg)->stack[0].self;
-    CHECK_EQ(heap_pool_of(pg->win), HEAP_POOL_SRAM);
-    CHECK_EQ(heap_bulk_fallbacks(), fb + 1);
-    key('G');
-    CHECK(!strcmp(t_line(t_rows - 2), "line 02000 of the message"));
+    settle();
+    CHECK(term.row <= 9 + 44);
     key('q');
-    for (int i = 0; i < 64; i++) {
-        heap_release(HEAP_HEALTH, fill[i]);
-        fill[i] = NULL;
-    }
-    psheap_reset_for_test();
+    all_given_back();
 }
-#endif
+
+TEST(wrapped_lines_count_as_the_rows_they_take) {
+    reset(5, 10);
+    char t[200] = "";
+    memset(t, 'a', 35);                             // four rows
+    strcpy(t + 35, "\nb\n");
+    more_file(t, strlen(t));
+    CHECK(at_prompt());
+    CHECK_EQ(term.row, 4);
+    CHECK(!strcmp(row_text(&term, 3), "aaaaa"));
+    key(' ');
+    CHECK(!strcmp(row_text(&term, 4), "b"));
+    all_given_back();
+
+    reset(5, 10);                                   // a line that goes on below the prompt
+    memset(t, 'a', 45);
+    strcpy(t + 45, "\n");
+    more_file(t, strlen(t));
+    CHECK_EQ(term.row, 4);
+    CHECK(at_prompt());
+    key('\r');
+    CHECK(!strcmp(row_text(&term, 4), "aaaaa"));
+    all_given_back();
+
+    reset(5, 10);                                   // rows that are just full: no empty ones between
+    for (int i = 0; i < 4; i++)
+        memcpy(t + (ptrdiff_t)i * 11, "0123456789\n", 11);
+    more_file(t, 44);
+    CHECK_EQ(term.row, 4);
+    all_given_back();
+}
+
+TEST(wide_characters_marks_and_tabs_are_counted) {
+    reset(3, 9);                                    // four wide ones and a free column a row: two rows
+    const char *wide = "\xe4\xb8\x80\xe4\xb8\x81\xe4\xb8\x82\xe4\xb8\x83\xe4\xb8\x84\xe4\xb8\x85\n";
+    char t[200];
+    snprintf(t, sizeof(t), "%sx\n", wide);
+    more_file(t, strlen(t));
+    CHECK_EQ(term.row, 2);
+    CHECK(at_prompt());
+    key('q');
+
+    reset(3, 9);                                    // nine letters with marks: one row
+    size_t n = 0;
+    for (int i = 0; i < 9; i++)
+        n += (size_t)sprintf(t + n, "e\xcc\x81");
+    strcpy(t + n, "\nx\ny\n");
+    more_file(t, strlen(t));
+    CHECK_EQ(term.row, 2);
+    CHECK(!strcmp(row_text(&term, 1), "x"));
+    key('q');
+
+    reset(3, 20);                                   // tabs stop at the last column
+    strcpy(t, "a\tb\tc\t\t\td\nx\ny\n");
+    more_file(t, strlen(t));
+    CHECK_EQ(term.row, 2);
+    CHECK(!strcmp(row_text(&term, 1), "x"));
+    key('q');
+    all_given_back();
+}
+
+// Every byte, alone and behind half a character; and sequences cut at the file buffer's end.
+TEST(no_byte_of_the_text_reaches_the_terminal_as_control) {
+    static char t[4096];
+    reset(50, 80);
+    size_t n = 0;
+    for (int c = 0; c < 256; c++) {
+        t[n++] = (char)c;
+        t[n++] = (char)0xe4;
+        t[n++] = (char)0xb8;
+        t[n++] = (char)c;
+    }
+    more_file(t, n);                                // term_text() and shell_write() check
+    while (running)
+        key(' ');
+    all_given_back();
+    for (size_t at = 505; at <= 513; at++) {
+        reset(50, 80);
+        memset(t, 'a', 600);
+        memcpy(t + at, "\x1b[2J\xf0\x9f\x98\x80\xe2\x80\xae\xc2\x9b", 14);
+        more_file(t, 600);
+        while (running)
+            key(' ');
+        int r = (int)at / 80, c = (int)at % 80;
+        CHECK(!strcmp(term.cell[r][c], "."));       // ESC
+        CHECK(!strcmp(term.cell[r][c + 4], "\xf0\x9f\x98\x80"));
+        CHECK(!strcmp(term.cell[r][c + 6], "."));   // a bidi control
+        CHECK(!strcmp(term.cell[r][c + 7], "."));   // CSI as one character
+        all_given_back();
+    }
+}
+
+static uint32_t seed = 1;
+static unsigned rnd(unsigned n) {
+    seed = seed * 1103515245u + 12345u;
+    return (seed >> 16) % n;
+}
+
+// Any text, any screen: the rows are those of the text printed without a stop, and between two prompts
+// there is exactly what the key asked for.
+TEST(stops_change_nothing_of_what_is_shown) {
+    static const char *const bits[] = {"\n", "\n", "\t", "a", "word ", "\xe4\xb8\x80", "\xe4\xb8\x80\xe4\xb8\x81",
+                                       "\xcc\x81", "\xf0\x9f\x98\x80", "\x1b[2J", "\r", "\xc2\x9b", "\xff", "\xe4\xb8",
+                                       "\xe2\x80\xae", "0123456789"};
+    static char t[3000], f[3003];
+    for (int round = 0; round < 3000; round++) {
+        int r = 2 + (int)rnd(9), cols = 2 + (int)rnd(40);
+        reset(r, cols);
+        size_t n = 0, want = rnd(1500);
+        while (n < want) {
+            const char *b = bits[rnd(sizeof(bits) / sizeof(bits[0]))];
+            memcpy(t + n, b, strlen(b));
+            n += strlen(b);
+        }
+        if (!n)
+            continue;
+        termtext_t ft = TERMTEXT_INIT;
+        size_t fn = termtext_filter(&ft, (const uint8_t *)t, n, f);
+        fn += termtext_flush(&ft, f + fn);
+        term_reset(&plain, cols);
+        term_text(&plain, f, fn);
+        if (round & 1)
+            more_file(t, n);
+        else
+            more_live(t, n, 1 + rnd(300));
+        int from = 0;
+        unsigned asked = (unsigned)r - 1;
+        for (int i = 0; i < 5000 && running; i++) {
+            CHECK_EQ(term.row - from, (int)asked);
+            from = term.row;
+            bool page = rnd(2);
+            asked = page ? (unsigned)r - 1 : 1;
+            key(page ? ' ' : '\r');
+        }
+        CHECK_EQ(term.row, plain.row);
+        CHECK(!memcmp(term.cell, plain.cell, sizeof(term.cell[0]) * (size_t)(plain.row + 1)));
+        all_given_back();
+        if (test_failures)
+            return;
+    }
+}
+
+TEST(a_running_command_is_shown_as_it_prints) {
+    reset(5, 40);
+    char *t = lines(6);
+    live_text = t;
+    live_len = strlen(t);
+    live_step = 7;
+    live_at = 7;
+    live_buf = heap_alloc(HEAP_EDIT, 7);
+    memcpy(live_buf, t, 7);
+    CHECK(more_growing(&sh, "x", live_buf, 7));
+    pass();
+    CHECK(!strcmp(row_text(&term, 0), "line 1"));   // it doesn't wait for a whole page
+    CHECK(running);
+    settle();
+    CHECK(!strcmp(row_text(&term, 4), "--More--")); // no percentage: nobody knows the end
+    key(' ');
+    CHECK(!strcmp(row_text(&term, 5), "line 6"));
+    all_given_back();
+
+    reset(5, 40);                                   // just a page: the prompt goes when the command ends
+    t = lines(4);
+    more_live(t, strlen(t), 7);
+    for (int i = 0; i < 50; i++)
+        pass();
+    CHECK_EQ(term.row, 4);
+    CHECK(!strcmp(row_text(&term, 4), ""));
+    all_given_back();
+}
+
+TEST(the_keys_end_a_running_command_in_their_own_ways) {
+    char *t = lines(500);
+    reset(5, 40);
+    more_live(t, strlen(t), 20);
+    key('q');                                       // with a tee it runs on: the shell's matter
+    CHECK_EQ(fed[SHELL_FEED_QUIT], 1);
+    CHECK_EQ(fed[SHELL_FEED_STOP], 0);
+    all_given_back();
+    reset(5, 40);
+    more_live(t, strlen(t), 20);
+    key(0x03);
+    CHECK_EQ(fed[SHELL_FEED_STOP], 1);
+    all_given_back();
+    reset(5, 40);
+    more_live(t, strlen(t), 20);
+    running = job(&sh, job_arg, true);              // the session has ended
+    CHECK_EQ(fed[SHELL_FEED_CANCEL], 1);
+    all_given_back();
+    reset(5, 40);
+    more_live(t, strlen(t), 20);
+    live_asks = true;                               // it asked a question: the screen is the shell's
+    pass();
+    CHECK(!strcmp(row_text(&term, 4), ""));
+    all_given_back();
+}
+
+TEST(the_console_is_asked_for_its_size) {
+    reset(5, 40);
+    sh.io = &console_io;
+    char *t = lines(100);
+    CHECK_EQ(fs_mem_put("/f", t, strlen(t)), FS_OK);
+    more("/f");
+    pass();
+    CHECK_EQ(size_asked, 1);
+    CHECK_EQ(term.row, 0);                          // nothing before the answer
+    sh.in.keys.param[0] = 10;
+    sh.in.keys.param[1] = 40;
+    key(KEY_CURSOR_POS);
+    CHECK_EQ(term.row, 9);
+    key(KEY_ATTACHED);                              // after the console's password: the prompt again
+    CHECK(at_prompt());
+    key('q');
+    all_given_back();
+
+    reset(5, 80);                                   // no answer: 24 rows of 80
+    sh.io = &console_io;
+    CHECK_EQ(fs_mem_put("/f", t, strlen(t)), FS_OK);
+    more("/f");
+    pass();
+    CHECK_EQ(term.row, 0);
+    now = 500000;
+    settle();
+    CHECK_EQ(term.row, 23);
+    CHECK_EQ(size_asked, 1);
+    key('q');
+    all_given_back();
+}
+
+TEST(a_slow_channel_loses_nothing) {
+    reset(5, 40);
+    char *t = lines(20);
+    CHECK_EQ(fs_mem_put("/f", t, strlen(t)), FS_OK);
+    more("/f");
+    for (int i = 0; i < 500 && !at_prompt(); i++) {
+        room = i % 3 ? i % 11 : 40;
+        running = job(&sh, job_arg, false);
+        CHECK(room >= 0);
+    }
+    CHECK_EQ(term.row, 4);
+    CHECK(!strcmp(row_text(&term, 3), "line 4"));
+    key('q');
+    all_given_back();
+}
+
+TEST(without_a_terminal_it_prints_the_text) {
+    char *t = lines(300);
+    reset(5, 40);
+    no_terminal = true;
+    more_file(t, strlen(t));
+    CHECK_EQ(term.row, 300);
+    all_given_back();
+    reset(5, 40);
+    piped = true;
+    more_file(t, strlen(t));
+    CHECK(catted && !job);
+}
+
+TEST(what_cannot_be_read_is_said) {
+    reset(5, 40);
+    CHECK_EQ(fs_mkdir(&FS_USER, "/dir"), FS_OK);
+    more("/dir");
+    CHECK(!strcmp(eprinted, "more: /dir: is a directory\n"));
+    eprinted[0] = '\0';
+    more("/nothing");
+    CHECK(!strcmp(eprinted, "more: /nothing: no such file\n"));
+    CHECK_EQ(failed, 2);
+    eprinted[0] = '\0';
+    no_block = true;
+    CHECK_EQ(fs_mem_put("/f", "x\n", 2), FS_OK);
+    more("/f");
+    CHECK(!strcmp(eprinted, "more: out of memory\n"));
+    more_text(&sh, "x", heap_alloc(HEAP_EDIT, 4), 4);   // the block is given back all the same
+    no_block = false;
+    mounted = false;
+    more("/f");
+    CHECK(job == NULL);
+    all_given_back();
+
+    reset(5, 40);                                   // the card fails on the way
+    char *t = lines(300);
+    reads_left = 1;
+    more_file(t, strlen(t));
+    while (running)
+        key(' ');
+    CHECK(!strncmp(eprinted, "\nmore: ", 7));       // a line was cut there
+    CHECK_EQ(failed, 1);
+    all_given_back();
+}
 
 TEST_MAIN(
-    RUN(more_shows_the_file_and_q_leaves);
-    RUN(a_file_that_cannot_be_opened_is_said_and_nothing_is_kept);
-    RUN(no_memory_is_said_and_everything_is_given_back);
-    RUN(the_session_ending_gives_everything_back);
-    RUN(a_search_takes_the_keys_and_ctrl_c_stops_it);
-    RUN(page_keys_on_a_long_run_are_taken_over_passes);
-    RUN(a_key_behind_a_size_answer_waits_for_the_resize);
-#ifdef SOS_MORE_PSRAM
-    RUN(more_reads_a_file_into_a_window_in_the_pool);
-    RUN(a_full_pool_puts_the_window_in_sram);
-    RUN(a_protected_files_window_stays_in_sram);
-    // The pager's cases again with their windows in the pool.
-    psheap_reset_for_test();
-    CHECK(psheap_init(region, POOL));
-    RUN(more_shows_the_file_and_q_leaves);
-    RUN(a_search_takes_the_keys_and_ctrl_c_stops_it);
-    RUN(page_keys_on_a_long_run_are_taken_over_passes);
-    RUN(a_key_behind_a_size_answer_waits_for_the_resize);
-    psheap_reset_for_test();
-#endif
+    RUN(a_page_then_a_line_then_the_end);
+    RUN(a_text_that_fits_has_no_prompt);
+    RUN(q_and_ctrl_c_end_it_and_other_keys_do_nothing);
+    RUN(keys_typed_ahead_count_for_the_next_page);
+    RUN(wrapped_lines_count_as_the_rows_they_take);
+    RUN(wide_characters_marks_and_tabs_are_counted);
+    RUN(no_byte_of_the_text_reaches_the_terminal_as_control);
+    RUN(stops_change_nothing_of_what_is_shown);
+    RUN(a_running_command_is_shown_as_it_prints);
+    RUN(the_keys_end_a_running_command_in_their_own_ways);
+    RUN(the_console_is_asked_for_its_size);
+    RUN(a_slow_channel_loses_nothing);
+    RUN(without_a_terminal_it_prints_the_text);
+    RUN(what_cannot_be_read_is_said);
 )

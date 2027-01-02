@@ -7,8 +7,7 @@ SYNOPSIS
 DESCRIPTION
     Opens the file (up to 128 KB) in a full-screen editor, on the console or
     over SSH; a file that doesn't exist is created on the first save. The text
-    can grow by 32 KB while the file is open (save, quit and open it again for
-    more), less while memory is short, and 'edit' says how much it can take.
+    can grow to 128 KB while the file is open.
 
     It needs a VT100/xterm-compatible terminal and uses its alternate screen,
     so the shell's output is back as it was afterwards. The screen size is
@@ -55,15 +54,15 @@ KEYS
                                 deleted selection; again: redo it
 
 NOTES
-    Saving writes a copy first, <file>.~save, names it <file>.~edit once it is
-    whole, and then replaces the file with it, so an interrupted save never
-    leaves half a file. After a power cut 'edit <file>' opens <file>.~edit if
-    the copy got that far, and says so; a cut before that leaves the file as
-    it was and names the <file>.~save. If two people edit the same
-    file, the last save wins. Text that is only in <file>.~edit (recovered,
-    or after "only saved as") is replaced only by a whole newer copy. A
-    <file>.~save is a save that didn't finish, and may be cut short: look
-    before removing it.
+    Saving writes a copy first, <file>.~save, names it <file>.~edit once it
+    is whole, and then replaces the file with it, so an interrupted save
+    never leaves half a file. After a power cut 'edit <file>' opens
+    <file>.~edit if the copy got that far, and says so; a cut before that
+    leaves the file as it was and names the <file>.~save. If somebody else
+    has changed the file since, 'edit' asks before it replaces that. Text
+    that is only in <file>.~edit (recovered, or after "only saved as") is
+    replaced only by a whole newer copy. A <file>.~save is a save that
+    didn't finish, and may be cut short: look before removing it.
 
     Files with CRLF line ends keep them. Control characters, invalid UTF-8 and
     invisible or bidi characters show as '?' and are kept as they are. Wide
@@ -87,16 +86,21 @@ NOTES
     were replaced before. The prompts take up to 64 bytes of whole characters.
 
     Ctrl-C doesn't stop the editor; Ctrl-Q does. Ctrl-Z is the editor's own
-    key (undo), not the shell's: it doesn't stop the editor.
+    key (undo), not the shell's: it doesn't stop the editor. Ctrl-\ ends it
+    at once, as any program, and so do 'kill' and 'core1 stop': what wasn't
+    saved is gone. If SOS has no memory left for the screen, 'edit' ends and
+    says so, and what wasn't saved is in <file>.~save.
 
     If the SSH connection drops, the editor is kept with its unsaved changes
     until you 'attach' to it (see attach); if the console locks itself, the
     editor waits behind the lock and redraws after the next login. Log
-    messages aren't printed on the console while the editor runs there: the
-    status bar counts them and they appear when you quit. A file opens if
+    messages aren't printed on the console while the editor runs there: they
+    appear when you quit. A file opens if
     you may read it and saves if you may write it, by its owner and mode
     and its directory's: most files under /sys and /var/conf are open to
-    read and saved only by root.
+    read and saved only by root. A file that was deleted while root edited it
+    comes back as root's, with its old mode, and 'edit' says so when its
+    owner has changed.
 
 SEE ALSO
-    more, cat, echo
+    more, cat, echo, pkg

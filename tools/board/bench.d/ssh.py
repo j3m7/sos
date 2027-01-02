@@ -24,12 +24,10 @@ FIGURES = [
     ("ssh.echo.p90", "ms", "lower", "a typed character's echo, 90th percentile"),
     ("ssh.output", "KB/s", "higher", "`cat` of the text file to the terminal (card)"),
     ("ssh.paste", "KB/s", "higher", "64 KB pasted at the prompt (lines cleared with Ctrl-U)"),
-    ("ssh.output.gen", "KB/s", "higher", "125 KB a Lua loop prints to the terminal (no card)"),
 ]
 
 PASTE_LINE = 200                    # bytes of each pasted line, under the shell's 256
 PASTE_LINES = 320                   # 64,000 bytes in all
-GEN_LINES = 1600                    # 80 bytes each with the newline: 128,000 bytes
 
 
 def paste(b, timeout=120.0):
@@ -125,17 +123,6 @@ def run(b):
 
     nbytes = PASTE_LINES * (PASTE_LINE + 1)
     b.add("ssh.paste", b.repeat(lambda: nbytes / 1024 / paste(b)))
-
-    gen = ("lua -e 'local s = string.rep(\"g\", 79) for i = 1, %d do print(s) end'"
-           % GEN_LINES)
-    probe = b.out("lua -e 'print(1+1)'")
-    if probe.strip().endswith("2"):
-        b.add("ssh.output.gen", b.rate(
-            gen, GEN_LINES * 80, timeout=120,
-            check=lambda o: None if o.count("g" * 79) >= GEN_LINES - 2
-            else f"{o.count('g' * 79)} lines, not {GEN_LINES}"))
-    else:
-        b.skip(["ssh.output.gen"], "no Lua in this build")
 
     if not b.data:
         b.skip(["ssh.output"], "no card")

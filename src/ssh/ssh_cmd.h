@@ -21,11 +21,11 @@ void group_command(shell_t *sh, char *args);
 void id_command(shell_t *sh, char *args);
 void whoami_command(shell_t *sh, int argc, char **argv);
 void groups_command(shell_t *sh, int argc, char **argv);
-// `config reset` (shell.c), before the users are erased: every user's Lua script is stopped and
+// `config reset` (shell.c), before the users are erased: every user's program is stopped and
 // every credential record becomes "nobody"'s, so that nothing runs on as a uid a new user will be
 // given (the uids start over: docs/design/permissions.md §8). The sessions end at sshd's next
 // pass, no user being left; a user added afterwards has no record to log in with until the board
-// restarts, and `user add` says so. Returns how many scripts were stopped (0 or 1).
+// restarts, and `user add` says so. Returns how many users' programs were stopped.
 unsigned user_reset_all(void);
 void ssh_command(shell_t *sh, char *args);      // `ssh`: SSH server status
 void attach_command(shell_t *sh, int argc, char **argv);   // `attach [d<n> | <n>]`

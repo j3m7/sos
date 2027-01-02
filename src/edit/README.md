@@ -1,10 +1,9 @@
 # edit: the full-screen programs
 
-`edit <file>` (the editor) and `more <file>` (the pager) run full screen on the console or over
+The editor (`edit <file>`) and the pager (`less <file>`) run full screen on the console or over
 SSH; the keys are in the manual pages [man/edit.txt](../../man/edit.txt) and
-[man/more.txt](../../man/more.txt). The editor edits a file
-of up to 128 KB (less while the heap has less to spare); the pager reads a file of any size, or a
-text in RAM (`edit_view()`).
+[man/less.txt](../../man/less.txt). Both are programs ([`apps/base`](../../apps/base/README.md)), built from `editor.c` and
+`pager.c` here through `libscreen` ([`sdk/view`](../../sdk/view/)). The firmware's own `more` is `src/shell/more.c`.
 
 ## `screen.c`: what they share of the screen (pure C, host tested)
 
@@ -66,9 +65,8 @@ replace questions, and the pager's "Search: " all go through it.
 
 ## `editor.c`: the editor's text and keys (pure C, host tested)
 
-- **Text** is bytes in a gap buffer, allocated whole at the editor's limit: what edit.c found the
-  heap could spare when the file was opened, at most `EDITOR_MAX_TEXT` (or `mem limit edit` in a
-  test build). The cursor moves a UTF-8
+- **Text** is bytes in a gap buffer, allocated whole at the editor's limit, at most
+  `EDITOR_MAX_TEXT` (128 KB). How `edit` opens and saves a file: [`apps/base`](../../apps/base/README.md#edit). The cursor moves a UTF-8
   character at a time (a letter and its marks as one). A file with CRLF line ends is edited with
   LF and saved with CRLF again (`editor_export()`).
 - **Keys** come from `keys.h`; `editor_key()` returns what the caller must do: save, quit, or ask
@@ -174,8 +172,7 @@ screenful does: its state is about 2 KB, all in `list_t`, with nothing allocated
 
 One raw-mode shell job (`shell_run_raw()`) that holds a stack of up to 4 views, so one
 full-screen program can open another (the pager on a message, the editor on a draft) and get
-back to where it was. `edit`, `more`, `man`, the pipe pager and `watch` are one-view users of it;
-the firmware's mail reader, since removed, was the
+back to where it was. The firmware's mail reader, since removed, was the
 first command to stack them; the mail program's views do ([`sdk/view`](../../sdk/view/)).
 
 - **A view** is the program's own state, its screen, its bottom line (`prompt_t`, where the
@@ -246,128 +243,16 @@ for it); sending each frame as the channel's free space allows (`shell_write_spa
 console, counting the log messages held while the job runs (`shell_raw_mode()`, `log_pending()`),
 once a second, for the status bar; and giving the screen back at the end.
 
-## `fsedit.c`: the editor as a view (#965)
+## The output of a line under a full-screen program (#718)
 
-The editor (`editor.c`) as a view of the host, for any program: the view's callbacks (a key, a
-new size, the held log count, free) and how much memory the text gets. What the text is and
-where Ctrl-S puts it belong to its **client**, through two callbacks (`fsedit_client_t`):
+`shell_capture_start()` (shell_core.c) runs a line under a full-screen job: it is split and run as typed, stages included, with
+the pipeline's sink set to `PIPE_SINK_CAPTURE`, a fixed block. `paging` and `capturing` are set as the pager sets them, so the
+command's output goes to the capture while the job's own frames reach the terminal. A command that becomes a job is parked in
+`pipe.prod` and stepped once a pass by `shell_capture_feed()`; once the capture is full it is ended, as `| head` ends one. A
+command that starts a full-screen program or asks a question is ended at once, with why. `watch` was its first user; now it is a
+program (`apps/base/watch.c`), whose lines the firmware runs this way ([program-lines.md](../../docs/design/program-lines.md)).
 
-- **`save`**, on Ctrl-S: the client reads the text with `editor_export()` into the host's
-  terminal buffer (lent for the call), a piece at a time, stores it where it likes, and answers
-  with `fsedit_saved(ok, message)`. A failed save leaves the text "modified", so quitting warns
-  and Ctrl-S tries again.
-- **`closed`**, once, after the view and its memory are gone: how it ended, as two flags.
-  `FSEDIT_SAVED`: a save went through at least once. `FSEDIT_DISCARDED`: changes made since the
-  last save were dropped (Ctrl-Q twice, or the session went away, which `cancelled` tells
-  apart). Neither: nothing was changed. The same flags are the host's result for the view
-  underneath, which gets them after `closed`.
-
-A client makes the view (`fsedit_new()`), gives it its text (`fsedit_open()` returns the buffer
-to fill, so a file is read straight in with no second copy, then `fsedit_opened()`; or
-`fsedit_open_text()` for text already in RAM), and shows it: `fsedit_run()` as a command's first
-view, or `fsedit_show()` over the view on top now. Until it is shown the view is the client's to
-give back (`fsedit_discard()`), and `closed` isn't called.
-
-- **Memory:** the text's buffer is allocated whole when it is opened, for the text plus 32 KB
-  of typing room, so it never has to grow while typing (a realloc would hold the old and the new
-  block together) and a small text costs little while an editor sits open. The room is less when
-  the heap has less to spare: 64 KB stays free (`HEAP_RESERVE`, what a TLS handshake needs), and
-  if no block of that size can be had the room is halved, down to 1 KB. On a board with a PSRAM
-  pool (the Plus 2 W) a text the client allows there (`fsedit_open()`'s `bulk`; `edit` allows any
-  path but a protected one, docs/design/psram.md §3.3) goes to the pool, its room sized from the
-  pool's largest free block (or SRAM's above the reserve, if more: a full pool falls back);
-  wiped when freed, as in SRAM. Typing past the room
-  says so; save and open again for more. A text that leaves less than 1 KB of room in the heap,
-  or is over its limit, is refused, with the sizes in `fsedit_why_t` and one wording for every
-  client (`fsedit_why_text()`).
-- **The limit** is `EDITOR_MAX_TEXT` (128 KB; `mem limit edit` in a test build), or less if the client says so. A text with under 1 KB left to its limit opens with what is left.
-- The view's block and the text's are zeroed when given back; a command takes the host's memory
-  first (`fshost_new()`), so the text is sized with it gone.
-
-## `edit.c`: the `edit` command
-
-The file client of `fsedit.c`: the path, the read, what a leftover `<file>.~edit` means, and the
-save.
-
-- Reads the file whole, straight into the editor's buffer (`fsedit_open()`, so there's never a
-  second copy), then runs the editor as the host's first view (`fsedit_run()`).
-- **The card** is reached through the file layer (`src/fs`) as the shell that runs the command
-  (`files_cred(sh)`): the stats, the read, and the save's writes, removes and rename alike.
-- **Saving:** through the file layer's test of owner and mode (so `/sys` and `/var/conf` are
-  root's), into the first free of `<file>.~save`, `.~save2` ... `.~save9`, renamed to
-  `<file>.~edit` once whole, and that over the file, each in one step. The file isn't held open
-  between saves. If a rename fails the text stays "modified", so quitting warns and Ctrl-S tries
-  again. So the last text saved is whole under one name or another, whatever fails or whenever the
-  power goes, and `.~edit` is never part of a text: `edit <file>` opens it when the file isn't
-  there, or is older (a finished save that wasn't renamed). A save cut while writing leaves a
-  `.~save`, which `edit <file>` names when it is newer than what it opened.
-- **A `<file>.~edit` that alone holds text** (recovered, or left by a failed rename) is only
-  replaced by a whole newer copy, never written in place or removed first. A card too full for a
-  replacing rename has the old name removed first, while the new copy is whole under another. A
-  `.~edit` the editor didn't write or recover is someone's and stays (#539).
-- **What is the editor's** is known by size and time: the `.~edit` before every save, the
-  `.~save` before it is removed. A look that fails says nothing: the save fails and may be tried
-  again. A file of either name with another size or time is someone's.
-- **Mode and owner** come from the file; with none there, from the editor's `.~edit`; with neither
-  (renames refused for want of room, another card), from what the editor last saw there, for a new
-  file the default. A failed look never means the default.
-
-## `view.c`: the `more` command, `edit_view()`
-
-- `more <file>` keeps the file open for as long as the pager runs (`files_hold()`, so the card
-  can't be unmounted under it) and reads it through `fs_seek()`/`fs_read()` as the window moves,
-  as the shell that asked (`files_cred(sh)`; `man` passes its shell too).
-  Reads happen inside the job's step, so a search through a large file holds the main loop for
-  as long as the card takes (about a second per megabyte, measured 0.4 s for 414 KB on dev-1).
-- **Memory:** about 20 KB while it runs on an 80-column terminal (5 KB more on the widest),
-  whatever the file's size (the 16 KB window, the host's row scratch and terminal buffer, the
-  file handle); small enough that it doesn't apply
-  the editor's heap reserve check. `edit_view()` holds the copy of the text besides. On a board
-  with a PSRAM pool the window and that copy are the pool's (docs/design/psram.md §5), but for a
-  protected file's window (in /sys or /var/conf, a path `path_is_protected()` doubts, or one not
-  absolute: SRAM, as the editor's text, §3.3). `edit_view()` puts any text in the pool: not for
-  protected text. The view's own block stays in SRAM, read on every key and redraw.
-- **Long lines:** a line longer than the window is read again from the card for every row it
-  is on in every frame (the next line is found by scanning it). A file without newlines, such as
-  a binary opened by mistake, reads itself again on each keystroke: slow, but correct.
-- **A pass's share** (`pager_t.pass_read`, set for a file on the card): a frame and a move stop
-  after 48 KB read and go on in the next pass, so such a file or a very tall terminal doesn't
-  hold the main loop. A move not yet done draws nothing until it is (`pager_moving()`), and keys
-  wait until the move and the frame are done (`keys_wait`), `q` too; a Ctrl-C behind them overtakes
-  and drops them (`ctrl_c_first`). During a scan keys don't wait. A resize with the view at the start doesn't look for the end.
-- `edit_view(sh, name, text, len)` copies the text to the heap and pages it: for any command with
-  more to show than a screen (the manual pages, once there are some; nothing calls it yet).
-  `edit_view_take()` pages a block it takes over (`<command> | more` once the command ended).
-- **A command still running** (`edit_view_growing()`, from `shell_page_growing()`): the source
-  is the shell's capture, marked growing before `pager_init()` (so the window is allocated
-  whole). Each pass, after the keys, `view_step()` calls `shell_pipe_feed()` (one step of the
-  command, its output captured), points the source at the block again (the capture is
-  reallocated as it grows), calls `pager_grow()` with the new size, and only then
-  `fsterm_step()`/`fsterm_send()`. When the command finishes the block becomes the view's and
-  `pager_set_growing(false)` ends the `...` total. Ctrl-C while it runs is not the pager's quit
-  key: it stops the command (`SHELL_FEED_STOP`), keeps the text and shows "stopped"; q, and the
-  job's cancel (the session's end), end the command first (`SHELL_FEED_CANCEL`) and then leave.
-  If the command asks a question the view leaves at once and the shell prints the text.
-
-## `watch.c`, `watch_frame.c`: `watch [-n <seconds>] <line>` (#718)
-
-A view of the host on screen.c, like the pager. Every interval (0.5 to 60 s, 2 s by
-default) it runs the line through `shell_capture_start()` (shell_core.c): the line is split and
-run as typed, stages included, with the pipeline's sink set to `PIPE_SINK_CAPTURE`, a fixed
-block of rows × (cols + 1) bytes (16 KB at most). `paging` and `capturing` are set as the pager
-sets them, so the command's output goes to the capture while watch's own frames reach the
-terminal. A command that becomes a job is parked in `pipe.prod` and stepped once a pass by
-`shell_capture_feed()`; once the capture is full it is ended, as `| head` ends one. A command that
-starts a full-screen program or asks a question is ended at once and watch leaves, saying why;
-`| more` and stages that don't parse are refused by the command before the screen is taken (a
-throwaway `pipe_open()`). A run still going at the interval is left to finish (`slow` in the
-header). The frame (`watch_frame.c`, pure, host tested) is the header row, then the output's
-lines, cut at the edge, laid out by screen.c. Memory: the host (about 4 KB at 80 columns, 9 KB
-at the widest: the row scratch and the terminal buffer) plus the frame shown and the run under
-way: two captures,
-so up to 2 × rows × (cols + 1), 32 KB at most.
-
-The capture is not watch's alone: a view that runs the shell's work under its screen uses the same
+A view that runs the shell's work under its screen uses the same
 machinery, started by `shell_capture_call(sh, fn, arg,
 cap)` for a C entry in place of a command line (`shell_capture_start()` is the same two halves
 behind a line: open the block, launch the work with the host's job aside, park what it started).

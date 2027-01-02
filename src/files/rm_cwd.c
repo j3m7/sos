@@ -10,21 +10,10 @@
 
 #include "files/files.h"
 #include "files/samepath.h"
-#include "pkg/pkgpack.h"
-#if SOS_HAVE_LUA
-#include "script/script_host.h"
-#endif
 #if SOS_HAVE_NATIVE
 #include "make/make.h"
 #endif
 #include "shell/script.h"
-
-// pkgpack.c's; for a program that doesn't have it.
-__attribute__((weak)) const char *pkgpack_cwd_nth(unsigned i, const shell_t **sh) {
-    (void)i;
-    (void)sh;
-    return NULL;
-}
 
 // shell_core.c's: the lines of several parts that run as one job.
 __attribute__((weak)) const char *list_cwd_nth(unsigned i, const shell_t **sh) {
@@ -40,13 +29,16 @@ bool rm_cwd_within(const fs_cred_t *who, const char *top, const char *path) {
     return r != SAMEPATH_APART;
 }
 
-const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *sh, const char *path, const char **who) {
+// Does the directory that `of`'s shell, script or job works in count? With `roots_only` another user's doesn't; nobody's does.
+static bool counts(const shell_t *of, bool roots_only) { return !roots_only || !of || shell_user_is_root(shell_login_uid(of)); }
+
+static const char *used(const fs_cred_t *cred, const shell_t *sh, bool roots_only, const char *path, const char **who) {
     *who = NULL;
     for (unsigned i = 0;; i++) {            // a directory another session is in
         const shell_t *other = shell_nth(i);
         if (!other)
             break;
-        if (other != sh && rm_cwd_within(cred, path, other->cwd)) {
+        if (other != sh && counts(other, roots_only) && rm_cwd_within(cred, path, other->cwd)) {
             *who = other->io ? other->io->name : "?";
             return "another shell's working directory is in it";
         }
@@ -56,7 +48,7 @@ const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *sh, const char *pa
         const char *cwd = script_cwd_nth(i, &owner);
         if (!cwd)
             break;
-        if (rm_cwd_within(cred, path, cwd)) {
+        if (counts(owner, roots_only) && rm_cwd_within(cred, path, cwd)) {
             *who = owner && owner->io ? owner->io->name : "?";
             return "a running script's working directory is in it";
         }
@@ -66,7 +58,7 @@ const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *sh, const char *pa
         const char *cwd = list_cwd_nth(i, &owner);
         if (!cwd)
             break;
-        if (rm_cwd_within(cred, path, cwd)) {
+        if (counts(owner, roots_only) && rm_cwd_within(cred, path, cwd)) {
             *who = owner && owner->io ? owner->io->name : "?";
             return "a background line's working directory is in it";
         }
@@ -77,35 +69,21 @@ const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *sh, const char *pa
         const char *cwd = make_cwd_nth(i, &owner);
         if (!cwd)
             break;
-        if (rm_cwd_within(cred, path, cwd)) {
+        if (counts(owner, roots_only) && rm_cwd_within(cred, path, cwd)) {
             *who = owner && owner->io ? owner->io->name : "?";
             return "a running make's working directory is in it";
         }
     }
 #endif
-    for (unsigned i = 0;; i++) {            // a `pkg build`'s, or its shell's own while make steps
-        const shell_t *owner;
-        const char *cwd = pkgpack_cwd_nth(i, &owner);
-        if (!cwd)
-            break;
-        if (rm_cwd_within(cred, path, cwd)) {
-            *who = owner && owner->io ? owner->io->name : "?";
-            return "a running pkg build's working directory is in it";
-        }
-    }
-#if SOS_HAVE_LUA
-    for (unsigned i = 0;; i++) {            // and each script's, kept apart the same way (#881)
-        const shell_t *owner;
-        const char *cwd = script_host_cwd(i, &owner);
-        if (!cwd)
-            break;
-        if (rm_cwd_within(cred, path, cwd)) {
-            *who = owner && owner->io ? owner->io->name : "lua -b";
-            return "a running Lua script's working directory is in it";
-        }
-    }
-#endif
     return NULL;
+}
+
+const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *sh, const char *path, const char **who) {
+    return used(cred, sh, false, path, who);
+}
+
+const char *rm_cwd_used_by_others(const fs_cred_t *cred, const char *path, const char **who) {
+    return used(cred, NULL, shell_user_is_root(cred->uid), path, who);
 }
 
 const char *rm_cwd_refusal(shell_t *sh, const char *path, const char **who) {

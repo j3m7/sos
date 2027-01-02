@@ -218,7 +218,7 @@ problems += bad
 rel = os.path.relpath(run_path)
 used_opens, used_sites = set(), set()
 for path in sorted(glob.glob("src/**/*.[ch]", recursive=True)):
-    if path.startswith(("src/fs/", "src/lua/patches/")) or not os.path.isfile(path):
+    if path.startswith("src/fs/") or not os.path.isfile(path):
         continue
     for n, func, line in uses(path, EXEC):
         hit = [o for o in opens if o[0] == path and o[1] == func]

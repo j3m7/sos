@@ -54,7 +54,6 @@ static const char *const names[HEAP_TAGS] = {
     // wolfSSL's and wolfCrypt's allocations (core/cryptoheap.c): SSH's and TLS's, and the
     // core's own crypto (heaptag.h).
     [HEAP_NET] = "ssh/tls",
-    [HEAP_LUA] = "lua",
     [HEAP_EDIT] = "editor",
     [HEAP_FILES] = "files",
     [HEAP_HTTP] = "http",
@@ -69,13 +68,11 @@ static const char *const names[HEAP_TAGS] = {
     [HEAP_CORE1] = "core1",
     [HEAP_EXT4] = "ext4",
     [HEAP_NATIVE] = "native",
-    [HEAP_PYTHON] = "python",
 };
 
 // The tags whose only users are a feature's own files (CMakeLists.txt, SOS_SOURCES_<NAME>).
 static const bool built[HEAP_TAGS] = {
     [HEAP_NET] = true,
-    [HEAP_LUA] = SOS_HAVE_LUA,
     [HEAP_EDIT] = true,
     [HEAP_FILES] = true,
     [HEAP_HTTP] = true,
@@ -90,7 +87,6 @@ static const bool built[HEAP_TAGS] = {
     [HEAP_CORE1] = true,                // the runner is always built (core/core1.c)
     [HEAP_EXT4] = SOS_HAVE_FILES,       // lwext4's allocator (fs/ext4_mem_board.c)
     [HEAP_NATIVE] = SOS_HAVE_NATIVE,
-    [HEAP_PYTHON] = SOS_HAVE_PYTHON,
 };
 
 // `time`'s count (core/meter.h); most host tests link no meter.c.
@@ -243,7 +239,7 @@ void *heap_realloc_reserved(heap_tag_t tag, void *p, size_t n) {
     if (p && in_ps(p))
         return heap_realloc(tag, p, n);     // the PSRAM pool has no reserve (psram.md §4.3)
     // A block that grows may move: realloc then holds the old and the new block together until
-    // it has copied, so the room asked for is all of n, not n - old (as lua_mem.c counts).
+    // it has copied, so the room asked for is all of n, not n - old .
     size_t old = p ? malloc_usable_size(p) : 0;
     if (n > old && !room_for(n))
         return NULL;

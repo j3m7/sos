@@ -1248,9 +1248,9 @@ From 2026-12-14 (the user's decisions):
    stack or adds a deep path. Then compare floors: main's image and the PR's on one board,
    alternating, 5 runs each, the minima compared; a rise is attributed with the stack-trace
    build ([development.md](../development.md#test-build-who-reached-the-stack-peak)).
-4. **Before measuring:** `/sys/man` holds the 77 pages (`man install`; empty after an
-   `sd format`, when `tar` archives nothing); the image's commit is on GitHub (`man install`,
-   `timectl zone install`); the card trusts both of Gmail's roots, GTS Root R1 and R4, since the
+4. **Before measuring:** `/sys/man` holds the 77 pages (copied there over SFTP; empty after an
+   `sd format`, when `tar` archives nothing); the image's commit is on GitHub
+   (`timectl zone install`); the card trusts both of Gmail's roots, GTS Root R1 and R4, since the
    server serves either chain (`tls roots add imap.gmail.com:993 http://i.pki.goog/r1.crt`, and
    `r4.crt`, each while the server serves that chain).
 
@@ -1795,7 +1795,7 @@ soak. They are not the soak's.
 
 No stored format is carried over. Before the phase 4 image is flashed on a board, anything
 wanted from its card is copied off (over SFTP, or on a computer for a plain card); after it,
-`sd format`, then the installs (`man install`, the time zones, the trusted roots) and the
+`sd format`, then the installs (the manual pages, the time zones, the trusted roots) and the
 copies back. The mail store syncs again from its server.
 
 ## 12. Decisions (the user's, 2026-12-11)

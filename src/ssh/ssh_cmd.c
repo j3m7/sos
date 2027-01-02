@@ -26,9 +26,6 @@
 #include "files/sdcard.h"
 #endif
 #include "native/native.h"
-#if SOS_HAVE_LUA
-#include "script/script_host.h"
-#endif
 
 // --- users ---------------------------------------------------------------------------------------
 
@@ -140,10 +137,6 @@ unsigned user_reset_all(void) {
     const sos_config_t *c = settings();
     for (unsigned i = 0; i < c->user_count; i++) {
         uint16_t uid = c->users[i].uid;
-#if SOS_HAVE_LUA
-        if (script_host_stop_user(uid))
-            stopped++;
-#endif
 #if SOS_HAVE_NATIVE
         if (native_stop_user(uid))
             stopped++;
@@ -228,12 +221,8 @@ static void user_del(shell_t *sh, const char *name) {
     // Nothing runs on as them (docs/design/permissions.md §8). Their sessions end at sshd's next
     // pass, their key no longer listed for them (sshd_poll(), detach_poll()), and every job of
     // those shells with them, a mail command among them (mail runs only as a shell's job). A
-    // `lua -b` script outlives its shell: stopped here. And the credential record anything late
-    // may still hold (a job not yet ended, the script until it stops) becomes "nobody"'s.
-#if SOS_HAVE_LUA
-    if (uid > 0 && script_host_stop_user((uint16_t)uid))
-        shell_eprintf(sh, "stopping %s's Lua script\n", name);
-#endif
+    // program of theirs is stopped here. And the credential record anything late
+    // may still hold (a job not yet ended, a program until it stops) becomes "nobody"'s.
 #if SOS_HAVE_NATIVE
     if (uid > 0 && native_stop_user((uint16_t)uid))
         shell_eprintf(sh, "stopping %s's native program\n", name);

@@ -1620,10 +1620,10 @@ static void adopt_now(shell_t *sh, bool lost) {
                          rep.staging_emptied == 1 ? "y" : "ies", rep.files_removed, rep.loose,
                          rep.loose == 1 ? "y" : "ies");
         shell_log_change(sh, "sd: adopt: %u mail director%s kept, %u given to root; %u scheduled "
-                             "entr%s of users removed; %u runtime gate%s reset%s%s%s%s", rep.mail_kept,
+                             "entr%s of users removed; %u runtime gate%s reset%s%s%s", rep.mail_kept,
                          rep.mail_kept == 1 ? "y" : "ies", rep.mail_taken, rep.entries_removed,
                          rep.entries_removed == 1 ? "y" : "ies", rep.gates_reset,
-                         rep.gates_reset == 1 ? "" : "s", rep.boot_off ? "; the boot script switched off" : "",
+                         rep.gates_reset == 1 ? "" : "s",
                          rep.programs_closed ? "; /var/bin closed" : "", rep.libraries_closed ? "; /var/lib closed" : "",
                          rep.set_aside ? "; an unfinished change of a package set aside" : "");
         shell_printf(sh, "the card is adopted. Hand each home given to root out with chown -R "
@@ -1639,8 +1639,6 @@ static void adopt_now(shell_t *sh, bool lost) {
         if (rep.set_aside)
             shell_printf(sh, "a package's install, update or removal wasn't finished: it stays so, in " CARD_APPS " ('ls -a'). Install the "
                              "package again, then remove what was renamed\n");
-        if (rep.boot_off)
-            shell_printf(sh, "the boot script is off: look at %s and what it loads before 'chmod +x'\n", CARD_AUTORUN);
         return;
     }
     if (r != OWNERS_ADOPT_ALREADY)

@@ -34,19 +34,18 @@ build-in dir *cmake_args:
     cmake --preset debug -B {{ quote(dir) }} "${@:2}"
     cmake --build {{ quote(dir) }}
 
-# Docs: docs/design/build-features.md §8; `just features lua-release plus2w` builds only those two.
+# Docs: docs/design/build-features.md §8; `just features release plus2w` builds only those two.
 # Build every feature combination (build-features/<name>) and show sizes; a warning fails
 [positional-arguments]
 features *names:
     tools/features.sh "$@"
 
-# Eight feature combinations for a check before a PR: the default, Lua on, the
-# Pico Plus 2 W, everything with the test commands (code only they compile, as `health fault`),
+# Seven feature combinations for a check before a PR: the default, the Pico Plus 2 W, everything with the test commands (code only they compile, as `health fault`),
 # the optimised builds, whose warnings differ (release, minsize, the Plus as Release), and a board with no card
 # (it leaves out most of src/files/, so a call from elsewhere into that code fails only there, at the link); CI builds them all
 # (`just features`, the same lock)
 features-fast:
-    tools/features.sh full lua-release plus2w full-test release minsize plus2w-release pico2w-none
+    tools/features.sh full plus2w full-test release minsize plus2w-release pico2w-none
 
 # Host unit tests, built with Ninja and run in parallel; extra arguments go to ctest, e.g.
 # `just test -R 'config|words'` (`just test -j1` runs them one at a time)
@@ -88,6 +87,7 @@ test-sdk cc="build-cc":
     apps/base/tests/less.sh {{ quote(cc) }}
     apps/base/tests/edit.sh {{ quote(cc) }}
     apps/base/tests/man.sh {{ quote(cc) }}
+    apps/base/tests/pkg.sh {{ quote(cc) }}
     apps/base/tests/watch.sh {{ quote(cc) }}
     apps/tests/make.sh {{ quote(cc) }} irc irc "usage: irc" --help
     apps/tar/tests/test.sh {{ quote(cc) }}
@@ -95,7 +95,7 @@ test-sdk cc="build-cc":
     apps/gzip/tests/test.sh {{ quote(cc) }}
     apps/lua/tests/test.sh {{ quote(cc) }}
 
-# Every app's package, Tetris, mail, irc, cc, tar, gzip, http, lua, less, edit and man built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
+# Every app's package, Tetris, mail, irc, cc, tar, gzip, http, lua and base built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
 packages key="" directory="":
     apps/packages.sh {{ if key + directory == "" { "" } else { quote(key) + " " + quote(directory) } }}
 
@@ -143,7 +143,6 @@ lint:
     tools/lint-fs-headers.py
     tools/lint-sd-log.py
     tools/lint-fixed-creds.py
-    tools/lint-script-core1.sh
     tools/lint-app-versions.py
     tools/release/no-image-check.py --tree
 
@@ -237,7 +236,7 @@ provision preset="debug" serial="" file="":
     [[ $answer =~ ^([yY]|[yY][eE][sS])$ ]] || { echo "not provisioned"; exit 1; }
     cmake --build "$dir" --target provision
 
-# Set up a board on USB whole: `just provision`, then its card's roots, manual pages and time zones over SSH (host: how ssh reaches it; default its boards.conf host, else its address)
+# Set up a board on USB whole: `just provision`, then its card's roots and time zones over SSH (host: how ssh reaches it; default its boards.conf host, else its address)
 provision-all preset="debug" serial="" file="" host="":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -247,7 +246,7 @@ provision-all preset="debug" serial="" file="" host="":
     [[ -z {{ quote(host) }} ]] || args+=(--host {{ quote(host) }})
     tools/board/provision-board.py all "${args[@]}"
 
-# Bring a running board's card up to this checkout: roots, manual pages, time zones; sends what differs (`--check`: only compares)
+# Bring a running board's card up to this checkout: roots, time zones; sends what differs (`--check`: only compares)
 [positional-arguments]
 provision-files host *opts:
     tools/board/provision-board.py files "${@:2}" {{ quote(host) }}

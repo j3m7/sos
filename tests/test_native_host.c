@@ -39,10 +39,11 @@
 #include "native/progrun.h"
 #include "native/run.h"
 #include "pico/time.h"
-#include "script/script_rights.h"
+#include "shell/script_rights.h"
 #include "shell/keys.h"
 #include "time/timesync.h"
 
+#include "core/health.h"
 #include "core/random.h"
 #include "core/runid.h"
 #include "core/secrets.h"
@@ -362,8 +363,8 @@ bool shell_output_piped(const shell_t *s) { (void)s; return out_pipe; }
 unsigned shell_width(shell_t *s) { (void)s; return 40; }
 void shell_term_ctl(shell_t *s, const char *seq) { shell_eprintf(s, "%s", seq); }
 static const char *worked_in;           // somebody's working directory
-const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *s, const char *path, const char **who) {
-    CHECK(cred && !s);
+const char *rm_cwd_used_by_others(const fs_cred_t *cred, const char *path, const char **who) {
+    CHECK(cred);
     *who = "ana";
     return worked_in && !strcmp(worked_in, path) ? "another shell's working directory is in it" : NULL;
 }
@@ -3438,6 +3439,14 @@ TEST(screen_stops) {
     nothing_held();
 }
 
+static unsigned keys_asked;
+static const char *keys_not_ready;
+const char *health_keys_ready(uint32_t gates) {
+    CHECK_EQ(gates, HEALTH_GATE_KEYS);
+    keys_asked++;
+    return keys_not_ready;
+}
+
 static bool no_random;
 bool random_bytes(void *ctx, uint8_t *to, size_t len) {
     (void)ctx;
@@ -3530,7 +3539,18 @@ TEST(connections) {
     no_random = true;
     r = call(SOS_CALL_RANDOM, 10, 0, NULL);
     CHECK(r.value == -SOS_EIO && !r.len);
+    r = call(SOS_CALL_RANDOM_KEY, 10, 0, NULL);
+    CHECK(r.value == -SOS_EIO && !r.len);
     no_random = false;
+    CHECK_EQ(keys_asked, 1);            // RANDOM doesn't ask
+    r = call(SOS_CALL_RANDOM_KEY, 1000, 0, NULL);
+    CHECK(r.value == 256 && r.len == 256 && t->aside->data[255] == 0x5a);
+    keys_not_ready = "trng";            // the check failed: nothing, though there would be numbers
+    memset(t->aside->data, 0, 32);
+    r = call(SOS_CALL_RANDOM_KEY, 32, 0, NULL);
+    CHECK(r.value == -SOS_EIO && !r.len && !t->aside->data[0] && keys_asked == 3);
+    CHECK_EQ(call(SOS_CALL_RANDOM, 32, 0, NULL).value, 32);
+    keys_not_ready = NULL;
     core1_ends(NATIVE_EXITED, 0);       // left open
     while (step(false)) {}
     CHECK_EQ(fake_tls_opened, 1);
@@ -5699,7 +5719,7 @@ TEST(a_later_library_is_missing) {
     CHECK(names > 0);
     put_lib(L_USE, later, lib_len[L_USE]);
     native("native /var/bin/use");
-    CHECK(failed && strstr(said, ".so.2, which isn't there ('pkg install lib") && strstr(said, "2')"));
+    CHECK(failed && strstr(said, ".so.2, which isn't there") && !strstr(said, "pkg"));
     all_over();
 }
 
@@ -5731,7 +5751,7 @@ TEST(a_library_replaced) {
         CHECK(libs_right(0, of_lib_file) && libs_right(1, newer) && parts_at(3) && !parts_at(4));
         CHECK_EQ(fs_remove(&FS_SYSTEM, lib_path(L_ONE)), FS_OK);
         native("native /var/bin/use");
-        CHECK(failed && strstr(said, "needs /var/lib/libone.so.1, which isn't there ('pkg install libone')"));
+        CHECK(failed && strstr(said, "needs /var/lib/libone.so.1, which isn't there"));
         CHECK(libs_right(0, of_lib_file) && libs_right(1, newer));
         all_over();
     }

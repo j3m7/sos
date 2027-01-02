@@ -120,15 +120,15 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 - **It locks itself** when the USB terminal goes away (the cable is unplugged or the terminal
   program closes the port) and after 10 minutes with nothing typed
   (the CMake setting `SOS_CONSOLE_IDLE_LOCK_MIN`; 0 turns the idle lock off).
-  - **A command still running goes on behind either lock** (#701): a copy, `tar`, `sd test`, a
-    Lua script, the chat, the editor with its unsaved text, or a question left open. Nothing
+  - **A command still running goes on behind either lock** (#701): a copy, `gzip`, `sd test`, a
+    program, the chat, the editor with its unsaved text, or a question left open. Nothing
     typed at the password prompt reaches it, Ctrl-C included. What it prints is held (4 KB) and
     shown after the next login, after the greeting. A command that waits for its output to be
     taken (most do) pauses once the 4 KB are full, and goes on after the login; output that
     doesn't wait (a prompt, a status line) can push the oldest out, and then the login says
     `[... <n> bytes not shown ...]`. A full-screen program draws nothing meanwhile and redraws
     after the login. Messages (wall, chat) and log lines wait, as on any locked console.
-  - **Ended instead**, and told "the console locked" (tar says `stopped: the console locked`):
+  - **Ended instead**, and told "the console locked":
     a command asking for a password (`passwd`), and any command when the board hasn't the
     7 KB that holding takes (the console says so: `no memory to keep the command running, so
     it was stopped`).
@@ -162,7 +162,7 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 
 - **Changes need root.** Any user can view the configuration; changing it needs a root shell:
   the console (behind its password) or `ssh root@<host>`, whose prompt is `root@sos# `. An ordinary
-  user's shell, a Lua script and a cron task are refused. A few changes are the serial console's
+  user's shell, a program and a cron task are refused. A few changes are the serial console's
   alone, root over SSH included, because they need someone at the device: `setup`, `config reset`,
   `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`, `wifi ap on`, `off` and `key`.
   A root login that changes the network or the keys can lock itself out; the console can't.

@@ -1,5 +1,9 @@
 # A script's own memory on the Plus 2 W: an arena, the MPU on core 1, a fault that ends the script
 
+> **Since 2027-01-01** Lua and Python are out of the firmware: `src/lua`, `src/script` and `src/python` are gone
+> ([#2204](https://github.com/j3m7/sos/issues/2204)). Lua is a program now ([apps/lua](../../apps/lua/README.md)). Where this note speaks of
+> them it describes the time before; commit `4442babfd` is the last with that code.
+
 Status (2026-12-22): reviewed by an independent agent on 2026-12-19, whose findings are folded in;
 amended on 2026-12-22 so that native programs on core 1 can use the same parts later (§13).
 All four steps of §8 are built. The user's decisions are in §4 and §10; no question is open. Input to #415

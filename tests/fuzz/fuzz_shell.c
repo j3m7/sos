@@ -41,7 +41,7 @@ static const char *const tokens[] = {
     "split", "ctl", "big", "toolong", "gen ", "src ", "srcfail", "srcsay", "srcmsg ", "sync ", "syncbad", "chunky 900 300",
     "rd", "rdq", "rdno", "rdecho", "rdslow", "rdstuck", "rdroom", "roomjob", "nap 100", "napev", "bigj 4", "bigjlate 2 3",
     "msgjob", "msgnow", "hurryjob", "cat ", "cp ", "rm ", "tar ", "echo ", "cd /", "cd /docs", "pwdx", "sh ", "lua ",
-    "bn-lua", "bn-sh", "bn-opts", "/var/bin/bn-env", "make", "clear", "time ", "sudo ", "rejoin ", "jobs", "jobs -o ",
+    "bn-kit", "bn-sh", "bn-opts", "/var/bin/bn-env", "make", "clear", "time ", "sudo ", "rejoin ", "jobs", "jobs -o ",
     "fg", "fg ", "bg", "bg ", "kill ", "kill %1", "logout", "exit", "attach", "grep a", "grep -v b", "head -2",
     "tail -2", "wc", "tee /f", "tee -a /good", "more", "admincmd", "consolecmd", "needadmin", "/endless", "timectl ",
     "key del ", "$?", "$?", "$?>", "\"$?", "say $? ", " 2> ", " 2>> ", " 2>&1", " 2>/dev/null", "both", "bothjob", "bothask",

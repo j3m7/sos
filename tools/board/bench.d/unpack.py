@@ -28,6 +28,10 @@ SIZE, FILES, LINE, TINY = 560 * 1024, 30, 80, 10
 TYPED = 256                                     # the longest line the shell takes
 
 
+def available(b):
+    return None if b.installed("gzip") else "the program gzip isn't on this board"
+
+
 def archives():
     """(the text, it as .gz, it cut into FILES files as .tgz)"""
     # Words and a number a line, of a length that packs to about 37 %, as the design's own data did.
@@ -70,10 +74,13 @@ def run(b):
         b.fail(["unpack.file"], "the file's hash differs")
     b.add("unpack.pipe", b.rate(f"gunzip -c {top}/un.txt.gz | wc", len(text), check=lambda o: None
                                 if benchlib.wc_bytes(o) == len(text) else "wrong size"))
-    b.add("unpack.tar", b.rate(f"tar xzf {top}/un.tgz -C {top}", len(text), before=f"rm -r {top}/un",
-                               check=lambda o: "gave an error" if "tar: " in o else None))
-    if want not in b.out(f"cat {top}/un/f*.txt | sha256sum", 120):
-        b.fail(["unpack.tar"], "the files' hash differs")
+    if b.installed("tar"):
+        b.add("unpack.tar", b.rate(f"tar xzf {top}/un.tgz -C {top}", len(text), before=f"rm -r {top}/un",
+                                   check=lambda o: "gave an error" if "tar: " in o else None))
+        if want not in b.out(f"cat {top}/un/f*.txt | sha256sum", 120):
+            b.fail(["unpack.tar"], "the files' hash differs")
+    else:
+        b.skip(["unpack.tar"], "the program tar isn't on this board")
     one = f"gunzip -c {top}/un5.gz | wc"
     times = min(TINY, (TYPED + 2) // (len(one) + 2))
     line = "; ".join([one] * times)

@@ -78,7 +78,7 @@ DESCRIPTION
                     it was the card; 'console' and 'sshd' run the commands
                     typed there. Work known to take long in one go
                     doesn't count (a mount, the end of 'sd format')
-        core1       every 10 s while a task runs on core 1 (a Lua script,
+        core1       every 10 s while a task runs on core 1 (a program,
                     say): WARN when it has made no progress for 30 s and isn't
                     waiting for anything (a long C call: Ctrl-C waits for it);
                     FAIL when a stop was asked and nothing has moved for 10 s
@@ -163,8 +163,8 @@ DESCRIPTION
                     45 s for 8 MB.
                     FAIL on a wrong read or broken lists. The pool is full
                     meanwhile, so large blocks use the heap, except one free
-                    piece of 2 MB (mem limit lua-psram), left untested so a
-                    Lua script can start, unless one runs in PSRAM already
+                    piece of 2 MB, left untested so a
+                    program can start, unless one runs in PSRAM already
                     or starts meanwhile; SKIP when that is all the free
                     memory.
                     Holds no gate
@@ -192,8 +192,6 @@ DESCRIPTION
     A fresh board whose root secret was refused this way keeps its console
     locked, saying which check failed; 'health' and 'reboot' work there.
 
-    Lua scripts read the same results with sos.health() (see 'lua').
-
 THE LED
     The board's LED shows at a glance how the board is, without a console.
     It is on steadily while the board boots. Then it repeats one pattern
@@ -204,7 +202,6 @@ THE LED
         1 long blink (1 s)  the clock isn't set, or the RTC's time is
                             waiting to be checked: at boot until the
                             network is up, or by NTS ('timectl')
-        on, short dark gap  a Lua script is running
         1 brief blink       all is well (the heartbeat)
 
     A change shows from the next 2 s period. A board with no Wi-Fi set up
@@ -234,5 +231,5 @@ TEST BUILDS
     Root only; Ctrl-C stops it.
 
 SEE ALSO
-    led, uptime, glitch, mem, temp, power, dmesg, lua, config, rootsecret,
+    led, uptime, glitch, mem, temp, power, dmesg, config, rootsecret,
     bootkey, tls, time, wifi, sd

@@ -36,13 +36,16 @@ PSRAM: here such a program hangs.
 
 ## Building it on the board
 
-The compiler compiles itself, with `pkg build`. Its source package, `cc-<version>-source.tgz`, has a directory for that,
+The compiler compiles itself, with `make`. Its source package, `cc-<version>-source.tgz`, has a directory for that,
 `board`. As a user who may run native programs, not as root, with the package `cc` of the same version installed for
 everyone and the clock set:
 
 ```
 tar xf cc-<version>-source.tgz
-pkg build cc-<version>-source/board
+cd cc-<version>-source/board
+make cc cc.static
+cd ../..
+pkg pack cc-<version>-source/board
 sha256sum /var/bin/cc /var/bin/cc.static cc-<version>-source/board/cc cc-<version>-source/board/cc.static
 ```
 
@@ -53,16 +56,16 @@ same as the package's, byte for byte. With a `cc` of another version it isn't: t
 alone; for everyone, root does that, with the file's whole path. `-f` goes before `--unsigned` when that version is
 installed there already.
 
-**When it was stopped,** the same `pkg build` line goes on. After a reset or a power cut the last file made may be only half there, and
+**When it was stopped,** the same `make` line goes on. After a reset or a power cut the last file made may be only half there, and
 `make` can't know: remove `cc.o`, `tcc.o`, `cc` and `cc.static` from `board`, and a `cc-<version>.tgz.part` in the working directory.
 
-**If `cc` is only in your own `~/bin`,** build with its path first; `pkg build` then has only to pack:
+**If `cc` is only in your own `~/bin`,** build with its path:
 
 ```
 cd cc-<version>-source/board
 make CC="native -m 4M /home/<you>/bin/cc" cc cc.static
 cd ../..
-pkg build cc-<version>-source/board
+pkg pack cc-<version>-source/board
 ```
 
 The libraries in `board/lib` are not compiled there: they come from the PC's build, below.

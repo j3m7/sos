@@ -31,9 +31,8 @@ DESCRIPTION
     deleted meanwhile. A file that got shorter was truncated or rotated:
     'tail: <file>: truncated', and it goes on from the file's beginning. A
     file that is gone, or a card that was pulled, ends it ('tail: <file>:
-    gone'). While another program holds the file open to write it (a Lua
-    script's file for 2 s after its last write), the new lines wait for the
-    next look.
+    gone'). While another program holds the file open to write it, the
+    new lines wait for the next look.
 
     Ctrl-C while a command runs drops what tail holds: nothing is shown.
     Stages after it take tail's lines: 'tail -f /sys/log/auth.log | grep

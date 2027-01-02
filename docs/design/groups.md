@@ -188,7 +188,7 @@ The starter's, which is the script's own too (permissions.md §8):
   the `lua` command, `script_host_start_bg()` (cron and `lua -b`) and the boot script. The gate is
   tested there, before anything else and for every form, `lua -e` and the prompt included; not
   beside `may_run()`, which is only for a file.
-- **Who the starter is:** the shell's user (`program_uid()`, [src/script/script_rights.c](../../src/script/script_rights.c)), or
+- **Who the starter is:** the shell's user (`program_uid()`, [src/shell/script_rights.c](../../src/shell/script_rights.c)), or
   without a shell whom the caller names, the boot, root's schedule or a user's entry (`script_by_t`). `files_cred_of()`
   gives the credential, with its groups as they are now.
 - **A shell with no channel** (no `sh->io`) is tested as "nobody".

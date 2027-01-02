@@ -278,8 +278,7 @@ its own working directory (`shell_t.cwd`).
   `cp -r` names what it makes by path: in a directory someone else may change, a copy goes where the name leads at that
   moment. Only the mode it gives a made directory at the end is for that very directory.
 - **Open files:** `files_hold()`/`files_release()` (`holds.h`) count the holders of open files:
-  running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), Lua's
-  held file (`script/script_held.c`), a program's open files (`openfiles.c`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
+  running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), a program's open files (`openfiles.c`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
   can't be formatted or unmounted. A hold is the card it was taken on (`files_card()`, i.e.
   `fs_card_id()`, 0 while none is mounted): one from a card since pulled and mounted again no longer counts, so a
   forgotten holder (an idle SFTP handle, the pager) doesn't keep `sd format` or
@@ -289,20 +288,19 @@ its own working directory (`shell_t.cwd`).
   `files_card_changed(hold)` first and stops with "the card changed", touching nothing: the
   `.part` deletes of `cp`, `tar x`, `tar c`, `gunzip`/`gzip` and `fetch` (and gzip's input
   delete), `tar c`'s directories opened again by path, tee's and `>`'s late open (the card is
-  taken at the line's parse, `pipe_file_check()`), `stage.c`'s close, commit and abort, and
-  `man install`. The editor refuses the first save onto another card and saves on a second Ctrl-S.
-  Lua's writes: below and `src/lua/README.md`. Work done within one call needs no check.
+  taken at the line's parse, `pipe_file_check()`), `stage.c`'s close, commit and abort. The editor refuses the first save onto another card and saves on a second Ctrl-S.
+  Work done within one call needs no check.
 - **The test of owner and mode** (docs/design/permissions.md §3, §4): every call on the card, from
-  the file commands, SFTP (`ssh/sftp_fs.c`) and Lua, is tested inside the file layer (`src/fs`)
+  the file commands, SFTP (`ssh/sftp_fs.c`) and programs, is tested inside the file layer (`src/fs`)
   against the caller's credential, with each directory on the way needing search. `/sys` (system
   data: the log files, the manual pages, the time zone bundle), `/var/conf` (settings: TLS
   roots, saved secrets) and `/var` itself are root's by owner and mode, not by path. The path rule is gone:
   a root shell's `sh`, cron's scripts and the `--from` installs take a file from anywhere, as the file's
-  mode lets them. The log writer, `man install` and `timectl zone install` write `/sys` as
+  mode lets them. The log writer and `timectl zone install` write `/sys` as
   `FS_SYSTEM`, from any shell, since their sources are fixed (docs/design/fs-layout.md §3.1). The
   card paths are in `core/cardpaths.h`. **`files_note_change(sh, path)`** only records a change
   by root's shell in the auth log (once per command line); it allows and refuses nothing.
-  **Running a file** (`sh`, a Lua script, a cron line, the boot script) is `fs_open()` with
+  **Running a file** (`sh`, a program, a cron line) is `fs_open()` with
   `FS_O_EXEC`: read and execute for the credential, root needs an execute bit somewhere. The places
   that do it are the ones named in `tools/lint-run-files.allow`, which `tools/lint-fixed-creds.py`
   holds the code to.
@@ -320,8 +318,8 @@ its own working directory (`shell_t.cwd`).
 - **`files_make_dirs(who, path, self)`** makes each missing directory on the way to `path` (and
   `path` itself when `self`) through the layer as `who`, as the installs and `tls roots add`
   need on a card that lacks `/sys` or `/var`. A directory already there passes, even one `who`
-  may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `man install` and
-  `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
+  may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `timectl
+  zone install` passes `FS_SYSTEM` (a fixed source), `tls roots add`, `sd test` and
   `psram` (root commands) their shell's cred.
 - **`files_install_part()`** puts a finished `.part` in place by one rename through the layer,
   as the shell (`files_cred(sh)`): with `FS_RENAME_REPLACE` when the caller replaces (`cp`, `-f`),
@@ -332,7 +330,7 @@ its own working directory (`shell_t.cwd`).
   rename the `.part` takes the old file's mode, and for root its owner (`fs_take_mode()`, with
   the caller's mode for a new name); the rename is made only when that was read and given, and
   a failure there is answered as the rename's. Its callers: `cp`, `tar c`, `fetch`, `sign`,
-  `pkg build`, `scp`/`sftp` downloads. `gzip` and `gunzip` use `files_install_part_as()`: the
+  `scp`/`sftp` downloads. `gzip` and `gunzip` use `files_install_part_as()`: the
   `.part` takes the input's mode, and for root its owner, also over an existing output.
 - **A `.part` is known by its identity, not only its name.** `files_open_new()` makes it and gives
   its `fs_id_t`. `files_install_part()` installs, and
@@ -417,7 +415,7 @@ clears its state before trying the lock. Fed by the CPU a word at a time (4-byte
 buffers), no DMA: the job waits for each 4 KB chunk anyway, and DMA would claim a channel.
 The first successful begin hashes two FIPS 180-2 vectors on the block; a wrong answer is logged
 once (`sha256: the SHA-256 block gave a wrong answer; hashing in software`) and the block is
-never used again. Core 0 only; TLS, SSH and Lua's `sos.hash` stay on wolfCrypt. Host tests:
+never used again. Core 0 only; TLS and SSH stay on wolfCrypt. Host tests:
 `tests/test_sha256hw.c` (and `test_sha256hw_broken`, the same file built for a broken block)
 over `tests/fake_sha256.c`, a fake `pico_sha256` made with wolfCrypt.
 
@@ -455,8 +453,8 @@ includes, no SOS warnings).
   `tests/test_gz.c` decodes the files GNU gzip made in `tests/data/archives/`
   (`tools/make-archive-fixtures.sh`) in pieces of many sizes; `tests/fuzz/fuzz_gz.c` checks that
   any input decodes the same in one piece and in pieces.
-- **`unz.c`:** what stands in front of `gz.c` for its callers (`gunzip`, `tar`, `pkg`, `unzip`,
-  `http_read()` and `man install`; the time zones still call `gz.c`), so that decoding can move to core 1
+- **`unz.c`:** what stands in front of `gz.c` for its callers (`gunzip`, `tar`, `unzip`
+  and `http_read()`; the time zones still call `gz.c`), so that decoding can move to core 1
   ([service-places.md](../../docs/design/service-places.md) §2). The same functions, with one more
   answer, `UNZ_WAIT`: not yet. A caller then ends its step and waits for `WAKE_CORE1`; and it takes the
   input's end for the data's only once `unz_pending()` is false. Today `unz.c` decodes in the call and
@@ -611,8 +609,8 @@ stage (docs/design/fs-layout.md §4):
   system's `/var/tmp/0`: permissions.md §5). `<n>` is 8 hex digits, a
   counter; `.new` is created only if new. The caller writes with `fs_write(&st.f, ...)`.
 - **Who:** `stage_open()` takes the caller's cred (`src/fs/fs.h`), kept in the `stage_t`, and
-  every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for `man
-  install` and `timectl zone install` (fixed sources), `files_cred(sh)` for `tls roots add`. The sweep and `sd format`'s layout take `FS_SYSTEM`.
+  every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for
+  `timectl zone install` (a fixed source), `files_cred(sh)` for `tls roots add`. The sweep and `sd format`'s layout take `FS_SYSTEM`.
 - **State:** the stage's own is in the caller's `stage_t` (ext4.md §4.6, rule 7), the layout
   check's failing path in a buffer the caller passes; only the name counter is shared, as a hint
   (`.new` is created only if new).
@@ -632,7 +630,7 @@ stage (docs/design/fs-layout.md §4):
   removes and never acts on. It logs only a directory it can't read, or no memory to sweep
   (`sd: staging: ...`).
 
-Callers: `man install` (each page), `timectl zone install` (download and `--from`), and `tls roots add`.
+Callers: `timectl zone install` (download and `--from`) and `tls roots add`.
 `tests/test_stage.c` runs on the layer's card in memory and, as `test_stage_ext4`, on an ext4 RAM
 disk, where it cuts power after every write of a commit, and of a sweep. It checks the target is
 the old file or the new one, whole, that the old file a replace displaced doesn't stay in the
@@ -643,14 +641,14 @@ removal directory, and runs `e2fsck -fn` on every cut image.
   `stage_put_right()` sets a directory's owner and mode only where they differ.
 - **The gates** (`stage_gates()`, docs/design/groups.md §5): `/sys/bin/<runtime>`, an empty regular
   file per runtime whose owner, group and mode say who may start it; `stage_gate_put()` makes a
-  missing one (root's, at its default mode: Lua's 0755, a new runtime's 0700; a failure removes
+  missing one (root's, at its default mode; a failure removes
   what it made) and leaves one that is there as it is, or with `reset` (`sd adopt`) puts its owner
   and mode back. `stage_make_layout()` and the mount's repair (`repair_gates()`, owners.c) make
   them, after the directory. `stage_gate_allows(starter, gate, &why)` is the test: the starter's
   credential and groups against the file's owner, group and mode by `fs_access_ok()`, read as
   the system and never mounting a card. With no card, one that isn't adopted, no such file or one
   that can't be read (a read error, not a regular file) it is closed to all but root, `why`
-  saying which (`FS_NOCARD` for the first two). Lua's start asks it (`gate_refusal()`, script_host.c).
+  saying which (`FS_NOCARD` for the first two).
 
 ## `owners.c`: whose the card is, the repair, the homes (pure C over the file layer, host tested)
 
@@ -697,8 +695,7 @@ The files and directories that a program on core 1 has open, by number, and the 
 write, seek, stat, rename and so on, in C's terms. It knows no mailbox, core or shell: the owner passes a
 request, 4 KB for its data and the credential, calls it again on the next pass while it isn't finished, and
 closes what is left open at the end. Native programs use it (docs/design/native.md §12). The calls' numbers,
-flags, errors and structures are in `openfiles_abi.h`, a promise to programs on the card. Built with `NATIVE`
-or `PYTHON`. `tests/test_openfiles.c`, its ext4 twin, and `fuzz_openfiles`.
+flags, errors and structures are in `openfiles_abi.h`, a promise to programs on the card. Built with `NATIVE`. `tests/test_openfiles.c`, its ext4 twin, and `fuzz_openfiles`.
 
 ## `path.c`: paths (pure C, host tested)
 

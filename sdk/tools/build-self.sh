@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Julio Martinez
 #
 # build-self.sh <our compiler's directory>: `cc`, the compiler as a program for SOS, and all that goes with it. After libc.sh. In out/card
-#   board      the directory in cc's source package from which a board makes the package cc itself, with `pkg build`
+#   board      the directory in cc's source package from which a board makes the package cc itself, with `make` and `pkg pack`
 #              (apps/cc/README.md): the front end, the compiler's files that are read, the libraries and headers, a Makefile
 #   var/cc     what cc needs beside it on a card: libraries (lib), headers (include, lib/include), examples, licences
 #   var/bin/cc, and out/cc: made in a copy of `board` with its Makefile, by GNU make and the PC's build of the compiler

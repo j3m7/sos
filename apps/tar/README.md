@@ -1,13 +1,13 @@
 # tar: tar and unzip as programs
 
-The `tar` and `unzip` that SOS has as commands of its own, made from the same sources ([`src/files`](../../src/files)) as programs for a
-Pico Plus 2 W. Words, options, messages and results are the same, so `man tar` and `man unzip` hold, but for what is below. They run
+The `tar` and `unzip` that were in the firmware until 1 January 2027, made from the same sources ([`src/files`](../../src/files)) as programs for a
+Pico Plus 2 W. `man tar` and `man unzip` describe them. They run
 without privilege on the second core, with the rights of whoever starts them, and take their memory from PSRAM for as long as they run.
 
-With a firmware that has the two commands these come first, and the programs run by their paths, `/var/bin/tar` and `/var/bin/unzip`. They share `/var/lib/libc.so.1` and
+With a firmware from before, its own two commands come first, and the programs run by their paths, `/var/bin/tar` and `/var/bin/unzip`. They share `/var/lib/libc.so.1` and
 `/var/lib/libcompress.so.1`, which only root installs (`pkg install libcompress`).
 
-**What is different**
+**What is different** from the commands that were in the firmware
 
 - **Ctrl-C** ends the program at once: no counts and no `stopped:` line. The file it was writing goes, and what was extracted whole stays.
   Directories it had made for an entry of their own, and hadn't given their date and mode yet, stay private (0700), all of them. One that
@@ -16,8 +16,7 @@ With a firmware that has the two commands these come first, and the programs run
   `chmod`.
 - **Names** (`-v`, `tar t`, `unzip -l`) come a few at a time, within about a quarter of a second while it works.
 - **`tar c` to the output** in a script or a job without a terminal writes the archive to the output also where nothing takes it, for want
-  of `f`. If it fails with the archive cut, or with a file in it that couldn't be read whole, the command behind it is told so, as with
-  the built-in one. A name that it skipped is a failure of
+  of `f`. If it fails with the archive cut, or with a file in it that couldn't be read whole, the command behind it is told so. A name that it skipped is a failure of
   `tar`, but the archive isn't cut, and the next command isn't told. An older SOS doesn't know that call
   (`SOS_CALL_OUTPUT_CUT`), and there nobody is told of any.
 - **No line in the log** at the end.

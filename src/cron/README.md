@@ -38,8 +38,7 @@ its output in the log (#673). The design, with the decisions behind it, is
   user's credential from `files_cred()`; a root entry's runner is root's (never the console's:
   `io->unattended`, so it never takes another shell's idle question, and records name it
   "scheduled entry N"). Nothing in cron treats the runner as "nobody" any more;
-  `reboot` and `poweroff` are plain root's (`cron_restart_allowed()`), and Lua's `sos.reboot`
-  and `sos.dmesg` go by the script's rights.
+  `reboot` and `poweroff` are plain root's (`cron_restart_allowed()`).
 - **Whose an entry is.** Each entry has a uid (`entry_t.uid`; `user=<uid>` in the table after
   `limit=`, absent for root's, so a table from before reads as root's). A user's `cron` words
   work on their own entries (`mine()`; a number that isn't theirs answers "no entry"), root's
@@ -56,12 +55,11 @@ its output in the log (#673). The design, with the decisions behind it, is
   (`cp`, `rm`) goes on at 480; a message longer than that can still lose its end. Lines past the
   quota are counted. A user's go to `cron.log` in their home through
   `cron_port_user_log(cred, home, line)` (`cron_file.c`: as the user, private, past 64 KB
-  `cron.log.1`), and the board's log has the run's start and end only; a Lua task's prints and
-  `sos.log` go there too (`script_host.c`'s `job_line()`). A line that can't be written is said
+  `cron.log.1`), and the board's log has the run's start and end only. A line that can't be written is said
   once a run in the log and the entry's note.
 - **Notes.** `entry_t.note` (RAM; `note_t`): what an entry's owner reads in `cron` and `cron
   status` of a run that didn't happen: switched off after a crash, skipped (running, waiting,
-  cron off), refused (no credential, no memory, a Lua script that didn't start), output
+  cron off), refused (no credential, no memory), output
   not written. It goes at the entry's next start and at `enable`; a refusal is also written to
   the user's `cron.log`. A card not adopted loads none of its users' lines (kept as unread lines,
   root's to see); `cron_switch_all_off()` reads them for the adopt that removes them.
@@ -81,17 +79,5 @@ its output in the log (#673). The design, with the decisions behind it, is
   root's that others can change, or that has a directory above it that they can, is refused
   (`cron_port_untrusted()`, `files_untrusted_why()`). The run asks again where `sh` and `native`
   open their file (`cron_refuses()`), so a script's own lines count too; the log says it once a run, and `cron`
-  looks at root's entries as they are now. A user's entry, and root's Lua task, are only warned of; the
-  Lua task in the log at each run. A Lua task is
-  exactly `lua [-p | -s] [-m <size>] [-f] <file>` (the options parsed by `script_opts_take()`, as the `lua`
-  command parses them, #1137), with the file tested the same way. The probe is made at `cron add`,
+  looks at root's entries as they are now. A user's entry is only warned of. The probe is made at `cron add`,
   not when the table loads: a file unmarked later fails at its run and says so in the log.
-- **Lua tasks.** No runner shell: `cron_port_lua_start()` starts the script as `lua -b` does,
-  with the line's options and the entry's user, and whether that is root's schedule or a user's entry
-  (`script_by_t`, which the start looks at again): the script has their credential and home, root's too; its log lines are tagged `cron <n>`; `-p` on
-  a board without PSRAM is refused there, and logged as a refused run), and each pass asks its
-  state by handle (`script_host_bg_state()`). The limit and `cron stop` ask it to stop
-  (`script_host_bg_stop()`, as `kill`); the task ends once the script has, or 30 s later
-  (`CRON_LUA_GRACE_S`) cron lets the script go, logged and recorded as failed, so a script stuck
-  in a long C call doesn't hold the schedule. The tag goes into `start_job()`, set before core 1
-  starts, so the first lines carry it.

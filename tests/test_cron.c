@@ -22,7 +22,7 @@
 #include "core/psheap.h"
 #endif
 #include "cron/cron.h"
-#include "script/script_rights.h"
+#include "shell/script_rights.h"
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
 #include "files/path.h"
@@ -271,7 +271,7 @@ static const char *own_bin;         // a name that alice has in her own bin
 // irc and plot-2 are programs in /var/bin; plot is a script there.
 bool cron_port_installed(const fs_cred_t *who, uint16_t uid, const char *name) {
     (void)who;
-    return (!strcmp(name, "irc") || !strcmp(name, "plot-2") || (tar_there && !strcmp(name, "tar"))) && !(uid == 1000 && own_bin && !strcmp(own_bin, name));
+    return (!strcmp(name, "irc") || !strcmp(name, "lua") || !strcmp(name, "plot-2") || (tar_there && !strcmp(name, "tar"))) && !(uid == 1000 && own_bin && !strcmp(own_bin, name));
 }
 const char *cron_port_may_run(const fs_cred_t *who, const char *path) {
     probes++;
@@ -411,48 +411,7 @@ const char *cron_port_crash(void) {
 const char *cron_port_session(const shell_t *s) {
     return s->io->console ? "console" : "ssh test";
 }
-// What cron add says to a line that isn't a Lua task (#1137's options in it).
-#define GIVE_PATH "cron: give the path (lua <file>, sh <file>, native <file>, or /var/bin/<program>)"
-#define LUA_USE "cron: a Lua task is 'lua [-p | -s] [-m <size>] [-f] <file>'"
-
-// Lua tasks: what was started, its state, stops asked for.
-static const char *boot_why, *boot_todo = "";
-const char *cron_port_boot_refused(char *todo, size_t size) {
-    snprintf(todo, size, "%s", boot_todo);
-    return boot_why;
-}
-static unsigned boot_notes;
-void cron_port_boot_note(void) { boot_notes++; }
-static bool no_lua;
-bool cron_port_has_lua(void) { return !no_lua; }
-static const char *lua_refuse;
-static char lua_path[64], lua_tag[16];
-static int lua_state = CRON_LUA_RUNNING, lua_stops;
-static uint32_t lua_handle;
-static script_opts_t script_opts;                 // the last start's -p and -m
-
-static uint16_t lua_uid = 9999;             // the last start's user
-static char lua_user[16];
-const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
-                                uint16_t uid, const char *name, uint32_t *handle) {
-    if (lua_refuse)
-        return lua_refuse;
-    lua_uid = uid;
-    snprintf(lua_user, sizeof(lua_user), "%s", name);
-    script_opts = *opts;
-    snprintf(lua_path, sizeof(lua_path), "%s", path);
-    snprintf(lua_tag, sizeof(lua_tag), "%s", tag);
-    lua_state = CRON_LUA_RUNNING;
-    *handle = ++lua_handle;
-    return NULL;
-}
-int cron_port_lua_state(uint32_t handle) {
-    return handle == lua_handle ? lua_state : CRON_LUA_FAILED;
-}
-void cron_port_lua_stop(uint32_t handle) {
-    if (handle == lua_handle)
-        lua_stops++;
-}
+#define GIVE_PATH "cron: give the path (sh <file>, native <file>, or /var/bin/<program>)"
 
 static cron_core1_t core1_is;
 static int native_runs;
@@ -597,7 +556,7 @@ bool shell_execute(shell_t *s, int argc, char **argv) {
             shell_printf(s, "powering off...\n");
         return true;
     }
-    if (!strcmp(argv[0], "luacheck")) {        // what script_host.c asks of the shell that starts a script
+    if (!strcmp(argv[0], "ownercheck")) {        // what is asked of the shell that starts a script or a program
         shell_printf(s, "stop(1000)=%d stop(1001)=%d stop(nobody)=%d stop(root)=%d as=%u\n", script_may_control(s, 1000),
                      script_may_control(s, 1001), script_may_control(s, SHELL_UID_NOBODY),
                      script_may_control(s, SHELL_UID_ROOT), (unsigned)program_uid(s));
@@ -669,7 +628,7 @@ static const shell_word_t adm_words[] = {{"reset", NULL, SHELL_CONSOLE}, {"show"
                                          {NULL, NULL, 0}};
 #define H(name) {name, NULL, NULL, NULL, SHELL_HIDDEN}
 static const shell_cmd_t t_cmds[] = {
-    H("sh"), H("say"), H("native"), H("reboot"), H("poweroff"), H("luacheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("long"), H("cd"), H("pwdx"), H("whoru"), H("logchg"),
+    H("sh"), H("say"), H("native"), H("reboot"), H("poweroff"), H("ownercheck"), H("fails"), H("slow"), H("ask"), H("flood"), H("room"), H("long"), H("cd"), H("pwdx"), H("whoru"), H("logchg"),
     {"admincmd", NULL, NULL, NULL, SHELL_ROOT | SHELL_HIDDEN},
     {"conf", NULL, NULL, adm_words, SHELL_HIDDEN},
     {"screen", NULL, NULL, NULL, SHELL_SCREEN | SHELL_HIDDEN}, {0}};
@@ -773,18 +732,13 @@ static void fresh(void) {
     untrusted_at = "";
     ulog[0] = 0;
     ulog_why = NULL;
-    lua_uid = 9999;
     core1_is = CRON_CORE1_FREE;
-    lua_user[0] = 0;
     tab_writes = 0;
     off = off_save_fails = false;
     marker = 0;
     crash = NULL;
     allocs_fail_from = allocs_fail_below = 0;
     slow_steps = 0;
-    lua_refuse = NULL;
-    lua_path[0] = lua_tag[0] = 0;
-    lua_stops = 0;
     slow_reason[0] = 0;
     shells_gone = 0;
     memset(&con_chan, 0, sizeof(con_chan));
@@ -887,7 +841,7 @@ TEST(add_checks) {
         {"cron add every 1m -- 'say a | more'", "cron: more needs the screen"},
         {"cron add every 1m -- 'say a &'", "cron: & runs a line in the background only"},
         // A name or a word with a '/' is a script by its name, which a schedule doesn't take
-        // (run-by-name.md §5): the path, as `lua <file>` or `sh <file>`. No lookup: no card needed.
+        // (run-by-name.md §5): the path, as `sh <file>` or whole. No lookup: no card needed.
         {"cron add every 1m -- nosuch", GIVE_PATH},
         {"cron add every 1m -- plot", GIVE_PATH},
         {"cron add every 1m -- 'plot 1 2'", GIVE_PATH},
@@ -900,25 +854,6 @@ TEST(add_checks) {
         {"cron add every 1m -- -x", GIVE_PATH},
         {"cron add every 1m -- .hidden", GIVE_PATH},
         {"cron add every 1m -- \"say 'open\"", "cron: "},
-        {"cron add every 1m -- lua -e 'print(1)'", LUA_USE ", nothing else"},
-        {"cron add every 1m -- lua", LUA_USE ", nothing else"},
-        // No arguments for a cron script (#1135): the line is `lua [-p | -s] [-m <size>] [-f] <file>` alone.
-        {"cron add every 1m -- lua /var/conf/x.lua 10",
-         LUA_USE ", nothing else"},
-        {"cron add every 1m -- 'lua /var/conf/x.lua | grep a'", LUA_USE},
-        // The options as `lua` takes them (#1137): a bad size, one twice, a file before them.
-        {"cron add every 1m -- lua -m 9M /var/conf/x.lua",
-         "cron: -m: the size must be from 16K to 8M"},
-        {"cron add every 1m -- lua -m lots /var/conf/x.lua", "cron: -m: not a size"},
-        {"cron add every 1m -- lua -p -p /var/conf/x.lua", "cron: -p given twice"},
-        {"cron add every 1m -- lua -m 1M", LUA_USE},
-        {"cron add every 1m -- lua -p", LUA_USE},
-        {"cron add every 1m -- lua /var/conf/x.lua -p", LUA_USE},
-        {"cron add every 1m -- lua -p -e 'print(1)'", LUA_USE},
-        {"cron add every 1m -- lua -b /var/conf/x.lua", LUA_USE},
-        {"cron add every 1m -- 'say x | lua /var/conf/x.lua'", LUA_USE},
-        {"cron add every 1m -- 'say x | lua -e dofile(1)'", LUA_USE},
-        {"cron add every 1m -- 'say x | grep lua | lua'", LUA_USE},
         {"cron add every 1m -- sh", "cron: sh needs a file"},
         {"cron add weekly -- say a", "cron: unknown schedule 'weekly'"},
         {"cron add every 0m -- say a", "cron: every 0m: minutes 1-1440"},
@@ -1232,7 +1167,7 @@ TEST(reboot_and_poweroff_are_roots_and_so_is_a_root_entrys_runner) {
 
 // Who may stop a running script and see its path (script_rights.c): who started it and root, and nobody but root what root
 // started, by hand or in its schedule or at the boot. And whose rights it has (`as`): its starter's, root's too; "nobody"'s
-// without a shell or a channel. A `lua` line in an `sh` script is its shell's.
+// without a shell or a channel. A line in an `sh` script is its shell's.
 TEST(a_scripts_starter_and_root_control_it_and_it_has_its_starters_rights) {
     fresh();
     shell_t unbound = {0};                                      // a shell on no channel: no one's
@@ -1242,25 +1177,25 @@ TEST(a_scripts_starter_and_root_control_it_and_it_has_its_starters_rights) {
     shell_set_user(&unbound, SHELL_UID_ROOT, "root");
     CHECK_EQ(program_uid(&unbound), SHELL_UID_NOBODY);
     CHECK(!script_may_control(NULL, 1000) && !script_may_control(NULL, SHELL_UID_ROOT));
-    CHECK(says(&con, &con_chan, "luacheck", "stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=0"));
+    CHECK(says(&con, &con_chan, "ownercheck", "stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=0"));
     shell_set_user(&ssh, 1000, "alice");
-    CHECK(says(&ssh, &ssh_chan, "luacheck",                     // a user: her own, no one else's
+    CHECK(says(&ssh, &ssh_chan, "ownercheck",                     // a user: her own, no one else's
                "stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000\n"));
     ssh.job.elevated = SHELL_ELEVATED;                          // her `sudo`
     CHECK(program_uid(&ssh) == SHELL_UID_ROOT && script_may_control(&ssh, SHELL_UID_ROOT));
     ssh.job.elevated = 0;
-    ff_put("/s.sh", "luacheck\n");                             // a `lua` line in her `sh` script
+    ff_put("/s.sh", "ownercheck\n");                             // a line in her `sh` script
     CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "stop(1000)=1 stop(1001)=0 stop(nobody)=0 stop(root)=0 as=1000\n"));
     shell_set_user(&ssh, 1001, "bob");
-    CHECK(says(&ssh, &ssh_chan, "luacheck", "stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0 as=1001\n"));
+    CHECK(says(&ssh, &ssh_chan, "ownercheck", "stop(1000)=0 stop(1001)=1 stop(nobody)=0 stop(root)=0 as=1001\n"));
     shell_set_user(&ssh, SHELL_UID_ROOT, "root");               // root's over SSH, and in root's `sh` script
-    CHECK(says(&ssh, &ssh_chan, "luacheck", "stop(root)=1 as=0\n"));
+    CHECK(says(&ssh, &ssh_chan, "ownercheck", "stop(root)=1 as=0\n"));
     CHECK(says(&ssh, &ssh_chan, "sh /s.sh", "stop(root)=1 as=0\n"));
-    CHECK(says(&con, &con_chan, "cron add every 1h -- luacheck", "added"));
+    CHECK(says(&con, &con_chan, "cron add every 1h -- ownercheck", "added"));
     log_clear();
-    CHECK(run_now(1));                                          // a `lua` line of root's runner
+    CHECK(run_now(1));                                          // a line of root's runner
     CHECK(in_log("cron 1: stop(1000)=1 stop(1001)=1 stop(nobody)=1 stop(root)=1 as=0"));
-    CHECK(says(&con, &con_chan, "cron add -u alice every 1h -- luacheck", "added"));
+    CHECK(says(&con, &con_chan, "cron add -u alice every 1h -- ownercheck", "added"));
     ulog[0] = '\0';
     CHECK(run_now(2));                                          // and of a user's
     CHECK(strstr(ulog, "stop(root)=0 as=1000\n") != NULL);
@@ -1766,17 +1701,16 @@ TEST(a_bad_table_file) {
     char line[SHELL_LINE_MAX + 64];
     snprintf(line, sizeof(line), "5 every 1m on say %0*d\n", SHELL_LINE_MAX, 7);
     snprintf(tab_file, sizeof(tab_file),
-             "1 every 1m on conf reset\n2 every 1m on nosuch\n3 every 1m on say a | lua x\n"
+             "1 every 1m on conf reset\n2 every 1m on nosuch\n3 every 1m on say a | more\n"
              "4 every 1m on say fine\n%s", line);
     tab_len = (int)strlen(tab_file);
     cron_reset();
     log_clear();
     cron_poll();
     CHECK(in_log("cron: /var/conf/cron.tab:1: conf reset: only on the serial console; not loaded"));
-    CHECK(in_log("cron: /var/conf/cron.tab:2: give the path (lua <file>, sh <file>, native <file>, or /var/bin/<program>); "
+    CHECK(in_log("cron: /var/conf/cron.tab:2: give the path (sh <file>, native <file>, or /var/bin/<program>); "
                  "not loaded"));
-    CHECK(in_log("cron: /var/conf/cron.tab:3: a Lua task is 'lua [-p | -s] [-m <size>] [-f] <file>', "
-                 "nothing else"));
+    CHECK(in_log("cron: /var/conf/cron.tab:3: more needs the screen"));
     CHECK(in_log("cron: /var/conf/cron.tab:5: the command line is too long; not loaded"));
     CHECK(in_log("cron: 1 entry loaded"));
     log_clear();
@@ -1795,7 +1729,7 @@ TEST(a_bad_table_file) {
     crash = "fault";
     cron_poll();
     CHECK(strstr(tab_file, "4 every 1m off say fine\n1 every 1m on conf reset\n"));
-    CHECK(strstr(tab_file, "3 every 1m on say a | lua x\n"));
+    CHECK(strstr(tab_file, "3 every 1m on say a | more\n"));
     CHECK(strstr(tab_file, line));
     crash = NULL;
     // Another card: its table instead.
@@ -1813,7 +1747,7 @@ TEST(a_bad_table_file) {
 TEST(a_script_is_any_path_the_runner_may_run) {
     fresh();
     CHECK(says(&con, &con_chan, "cron add every 1m -- sh /home/alice/x.sh", "entry 1 added"));
-    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /tmp/x.lua", "entry 2 added"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /tmp/x", "entry 2 added"));
     CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | sh /tmp/y.sh'", "entry 3 added"));
     CHECK(says(&con, &con_chan, "cron add every 1m -- sh x.sh", "entry 4 added"));
     CHECK(probes == 4);
@@ -1824,7 +1758,7 @@ TEST(a_script_is_any_path_the_runner_may_run) {
     CHECK(says(&con, &con_chan, "cron add every 1m -- sh /home/alice/x.sh", "entry 5 added"));
     run_refused_path = "/home/alice/z.lua";
     run_refused_why = "permission denied";
-    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /home/alice/z.lua",
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /home/alice/z.lua",
                "cron: /home/alice/z.lua: permission denied"));
     CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | sh /home/alice/z.lua'",
                "cron: /home/alice/z.lua: permission denied"));
@@ -1887,31 +1821,27 @@ TEST(a_program) {
     pass(1);
     CHECK_EQ(native_runs, 3);
     CHECK(says(&con, &con_chan, "cron status", "running: nothing"));
-    // A Lua task too: it would be refused, and its run lost.
-    CHECK(says(&con, &con_chan, "cron add every 1h -- lua /tmp/x.lua", "entry 4 added"));
-    lua_uid = 9999;
+    // A script's line too: a program may be in it.
+    ff_put("/tmp/x.sh", "say ran\n");
+    CHECK(says(&con, &con_chan, "cron add every 1h -- sh /tmp/x.sh", "entry 4 added"));
     core1_is = CRON_CORE1_ENDING;
+    log_clear();
     CHECK(run_now(4));
     pass(2);
-    CHECK_EQ(lua_uid, 9999);
+    CHECK(!in_log("cron 4: ran"));
     CHECK(says(&con, &con_chan, "cron status", "queued by cron run: entry 4"));
     core1_is = CRON_CORE1_FREE;
-    pass(1);
-    CHECK_EQ(lua_uid, 0);
-    lua_state = CRON_LUA_OK;
-    pass(1);
-    CHECK(!cron_task_running());
+    pass(5);
+    CHECK(in_log("cron 4: ran") && !cron_task_running());
     // ... and from the queue.
     core1_is = CRON_CORE1_ENDING;
-    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /tmp/y.lua", "entry 5 added"));
-    lua_uid = 9999;
+    CHECK(says(&con, &con_chan, "cron add every 1m -- sh /tmp/x.sh", "entry 5 added"));
+    log_clear();
     pass(60);
-    CHECK_EQ(lua_uid, 9999);
+    CHECK(!in_log("cron 5: ran"));
     core1_is = CRON_CORE1_FREE;
-    pass(1);
-    CHECK_EQ(lua_uid, 0);
-    lua_state = CRON_LUA_OK;
-    pass(1);
+    pass(5);
+    CHECK(in_log("cron 5: ran"));
     CHECK(says(&con, &con_chan, "cron del 5", ""));
     native_runs = 3;
     // Off meanwhile, or the entry deleted: nothing waits for core 1.
@@ -1922,133 +1852,6 @@ TEST(a_program) {
     pass(2);
     CHECK_EQ(native_runs, 3);
     core1_is = CRON_CORE1_FREE;
-    cron_reset();
-}
-
-TEST(a_lua_task) {
-    fresh();
-    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /var/conf/t.lua", "entry 1 added"));
-    CHECK(says(&con, &con_chan, "cron add every 1h limit=1 -- lua /sys/t2.lua", "entry 2 added"));
-    log_clear();
-    pass(55);                                           // 10:01
-    CHECK(!strcmp(lua_path, "/var/conf/t.lua"));
-    CHECK(!strcmp(lua_tag, "cron 1"));
-    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' started"));
-    CHECK(cron_task_running());
-    CHECK_EQ(marker, marker_for(1, "lua /var/conf/t.lua"));
-    CHECK_EQ(shell_nth(2), NULL);                       // no runner shell for a Lua task
-    pass(30);
-    CHECK(cron_task_running());
-    lua_state = CRON_LUA_OK;
-    pass(1);
-    CHECK(!cron_task_running());
-    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' ended: ok after 31 s"));
-    CHECK_EQ(marker, 0);
-
-    // A failed script; one refused (another script runs).
-    lua_path[0] = 0;
-    pass(29);                                           // 10:02
-    CHECK(!strcmp(lua_path, "/var/conf/t.lua"));
-    lua_state = CRON_LUA_FAILED;
-    pass(1);
-    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' ended: failed after 1 s"));
-    lua_refuse = "a script is already running (one at a time; see 'ps')";
-    log_clear();
-    pass(60);
-    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' refused: a script is already running"));
-    CHECK(!cron_task_running());
-    CHECK_EQ(marker, 0);
-    CHECK(says(&con, &con_chan, "cron", "refused after 0 s"));
-    log_clear();
-    CHECK(run_now(1));
-    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' refused: a script is already running"));
-    lua_refuse = NULL;
-
-    // The limit asks the script to stop; the task ends when it has.
-    CHECK(says(&con, &con_chan, "cron disable 1", "disabled"));
-    log_clear();
-    CHECK(run_now(2));
-    pass(60);
-    CHECK_EQ(lua_stops, 1);
-    CHECK(cron_task_running());
-    pass(2);
-    CHECK_EQ(lua_stops, 1);                             // asked once
-    lua_state = CRON_LUA_STOPPED;
-    pass(1);
-    CHECK(in_log("cron: entry 2 'lua /sys/t2.lua' ended: stopped (the time limit (1 min)) after 63 s"));
-
-    // cron stop from SSH, and cron off --stop.
-    CHECK(run_now(2));
-    CHECK(says(&ssh, &ssh_chan, "cron stop", "cron: entry 2 stopping"));
-    CHECK_EQ(lua_stops, 2);
-    CHECK(says(&ssh, &ssh_chan, "cron status", "running: entry 2"));
-    lua_state = CRON_LUA_STOPPED;
-    pass(1);
-    CHECK(in_log("ended: stopped (cron stop from ssh test)"));
-    CHECK(run_now(2));
-    CHECK(says(&con, &con_chan, "cron off --stop", "cron: off (the running task is stopping)"));
-    lua_state = CRON_LUA_STOPPED;
-    pass(1);
-    CHECK(in_log("ended: stopped (cron off --stop)"));
-    CHECK(!cron_task_running());
-
-    // A script that never stops (stuck in a long C call): let go 30 s after the stop, recorded
-    // as failed, and the schedule goes on.
-    CHECK(says(&con, &con_chan, "cron on", "cron: on"));
-    CHECK(says(&con, &con_chan, "cron add every 1h -- say next", "entry 3 added"));
-    CHECK(run_now(2));
-    log_clear();
-    pass(60);                                           // the limit: asked to stop
-    CHECK(cron_task_running());
-    pass(29);
-    CHECK(cron_task_running());
-    pass(1);
-    CHECK(!cron_task_running());
-    CHECK(in_log("cron: entry 2 didn't stop within 30 s: Lua is still running it"));
-    CHECK(in_log("cron: entry 2 'lua /sys/t2.lua' ended: failed (it didn't stop) after 90 s"));
-    CHECK_EQ(marker, 0);
-    CHECK(says(&con, &con_chan, "cron", "failed after 1 min 30 s"));
-    CHECK(run_now(3));      // shell tasks run on
-    CHECK(in_log("cron 3: next"));
-    cron_reset();
-}
-
-// A Lua task with `lua`'s options (#1137): -p and -m reach the start as typed, in either order,
-// and a line without them starts with neither. The entry keeps its line as it was added.
-TEST(a_lua_task_with_options) {
-    fresh();
-    CHECK(says(&con, &con_chan, "cron add every 1h -- lua -p -m 2M /var/conf/big.lua",
-               "entry 1 added"));
-    CHECK(says(&con, &con_chan, "cron add every 1h -- lua -m 512k /sys/mid.lua", "entry 2 added"));
-    CHECK(says(&con, &con_chan, "cron add every 1h -- lua /sys/plain.lua", "entry 3 added"));
-    lua_state = CRON_LUA_RUNNING;
-    CHECK(run_now(1));
-    CHECK(!strcmp(lua_path, "/var/conf/big.lua"));
-    CHECK(script_opts.psram);
-    CHECK_EQ(script_opts.limit, 2u * 1024u * 1024u);
-    CHECK(in_log("cron: entry 1 'lua -p -m 2M /var/conf/big.lua' started"));
-    lua_state = CRON_LUA_OK;
-    pass(1);
-    lua_state = CRON_LUA_RUNNING;
-    CHECK(run_now(2));
-    CHECK(!strcmp(lua_path, "/sys/mid.lua"));
-    CHECK(!script_opts.psram);
-    CHECK_EQ(script_opts.limit, 512u * 1024u);
-    lua_state = CRON_LUA_OK;
-    pass(1);
-    lua_state = CRON_LUA_RUNNING;
-    CHECK(run_now(3));
-    CHECK(!strcmp(lua_path, "/sys/plain.lua"));
-    CHECK(!script_opts.psram);
-    CHECK_EQ(script_opts.limit, 0u);
-    lua_state = CRON_LUA_OK;
-    pass(1);
-    // A refusal at the start (-p on a board without PSRAM) is logged as any refusal is.
-    lua_refuse = "-p needs PSRAM, and this board has none";
-    log_clear();
-    CHECK(run_now(1));
-    CHECK(in_log("cron: entry 1 'lua -p -m 2M /var/conf/big.lua' refused: -p needs PSRAM"));
-    lua_refuse = NULL;
     cron_reset();
 }
 
@@ -2733,7 +2536,7 @@ TEST(a_tasks_changes_are_recorded_as_its_entrys) {
 }
 
 // Nothing in a user's entry has root's reach: its line is checked as the user, and its runner is
-// theirs at every point that tells root and a runner apart (lua, reboot).
+// theirs at every point that tells root and a runner apart (ownercheck, reboot).
 TEST(a_users_entry_has_no_roots_reach) {
     fresh();
     now_us = (uint64_t)CRON_REBOOT_MIN_S * 1000000u;
@@ -2747,7 +2550,7 @@ TEST(a_users_entry_has_no_roots_reach) {
     cron_reset();
     snprintf(tab_file, sizeof(tab_file),
              "1 every 1h user=1000 on admincmd\n2 every 1h on admincmd\n"
-             "3 every 1h user=1000 on luacheck\n4 every 1h on luacheck\n");
+             "3 every 1h user=1000 on ownercheck\n4 every 1h on ownercheck\n");
     tab_len = (int)strlen(tab_file);
     reboot();
     CHECK(in_log("cron: /var/conf/cron.tab:1: admincmd: needs root; not loaded"));
@@ -2769,10 +2572,10 @@ TEST(a_users_entry_has_no_roots_reach) {
     CHECK(in_log("cron 2: rebooting..."));                               // root's: allowed
     cron_reset();
     snprintf(tab_file, sizeof(tab_file),
-             "1 every 1h user=1000 on luacheck\n2 every 1h on luacheck\n");
+             "1 every 1h user=1000 on ownercheck\n2 every 1h on ownercheck\n");
     tab_len = (int)strlen(tab_file);
     reboot();
-    // The Lua rights of a line of the runner: a user's has theirs and neither of root's two.
+    // The rights of a line of the runner: a user's has theirs and neither of root's two.
     log_clear();
     CHECK(as_says(1000, "cron run 1", "queued"));
     cron_poll();
@@ -2955,12 +2758,12 @@ TEST(a_tilde_is_the_home_of_the_entrys_user) {
     CHECK(as_says(0, "cron run 1", "queued"));
     cron_poll();
     CHECK(in_ulog("1000 /home/alice: cron 1: /home/alice/x ~/y\n"));
-    CHECK(as_says(0, "cron add -u alice every 1h -- lua ~/job.lua", "entry 2 added"));
+    ff_put("/home/alice/job.sh", "say job\n");
+    CHECK(as_says(0, "cron add -u alice every 1h -- sh ~/job.sh", "entry 2 added"));
     CHECK(as_says(0, "cron run 2", "queued"));
     cron_poll();
-    CHECK(!strcmp(lua_path, "/home/alice/job.lua") && lua_uid == 1000);
-    lua_state = CRON_LUA_OK;
-    pass(1);
+    pass(3);
+    CHECK(in_ulog("1000 /home/alice: cron 2: job\n"));
     // `sudo cron add`: the line acts as root, so the entry is root's, and so is its ~.
     as_user(1000);
     static char line[] = "cron add every 1h -- say ~/r";
@@ -2997,7 +2800,6 @@ TEST(an_entry_may_have_several_parts) {
     CHECK(in_log("cron 3: x\n") && !in_log("never\n") && in_log("ended: failed"));
     // Every part is checked: its command, its rights, its file.
     CHECK(as_says(0, "cron add every 1h -- 'say a; nosuch'", "cron: give the path"));
-    CHECK(as_says(0, "cron add every 1h -- 'say a; lua /x.lua'", "cron: a Lua task is"));
     run_refused_why = "no such file";
     run_refused_path = "/gone.sh";
     CHECK(as_says(0, "cron add every 1h -- 'say a && sh /gone.sh'", "cron: /gone.sh: no such file"));
@@ -3032,16 +2834,14 @@ TEST(a_line_with_an_operator_isnt_taken) {
 TEST(a_tilde_without_a_home) {
     fresh();
     CHECK(as_says(0, "cron add -u bob every 1h -- say ~/x", "entry 1 added"));
-    CHECK(as_says(0, "cron add -u bob every 1h -- lua ~/job.lua", "entry 2 added"));
+    CHECK(as_says(0, "cron add -u bob every 1h -- sh ~/job.sh", "entry 2 added"));
     no_home_uid = 1001;
-    CHECK(as_says(0, "cron add -u bob every 1h -- lua ~/b.lua", "cron: ~: the entry's user has no home directory"));
     ff_put("/s", "say s\n");
     CHECK(as_says(0, "cron add -u bob every 1h -- sh ~/s", "cron: ~: the entry's user has no home directory"));
     reboot();
-    CHECK(lists(0, "lua ~/job.lua"));
+    CHECK(lists(0, "sh ~/job.sh"));
     for (unsigned n = 1; n <= 2; n++) {
         char cmd[16], want[64];
-        lua_path[0] = 0;
         log_clear();
         ulog[0] = 0;
         snprintf(cmd, sizeof(cmd), "cron run %u", n);
@@ -3049,82 +2849,9 @@ TEST(a_tilde_without_a_home) {
         cron_poll();
         snprintf(want, sizeof(want), "cron %u: ~: you have no home directory\n", n);
         CHECK(in_ulog(want));
-        CHECK(in_log("ended: failed") && !lua_path[0]);
+        CHECK(in_log("ended: failed"));
     }
     no_home_uid = -1;
-    cron_reset();
-}
-
-// Root's Lua task is as its `sh` scripts and programs are: refused at adding and at each run, and the list says so. A user's own
-// is warned of at adding.
-TEST(roots_lua_task_runs_nothing_others_can_change) {
-    fresh();
-    CHECK(as_says(0, "cron add every 1h -- say w", "entry 1 added"));
-    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "entry 2 added"));
-    untrusted_why = "isn't root's, or group or others can write it";
-    untrusted_path = untrusted_at = "/var/conf/w.lua";
-#define SAID "/var/conf/w.lua isn't root's, or group or others can write it: root's schedule doesn't run it. " \
-             "First 'chown root' and 'chmod go-w' it"
-    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/w.lua", "cron: " SAID));
-    CHECK(as_says(0, "cron", "    refused: " SAID));
-#undef SAID
-    log_clear();
-    lua_uid = 9999;
-    CHECK(run_now(2));
-    CHECK(!cron_task_running() && lua_uid == 9999 && !marker);          // nothing was started
-    CHECK(in_log("cron: entry 2 refused: /var/conf/w.lua\n") && in_log("cron: entry 2: it isn't root's, or group"));
-    CHECK(in_log("cron: entry 2 'lua /var/conf/w.lua' ended: refused after"));
-    untrusted_path = NULL;                                              // put right: it runs
-    log_clear();
-    CHECK(run_now(2));
-    CHECK(lua_uid == 0 && cron_task_running() && !in_log("refused"));
-    lua_state = CRON_LUA_OK;
-    pass(1);
-    // A user's: the entry's user and root may change it, others may not.
-    untrusted_path = "/home/alice/w.lua";
-    CHECK(as_says(1000, "cron add every 1h -- lua /home/alice/w.lua",
-                  "whoever can change it gets alice's rights"));
-    CHECK_EQ(strcmp(untrusted_asked, "1000 /home/alice/w.lua"), 0);
-    log_clear();
-    CHECK(as_says(1000, "cron run 3", "queued"));
-    cron_poll();
-    CHECK(lua_uid == 1000 && !strstr(logged, "warning") && !in_log("refused"));
-    cron_reset();
-}
-
-// Root's list begins with the boot script, if the boot won't run it; nobody else's says anything of it.
-TEST(the_list_says_that_the_boot_script_is_refused) {
-    fresh();
-    boot_why = "is in a directory that isn't root's alone";
-    boot_todo = "'chown root' and 'chmod go-w' /var/lua";
-    CHECK(as_says(0, "cron", "the boot script doesn't start: /var/lua/autorun.lua is in a directory that isn't root's alone. "
-                             "First 'chown root' and 'chmod go-w' /var/lua\n"));
-    CHECK(as_says(0, "cron", "no entries"));
-    as_user(1000);
-    CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));
-    boot_why = NULL;
-    as_user(0);
-    CHECK(!strstr(type(&ssh, &ssh_chan, "cron"), "boot script"));
-    cron_reset();
-}
-
-// Without Lua an entry isn't taken, but one that the card's table has stays, for an image with it.
-TEST(a_lua_task_in_a_build_without_lua) {
-    fresh();
-    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /var/conf/t.lua", "entry 1 added"));
-    no_lua = true;
-    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /var/conf/t.lua", "this image has no Lua"));
-    const unsigned notes = boot_notes;
-    cron_reset();                                       // a boot: the table is read again
-    lua_refuse = "this image has no Lua";
-    log_clear();
-    pass(61);
-    CHECK_EQ(boot_notes, notes + 1);
-    CHECK(says(&con, &con_chan, "cron", "lua /var/conf/t.lua"));
-    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' refused: this image has no Lua"));
-    CHECK(says(&con, &con_chan, "cron", "refused: its Lua script didn't start (the log says why)"));
-    lua_refuse = NULL;
-    no_lua = false;
     cron_reset();
 }
 
@@ -3228,39 +2955,6 @@ TEST(roots_schedule_runs_nothing_others_can_change) {
     CHECK(run_out(4) && !in_log("refused"));
     CHECK(as_says(0, "sh /srv/a.sh", "ran a"));
 #undef SAID
-    cron_reset();
-}
-
-// A Lua task is its user's: their credential, name and starting place, not root's flag.
-TEST(a_lua_task_is_its_users) {
-    fresh();
-    CHECK(as_says(1000, "cron add every 1h -- lua /home/alice/t.lua", "entry 1 added"));
-    CHECK(as_says(1000, "cron add every 1h -- lua t.lua", "entry 2 added"));
-    CHECK(as_says(0, "cron add every 1h -- lua /var/conf/t.lua", "entry 3 added"));
-    CHECK(as_says(1000, "cron run 1", "queued"));
-    cron_poll();
-    CHECK_EQ(lua_uid, 1000);
-    CHECK(!strcmp(lua_user, "alice"));
-    CHECK(!strcmp(lua_path, "/home/alice/t.lua"));
-    lua_state = CRON_LUA_OK;
-    pass(1);
-    CHECK(as_says(1000, "cron run 2", "queued"));                        // relative: from her home
-    cron_poll();
-    CHECK(!strcmp(lua_path, "/home/alice/t.lua"));
-    lua_state = CRON_LUA_OK;
-    pass(1);
-    CHECK(as_says(0, "cron run 3", "queued"));
-    cron_poll();
-    CHECK_EQ(lua_uid, 0);
-    CHECK(!strcmp(lua_path, "/var/conf/t.lua"));
-    lua_state = CRON_LUA_OK;
-    pass(1);
-    CHECK(as_says(0, "cron add every 1h -- lua t.lua", "entry 4 added"));
-    CHECK(as_says(0, "cron run 4", "queued"));                           // relative: from /root
-    cron_poll();
-    CHECK(!strcmp(lua_path, "/root/t.lua"));
-    lua_state = CRON_LUA_OK;
-    pass(1);
     cron_reset();
 }
 
@@ -3596,20 +3290,9 @@ TEST(a_users_output_goes_to_their_own_log) {
 // a run that was skipped, show in the list and `cron status`, and not in anyone else's.
 TEST(a_users_notices_show_in_their_own_list) {
     fresh();
-    CHECK(as_says(1000, "cron add every 1h -- lua /home/alice/t.lua", "entry 1 added"));
+    CHECK(as_says(1000, "cron add every 1h -- say h", "entry 1 added"));
     CHECK(as_says(1001, "cron add every 1m -- slow", "entry 2 added"));
     CHECK(as_says(0, "cron add every 1h -- say r", "entry 3 added"));
-    // A Lua task that can't start: refused, said to her file and her list.
-    lua_refuse = "a script is already running (one at a time; see 'ps')";
-    log_clear();
-    CHECK(as_says(1000, "cron run 1", "queued"));
-    cron_poll();
-    CHECK(in_ulog("1000 /home/alice: cron 1: refused: a script is already running"));
-    CHECK(lists(1000, "refused: its Lua script didn't start"));
-    CHECK(strstr(type(&ssh, &ssh_chan, "cron status"), "entry 1: refused: its Lua script"));
-    CHECK(!lists(1001, "Lua script didn't start"));
-    CHECK(lists(0, "refused: its Lua script didn't start"));
-    lua_refuse = NULL;
     // No credential record: refused, in her list (no file to write it to).
     no_cred_uid = 1000;
     CHECK(as_says(1000, "cron run 1", "queued"));
@@ -3619,8 +3302,7 @@ TEST(a_users_notices_show_in_their_own_list) {
     // The next run starts again with no note.
     CHECK(as_says(1000, "cron run 1", "queued"));
     cron_poll();
-    CHECK(!lists(1000, "refused: no credential") && !lists(1000, "didn't start"));
-    lua_state = CRON_LUA_OK;
+    CHECK(!lists(1000, "refused: no credential"));
     pass(1);
     // Skipped: bob's entry comes due while it still runs (`slow` for a minute), and cron off.
     pass(55);
@@ -3762,47 +3444,48 @@ TEST(a_full_pool_sends_the_runner_to_sram) {
 #define POOL_CASES
 #endif
 
-#if SOS_HAVE_PROGRAMS_ONLY
-// An entry from before, with a command that is a program now: kept, listed with what to do, never run, for its owner too.
-TEST(an_entry_with_a_ported_command_is_refused_and_says_so) {
+// An entry from before with a word that is no command any more, whatever it once was: not loaded, kept in the file, and shown to root.
+TEST(an_entry_with_a_command_that_is_gone_is_kept_and_not_loaded) {
     fresh();
-    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "cron: tar is a program now: sudo pkg install tar"));
-    snprintf(tab_file, sizeof(tab_file), "1 every 1m on say a; tar cf b c\n2 every 1m user=1000 on unzip x\n3 every 1m on say fine\n");
+    static const char TABLE[] = "1 every 1m on say a; tar cf b c\n2 every 1m user=1000 on lua x\n3 every 1m on say fine\n";
+    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", GIVE_PATH));
+    snprintf(tab_file, sizeof(tab_file), "%s", TABLE);
     tab_len = (int)strlen(tab_file);
-    for (int there = 0; there < 2; there++) {           // installed or not
+    for (int there = 0; there < 2; there++) {           // a program of that name or not: the table doesn't change its meaning
         tar_there = there;
         cron_reset();
         log_clear();
         cron_poll();
-        CHECK(in_log("cron: entry 1 won't run: tar is a program now: once its package, tar, is installed, add the entry again"));
-        CHECK(in_log("cron: entry 2 won't run: unzip is a program now"));
-        CHECK(!strstr(logged, "cron: entry 3 won't run"));
-        CHECK(in_log("cron: 3 entries loaded"));
-        CHECK(says(&con, &con_chan, "cron", "    refused: tar is a program now: once its package, tar, is installed, add the entry again\n"));
-        CHECK(as_says(1000, "cron", "    refused: unzip is a program now: once its package, tar, is installed"));
-        log_clear();
+        CHECK(in_log("cron.tab:1: give the path") && in_log("cron.tab:2: give the path") && !in_log("cron.tab:3:"));
+        CHECK(in_log("not loaded (the line is kept as it is)"));
+        CHECK(says(&con, &con_chan, "cron", "not loaded, kept in the file: 1 every 1m on say a; tar cf b c\n"));
+        CHECK(!as_says(1000, "cron", "lua"));
         pass(61);
         pass(5);
-        CHECK(in_log("refused: tar is a program now"));
         CHECK(in_log("cron 3: fine") && !strstr(logged, "cron 1: a"));
     }
-    CHECK(says(&con, &con_chan, "cron del 1", "entry 1 deleted"));
-    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "entry 1 added"));
+    // A change of the table keeps the lines.
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say more", "added"));
+    CHECK(strstr(tab_file, "on say a; tar cf b c\n") && strstr(tab_file, "user=1000 on lua x\n"));
+#if SOS_HAVE_NATIVE
+    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "added"));
     CHECK(says(&con, &con_chan, "cron", "/var/bin/tar tf a"));
-    // Her own `tar` comes first for alice: the package is there, so it's the path that is asked for.
-    own_bin = "tar";
+    own_bin = "tar";                                    // her own comes first for alice: it's the path that is asked for
     CHECK(as_says(1000, "cron add every 1h -- tar tf a", GIVE_PATH));
-    tar_there = false;
-    CHECK(as_says(1000, "cron add every 1h -- tar tf a", "cron: tar is a program now: sudo pkg install tar"));
     own_bin = NULL;
-    // Behind another unknown word it is refused as that one is.
-    CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | %%; say b | tar x'", GIVE_PATH));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /x.lua", "added"));
+    CHECK(says(&con, &con_chan, "cron", "/var/bin/lua /x.lua"));
+#endif
+    tar_there = false;
+    CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | %; say b | tar x'", GIVE_PATH));
+    cron_reset();
 }
-TEST_MAIN(RUN(an_entry_with_a_ported_command_is_refused_and_says_so);)
+#if !SOS_HAVE_NATIVE
+TEST_MAIN(RUN(an_entry_with_a_command_that_is_gone_is_kept_and_not_loaded);)
 #else
 TEST_MAIN(
     OVER_THE_POOL
-    RUN(add_list_and_file); RUN(a_lua_task_in_a_build_without_lua);
+    RUN(add_list_and_file); 
     RUN(a_backslash_is_kept);
     RUN(add_checks);
     RUN(root_over_ssh_edits_the_table);
@@ -3832,8 +3515,6 @@ TEST_MAIN(
     RUN(an_installed_program_by_its_name);
     RUN(a_script_is_any_path_the_runner_may_run);
     RUN(a_program);
-    RUN(a_lua_task);
-    RUN(a_lua_task_with_options);
     RUN(a_crash_during_a_save_loses_no_table);
     RUN(a_new_zone_restarts_the_tick);
     RUN(entries_due_together_run_in_turn);
@@ -3859,10 +3540,7 @@ TEST_MAIN(
     RUN(an_entry_may_have_several_parts);
     RUN(a_line_with_an_operator_isnt_taken);
     RUN(a_tilde_without_a_home);
-    RUN(roots_lua_task_runs_nothing_others_can_change);
-    RUN(the_list_says_that_the_boot_script_is_refused);
     RUN(roots_schedule_runs_nothing_others_can_change);
-    RUN(a_lua_task_is_its_users);
     RUN(sd_adopt_removes_the_entries_that_arent_roots);
     RUN(a_task_whose_file_cant_be_written_failed);
     RUN(user_del_removes_the_entries_and_stops_the_task);
@@ -3877,7 +3555,7 @@ TEST_MAIN(
     RUN(a_users_output_goes_to_their_own_log);
     RUN(a_users_notices_show_in_their_own_list);
     RUN(a_card_not_adopted_hides_its_users_lines_from_users);
-    RUN(add_warns_of_each_script);
+    RUN(add_warns_of_each_script); RUN(an_entry_with_a_command_that_is_gone_is_kept_and_not_loaded);
     POOL_CASES
 )
 #endif

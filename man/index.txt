@@ -11,7 +11,5 @@ Copying over SSH: scp sftp
 Files and SD card: ls cd pwd cat cp mv rm mkdir rmdir chmod chown du df find cmp echo true false sh sha256sum sha1sum sha512sum gunzip zcat gzip tar unzip sd
 Packages: pkg
 Editor: edit
-Pager and pipes: more watch grep head tail tee wc
+Pager and pipes: more less watch grep head tail tee wc
 Manual pages: man
-Lua: lua
-Python: python

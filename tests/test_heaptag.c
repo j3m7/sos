@@ -80,24 +80,24 @@ TEST(tags_are_separate) {
 }
 
 TEST(realloc_follows_the_size) {
-    char *p = heap_realloc(HEAP_LUA, NULL, 100);    // like malloc
+    char *p = heap_realloc(HEAP_NATIVE, NULL, 100);    // like malloc
     CHECK(p != NULL);
     memset(p, 'x', 100);
-    size_t small = heap_tag_used(HEAP_LUA);
+    size_t small = heap_tag_used(HEAP_NATIVE);
     CHECK(small >= 100);
-    p = heap_realloc(HEAP_LUA, p, 20000);
+    p = heap_realloc(HEAP_NATIVE, p, 20000);
     CHECK(p != NULL && p[0] == 'x' && p[99] == 'x');
-    size_t big = heap_tag_used(HEAP_LUA);
+    size_t big = heap_tag_used(HEAP_NATIVE);
     CHECK(big >= 20000);
-    CHECK_EQ(heap_tag_peak(HEAP_LUA), big);
-    p = heap_realloc(HEAP_LUA, p, 50);
+    CHECK_EQ(heap_tag_peak(HEAP_NATIVE), big);
+    p = heap_realloc(HEAP_NATIVE, p, 50);
     CHECK(p != NULL && p[0] == 'x' && p[49] == 'x');
-    CHECK(heap_tag_used(HEAP_LUA) >= 50 && heap_tag_used(HEAP_LUA) <= big);
-    CHECK_EQ(heap_tag_peak(HEAP_LUA), big);
-    CHECK(heap_realloc(HEAP_LUA, p, 0) == NULL);    // releases
-    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
-    CHECK(heap_realloc(HEAP_LUA, NULL, 0) == NULL);
-    CHECK_EQ(heap_tag_used(HEAP_LUA), 0);
+    CHECK(heap_tag_used(HEAP_NATIVE) >= 50 && heap_tag_used(HEAP_NATIVE) <= big);
+    CHECK_EQ(heap_tag_peak(HEAP_NATIVE), big);
+    CHECK(heap_realloc(HEAP_NATIVE, p, 0) == NULL);    // releases
+    CHECK_EQ(heap_tag_used(HEAP_NATIVE), 0);
+    CHECK(heap_realloc(HEAP_NATIVE, NULL, 0) == NULL);
+    CHECK_EQ(heap_tag_used(HEAP_NATIVE), 0);
 }
 
 // heap_free() as the board's heap would say it (heaptag.c reads it through a weak reference).

@@ -114,7 +114,7 @@ PASS  just lint
 PASS  clang-tidy (changed sources)
 PASS  Fortify build
 PASS  fuzz programs build (clang)
-PASS  features-fast (full lua-release plus2w full-test release minsize plus2w-release pico2w-none)
+PASS  features-fast (full plus2w full-test release minsize plus2w-release pico2w-none)
 
 pr-ready: ready
 ```
@@ -554,8 +554,8 @@ tools/board/lock.sh release --who NAME
 
 - **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
   `net`, `temp`, `clocks`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
-  `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and Lua (`sos.hash`,
-  `sos.http`).
+  `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and one to a site that
+  isn't trusted.
 - **In `/smoke`:** a file round trip: write and hash, `fetch`, gzip (the decompressed hash must
   match), tar, and SFTP up and back (256 KB, hashed on both sides). `/smoke` is removed at the
   end.
@@ -567,9 +567,8 @@ tools/board/lock.sh release --who NAME
   console.
 - **Modules** (`tools/board/smoke.d/`), one per feature, each from its feature-review section:
   `pipes` (section 9: grep, head, tail, tee, `>`, errors kept out of a pipe, gzip in a pipe,
-  the pager) and `lua` (section 15: JSON, `require`, `sos.http` redirects and an untrusted
-  site, `sos.hashfile`, `sos.stdin`, a background script, Ctrl-C). Each runs over SSH in a
-  directory of its own (`/smoke-pipes`, `/smoke-lua`), removed at the end.
+  the pager) and `jobs` (section 2), among others. Each runs over SSH in a
+  directory of its own (`/smoke-pipes`), removed at the end.
 - **Right after a boot or a flash**, a background health check that a step reads (`card`,
   `load`) hasn't run yet: its first run is up to 2 minutes after boot. The step reads `health`
   again every 5 s until the check has run, for up to 3 minutes (`boardio.health_row()`), then
@@ -584,7 +583,7 @@ card mounted` and that the `card` health check is a SKIP. A module needs the car
 card-less run): `load` and `jobs` do. `--only` naming a module that needs the card, with
 `--no-card`, is refused.
 
-`--only pipes,lua` runs only those modules (`core` names the steps above). A PR that adds or
+`--only pipes,jobs` runs only those modules (`core` names the steps above). A PR that adds or
 changes a feature adds or extends its module, instead of a scratch script for its board run:
 
 ```python
@@ -595,7 +594,7 @@ FILES = ["a.txt"]                  # what the steps may leave in DIR
 # NEEDS_CARD = False               # only if no step reads or writes a file (--no-card runs it)
 STEPS = [
     ("name", ("command", [r"regex the output must match", ...])),
-    ("name", ("help | more", [r"q quits"], {"keys": "q"})),   # keys typed 2 s later
+    ("name", ("help | more", [r"--More--"], {"keys": "q"})),   # keys typed 2 s later
     ("name", check),               # check(ssh) -> (passed, detail), for anything else
 ]
 ```
@@ -630,13 +629,12 @@ One build of a change against one of main says little about speed, because the o
 | `boot` | `reboot` to the next SSH prompt; the boot checks' own time | no |
 | `system` | once the board has been up 200 s, then a minute apart: heap in use, largest free block, core 0's load, the main loop's pass; at the end of the run, heap and peak stack; the image's size (`--image`) | no |
 | `ssh` | key exchange (`ssh-keyscan`), a login, a command's round trip, a keystroke's echo (median, 90th percentile), `cat` to the terminal | `ssh.output` only |
-| `net` | the board answering a ping, an HTTPS request (`http head`), downloads over HTTPS and plain HTTP into a pipe and to a file | to a file only |
-| `lua` | start, an arithmetic loop, strings, floating point, `math.sin`, tables, calls, `sos.hash`, `print` | no |
+| `net` | the board answering a ping, a small page over HTTPS (`fetch`), downloads over HTTPS and plain HTTP into a pipe and to a file | to a file only |
 | `sftp` | upload and download of the big file; 1 KB files up, listed, removed | yes |
 | `fs` | `sd test` (console), `wc` (a plain read), `cp`, `gzip`, `zcat`, an `sh` script writing 100 small files | yes |
 | `hash` | `sha256sum`, `sha1sum`, `sha512sum` of the big file | yes |
 | `pipes` | `cat` and `grep` of the text file into `wc` | yes |
-| `dir` | one directory of 1000 files: `tar xf` into it, `ls`, opening its last files, `du -s`, `tar cf`, `rm -r` | yes |
+| `dir` | one directory of 1000 files: `tar xf` into it, `ls`, opening its last files, `du -s`, `tar cf`, `rm -r` (with the program `tar` on the card) | yes |
 
 **How it measures.** Every time is taken on the workstation, from the moment a line is sent to
 the moment its prompt is back: v0.1.0 has no `time <command line>`, and one clock for every
@@ -758,8 +756,8 @@ threshold. The percent is the figure's own change: for a time, `-20 %` is better
 `+20 %` is. A figure only the newer run has is `new`; one a run left out says which run has it
 and why the other doesn't. It notes runs made on different boards or with different options.
 
-**A slower processor figure (`lua.*`, `hash.*`) between two builds may be only where the linker put the code**: up to a third
-for `lua.string` on a Pico 2 W with nothing changed in what it runs. Before calling a change slow, measure it with the hot
+**A slower processor figure (`hash.*`) between two builds may be only where the linker put the code**: up to a third
+on a Pico 2 W, measured with Lua's strings when it was in the firmware, with nothing changed in what it runs. Before calling a change slow, measure it with the hot
 code at equal positions ([code-placement.md](design/code-placement.md) §4).
 
 `--quick` (one sample, small files, no reboot, idle wait; about a minute) and `--only
@@ -868,17 +866,13 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 |---|---|---|---|
 | `lua` | 131072 bytes (65536 on the Plus 2 W) | 16 KB to 8 MB | the heap a script may allocate, read when the script starts; on the Plus 2 W the size of a `lua -s` script's arena |
 | `lua-psram` | 2097152 bytes | 16 KB to 8 MB | the size of a script's arena in PSRAM, the default on the Plus 2 W (2 MB since #1169) |
-| `tar` | 4096 paths (16384 on the Plus 2 W) | 512 to 65536, in 512s | the paths `tar x` remembers (8 bytes each), taken when a `tar` starts; a test build sizes the array for the ceiling |
-| `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` and `tar cz` |
-| `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` and `tar cz` check before they start |
-| `edit` | 131072 bytes | 16 KB to 2 MB | the largest file the editor opens (and the most text typed into one), taken at each open; an open allocates the file's size plus at most 32 KB of typing room, not the limit, so a larger limit costs only for larger files (psram.md §5, phase 5) |
+| `tar` | 4096 paths (16384 on the Plus 2 W) | 512 to 65536, in 512s | nothing any more: `tar` is a program with memory of its own |
+| `gzip-window` | 4096 bytes | 512 to 32768, a power of two | nothing any more: `gzip` is a program with memory of its own |
+| `gzip-mem` | 6 | 1 to 9 | nothing any more, for the same reason |
 
 `mem` adds a `limit:` line for each limit that isn't at its default (`limit: lua 524288 bytes
 (test; default 131072)`), so a measurement's output records the limits it ran under. Raising a
 limit doesn't give it the memory: what's over the heap's room is refused as before.
-
-A test build at the default limits isn't quite the release build: tar's job holds 128 block
-pointers instead of 8. Compare against a test build at the defaults, not a release one.
 
 Each prints what it holds, the bytes left unallocated and the largest block that still fits
 (found by trying allocations). Sizes may have a fraction (`7.5`). The commands work in a root shell
@@ -959,8 +953,7 @@ at boot since #1119; this option adds the command only. Root's, on the console o
 Every figure is one line starting with its measurement's name (`m1 `, `m2 `, ...). A stop
 condition of the design prints `<m>: STOP: <why>`, and a failure of the tool's own (no memory,
 core 1 didn't start) `<m>: ABORT: <why>`; either ends the run, failing the command. Core 1 must
-be parked (30 s after the last Lua script); a test keeps it for the whole run, and meanwhile `lua`
-refuses to start a script.
+be parked (30 s after the last task); a test keeps it for the whole run, and meanwhile no program starts.
 
 M3 runs once per boot (reboot to run it again). Each run erases the history sector and both copies
 of the system record about 60 times (60 saves of the same values), against the flash's 100,000 cycles per sector. It also:
@@ -986,7 +979,7 @@ runner, its ticks, the time to clear its arena. `core1 arena <bytes>` sets where
 the next arenas in PSRAM start (`core1_mem.h`). `core1 aside sram` keeps the large part of a
 program's record in SRAM from the next start on, `core1 aside psram` as it is otherwise, to compare.
 `core1 places` lists the memory of what runs, a line for each part (`<ID> <part> <start> <end>`, the
-ID as in `ps`), for tools/board/beside.py. `core1 user <program>` runs one small program in that box
+ID as in `ps`). `core1 user <program>` runs one small program in that box
 and prints `OK` when it ended as it must, `core1 user list` names them: the box's own checks, and
 the ways out of it, `core1 box`'s where the two boxes agree. They provoke faults on core 1 on
 purpose too, each of which the `core1` health check counts until the next boot.
@@ -1039,7 +1032,7 @@ as `crash` does. Every write before N is on the card; N and the later writes are
 Nothing is logged before the reset, since the log files are on that card. Unwritten log
 lines are lost, as in a power cut. The next boot says
 `last reset: test reset: 'sd fault reboot' fired before card write N` (in `uptime` and the
-log). As after a crash, `/var/lua/autorun.lua` isn't started on that boot. Nothing stays armed across
+log). Nothing stays armed across
 the reset.
 
 What a real power cut can do and this can't: lose the write the card was still programming,
@@ -1084,8 +1077,8 @@ method and the figures behind it are in [ext4.md §9.4](design/ext4.md#94-how-a-
 
 Before you measure, check the board:
 
-- `/sys/man` holds the 77 pages. After `sd format` it is empty; run `man install` (the image's
-  commit must be on GitHub), or `tar` archives nothing.
+- `/sys/man` holds the 77 pages. After `sd format` it is empty; copy them there
+  ([manual pages](editor.md#manual-pages)), or `tar` archives nothing.
 
 Measure the worst case once a phase, at its end, or when interrupt code (Wi-Fi, lwIP, the
 alarm pool) changes. It is held to 6 KB (6,144 bytes):
@@ -1228,37 +1221,12 @@ The boot log's `stack guard: the TRNG gave no bits at boot` warning, and a `trng
 WARN `stack guard seeded without the TRNG at boot; TRNG now passes`, mean the guard came from the
 fallback; on a healthy board neither appears.
 
-To check the record on core 1, run the same overrun from Lua, which runs on core 1 (the image
-needs Lua): `lua -e 'sos.crash_canary()'` (test builds only). The boot log then says `on core 1`,
-and `sp` is inside Lua's stack. On a Pico Plus 2 W there is no reset: core 1's memory protection
-is on, so only the script ends (`lua: lua -e stopped: stack smashing detected at 0x...`).
-
 `crash rcp` and `crash core1 rcp` make a check of the redundancy coprocessor fail, on core 0 and on core 1
 ([fault record](../src/core/README.md#fault-record-faultc)). The board resets at once, not after the
 watchdog's 8 s, and the boot log says `last reset: redundancy coprocessor fault (RCP/NMI), core 0 at 0x...,
-core 1 at ?`. Core 1 has an address if it had a task in the last 30 s (run `lua -e 'x = 1'` first). A program can't do it: the coprocessor is closed to it, and `core1 box` tries.
+core 1 at ?`. Core 1 has an address if it had a task in the last 30 s (run `sd check` first). A program can't do it: the coprocessor is closed to it, and `core1 box` tries.
 `crash flash-off` and `crash flash-off rcp` do a bad read and that check on core 0 while the flash can't be read,
 as in the middle of an erase: the record and the reset must not need it. Nothing is erased or written.
-
-`sos.fault(how)` (test builds, Pico Plus 2 W) does what that protection must refuse or contain
-([lua-arena.md](design/lua-arena.md) §5.5 to §5.7). `how` is one of:
-
-- `bss`, `block`, `stack`, `arena`, `end`: write outside the script's memory (core 0's statics, below its
-  block, past core 1's stack, below and past the arena; `arena` needs one in PSRAM, not `lua -s`);
-- `code`: run data; `overflow`: use up core 1's stack; `panic`, `assert`, `canary`, `undefined`: what
-  the names say;
-- `hang`: loop in C, so that Ctrl-C or `kill` has to cut it off after 10 s;
-- `irq`: fault in an interrupt handler, which **resets the board**;
-- `flash`: fault while core 0 waits for core 1 before the next flash write (any saved setting makes one,
-  within 20 s): the write must still succeed, about a second late (with no write in
-  that time it returns false);
-- `read`: read all of core 0's memory, which is allowed: returns true.
-
-Each but `read`, `hang` and `irq` ends the script with a message, logs two error lines, and leaves the
-`core1` health check at WARN until the next boot. A write that gets through returns false.
-
-A reset within 3 minutes of a boot at 200 or 218 MHz is a failed trial of that clock, and the board
-goes back to 150 MHz (`man clocks`): wait those out before `sos.fault("irq")`.
 
 The address is just after the failed check (the `bl __stack_chk_fail` at the end of the function
 that overran; the address minus 4 is that call). To name the function, with the image's ELF:
@@ -1296,7 +1264,7 @@ Flash it, then on the console:
 
 ```
 log history debug
-http get https://letsencrypt.org/robots.txt
+fetch https://letsencrypt.org/robots.txt - | wc
 dmesg -f daemon
 ```
 
@@ -1346,7 +1314,7 @@ compile database exists.
 
 `.githooks/pre-commit` refuses a commit that stages a private key, whose generated files are
 stale, or that adds or changes a shell script shellcheck faults. The generated files are
-`docs/commands.md` (built from `man/*.txt` by `tools/man-bundle.sh`) and the time zone bundle
+`docs/commands.md` (built from `man/*.txt` by `tools/man-docs.py`) and the time zone bundle
 (see "Time zone bundle" below). Turn it on once per clone (every worktree of the clone shares the
 setting):
 
@@ -1354,21 +1322,14 @@ setting):
 git config core.hooksPath .githooks
 ```
 
-It runs `tools/man-bundle.sh --check` on the staged files, not the working tree, and only when
-the commit touches `man/`, `docs/commands.md` or the two scripts. If it refuses, run
-`tools/man-bundle.sh` and stage `docs/commands.md`. If merging a branch that also changed the
+It runs `tools/man-docs.py --check` on the staged files, not the working tree, and only when
+the commit touches `man/`, `docs/commands.md` or the script. If it refuses, run
+`tools/man-docs.py` and stage `docs/commands.md`. If merging a branch that also changed the
 pages conflicts there, regenerate it instead of resolving the conflict by hand.
 
 `git commit --no-verify` skips the hook, and a clone may not have it turned on, so the hook is
 only the early warning: CI runs every one of its checks on each pull request, the host tests
-`man-bundle` and `tz-bundle` (`ctest`) and `just lint` for the scripts and the keys.
-
-**`man/pages.tar.gz`**, the archive `man install` downloads, is not rebuilt with the pages: it is
-binary, so any two branches that rebuilt it would conflict. Leave it out of a pull request that
-changes a page. [Step 0 of a release](releasing.md) rebuilds it, and the release gate refuses a
-stale one. Until then `man install` on an image of `main` gives the pages as last rebuilt; for a
-board with this checkout's pages, run `tools/man-install.sh root@<host>`. A branch that already
-rebuilt it and conflicts takes main's: `git checkout origin/main -- man/pages.tar.gz`.
+`man-docs` and `tz-bundle` (`ctest`) and `just lint` for the scripts and the keys.
 
 The hook also runs [shellcheck](https://www.shellcheck.net/) on the shell scripts the commit
 adds or changes, as staged, and refuses the commit if it reports anything. A script is a file
@@ -1522,7 +1483,7 @@ fails here fails locally too. Its jobs, side by side:
   a PR finishes in about two minutes rather than fifteen. Lint still runs because
   `tools/lint-keys.sh` checks every file, `docs/` included, behind a pre-commit hook that
   `--no-verify` skips. The exception is `docs/commands.md`, which is generated from `man/` and
-  checked by the host test `man-bundle`. A file anywhere else, including a top-level or `src/`
+  checked by the host test `man-docs`. A file anywhere else, including a top-level or `src/`
   `README.md`, runs everything. Every other event (a push to `main` or `release/**`, the
   nightly run, a manual dispatch) runs everything, so the release gate never sees a skip. If
   this job fails, the host tests run. The Fortify job is also skipped when the PR changes
@@ -1532,8 +1493,7 @@ fails here fails locally too. Its jobs, side by side:
   pages, the justfile, scripts other than the tidy ones, the host tests' `tests/*.c`), and the
   required check **clang-tidy** then passes; a part skipped for any other reason fails it.
   The features shards build nothing when no changed file goes into the firmware or its build
-  (documents, the manual's pages, `tests/`, the justfile, scripts the build doesn't run;
-  `man/pages.tar.gz` counts, as the image holds its hash). They still start, and pass in seconds: each is a required
+  (documents, the manual's pages, `tests/`, the justfile, scripts the build doesn't run). They still start, and pass in seconds: each is a required
   check, and a matrix job skipped by `if:` reports under its unexpanded name
   (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report.
 
@@ -1837,44 +1797,12 @@ encoding, charset, HTML, safe step) is compared whole vs pieces. It aborts unles
 
 `FMM_DEBUG=1` prints the parts.
 
-`lua_la` calls `sos.la` (`src/lua/lua_la.c`) as any script can. The input is a program over eight
-slots: it makes tables, `floats` vectors and matrices, puts one inside another, drops them, and
-calls every function with them, so rows are short, shared, missing or of mixed kinds, one object
-is several arguments, and sizes and ranges reach the integers' ends. The sanitizers are the
-check: the results' bits are `test_lua_la`'s. `FLA_DEBUG=1` prints each operation and its error.
-
-`lua_bridge` runs core 0's side of a script (`src/script/script_host.c` and what it is made of) against a
-core 1 that writes anything, at any moment, into what the two share: requests, payloads, the output
-and its index, and bytes that change while core 0 works. `tests/lua_service/` has that core 1 (`fake_core1.c`, the
-only code there that writes the shared state) and stand-ins for the shell, HTTP and the rest. The
-input also drives the shell, the main loop, the card and the clock. It aborts unless a script that
-is over is collected, with nothing of it still held: memory, files, HTTP, a question, the screen.
-
-`python` runs any Python script through the real MicroPython with SOS's configuration
-(`src/python/py_run.c`): the lexer, the compiler, the interpreter and its modules, `json` and `re`
-among them. The heap is 16 to 128 KB, the C stack has a limit as on core 1, and the input's first two
-bytes also choose a collection at almost every allocation, or a stop (`KeyboardInterrupt` or an
-abort) at some moment. The sanitizers and MicroPython's asserts are the check. MicroPython's heap
-is one block to them, so under ASan its collector marks what is free or past an object's size
-(`lib/micropython/SOS-CHANGES.md`). The input is the script's text, where half the mutations put in or
-repeat words and lines of Python, or (bit 5 of the first byte) bytes that choose statements over eight
-shared variables. In that form objects' own methods change containers while C code is using them, which
-is where most of MicroPython's bugs found so far were: on the release as it was, 85 of 1,000 random
-programs failed, while six minutes of text found none.
-`FPY_DEBUG=1` prints a script's output. **An input that shows a bug in MicroPython itself isn't
-committed** before the user has decided: ask first.
-The board's sizes are 32 bits, so after a change to `lib/micropython` run the test and this fuzzer
-that way too; both then use the limits of 32 bits. It needs the 32-bit C library (on Arch
-`lib32-glibc` and `lib32-gcc-libs`; on Debian and Ubuntu probably `gcc-multilib`, not tried). Neither
-`just test` nor CI does this: they need no such package.
-
-```sh
-tools/build-dir.sh build-fuzz32
-cmake -G Ninja -S tests -B build-fuzz32 -DCMAKE_C_COMPILER=clang -DSOS_FUZZ=ON \
-      -DCMAKE_C_FLAGS=-m32 -DCMAKE_ASM_FLAGS=-m32 -DCMAKE_EXE_LINKER_FLAGS=-m32
-cmake --build build-fuzz32 --target test_py_run replay_python fuzz_python
-build-fuzz32/test_py_run && build-fuzz32/fuzz_python -max_total_time=600 -max_len=2048 <corpus copy>
-```
+`taskscreen` is a program's full screen (`src/edit/taskscreen.c` with the real host, frame driver and terminal
+side) against a program that asks for anything: draws of any bytes, some changing while core 0 reads them,
+requests of any number and size, its end at any moment, with any keys and sizes of the terminal, a slow
+channel and memory that runs out. A model terminal reads what comes out. It aborts on a control or a sequence that
+SOS doesn't send, on a row wider than the screen, on an answer that breaks `edit/taskscreen_abi.h`'s promise,
+and if anything is kept after the end.
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang
