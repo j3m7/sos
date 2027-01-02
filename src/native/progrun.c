@@ -22,7 +22,7 @@ static void record(progrun_t *r, const shell_t *sh, const char *name) {
     for (unsigned i = 0; i < PROGRUN_LOGGED; i++)
         if (!strcmp(r->logged[i], r->line))
             return;
-    snprintf(r->logged[r->next_logged++ % PROGRUN_LOGGED], sizeof r->logged[0], "%s", r->line);
+    bool all = true;
     char part[SHELL_LINE_MAX + 1];
     for (size_t at = 0; r->line[at];) {
         const size_t was = at;
@@ -33,6 +33,7 @@ static void record(progrun_t *r, const shell_t *sh, const char *name) {
             n += 1 + strcspn(cmd + n + 1, " ");
         unsigned left_out;
         if (*cmd && !log_spare_take(&r->spare, time_us_64(), &left_out)) {      // an entry for each part: each counts
+            all = false;
             if (left_out)
                 shell_log_change_as(sh, SHELL_UID_ROOT, "%.24s runs many lines: most are left out here from now on", name);
         } else if (*cmd) {
@@ -43,6 +44,8 @@ static void record(progrun_t *r, const shell_t *sh, const char *name) {
         if (at <= was)
             break;
     }
+    if (all)                            // else it is still to be said
+        snprintf(r->logged[r->next_logged++ % PROGRUN_LOGGED], sizeof r->logged[0], "%s", r->line);
 }
 
 static void over(progrun_t *r, unsigned state, const char *why) {
