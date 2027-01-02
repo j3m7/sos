@@ -29,7 +29,7 @@ const char *pkgarea_path(const pkgarea_t *a, char out[PKGAREA_PATH], const char 
 }
 
 bool pkgarea_takes(const pkgarea_t *a, const char *path) {
-    return a->pages || (path[0] != 'm' && path[0] != 'l');
+    return a->pages || (path[0] == 'a' || path[0] == 'b');
 }
 
 static bool missing(fs_err_t err) {
@@ -97,7 +97,7 @@ fs_err_t pkgarea_lock(const pkgarea_t *a, fs_file_t *f, bool make) {
 
 // --- putting in place ----------------------------------------------------------------------------
 
-enum { LOOK, OLD_OUT, NEW_IN, UNDO, READ, STALE, LIBRARIES, PAGES, PROGRAMS, WIPE, IDLE };
+enum { LOOK, OLD_OUT, NEW_IN, UNDO, READ, STALE, LIBRARIES, HEADERS, PAGES, PROGRAMS, WIPE, IDLE };
 
 static const char *const working[] = {".old", ".ready", ".new", ".get"};
 #define WIPE_NEW 2u
@@ -287,7 +287,27 @@ static bool lists(const char *text, size_t len, const char *path) {
     return false;
 }
 
-// A launcher, page or library of the old version that the new one hasn't; of a package removed, each.
+static bool waits(const char *path) {       // for who reads it: a program that starts, cc
+    return path[0] == 'l' || path[0] == 'i';
+}
+
+// The directories of include/ that the header `path` was in, each that is empty now. They are made with a header, and
+// are no package's: several can have files there. Also after a stop between the header and them.
+static fs_err_t leave_none_empty(pkgput_t *p, const char *path) {
+    char dir[PKG_PATH_MAX + 1];
+    strcpy(dir, path);
+    for (char *cut; (cut = strrchr(dir, '/')) != dir + sizeof("include") - 1;) {     // that one stays, as bin/ does
+        *cut = '\0';
+        fs_err_t err = fs_remove(p->area->who, pkgarea_path(p->area, p->at, dir, ""));
+        if (err == FS_NOTEMPTY || err == FS_BUSY || err == FS_NOTDIR)
+            break;
+        if (err != FS_OK && !missing(err))
+            return err;
+    }
+    return FS_OK;
+}
+
+// A launcher, page, header or library of the old version that the new one hasn't; of a package removed, each.
 static pkgput_result_t stale(pkgput_t *p) {
     pkg_file_t f;
     const size_t at = p->file_at;
@@ -300,11 +320,13 @@ static pkgput_result_t stale(pkgput_t *p) {
         (p->after && lists(p->after, p->after_len, f.path)))
         return PKGPUT_MORE;
     fs_err_t err = fs_remove(p->area->who, pkgarea_path(p->area, p->at, f.path, ""));
-    if (err == FS_BUSY && f.path[0] == 'l') {
+    if (err == FS_BUSY && waits(f.path)) {
         p->file_at = at;
         p->err = err;
         return PKGPUT_BUSY;
     }
+    if (f.path[0] == 'i' && (err == FS_OK || missing(err)))
+        err = leave_none_empty(p, f.path);
     // A directory somebody put in its place isn't the package's, and would stop every run after this one.
     return err == FS_OK || missing(err) || err == FS_NOTEMPTY || err == FS_ISDIR ? PKGPUT_MORE : failed(p, err);
 }
@@ -317,7 +339,7 @@ static pkgput_result_t place(pkgput_t *p, const char *kind) {
     if (err != FS_OK)
         return failed(p, err);
     if (!name[0]) {
-        p->state = p->state == LIBRARIES ? PAGES : p->state == PAGES ? PROGRAMS : WIPE;
+        p->state = p->state == LIBRARIES ? HEADERS : p->state == PAGES ? PROGRAMS : WIPE;
         return PKGPUT_MORE;
     }
     snprintf(rest, sizeof(rest), ".ready/%s%s", kind, name);
@@ -326,6 +348,44 @@ static pkgput_result_t place(pkgput_t *p, const char *kind) {
     err = p->state == PROGRAMS ? pkg_put_program(p->area->who, from, p->at)
                                : fs_rename(p->area->who, from, p->at, FS_RENAME_REPLACE);
     if (err == FS_BUSY && p->state == LIBRARIES) {
+        p->err = err;
+        return PKGPUT_BUSY;
+    }
+    return err == FS_OK ? PKGPUT_MORE : failed(p, err);
+}
+
+// The same for the next header, which may lie deeper: the directories in .ready/include are gone through by their first entry,
+// and go once they are empty, so the card says how far it is.
+static pkgput_result_t place_header(pkgput_t *p) {
+    char rest[PKG_PATH_MAX + 1] = "include", from[PKGAREA_PATH], in[PKG_PATH_MAX + 16];
+    for (;;) {
+        char name[PKG_PATH_MAX + 1];
+        snprintf(in, sizeof(in), ".ready/%s", rest);
+        pkgarea_path(p->area, from, "apps/", in);
+        fs_err_t err = fs_stat(p->area->who, from, &p->st);
+        if (missing(err) && !strcmp(rest, "include")) {
+            p->state = PAGES;
+            return PKGPUT_MORE;
+        }
+        if (err == FS_OK && p->st.kind != FS_KIND_DIR)
+            break;
+        if (err == FS_OK)
+            err = first_in(p, from, name, sizeof(name));
+        if (err == FS_OK && !name[0])
+            err = fs_remove(p->area->who, from);
+        else if (err == FS_OK && snprintf(in, sizeof(in), "%s/%s", rest, name) < (int)sizeof(rest)) {
+            strcpy(rest, in);
+            continue;
+        } else if (err == FS_OK)
+            err = FS_INVAL;
+        strcpy(p->at, from);
+        return err == FS_OK ? PKGPUT_MORE : failed(p, err);
+    }
+    pkgarea_path(p->area, p->at, rest, "");
+    fs_err_t err = files_make_dirs(p->area->who, p->at, false);
+    if (err == FS_OK)
+        err = fs_rename(p->area->who, from, p->at, FS_RENAME_REPLACE);
+    if (err == FS_BUSY) {
         p->err = err;
         return PKGPUT_BUSY;
     }
@@ -373,6 +433,8 @@ pkgput_result_t pkgput_step(pkgput_t *p) {
         return stale(p);
     case LIBRARIES:
         return place(p, "lib/");
+    case HEADERS:
+        return place_header(p);
     case PAGES:
         return place(p, "man/");
     case PROGRAMS:
