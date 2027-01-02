@@ -64,6 +64,8 @@ status=0; run > "$work/out" 2>&1 || status=$?
 [ "$status" = 2 ]; has "usage: edit <file>"
 status=0; SOS_OLD=1 run n > "$work/out" 2>&1 || status=$?       # before a text is written that can't be saved
 [ "$status" = 1 ]; has "this SOS is too old for it"
+FAIL=24:1:22 keys 1 "q" n                                       # nor one that knows only the call's first form
+has "this SOS is too old for it"
 
 # What a save before this one left.
 fresh; put x.~edit whole 600 10
@@ -140,7 +142,7 @@ has "not saved: the file changed just now"
 is x theirs; files x x.~edit; is x.~edit whole 600
 # Another's file of the same size and date at the file's name, at each step of giving the copy its mode: the copy never has that file's.
 OTHER='mv x mine; echo bad > x; chmod 666 x; touch -r mine x'
-for at in 1:2 6:3 25:2 18:1; do         # 25:1 asks whether SOS has the call
+for at in 1:2 6:3 25:1 18:1; do
     fresh
     DO='if [ -e mine ]; then stat -c %a x.~* > seen; else '"$OTHER"'; fi' FAIL="$at:do 7:18:do" keys 0 "N $S ctrl-q ctrl-q" x
     has "not saved: another file has that name now"
@@ -180,7 +182,7 @@ DO=$EDIT keys 0 "N do $S ctrl-q ctrl-q" x
 has "not saved: x.~edit is in the way"
 is x old 640; is x.~edit worse 666; is mine whole 600
 # ... where there is no file beside it: at each step. Nobody's text is replaced.
-for at in 7:17 1:2 6:3 25:2 7:18; do
+for at in 7:17 1:2 6:3 25:1 7:18; do
     fresh; put x.~edit whole 600 10; rm "$r/x"
     DO=$EDIT FAIL=$at:do keys 0 "N $S ctrl-q ctrl-q" x
     has "not saved: x.~edit is in the way"
@@ -204,7 +206,7 @@ DO="rm x" FAIL=1:2:do keys 0 "N $S ctrl-q" x
 is x Nold 640; files x
 # The mode can't be given: the text stays, its owner's alone.
 fresh
-FAIL="25:2:5" keys 0 "N $S ctrl-q ctrl-q" x
+FAIL="25:1:5" keys 0 "N $S ctrl-q ctrl-q" x
 has "only saved as x.~save: I/O error"
 is x old 640; is x.~save Nold 600; files x x.~save
 # The look itself fails: nothing is replaced, and nothing stays.
@@ -295,12 +297,16 @@ DO="mv x.~edit mine; echo theirs > x.~edit; echo more > x" FAIL="7:18:do" keys 0
 has "not saved: the file changed just now"
 is x more; is x.~edit theirs; files mine x x.~edit
 fresh                                       # a full card, where the file goes first
-DO="mv x mine; echo theirs > x" FAIL="18:2:28 24:1:do" keys 0 "N $S ctrl-q ctrl-q" x
+DO="mv x mine; echo theirs > x" FAIL="18:2:28 24:2:do" keys 0 "N $S ctrl-q ctrl-q" x
 has "only saved as x.~edit"
 is x theirs; is mine old; is x.~edit Nold
+fresh                                       # ... and was written to just then
+DO="echo theirs >> x" FAIL="18:2:28 24:2:do" keys 0 "N $S ctrl-q ctrl-q" x
+has "only saved as x.~edit"
+is x "$(printf 'old\ntheirs')"; is x.~edit Nold
 # ... and nothing is removed between the last look at the file and its replacement: what comes then is seen after it.
 fresh
-DO="mv x mine; echo theirs > x" FAIL="18:1:5 24:1:do" keys 0 "N $S $S ctrl-q ctrl-q" x
+DO="mv x mine; echo theirs > x" FAIL="18:1:5 24:2:do" keys 0 "N $S $S ctrl-q ctrl-q" x
 has "not saved: another file has that name now"
 is x theirs; is mine Nold; files mine x
 # After another mount its own files are still its own: the left .~save goes, and a full card's .~edit too.
@@ -315,6 +321,19 @@ fresh
 DO='if [ -e x ]; then mv x mine; else mv mine x; fi' FAIL="1:2:do 7:18:do" keys 0 "N $S show $S ctrl-q" x
 has "only saved as x.~edit: File exists"; has "saved, 5 bytes"
 is x Nold 640; files x
+# Root on another user's file: it stays that user's, also when it is busy for a moment. Gone, it comes back as root's, for no more people
+# than before. What somebody puts at its name doesn't get the text, nor does its owner.
+root() { fresh; chmod 664 "$r/x"; THEIRS=x keys 0 "$@" x; }
+root "N $S ctrl-q"
+has "saved, 5 bytes"; has "theirs: x"; is x Nold 664; files x
+FAIL=1:2:16 root "N $S ctrl-q ctrl-q"
+has "only saved as x.~edit"; has "theirs: x"; is x old 664; is x.~edit Nold 644
+FAIL=1:2:16 root "N $S $S ctrl-q"
+has "saved, 5 bytes"; has "theirs: x"; is x Nold 664; files x
+DO="rm x" root "N do $S ctrl-q"
+has "saved, 5 bytes"; is x Nold 644; grep -qx "theirs:" "$work/out" || fail "x isn't root's"
+DO="mv x mine; echo bad > x; chmod 666 x" root "N do $S $S ctrl-q"
+has "another file has that name now"; has "the file is yours now, it was another user's"; has "theirs: mine"; is x Nold 644; files mine x
 # A directory that comes to the name.
 for at in 1:2:do 6:2:do; do
     fresh
@@ -338,7 +357,7 @@ each() { # <what is there before>
     work=$work/$was; r=$work/root; mkdir "$work"
     case $was in gone) want=644 new=N ;; kept) want=600 ;; esac
     if [ "$was" != full ]; then
-        for f in 1w:1:5 4:1:28 14:1:5 18:1:5 18:2:5 $([ "$was" = gone ] && echo 6:1:5 || echo 6:2:5) $([ "$was" = gone ] && echo 19:1:5 || echo 1:2:5 6:3:5 25:2:5); do
+        for f in 1w:1:5 4:1:28 14:1:5 18:1:5 18:2:5 $([ "$was" = gone ] && echo 6:1:5 || echo 6:2:5) $([ "$was" = gone ] && echo 19:1:5 || echo 1:2:5 6:3:5 25:1:5); do
             before "$was"
             FAIL=$f keys 0 "N $S .100 $S ctrl-q" x
             grep -qE "not saved: |only saved as " "$work/out" || fail "nothing said"; has "saved, "

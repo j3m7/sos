@@ -390,12 +390,13 @@ static int32_t do_remove(openfiles_t *c, ending_t end, bool dir) {
 
 // SOS_CALL_UNLINK_IF: the look and the removal are one pass.
 static int32_t do_unlink_if(openfiles_t *c, uint32_t first, uint32_t len, const uint8_t *data) {
-    sos_file_is_t is;
+    sos_file_same_t is;
     ending_t end;
     fs_stat_t st;
-    if (first > len || len - first != sizeof is)
+    const uint32_t n = first > len ? 0 : len - first;
+    if (n != sizeof(sos_file_is_t) && n != sizeof is)
         return -SOS_EINVAL;
-    memcpy(&is, data + first, sizeof is);
+    memcpy(&is, data + first, n);
     if (!is.card)
         return -SOS_EINVAL;
     int32_t e = path_in(c, data, first, c->paths->path, &end);
@@ -405,6 +406,8 @@ static int32_t do_unlink_if(openfiles_t *c, uint32_t first, uint32_t len, const 
     if (err != FS_OK)
         return answer(c, err);
     if (is.card != fs_card_id() || is.ino != st.id.ino || is.gen != st.id.gen)
+        return -SOS_ESTALE;
+    if (n == sizeof is && (is.size != st.size || is.mtime != st.mtime.sec || is.mtime_nsec != st.mtime.nsec))
         return -SOS_ESTALE;
     tell(c, c->paths->path);
     return do_remove(c, end, false);

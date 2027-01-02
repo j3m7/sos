@@ -3234,6 +3234,31 @@ endfunction()
 sos_tar_program(tar TAR ${SOS_ROOT}/src/files/tar.c ${SOS_ROOT}/src/files/tarread.c ${SOS_ROOT}/src/files/tar_create.c
     ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c)
 sos_tar_program(unzip UNZIP ${SOS_ROOT}/src/files/unzip.c ${SOS_ROOT}/src/files/zip_parse.c)
+
+# The program gzip (apps/gzip), with tar's card and shell, and the command's suite over it.
+sos_tar_program(gzip GZIP ${SOS_ROOT}/src/files/gzip.c ${SOS_ROOT}/src/files/gzw.c)
+target_compile_definitions(gzip_program PRIVATE GZW_LARGE_BEST)
+get_target_property(gzip_srcs test_gzip SOURCES)
+list(FILTER gzip_srcs EXCLUDE REGEX "stub_shell_waits")
+add_executable(test_gzip_program ${gzip_srcs} tar_program.c ${SOS_ROOT}/src/files/openfiles.c stub_rm_cwd.c)
+target_include_directories(test_gzip_program PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+target_compile_definitions(test_gzip_program PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" SOS_TAR_PROGRAM="$<TARGET_FILE:gzip_program>")
+target_link_libraries(test_gzip_program PRIVATE zlib_host ${CMAKE_DL_LIBS})
+set_target_properties(test_gzip_program PROPERTIES ENABLE_EXPORTS ON)
+add_dependencies(test_gzip_program gzip_program)
+set(GZIP_BUILT_IN_ONLY                  # a job's steps, or the firmware's memory
+    another_file_in_the_temporarys_place_is_left_as_it_is
+    connections_opening_raise_the_keep
+    ctrl_c_leaves_no_part
+    gunzip_deletes_only_the_file_it_read
+    gunzip_leaves_another_file_in_the_temporarys_place
+    gunzip_many_files_keep_the_starting_directory
+    gunzip_stops_when_the_card_changes_and_deletes_nothing
+    gzip_ctrl_c_and_card_full_leave_no_part
+    gzip_memory_protection_and_usage
+    memory_and_one_at_a_time
+    zlib_heap_is_taken_at_the_start)
+add_test(NAME gzip_program COMMAND test_gzip_program --except ${GZIP_BUILT_IN_ONLY})
 get_target_property(TAR_TEST_SRC test_tar SOURCES)
 add_executable(test_tar_program ${TAR_TEST_SRC} tar_program.c ${SOS_ROOT}/src/files/openfiles.c)
 target_include_directories(test_tar_program PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
@@ -4184,6 +4209,7 @@ target_sources(test_find PRIVATE stub_shell_waits.c)
 target_sources(test_cmp PRIVATE stub_shell_waits.c)
 target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
+target_sources(test_gzip_program PRIVATE stub_shell_waits.c)
 target_sources(test_gzip_psram PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
 target_sources(test_man_install PRIVATE stub_shell_waits.c)
