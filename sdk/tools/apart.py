@@ -11,6 +11,7 @@ import sys
 
 TWO = 65            # the OS/ABI of an ELF file in two parts
 PRIVATE = 0x40000000    # SOS_NOTE_PRIVATE (src/native/abi.h): cc -private-code
+RUNS_LINES = 0x20000000     # SOS_NOTE_RUNS_LINES: cc -runs-lines, for programs alone
 
 
 def lib_note(b, count):
@@ -122,7 +123,7 @@ def take_apart(name, verbose):
         rule(two and library == note[28:], "a library's hash isn't its file's (lib-hash.py)")
         note = note[:4] + struct.pack("<I", 12) + note[8:28]
     rule(note and len(note) == 28 and note[:16] == struct.pack("<III4s", 4, 12, 1, b"SOS\0")
-         and note[24:] in (bytes(4), struct.pack("<I", PRIVATE)), "the note of a program for SOS")
+         and struct.unpack("<I", note[24:])[0] & ~(PRIVATE | (RUNS_LINES if library is None else 0)) == 0, "the note of a program for SOS")
     rule(two or not data or data & ~31 >= code, "data in the code's last 32 bytes")
     stuck = [f"strex at {at + x:#x}: it never stores in PSRAM, and the program hangs there (our cc: -mplain-atomics; meant: -with-strex)"
              for off, at, size, writable in parts if not writable for x in exclusives(b[off:off + size])]

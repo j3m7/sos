@@ -33,6 +33,7 @@
 #include "files/sdcard.h"
 #include "files/tar_parse.h"
 #include "files/tarread.h"
+#include "native/load.h"
 #include "net/http.h"
 #include "pkg/pkgarea.h"
 #include "pkg/pkgfile.h"
@@ -1589,6 +1590,26 @@ static bool unpack(shell_t *sh, job_t *j, uint32_t *wait) {
     return not_unpacked(sh, j, j->path, why);
 }
 
+// Is that file of the package a native program that may run command lines (SOS_NOTE_RUNS_LINES)? No as well when it can't be said:
+// the program's start reads the mark again.
+static __attribute__((noinline)) bool may_run_lines(job_t *j, const char *file) {
+    struct { uint8_t head[LOAD_HEAD], more[LOAD_MORE]; } *b = heap_zalloc_in(HEAP_FILES, HEAP_BULK, sizeof(*b));
+    if (!b)
+        return false;
+    bool may = false;
+    if (fs_open(&j->out, j->who, pkgarea_path(&j->area, j->path, file, ""), FS_O_READ) == FS_OK) {
+        size_t n;
+        uint32_t len;
+        const char *why;
+        uint32_t at = fs_read(&j->out, b->head, sizeof(b->head), &n) == FS_OK ? load_more_at(b->head, fs_size(&j->out), &len, &why) : 0;
+        may = at && len <= sizeof(b->more) && fs_seek(&j->out, at) == FS_OK && fs_read(&j->out, b->more, len, &n) == FS_OK && n == len &&
+              load_runs_lines(b->more);
+        (void)fs_close(&j->out);
+    }
+    heap_release(HEAP_FILES, b);
+    return may;
+}
+
 // What was added that runs by name, and as what. A program a call.
 static __attribute__((noinline)) bool show_programs(shell_t *sh, job_t *j) {
     const coming_t *c = current(j);
@@ -1610,6 +1631,8 @@ static __attribute__((noinline)) bool show_programs(shell_t *sh, job_t *j) {
     }
     byname_kind_t kind = err == FS_OK ? byname_first_line(head, n, NULL, shown, sizeof(shown)) : BYNAME_REFUSED;
     pkg_say(sh, 1, "  ", f.path + 4, " (", kind == BYNAME_REFUSED ? "can't run" : byname_runner(kind), ")", NULL);
+    if (kind != BYNAME_REFUSED && may_run_lines(j, f.path))
+        SAY("  ", f.path + 4, " can run command lines with the rights of whoever starts it");
     return true;
 }
 

@@ -567,7 +567,8 @@ way to a DMA channel, so what was checked stays as it was.
   "unknown command", and the help has no line for it.
 - **Arguments** are put on the program's stack: at most 256 words (a pattern's names count) and 4 KB. Its environment is `USER` (the
   user it runs as), `HOME` if that user has one, `PWD`, and `TZ`, the board's time zone as
-  a POSIX rule (`PST8PDT,M3.2.0,M11.1.0`), if one is set: `localtime()` goes by it.
+  a POSIX rule (`PST8PDT,M3.2.0,M11.1.0`), if one is set: `localtime()` goes by it. `USER` is "root" exactly when the program has
+  root's rights, and `HOME` is then root's.
 - **Ctrl-C and `core1 stop`** (with a full screen Ctrl-C is a key first, §13.5): there are no signals, so a program can't clean up, and a half-written
   file stays. It ends at its next call. Every wait of the runner's looks for the stop itself: for
   input, in a `sleep`, for room in the output ring, for core 0's answer; the stop rule gives one

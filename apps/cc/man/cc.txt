@@ -73,6 +73,11 @@ DESCRIPTION
                               so cc refuses to link them.
         -private-code         this program's code is never copied to flash
                               ('man progmem').
+        -runs-lines           SOS may run command lines for this program, with
+                              the rights of whoever starts it, while it has
+                              the full screen. Not for a program that reads
+                              files or the network from others: whoever
+                              takes it over could type at your prompt.
 
     The C library is for one thread: its files, heap and locks don't wait for
     anybody. There is no option for that, as it has no other form: don't call

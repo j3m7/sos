@@ -37,10 +37,10 @@ static const char *why(const char *text) {
 
 TEST(names_that_only_sos_has) {
     static const char *const own[] = {"sudo", "su", "login", "passwd", "secret", "key", "user", "ssh", "wifi", "native", "which", "help", "sh", "chmod",
-                                      "groups", "fw", "console", "time", "watch", "route", "doas", "chgrp"};
+                                      "groups", "fw", "console", "time", "route", "doas", "chgrp"};
     for (unsigned i = 0; i < sizeof(own) / sizeof(*own); i++)
         CHECK(pkg_name_sos_only(own[i]));
-    static const char *const free_[] = {"pkg", "less", "edit", "man", "tar", "unzip", "more", "lua", "python", "irc", "ls", "sud", "sudox", "Sudo", ""};
+    static const char *const free_[] = {"pkg", "less", "edit", "man", "watch", "tar", "unzip", "more", "lua", "python", "irc", "ls", "sud", "sudox", "Sudo", ""};
     for (unsigned i = 0; i < sizeof(free_) / sizeof(*free_); i++)
         CHECK(!pkg_name_sos_only(free_[i]));
 }
@@ -455,7 +455,7 @@ TEST(recipes_refused) {
     RECIPE("name: foil\nversion: 1\nbin: x a b\n", "bin: not a name and a file");
     RECIPE("name: foil\nversion: 1\nbin: x a -y b\n", "bin: not a name that can be typed");
     RECIPE("name: foil\nversion: 1\nbin: x a x b\n", "bin: the same name twice");
-    RECIPE("name: foil\nversion: 1\nbin: x a y b z c w d v e\n", "bin: more than four programs");
+    RECIPE("name: foil\nversion: 1\nbin: x a y b z c w d v e u f\n", "bin: more than five programs");
     RECIPE("name: foil\nversion: 1\nbin: x a y b y c\n", "bin: the same name twice");
     static const char two[] = "name: cc\nversion: 1\nbin: cc sdk/out/cc  cc.static sdk/out/cc.static\n";
     unsigned line;

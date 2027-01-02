@@ -515,7 +515,9 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "more <file>       read a file a screen at a time (q quits, h lists the keys)\n");
 #endif
     shell_printf(sh, "<command> | more  read any command's output the same way (help | more)\n");
+#if !SOS_HAVE_PROGRAMS_ONLY
     shell_printf(sh, "watch [-n <s>] <line>  run a line every 2 s (or <s>), full screen (q quits)\n");
+#endif
     shell_printf(sh, "<command> | grep [-vinq] <text>  only the lines with the text\n");
     shell_printf(sh, "<command> | head|tail [-n <n>]  the first / last n lines (10); | wc counts\n");
 #if SOS_HAVE_FILES
@@ -3544,7 +3546,9 @@ static const shell_cmd_t commands[] = {
 #if SOS_HAVE_FILES
     {"more", NULL, view_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},
 #endif
+#if !SOS_HAVE_PROGRAMS_ONLY
     {"watch", NULL, watch_command, NULL, SHELL_SCREEN | SHELL_KEEPS},
+#endif
 #if defined(SOS_TEST_COMMANDS) && SOS_HAVE_FILES
     {"k1time", NULL, k1time_command, NULL, SHELL_ROOT | SHELL_HIDDEN},  // core/k1time.c
 #endif

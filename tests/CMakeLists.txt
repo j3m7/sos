@@ -3446,6 +3446,7 @@ if (TARGET wolfcrypt_host)
     # The command itself, over the file layer's backend in memory and over ext4 as its twin, with a scripted
     # HTTP client: archives made and signed by the test.
     add_executable(test_pkg_cmd test_pkg_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${PKG_SRC} ${SOS_ROOT}/apps/base/pkg/pkgcmd.c
+        ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/load_fix.c ${SOS_ROOT}/src/native/link_fix.c
         ${SOS_ROOT}/apps/base/pkg/pkgpack.c ${SOS_ROOT}/apps/base/pkg/pkgsign.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
         ${SOS_ROOT}/apps/base/pkg/pkgarea.c ${SOS_ROOT}/apps/base/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
         ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
@@ -3455,7 +3456,7 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC}
         stub_shell_waits.c stub_rm_cwd.c ${SOS_ROOT}/src/shell/options.c)
     target_include_directories(test_pkg_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${SOS_ROOT}/apps/base)
-    target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400 OPENSSHKEY_ROUNDS=1)
+    target_compile_definitions(test_pkg_cmd PRIVATE NATIVE_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data/native" FS_MEM_ENTRIES=400 OPENSSHKEY_ROUNDS=1)
     target_link_libraries(test_pkg_cmd PRIVATE zlib_host wolfcrypt_host)
     set(PKG_ERRORS io_errors=an_update_with_an_io_error no_memory=an_update_short_of_memory
         no_room=an_update_with_no_room removal_errors=a_removal_with_an_error

@@ -25,7 +25,7 @@ if readelf -d "$pkg" 2> /dev/null | grep NEEDED; then echo "pkg needs a library"
 source=" $(sed -n 's/^source: //p' ../apps/base/PKG.in) "
 (cd "$sos" && gcc -MM -DSOS_PROGRAM -DPKG -DZLIB_CONST -DSOS_BOARD_PLUS2=1 -DWALK_OPEN=2 -DWOLFSSL_USER_SETTINGS -Iapps/base/pkg/wolfcrypt -Iapps/base \
     -Iapps/tar -Iapps/http -I. -Isrc -Isdk/out/wolfcrypt -Isdk/out/compress/include apps/tar/{host,card}.c apps/http/conn.c apps/base/pkg/*.c \
-    src/files/{gz,gzw,path,tar_parse,tar_write,tarread,unz,walk}.c src/net/{http,http_msg}.c src/script/script_opts.c \
+    src/files/{gz,gzw,path,tar_parse,tar_write,tarread,unz,walk}.c src/native/{load,load_elf}.c src/net/{http,http_msg}.c src/script/script_opts.c \
     src/shell/{byname,glob,progline,termtext}.c src/time/{timeconv,tzrule,tzshow}.c) |
     grep -o '\(src\|apps/tar\|apps/http\)/[^ ]*' | sort -u | while read -r file; do
     [[ $source == *" $file "* ]] || { echo "base: PKG.in's source has no $file"; exit 1; }
@@ -76,7 +76,7 @@ fresh() {
 run() {
     local at=/home/ann
     [ "${as:-root}" = ann ] || at=/root
-    PYTHONUNBUFFERED=1 AS=${as:-root} AT=$at IN=${in:-/} LIBS=$work/none MEM=${MEM:-$((1600 << 10))} MEM_SHOW=1 timeout 60 \
+    PYTHONUNBUFFERED=1 RUN_USER=${as:-root} RUN_HOME=$at IN=${in:-/} LIBS=$work/none MEM=${MEM:-$((1600 << 10))} MEM_SHOW=1 timeout 60 \
         "${PYTHON:-python3}" tools/run.py "$sos" "$r" "${file:-$pkg}" "$@"
 }
 says() {

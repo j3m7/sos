@@ -489,7 +489,8 @@ static const char *lay_out(prog_t *p, core1_span_t arena, uint32_t args) {
     return why;
 }
 
-// The file is open. Its layout in the memory taken for it, and its arguments.
+// The file is open. Its layout in the memory taken for it, and its arguments. $USER is "root" exactly
+// when `cred`, the program's rights, is root's, whatever name the shell has (no other user may be called that, config.h); $HOME goes with it.
 static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, const core1_mem_t *mem,
                            const codeload_heads_t *is, int argc, char *const *argv) {
     const char *why;
@@ -498,14 +499,15 @@ static const char *prepare(prog_t *p, const shell_t *sh, const fs_cred_t *cred, 
     char *pwd = heap_alloc(HEAP_NATIVE, sizeof sh->cwd + 8);
     if (!pwd)
         return "out of memory";
-    bool nobody = cred->uid == SHELL_UID_NOBODY || !shell_user(sh)[0];
-    snprintf(user, sizeof user, "USER=%s", nobody ? "nobody" : shell_user(sh));
+    const char *name = fs_cred_is_root(cred) ? "root" : shell_user(sh);
+    bool nobody = cred->uid == SHELL_UID_NOBODY || !name[0];
+    snprintf(user, sizeof user, "USER=%s", nobody ? "nobody" : name);
     snprintf(pwd, sizeof sh->cwd + 8, "PWD=%s", sh->cwd);
     char zone[4 + CONFIG_TZ_RULE_MAX];
     char *env[4] = { user, pwd };
     int envc = 2;
     if (!nobody) {
-        files_home_dir(cred->uid, shell_user(sh), dir, sizeof dir);
+        files_home_dir(cred->uid, name, dir, sizeof dir);
         if (dir[1]) {
             snprintf(home, sizeof home, "HOME=%s", dir);
             env[envc++] = home;

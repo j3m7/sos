@@ -152,7 +152,7 @@ MAKING ONE
     For a program in C, 'bin: <name> <file>' takes the program <name> beside
     PKG.in. <file> is where a computer's build has it. 'pkg pack' takes the
     program as it is, but refuses one that is older than a .c, .h or .S file
-    there. Two to four programs are one line, 'bin: <name> <file> <name>
+    there. Two to five programs are one line, 'bin: <name> <file> <name>
     <file>'.
 
     'pkg build' packs an app that has nothing to compile, as 'pkg pack' does.

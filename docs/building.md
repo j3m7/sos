@@ -236,7 +236,7 @@ A build directory keeps the choice it was configured with: one from before 2026-
 
 **Commands that are programs:** `tar`, `unzip`, `less`, `edit`, `man`, `pkg` and `http` aren't in the firmware of either board. They are programs that a
 Pico Plus 2 W starts from the card ([files.md](files.md#commands-that-are-programs)), in the packages `tar` (`tar`, `unzip`), `base` (`less`, `edit`,
-`man`, `pkg`) and `http`, which aren't published yet. Make them on a PC and install them from the card. Do it before you flash an image without the
+`man`, `watch`, `pkg`) and `http`, which aren't published yet. Make them on a PC and install them from the card. Do it before you flash an image without the
 commands, and the board is never without an editor. `pkg` itself is one file that needs no library and no other program: copy it first,
 and it installs the rest, `base` with itself among them:
 
@@ -265,7 +265,7 @@ name would start that one, which refuses `base`. Later `sudo pkg update` and `su
 
 **A command on trial:** before a built-in command goes, its program is tried. `SOS_FEATURE_PROGRAMS_ONLY` builds an image without the
 built-in ones that are on trial, so that their names start the programs. It is off by default and in no preset, and needs
-`SOS_FEATURE_NATIVE`. `ported_commands` in `src/shell/byname.h` says which are on trial: `gzip`, `gunzip` and `zcat` at the moment, in the package `gzip`.
+`SOS_FEATURE_NATIVE`. `ported_commands` in `src/shell/byname.h` says which are on trial: `gzip`, `gunzip` and `zcat` (in the package `gzip`) and `watch` (in `base`) at the moment.
 
 ```sh
 cmake --preset plus2w-release -DSOS_FEATURE_PROGRAMS_ONLY=ON
@@ -278,7 +278,7 @@ way. The Pico 2 W always has that one.
 
 Everything else is always built: the security core (root secret, sealed configuration, console
 password, health checks, watchdog), the network (Wi-Fi, TLS, HTTP, NTS, SSH), the SD card's file
-commands, `who`/`wall`/`chat`, the pager `more` and, without `SOS_FEATURE_PROGRAMS_ONLY`, `gzip`.
+commands, `who`/`wall`/`chat`, the pager `more` and, without `SOS_FEATURE_PROGRAMS_ONLY`, `gzip` and `watch`.
 Nothing else needs another option, so any mix configures. A build directory configured before the
 options became plain `ON`/`OFF` holds `AUTO`, which the next configure turns into the default.
 

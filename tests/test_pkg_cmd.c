@@ -259,8 +259,13 @@ static size_t tar_len;
 static uint8_t tgz[1 << 17];
 static size_t tgz_len;
 
+// A program for core 1 as a file's data (by its address): it has zeros in it.
+static char program_file[4096];
+static size_t program_len;
+static size_t data_len(const char *data) { return data == program_file ? program_len : data ? strlen(data) : 0; }
+
 static void tar_add_kind(const char *path, const char *data, char type) {
-    size_t n = data ? strlen(data) : 0;
+    size_t n = data_len(data);
     uint8_t *h = tar + tar_len;
     memset(h, 0, 512);
     snprintf((char *)h, 100, "%s", path);
@@ -305,7 +310,7 @@ static void pkg_text(char *out_text, size_t cap, const char *name, const char *v
     size_t n = (size_t)snprintf(out_text, cap, "name: %s\nversion: %s\n%s", name, v, more);
     for (; files->path; files++) {
         uint8_t d[32];
-        CHECK_EQ(wc_Sha256Hash((const byte *)files->data, (word32)strlen(files->data), d), 0);
+        CHECK_EQ(wc_Sha256Hash((const byte *)files->data, (word32)data_len(files->data), d), 0);
         n += (size_t)snprintf(out_text + n, cap - n, "file: ");
         for (unsigned i = 0; i < 32; i++)
             n += (size_t)snprintf(out_text + n, cap - n, "%02x", d[i]);
@@ -810,6 +815,33 @@ TEST(not_packages) {
     run("pkg install --unsigned /p/x.tgz");
     HAS("its PKG has another name than its directory");
     clean("/var");
+}
+
+// A program that may run command lines is said at install, in a line: the others, and what isn't a program, aren't.
+TEST(a_program_that_runs_lines) {
+    static const entry_t two[] = {{"bin/lines", program_file}, {"bin/lsx", "echo\n"}, {0}};
+    FILE *f = fopen(NATIVE_DATA "/hello.elf", "rb");
+    CHECK(f != NULL);
+    if (!f)
+        return;
+    program_len = fread(program_file, 1, sizeof(program_file), f);
+    fclose(f);
+    size_t note = 0;
+    while (note + 28 < program_len && memcmp(program_file + note, "\4\0\0\0\14\0\0\0\1\0\0\0SOS", 16))
+        note++;
+    CHECK(note + 28 < program_len);
+    for (int i = 0; i < 3; i++) {                       // without the mark, with it, and the file ends inside the note
+        setup();
+        program_file[note + 27] = i ? 0x20 : 0;
+        if (i == 2)
+            program_len = note + 20;
+        pack_to("/p/two.tgz", "two", "1", "", two, &key_mine);
+        run("pkg install /p/two.tgz");
+        CHECK_EQ(failed_calls, 0);
+        HAS("  lsx (sh)\n");
+        CHECK((strstr(out, "  lines can run command lines with the rights of whoever starts it\n") != NULL) == (i == 1));
+        CHECK(!strstr(out, "lsx can run"));
+    }
 }
 
 TEST(names_that_are_taken) {
@@ -2621,7 +2653,8 @@ TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c
           RUN(a_library_is_roots); RUN(a_library_without_a_signature); RUN(a_library_for_a_home); RUN(a_library_that_is_being_read); RUN(a_launcher_that_is_being_read); RUN(a_library_opened_too_late_to_be_asked_for); RUN(signatures); RUN(unsigned_is_for_what_is_named); RUN(a_signature_out_of_place); RUN(an_archive_must_match_its_list); RUN(not_packages);
           RUN(what_cant_be_looked_at_is_not_replaced);
     RUN(a_removal_needs_no_room_for_archives);
-    RUN(names_that_are_taken); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
+    RUN(names_that_are_taken);
+    RUN(a_program_that_runs_lines); RUN(what_is_typed); RUN(stopped_anywhere_it_is_finished_or_undone);
           RUN(thrown_away_and_stopped); RUN(thrown_away_by_the_next_run); RUN(a_removal_stopped_anywhere); RUN(a_removal_of_two_stopped);
           RUN(an_update_with_an_io_error); RUN(an_update_short_of_memory);
           RUN(an_update_with_no_room); RUN(a_removal_with_an_error); RUN(what_is_in_use_is_not_removed); RUN(a_need_that_cannot_be_read); RUN(what_is_in_use_stays); RUN(a_card_that_changes_or_is_full);

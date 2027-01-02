@@ -36,7 +36,7 @@ fi
 
 mapfile -t own < <(printf "$sos/apps/base/pkg/%s.c\n" b64 bcryptkdf host opensshkey pkgarea pkgcmd pkgfile pkgkeys pkgpack pkgplan pkgrecipe pkgsign sosnames sshsig)
 mapfile -t shared < <(printf "$sos/src/%s.c\n" files/gz files/gzw files/path files/tar_parse files/tar_write files/tarread files/unz files/walk \
-    net/http net/http_msg script/script_opts shell/byname shell/glob shell/progline shell/termtext time/timeconv time/tzrule time/tzshow)
+    native/load native/load_elf net/http net/http_msg script/script_opts shell/byname shell/glob shell/progline shell/termtext time/timeconv time/tzrule time/tzshow)
 # The heap: what `pkg` needs is written at the end of tests/pkg.sh.
 SOS_SHARED='' "$sos/sdk/tools/cc.sh" "$tcc" --libc "$level" -heap-size=1048576 -DSOS_PROGRAM -DPKG -DZLIB_CONST -DSOS_BOARD_PLUS2=1 -DWALK_OPEN=2 \
     -DWOLFSSL_USER_SETTINGS "-I$sos/apps/base/pkg/wolfcrypt" "-I$sos/apps/base" "-I$sos/apps/tar" "-I$sos/apps/http" "-I$sos" "-I$sos/src" "-I$w" \

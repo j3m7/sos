@@ -19,7 +19,7 @@
 
 #define PKGRECIPE_MAX   4096        // a PKG.in at most
 #define PKGRECIPE_WORDS 64          // patterns in `files` and names in `not`, together
-#define PKGRECIPE_PROGRAMS 4        // in `bin` at most
+#define PKGRECIPE_PROGRAMS 5        // in `bin` at most
 #define PKGRECIPE_HEAD  1024        // pkgrecipe_head()'s room: a longer PKG.in is refused
 
 typedef enum {                      // PKG's own first, in the order they have there
