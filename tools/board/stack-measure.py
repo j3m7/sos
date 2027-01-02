@@ -87,8 +87,21 @@ def prep_unmount(c):
     return ["sd mount"]
 
 
+def need_gzip(c):
+    """`gzip` is a program from the card: without it a scenario would measure "unknown command"."""
+    out = boardio.clean(c.ssh.run("which gzip gunzip", timeout=20))
+    if len(re.findall(r"(?m)^g\w+: /\S+ \(native(?!, not)", out)) != 2:
+        raise boardio.Error("the package gzip isn't installed, or may not run: " + out.strip())
+
+
+def prep_gzip(c):
+    need_gzip(c)
+    return [f"gzip -c {TMP}/t.txt > {TMP}/t.gz", f"gunzip -c {TMP}/t.gz | wc"]
+
+
 def prep_cron(c):
     # cron's configuration changes only on the console
+    need_gzip(c)
     out = boardio.clean(c.con.run(f"cron add every 24h -- 'gzip -c {TMP}/t.txt | wc'", timeout=20))
     m = re.search(r"cron: entry (\d+) added", out)
     if not m:
@@ -119,6 +132,7 @@ def post_roots(c, out):
 
 def prep_nested(c, depth=4):
     """Shell scripts calling each other `depth` deep, the last compressing a file."""
+    need_gzip(c)
     c.ssh.run(f"mkdir {TMP}/nest", timeout=20)
     for i in range(depth):
         body = f"sh {TMP}/nest/s{i + 1}.sh" if i + 1 < depth else f"gzip -c {TMP}/t.txt | wc"
@@ -134,7 +148,7 @@ SCENARIOS = [
              needs="cert_host", timeout=90, prep=prep_roots, post=post_roots,
              expect=r"not added"),
     Scenario("gzip and gunzip of the man pages",
-             [f"gzip -c {TMP}/t.txt > {TMP}/t.gz", f"gunzip -c {TMP}/t.gz | wc"], timeout=180),
+             prep=prep_gzip, timeout=180),
     Scenario("timectl zone install (download)", ["timectl zone install"], timeout=120,
              expect=r"timectl zone install: tzdata"),
     Scenario("scripts nested 4 deep", timeout=120, prep=prep_nested),

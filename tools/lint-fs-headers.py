@@ -42,7 +42,7 @@ def refused(name):
 
 
 def scanned():
-    for tree in ("src", "tools"):
+    for tree in ("src", "tools", "apps"):
         for path in sorted(glob.glob(f"{tree}/**/*.[ch]", recursive=True)):
             if not path.startswith("src/fs/") and os.path.isfile(path):
                 yield path

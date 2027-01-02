@@ -48,7 +48,8 @@ void shell_job_wait_event(shell_t *s, uint32_t classes, uint64_t until_us) {
         unz_late_waits(classes);
 }
 
-// The program does both by calls of its own (apps/tar/card.c, apps/base/pkg/host.c; apps/base/tests/pkg.sh has those).
+// The two below stand in for the program's own (apps/tar/card.c, apps/base/pkg/host.c), for when pkg calls them and what it does with
+// an error. The program's pkg_put_program() has its test in test_tar.c; apps/base/tests/pkg.sh runs all of it.
 // A program (root's, 0755) before it gets its name: with the group of the one it replaces, and without what was taken from that. So one
 // that root closed, to all or to a group, stays so over an update, also if that was while the update waited to be finished.
 // Its own frame: the fs_stat_t.

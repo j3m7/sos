@@ -131,7 +131,7 @@ static bool hidden(const char *prompt, char *line, size_t room, const char **why
     *why = r == -SOS_ENOTTY ? "a passphrase is typed on a terminal, and there is none" : r < 0 ? "no screen to type a passphrase on" : NULL;
     if (r < 0)
         return false;
-    static const char help[] = "What you type isn't shown. Enter: done. Ctrl-U: again from the start. Ctrl-C: stop.";
+    static const char help[] = "What you type isn't shown. Enter: done. Ctrl-U: start again. Ctrl-C: stop.";
     size_t n = 0, p = strlen(prompt), h = sizeof help - 1;
     uint8_t draw[SOS_SCREEN_HEAD + 2 * SOS_SCREEN_ROW_HEAD + sizeof help + 80];
     p = p < 80 ? p : 80;

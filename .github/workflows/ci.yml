@@ -76,7 +76,7 @@ jobs:
             for f in "${files[@]}"; do
               case $f in
                 .github/workflows/ci.yml | justfile) apps=true sdk=true ;;
-                apps/irc/irc_*.[ch] | apps/mail/*.[ch] | apps/tar/*.[ch] | apps/tar/pico/* | apps/http/*.[ch] | apps/http/pico/* | apps/base/pkg/*.[ch] | sdk/view/*.[ch]) sdk=true ;;      # host tests build them too
+                apps/irc/irc_*.[ch] | apps/mail/*.[ch] | apps/tar/*.[ch] | apps/tar/pico/* | apps/http/*.[ch] | apps/http/pico/* | apps/base/pkg/*.[ch] | apps/base/man_topic.[ch] | sdk/view/*.[ch]) sdk=true ;;      # host tests build them too
                 apps/*.[ch] | apps/tetris/* | apps/cc/* | apps/mail/* | apps/irc/* | apps/base/* | apps/tar/* | apps/http/* | apps/gzip/* | apps/lua/* | apps/tests/make.sh) sdk=true; continue ;;      # in nothing but
                 apps/*) apps=true; continue ;;                                      # their own jobs
                 sdk/*) sdk=true; continue ;;
@@ -213,7 +213,7 @@ jobs:
     steps:
       - name: tools
         run: |
-          pacman -Syu --noconfirm base-devel git just python >/dev/null
+          pacman -Syu --noconfirm base-devel git just openssh python >/dev/null     # openssh: ssh-keygen, for pkg's test
           python -m venv /opt/emulator
           /opt/emulator/bin/pip install -q unicorn==2.1.4
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

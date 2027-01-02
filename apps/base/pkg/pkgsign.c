@@ -133,7 +133,7 @@ typedef struct {
     bcryptkdf_t kdf;
     uint8_t seed[32], pub[32];
     char text[OPENSSHKEY_TEXT_MAX];
-} new_t;                            // in SRAM: it has the key
+} new_t;                            // it has the key: wiped at the end
 
 static bool new_end(shell_t *sh, new_t *n, const char *what, const char *why) {
     if (!files_card_changed(n->card)) {     // on another card nothing is ours
