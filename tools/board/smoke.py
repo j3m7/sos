@@ -384,6 +384,21 @@ def console_steps(run, port, password, ssh):
             return True, ""
         run.step("console help", more_commands)
 
+        def pager():
+            con.drain(quiet=0.2, limit=2.0)
+            con.write("help | more\r")
+            con.wait_for(r"\bhelp\b[\s\S]*--More--$", 10)     # read all the time: a full buffer would hold it back
+            con.write("q")
+            con.wait_for(boardio.PROMPT_RE + "$", 10)
+            return True, ""
+        run.step("console pager", pager)
+
+        def binary():
+            if not re.search(r"^gzip: /\S+ \(native(?!, not)", con.run("which gzip"), re.M):
+                return True, "left out: the package gzip isn't on this board"
+            return expect(con.run("help | gzip"), [r"compressed data not written to the terminal"])
+        run.step("console binary", binary)
+
         def wall():
             token = f"smoke-{secrets.token_hex(4)}"
             ssh.drain(quiet=0.2, limit=1.0)
@@ -528,7 +543,7 @@ def main():
         for name in ("files", "fetch", "gzip", "tar", "sftp", "cleanup"):
             print(f"  ssh      {name:<20} (in /smoke)")
         print("  console  card check refreshed (first, with the fs module: health run card)")
-        for name in ("console login", "console version", "console help", "wall"):
+        for name in ("console login", "console version", "console help", "console pager", "console binary", "wall"):
             print(f"  console  {name}")
         print("  card: " + ", ".join(sorted(CARD_STEPS)) + " and the /smoke steps; with "
               "--no-card instead: " + ", ".join(n for n, _, _ in NO_CARD_STEPS))
