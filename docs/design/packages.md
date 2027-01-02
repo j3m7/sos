@@ -151,7 +151,7 @@ stays.
 
 - **The repository** is a directory at an `https://` URL: a file `index` and the archives beside it.
   Built in: `https://raw.githubusercontent.com/j3m7/sos/packages/`, a branch that holds only
-  those. Its root (ISRG Root X1) must be approved on the board, as for `man install`
+  those. Its root (ISRG Root X1) must be approved on the board
   ([tls.md](../tls.md)). It serves public repositories
   only without a login.
 - **Another one:** its URL in `/var/conf/pkg/source`, root's. One repository at a time.

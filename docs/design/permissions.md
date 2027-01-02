@@ -1,5 +1,8 @@
 # Keeping users apart: design note
 
+> **Since 2027-01-01** `man install`, `tools/man-install.sh` and `src/man/man.c` are gone, and the
+> firmware has no `man`. Where this note speaks of them it describes the time before.
+
 Status (2026-12-21): **built.** The eight steps of §15 are merged; where this note and the code
 differ, the code is the reference. The user decided the ten questions of §2,
 and then the nine points that followed from them (§2.1), on 2026-12-17, and on 2026-12-19 that
@@ -181,7 +184,7 @@ Unix's, cut down to what the board has.
 - **A script gets nothing from its owner.** There is no set-uid: a script has the rights of
   whoever runs it, whoever wrote it. What can go wrong is only what someone chooses to run.
 - **What is read isn't run.** A Lua module loaded with `require`, a file given to
-  `man install --from` or `timectl zone install --from`, and a file a script itself loads
+  `timectl zone install --from`, and a file a script itself loads
   need read, as a library does in Unix.
 - **Checked when a file is opened**, as in Unix. An open file stays usable after a `chmod`.
   The handle keeps no user. A running script is the exception, because neither interpreter
@@ -824,7 +827,7 @@ own `jobs`, `kill`, `fg`, `bg`, `attach` (already per user: users.md §5.4).
   directory under `/sys` or `/var/conf` that root leaves writable is writable.
 - **What root chooses to run, and to schedule.** Root may run any executable file, a
   user's included (§7); a root shell says so in one warning line before it runs (`sh`,
-  `lua`, `native`) or installs (`man install --from`, `timectl zone install --from`) a file that isn't
+  `lua`, `native`) or installs (`timectl zone install --from`) a file that isn't
   root's or that group or others can write, and goes on (`files_warn_untrusted()`). Root's schedule doesn't: there nobody reads the line, so a program or
   script that someone else can change is refused at each run (§8.1), and the boot script at the boot. Nor does root's `make`
   read a Makefile, or a file it includes, that someone else can change (the user, 2026-12-31): its lines would run as root.

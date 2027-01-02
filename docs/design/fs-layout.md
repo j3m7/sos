@@ -1,5 +1,8 @@
 # SD card layout: /sys and /var — design note
 
+> **Since 2027-01-01** `man install`, `tools/man-install.sh` and `src/man/man.c` are gone, and the
+> firmware has no `man`. Where this note speaks of them it describes the time before.
+
 > **Since [users.md](users.md) step 5:** "console only" in this note means *root's*: the
 > serial console, or an SSH login as root. Only the six things of users.md §8.2 (`setup`,
 > `config reset`, `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`) are the serial
@@ -73,8 +76,7 @@ puts it right (`owners_mount()`, `src/files/owners.c`).
 ├── sys/                     system data: SOS manages it
 │   ├── owners               the configuration's id (permissions.md §6)
 │   ├── log/                 syslog, kern.log, auth.log, daemon.log, user.log (+ .1), .rotated [0700]
-│   ├── man/                 <topic>.txt
-│   ├── man.tgz              the last complete `man install`'s archive (#979, #991)
+│   ├── man/                 SOS's manual pages, <topic>.txt
 │   ├── tz/                  zones.bundle
 │   └── tmp/                 staging for /sys [0700]
 ├── var/                     the owner's settings and data
@@ -94,9 +96,9 @@ puts it right (`owners_mount()`, `src/files/owners.c`).
 │   │   ├── lib/             modules (package.path)
 │   │   └── autorun.lua
 │   ├── lib/                 shared libraries, <name>.so.<number> (shared-code.md)
-│   ├── man/                 the added manual pages, <topic>.txt (#979)
+│   ├── man/                 packages' manual pages and root's own, <topic>.txt (#979)
 │   ├── www/                 root's pages for the web server (httpd.md); a user's are in ~/public_html
-│   ├── inbox/               files uploaded for a console install (man.tgz, zones.bundle) [1777]
+│   ├── inbox/               files uploaded for a console install (zones.bundle) [1777]
 │   └── tmp/                 [0755]
 │       └── <uid>/           a user's staging for /var/mail and /var/lua, theirs [0700]; root's 0
 ├── lost+found/              ext4's [0700]
@@ -163,32 +165,31 @@ FatFs the rules also read `\` as a separator and ignored case and trailing dots 
 
 ### 3.1 Writing `/sys` from a non-console shell
 
-The logger, `man install` and `time zone install` write `/sys` whichever shell runs them, as they
+The logger and `time zone install` write `/sys` whichever shell runs them, as they
 write their directories today. They write directly, not through the check file commands use.
 
 **The rule (Reviewer):** a command may write `/sys` from a non-console shell only when it can't
 be made to write something the caller chose:
 - **Installs** take their content from a fixed, trusted source the caller can't choose: a URL
-  compiled into the firmware, fetched over TLS against the trust store. Neither install command
-  takes an argument (`man install`, `time zone install`). Both URLs are the repository at the
-  firmware's own commit (`repo_url()`, `src/core/repo_url.c`): `man/pages.tar.gz` and
-  `tz/zones.bundle.gz`. Nothing else is tried: no fallback to `main` on a 404, and a firmware
+  compiled into the firmware, fetched over TLS against the trust store. The install command
+  takes no argument (`time zone install`). Its URL is the repository at the
+  firmware's own commit (`repo_url()`, `src/core/repo_url.c`): `tz/zones.bundle.gz`. Nothing else is tried: no fallback to `main` on a 404, and a firmware
   that isn't a commit (a changed tree) downloads nothing (#498). That makes the source fixed
-  in content as well as in place. Since #991 the image also carries the SHA-256 of the page
-  archive at its commit (`cmake/bundle_hashes.cmake`), and `man install` refuses a download
-  that differs; since #994 the same holds for the zone bundle and `time zone install`.
+  in content as well as in place. Since #994 the image also carries the SHA-256 of the zone
+  bundle at its commit (`cmake/bundle_hashes.cmake`), and `time zone install` refuses a download
+  that differs.
 - **The logger** writes caller-influenced text (`logger <msg>`) into files whose names the
   caller doesn't choose. That's fine: it is log content, not a file the caller names.
 - **A `/sys` writer never takes a source the caller supplies** (a URL, a path, a card file) from
   a non-console shell. Reviews check this for every new one. The console may supply one: the
-  host tools' offline route (§8) uses `man install --from <file>` and
-  `time zone install --from <file>`, which are console-only, and take the file only from `/sys`
+  host tools' offline route (§8) uses `time zone install --from <file>`,
+  which is console-only, and takes the file only from `/sys`
   or `/var/conf`, where only root writes (users.md §8.1). That refuses a file left in the
   user-writable inbox; it does not say whose file one that was moved in is, so the host tools'
   route checks the file's SHA-256 after the move (§8). *Since permissions.md §7 (step 7) the path
   rule is gone: the `--from` installs are root's and take a file from anywhere root can read.*
 
-Content from anywhere else, a newer tzdata or pages for an unpushed build, comes in by the
+Content from anywhere else, a newer tzdata, comes in by the
 console's `--from` route, where the person at the console names a file in `/sys` or
 `/var/conf`.
 
@@ -245,7 +246,7 @@ acts on none (below).
 2 runs in one call. Core 1 (Lua) writes the card only through core 0. So two replaces of the same
 target never interleave: each has its own `<n>`, and the second commit replaces the first's
 result (the last writer wins). No lock is needed. A store whose writers must not race at all keeps
-one job at a time, as `man install` and `time zone install` already do. The logs don't use this
+one job at a time, as `time zone install` already does. The logs don't use this
 scheme: they append, and rotation renames to `.1`.
 
 **The sweep at mount** empties `/sys/tmp`, `/var/conf/tmp` and the files at `/var/tmp`'s top, as

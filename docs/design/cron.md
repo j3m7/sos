@@ -7,8 +7,8 @@ Status (2026-12-03): **built** in src/cron/: command and `sh` tasks (#743), then
 
 ## 1. The problem
 
-SOS can't run anything at a set time. Housekeeping such as refreshing the manual pages after a
-reflash (`man install`), the time zones (`time zone install`) or a mail sync needs someone at a
+SOS can't run anything at a set time. Housekeeping such as refreshing
+the time zones (`time zone install`) or a mail sync needs someone at a
 prompt. `/var/lua/autorun.lua` with `sos.every` holds Lua for good, keeps core 1 up, reaches only
 `sos.*`, runs on intervals only and is off after a crash. Log rotation, NTS and health have their
 own internal timers, none open to the user.

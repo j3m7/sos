@@ -1,5 +1,8 @@
 # PSRAM on the Pico Plus 2 W: design note
 
+> **Since 2027-01-01** `man install`, `tools/man-install.sh` and `src/man/man.c` are gone, and the
+> firmware has no `man`. Where this note speaks of them it describes the time before.
+
 > **Since 2026-12-27 (#1185)** a build with a card has no built-in roots: only the approved file on
 > the card is trusted, and a board without one trusts no server. Where this note speaks of built-in
 > roots it describes the time before; [tls.md](../tls.md) is current.

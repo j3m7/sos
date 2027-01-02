@@ -89,7 +89,7 @@ root@sos# key add alice,+sudo ssh-ed25519 AAAA... laptop
 root@sos# key del 1 root                if the key was root's before
 ```
 
-`tools/man-install.sh` and `tools/tz-install.sh` log in as `root@` and still need a root key. One
+`tools/tz-install.sh` logs in as `root@` and still needs a root key. One
 kept offline or on one machine is enough. With none, the console remains the way back.
 
 ### 4.2 The commands

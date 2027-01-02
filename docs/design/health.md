@@ -829,9 +829,8 @@ step, so a 64 KB file is 32 steps, each releasing the main loop) and compared, a
 the file, seeks to its place, reads 2 KB and closes it, so `tls roots add` can replace the
 file while a run is part way (the file layer refuses to replace an open file, as FatFs did).
 
-**Not checked: the man bundle.** `man install` puts the pages of whatever commit is running on the
-card, and a card may legitimately hold another commit's; there is no approved reference to
-compare against.
+**Not checked: the manual pages.** A card may legitimately hold another commit's than the one that
+runs; there is no approved reference to compare against.
 
 | Status | When | Text |
 |---|---|---|

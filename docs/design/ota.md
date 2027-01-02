@@ -192,7 +192,7 @@ or its two siblings, which ask first.
   owner secret yet: it would make one, for the card.
 - **What works:** `timectl set` and `timectl floor reset`, as the history is written on trial, and
   whatever only writes to the card: `cron add`, `mail add` (sealed with the saved owner secret),
-  `man install`, `timectl zone install`, files.
+  `timectl zone install`, files.
 
 There is no command that provisions a board or restores a configuration: both go over USB.
 
