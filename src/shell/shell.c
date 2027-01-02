@@ -132,14 +132,6 @@
 #include "files/tail.h"
 #endif
 #include "native/native.h"
-#include "python/py_lang.h"
-#if SOS_HAVE_LUA
-#include "lua/lua_fp.h"
-#include "lua/lua_lang.h"
-#include "lua/lua_mem.h"
-#include "script/script_bridge.h"
-#include "script/script_host.h"
-#endif
 #include "net/fetch.h"
 #include "net/http.h"
 #include "net/net_check.h"
@@ -521,25 +513,10 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_FILES
     shell_printf(sh, "* and ? in a path   the names that match: cat /sys/log/*.log (man intro)\n");
 #endif
-#if SOS_HAVE_LUA && SOS_HAVE_FILES
-    shell_printf(sh, "lua <file> [<arg>...] | lua -e <code>  run a Lua script (on core 1; Ctrl-C stops)\n");
-#elif SOS_HAVE_LUA
-    shell_printf(sh, "lua -e <code>     run Lua code (on core 1; Ctrl-C stops)\n");
-#endif
-#if SOS_HAVE_LUA
-    shell_printf(sh, "lua               interactive Lua prompt (Ctrl-D or exit leaves)\n");
-#endif
 #if SOS_HAVE_NATIVE
     shell_printf(sh, "native [-m <size>] <file> [<arg>...]  run a compiled program (on core 1)\n");
     shell_printf(sh, "make [-n] [-B] [-f <file>] [<target>...]  run a Makefile's commands where files are out of date\n");
     shell_printf(sh, "secret add <name> <host>:<port>... | list | remove <name>  passwords that programs log in with\n");
-#endif
-#if SOS_HAVE_PYTHON
-    shell_printf(sh, "python <file> [<arg>...] | python -e <code>  run a Python script (on core 1)\n");
-    shell_printf(sh, "python            interactive Python prompt (Ctrl-D or exit leaves)\n");
-#endif
-#if SOS_HAVE_LUA && SOS_HAVE_FILES
-    shell_printf(sh, "lua -b <file> [<arg>...]  run a script in the background (output to the log)\n");
 #endif
     shell_printf(sh, "ps                what runs on core 1, and whose it is\n");
 #if SOS_HAVE_FILES
@@ -953,17 +930,7 @@ static void cmd_mem(shell_t *sh) {
             shell_printf(sh, ", %u of %u in a program's place", (unsigned)c1.place_peak, (unsigned)c1.place_size);
         shell_printf(sh, " (last task: %s%s)\n", c1.kind, core1_up() ? "" : ", parked: the stack is given back");
     }
-#if SOS_HAVE_LUA || SOS_HAVE_PYTHON
-    size_t own_size, own = script_host_stack_peak(&own_size);
-    if (own)
-        shell_printf(sh, "script: %u peak of %u bytes of the last script's own stack\n", (unsigned)own, (unsigned)own_size);
-#endif
 #ifdef SOS_TEST_COMMANDS
-#if SOS_HAVE_LUA && LUA_ARENA
-    if (script_host_float_peak())
-        shell_printf(sh, "float: %u peak of the %u bytes float conversions have on core 1\n",
-                     (unsigned)script_host_float_peak(), (unsigned)lua_fp_size());
-#endif
     if (memhold_count_in(HEAP_POOL_SRAM))
         shell_printf(sh, "held:  %u in %d blocks by 'mem hold' (counted in other above)\n",
                      (unsigned)memhold_bytes_in(HEAP_POOL_SRAM), memhold_count_in(HEAP_POOL_SRAM));
@@ -1058,7 +1025,7 @@ static void cmd_mem_limit(shell_t *sh, const char *name, const char *value, cons
                           (unsigned)in->max, in->unit);
         else
             shell_eprintf(sh, "usage: mem limit [<name> <value>[K|M] | <name> default | reset]; "
-                              "the names: lua lua-psram tar gzip-window gzip-mem ext4-cache "
+                              "the names: tar gzip-window gzip-mem ext4-cache "
                               "ext4-budget\n");
         shell_job_misused(sh);
         return;
@@ -2677,7 +2644,7 @@ static void run_hostname(shell_t *sh, char *args) {
 // puts the register back to its default (0.946 V), so the next boot is ordinary, and the boot
 // says `last reset: brownout`. Like a power dip it clears the POWMAN and watchdog scratch
 // registers. Refused while anything writes the card or flash: open files, a card job or a
-// format, a Lua script (it writes through core 0). Flash writes are synchronous on core 0
+// format, a program's write (through core 0). Flash writes are synchronous on core 0
 // (flashop.h), so none is in progress while a command runs; the log files are flushed first, as
 // `reboot` does.
 static void crash_brownout(shell_t *sh) {
@@ -2689,9 +2656,6 @@ static void crash_brownout(shell_t *sh) {
 #if SOS_HAVE_FILES
                        files_busy() ? "files are open (SFTP, cp, tee or a > redirection)"
                      : sd.busy ? sd.busy :
-#endif
-#if SOS_HAVE_LUA
-                       script_host_running() ? "a script is running" :
 #endif
                        NULL;
     if (busy) {
@@ -3371,41 +3335,6 @@ static const shell_word_t sd_words[] = {
 #endif
     END};
 #endif
-#if SOS_HAVE_LUA
-// -p and -m <size> in either order (script_opts.h, #1137): -m offers sizes, never paths (a size not
-// listed completes nothing after it), and each option offers the other.
-#if SOS_HAVE_FILES
-#define LUA_FILE_FLAGS SHELL_PATH
-static const shell_word_t lua_pm_words[] = {W("-e"), {"-b", NULL, SHELL_PATH}, END};
-#else // no script files: lua_command() refuses <file> and -b
-#define LUA_FILE_FLAGS 0
-static const shell_word_t lua_pm_words[] = {W("-e"), END};
-#endif
-#define LUA_SIZES(next)                                                                         \
-    (const shell_word_t[]) {                                                                    \
-        {"128K", next, LUA_FILE_FLAGS}, {"512K", next, LUA_FILE_FLAGS},                         \
-            {"2M", next, LUA_FILE_FLAGS}, {"4M", next, LUA_FILE_FLAGS}, END                     \
-    }
-static const shell_word_t lua_p_words[] = {
-    W("-e"),
-#if SOS_HAVE_FILES
-    {"-b", NULL, SHELL_PATH},
-#endif
-    {"-m", LUA_SIZES(lua_pm_words), 0}, END};
-static const shell_word_t lua_m_words[] = {
-    W("-e"),
-#if SOS_HAVE_FILES
-    {"-b", NULL, SHELL_PATH},
-#endif
-    {"-p", lua_pm_words, LUA_FILE_FLAGS}, END};
-static const shell_word_t lua_words[] = {W("-e"),
-#if SOS_HAVE_FILES
-                                         {"-b", NULL, SHELL_PATH},
-#endif
-                                         {"-p", lua_p_words, LUA_FILE_FLAGS},
-                                         {"-m", LUA_SIZES(lua_m_words), 0},
-                                         END};
-#endif
 #ifdef SOS_TEST_COMMANDS
 static const shell_word_t mem_hold_psram_words[] = {W("leave"), END};
 static const shell_word_t mem_hold_words[] = {
@@ -3414,7 +3343,6 @@ static const shell_word_t mem_release_words[] = {W("first"), END};
 static const shell_word_t mem_stack_words[] = {W("reset"), W("sync"), END};
 static const shell_word_t mem_limit_value_words[] = {W("default"), END};
 static const shell_word_t mem_limit_words[] = {
-    {"lua", mem_limit_value_words, 0}, {"lua-psram", mem_limit_value_words, 0},
     {"tar", mem_limit_value_words, 0}, {"gzip-window", mem_limit_value_words, 0},
     {"gzip-mem", mem_limit_value_words, 0}, {"ext4-cache", mem_limit_value_words, 0},
     {"ext4-budget", mem_limit_value_words, 0}, W("reset"),
@@ -3525,15 +3453,9 @@ static const shell_cmd_t commands[] = {
 #if SOS_HAVE_FILES
     {"sd", sdcard_command, NULL, sd_words, 0},
 #endif
-#if SOS_HAVE_LUA
-    {"lua", NULL, lua_command, lua_words, SHELL_PATH | SHELL_STDIN},
-#endif
 #if SOS_HAVE_NATIVE
     {"native", NULL, native_command, NULL, SHELL_PATH | SHELL_STDIN},
     {"progmem", NULL, progmem_command, PROGMEM_WORDS, 0},
-#endif
-#if SOS_HAVE_PYTHON
-    {"python", NULL, python_command, NULL, SHELL_PATH | SHELL_STDIN},
 #endif
 #if SOS_HAVE_FILES
     {"more", NULL, more_command, NULL, SHELL_PATH | SHELL_GLOB | SHELL_SCREEN},

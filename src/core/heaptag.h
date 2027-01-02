@@ -18,7 +18,6 @@ typedef enum {
                     // Named "ssh/tls".
                     // wolfCrypt's hooks don't say who asks, so its other users count here too,
                     // network or not: card encryption, sealed records, passwords, the RNG
-    HEAP_LUA,       // the script's state and its source
     HEAP_EDIT,      // the editor's text, the pager's, and the shell's pipeline buffers; the
                     // captures, pipe rings and glob lists are bulk (docs/design/psram.md §5)
     HEAP_FILES,     // ls, cat, cp, format, sha256sum, gunzip's buffers; in PSRAM, SFTP's large
@@ -45,8 +44,6 @@ typedef enum {
                     // block-sized ones bulk (docs/design/ext4.md §5.4)
     HEAP_NATIVE,    // a native program while it runs: its memory (bulk) and what core 1 shares with
                     // core 0 (native/run_host.c)
-    HEAP_PYTHON,    // a Python script while it runs: its heap (bulk) and what core 1 shares with core 0
-                    // (python/py_lang.c)
     HEAP_TAGS
 } heap_tag_t;
 

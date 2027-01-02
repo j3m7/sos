@@ -9,8 +9,7 @@
 // log's files, src/fs/fs.c), and every way it ends closes its file (the card's count of open
 // files, fs_mem_open_files()): the job ended by `kill` or the session's end (the shell steps it
 // once with cancel), SFTP CLOSE (wolfSSH also closes every handle left at the session's end
-// through the same call), a Lua script's held file (src/script/script_held.c): its release, its idle
-// close, and the error that ends it. `tail -f` (src/files/tail.c, through the file layer) holds nothing between
+// through the same call). `tail -f` (src/files/tail.c, through the file layer) holds nothing between
 // polls: a rotation never revokes it, and the poll after it finds the file gone, or written
 // again, truncated.
 
@@ -29,7 +28,6 @@
 #include "files/tail.h"
 #include "shell/shell.h"
 #include "ssh/sftp_fs.h"
-#include "script/script_held.h"
 #include "test.h"
 
 // --- what the modules need around them --------------------------------------------------------
@@ -204,33 +202,6 @@ static void sftp_handle(void) {
     finish();
 }
 
-// A script reading a log file in chunks (sos.copy): held open between requests. A
-// rotation ends the read with the error, and the handle is let go; the idle close and the
-// release (the script's end) close it too.
-static void lua_held_file(void) {
-    start();
-    static script_held_t h;
-    memset(&h, 0, sizeof(h));
-    unsigned char buf[512];
-    size_t got;
-    CHECK_EQ(script_held_read(&h, auth_log, 0, 1, 0, buf, sizeof(buf), &got), FS_OK);
-    CHECK(h.open);
-    CHECK_EQ(readers(), 1);
-    script_held_idle(&h, SCRIPT_HELD_IDLE_US);                    // unused: closed
-    CHECK(!h.open);
-    CHECK_EQ(readers(), 0);
-    CHECK_EQ(script_held_read(&h, auth_log, 512, 1, 0, buf, sizeof(buf), &got), FS_OK);
-    CHECK_EQ(readers(), 1);
-    rotate();
-    CHECK_EQ(script_held_read(&h, auth_log, 1024, 1, 0, buf, sizeof(buf), &got), FS_REVOKED);
-    CHECK(!h.open);
-    CHECK_EQ(script_held_read(&h, LOGFILE_DIR "/auth.log.1", 0, 1, 0, buf, sizeof(buf), &got),
-             FS_OK);
-    CHECK_EQ(readers(), 1);
-    script_held_release(&h);                                   // the script's end
-    finish();
-}
-
 // `tail -f 1 auth.log` as the shell runs it.
 static void tail_follow(void) {
     static char w0[] = "tail", w1[] = "-f", w2[] = "1", w3[64];
@@ -305,15 +276,10 @@ TEST(an_sftp_handle_is_ended_by_a_rotation_and_freed_by_close) {
     sftp_handle();
 }
 
-TEST(a_scripts_held_file_ends_at_a_rotation_and_is_closed) {
-    lua_held_file();
-}
-
 TEST_MAIN(
     RUN(a_paused_cat_across_a_rotation_says_so_at_fg);
     RUN(a_killed_cat_closes_its_file);
     RUN(an_sftp_handle_is_ended_by_a_rotation_and_freed_by_close);
-    RUN(a_scripts_held_file_ends_at_a_rotation_and_is_closed);
     RUN(tail_f_finds_a_rotated_log_gone);
     RUN(tail_f_starts_a_rotated_log_again_once_written);
 )

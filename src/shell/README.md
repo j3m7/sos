@@ -10,7 +10,7 @@ A `shell_t` also knows its user (docs/design/users.md §6.1), read through `shel
 `shell_user()` for whom the running line acts as, or `shell_login_uid()` and `shell_login_user()` for who
 logged in (docs/design/sudo.md §5.2; they differ while a `sudo` line runs): `shell_bind()` makes
 the console's shell root and any other channel's nobody (`SHELL_UID_NOBODY`, no name), and an SSH
-session sets its login's user with `shell_set_user()`. Lua's shells keep no user; cron's runner is given its entry's user (`io->unattended`: it never takes over another shell's question).
+session sets its login's user with `shell_set_user()`. Cron's runner is given its entry's user (`io->unattended`: it never takes over another shell's question).
 `shell_is_root()` is a root user (uid 0) on any channel: the console, and a login as root over SSH.
 The rule is one function, `shell_user_is_root(uid)`, which the shell's commands
 (`shell_is_root()`) and the file credential (`files_cred()`, `files_cred_of()`: a shell's and
@@ -97,8 +97,7 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   `shell_ask_complete_words()` completes only the last word instead (single-word values, a space
   after one): the chat prompt, with `/who`, `/quit` and the names in the room.
   `shell_ask_complete_chars()` takes the word as a run of given characters instead (nothing
-  added after it): the Lua prompt, whose names core 1 lists between lines (`lua/lua_complete.c`,
-  raw table access only, so no script code runs). Nothing at a password.
+  added after it). Nothing at a password.
   After a command or word marked `SHELL_PATH` the words are paths: `complete.c` asks
   `shell_list_dir()` (files.c: only while the card is mounted, at most 256 entries, since the
   main loop waits) for the directory named up to the last `/`, and offers its entries that start
@@ -124,11 +123,11 @@ SFTP's, which has no shell) both ask, so one body decides for both.
 - **Questions:** `shell_ask(sh, prompt, secret, fn, arg)` replaces the command prompt. The next
   line typed goes to `fn` instead of being run as a command; with `secret` it isn't echoed (Wi-Fi
   passwords). Ctrl-C cancels. `setup`, `wifi set` and `tls roots approve` use it, and the loop
-  keeps running while the question waits. `shell_ask_eof()` is the same for a stream of lines
-  (the Lua prompt): there, Ctrl-D on an empty line answers `SHELL_EOF` instead of logging out.
+  keeps running while the question waits. `shell_ask_eof()` is the same for a stream of lines:
+  there, Ctrl-D on an empty line answers `SHELL_EOF` instead of logging out.
   When an SSH client's input ends with a question open, `shell_input_ended()` answers it the same
   way, or cancels it as Ctrl-C does if it isn't one of these.
-- **Jobs:** a long command (`cat`, `cp`, `ls`, a Lua script) runs as a job,
+- **Jobs:** a long command (`cat`, `cp`, `ls`, a program) runs as a job,
   `shell_run_job(sh, step, arg)`. `step()` is called once per main-loop pass, does a bounded
   amount of work, and returns false when it has finished. Ctrl-C, or the session ending, calls
   it with `cancel` so it can clean up. Input typed meanwhile is kept and run afterwards. A job whose
@@ -185,12 +184,11 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   table knows is looked for as a file (`byname.c`, pure C, host tested; the card behind
   callbacks, `files/byname_fs.c` over the file layer as the shell's user): in `/home/<name>/bin`
   then `/var/bin` (root's shell and one with no user: `/var/bin`), or the file a word with a
-  `/` names. The file's first line (`#!/sys/bin/lua`, perhaps with `-p` or `-s`, `-m <size>` and `-f`, or none)
-  says Lua or `sh`, and
+  `/` names. The file's first bytes say what it is: a program, a script for `sh`, or Lua's (`#!/sys/bin/lua`), which is refused, and
   `byname_run()` in `shell_core.c`, a frame of its own entered only for an unknown word, turns
-  the line into `lua <path> <words>` or `sh <path>` and runs it again through `shell_execute()`.
+  the line into `native <path> <words>` or `sh <path>` and runs it again through `shell_execute()`.
   The four places that said "unknown command" call `execute()`, which does both. The same lookup
-  is made after a `|` (`stage_script()` in `pipe.c`: a Lua app is a command that reads the pipe, a
+  is made after a `|` (`stage_script()` in `pipe.c`: a program is a command that reads the pipe, a
   shell script is refused as `sh` is) and in a script's check (`sub_check_name()`, from
   `shell_sub_check()` with its shell; `shell_sub_check_as()`, cron's, passes none and looks
   nothing up). `cron add` refuses a name or a word with a `/` (`shell_line_unknown_word()`).
@@ -230,7 +228,7 @@ SFTP's, which has no shell) both ask, so one body decides for both.
   `shell_hide_input()` and `shell_show_input()` (chat messages) skips the filters. A locked
   console runs the command without its stages.
 - **Commands that read a pipe** (#320, `docs/design/binary-pipes.md`): a command flagged
-  `SHELL_STDIN` (`sha1sum`, `sha256sum`, `sha512sum`, `gunzip`, `zcat`, `gzip`, `tar`, `lua`, `cat`) may follow a `|`:
+  `SHELL_STDIN` (`sha1sum`, `sha256sum`, `sha512sum`, `gunzip`, `zcat`, `cat`) may follow a `|`:
   `fetch <url> - | gunzip | tar x`. `pipe_find_commands()` finds them; a command after `|`
   without the flag gets "`<name>`: doesn't read a pipe", and a line takes at most
   `PIPE_CMDS_MAX` (3) commands. Such a line is a chain (`shell_t.chain`, `run_chain()`): the
@@ -344,7 +342,7 @@ so no progress line), and binds the password shell to the real channel. A full-s
 alternate screen is left first, so its page doesn't stay on the locked screen; a job that takes
 bytes (`shell_run_bytes()`: an SSH session to another machine) gets KEY_LOCKED just before and puts
 back what it set itself. `console_shell`
-keeps the job, its cwd and every pointer to it (chat, Lua, rm). After the right password and the
+keeps the job, its cwd and every pointer to it (chat, rm). After the right password and the
 greeting, `console_resume()` replays the buffer (with `[... <n> bytes not shown ...]` and from a
 whole line if output that doesn't wait overflowed it), wipes it, rebinds the console's shell and
 sends KEY_ATTACHED or redraws its line; `console_hold_poll()` frees the password shell on the
@@ -398,7 +396,7 @@ root's (`cron_restart_allowed()`: a root entry's runner is root; a user's entry'
 the handler and its Tab words: `wifi_command()` and `net_command()` (`net/wifi_cmd.c`),
 `ping_command()`, `timectl_command()` and `nts_command()` (`time/time_cmd.c`), `tls_command()`
 (`tls/tls_cmd.c`), `user_command()`, `key_command()` and `ssh_command()` (`ssh/ssh_cmd.c`), `sdcard_command()`
-(`sd`), `lua_command()`, `edit_command()`, `more_command()` (`more.c`),
+(`sd`), `more_command()` (`more.c`),
 `http_command()`, `fetch_command()`, `pin_command()` (`pin_cmd.c`, over the hardware in
 `pin_board.c`), `clocks_command()` (`core/clocks_board.c`), and the chat commands. `config` shows the Wi-Fi settings
 with `wifi_show()`, and `setup` asks for the network with `wifi_ask_ssid()` and adds a key for

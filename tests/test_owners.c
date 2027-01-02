@@ -529,39 +529,6 @@ TEST(adopt_switches_off_the_schedule_and_empties_the_staging_directories) {
                        "3 scheduled entries off") != NULL);
 }
 
-// The boot would run the card's boot script as root, and a card written elsewhere can have it as root's: switched off. The
-// boot of an unmarked one is in test_script_requests.c.
-TEST(adopt_switches_off_the_boot_script) {
-    static const struct { const uint16_t mode, then; } t[] = {{0755, 0644}, {0700, 0600}, {0010, 0}, {0644, 0644}};
-    for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
-        const bool was_on = t[i].mode != t[i].then;
-        former_card();
-        old_file("/var/lua/autorun.lua", 0);
-        CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/lua/autorun.lua", t[i].mode), FS_OK);
-        CHECK_EQ(mount(), FS_OWNERS_OTHER);
-        owners_adopt_report_t rep;
-        said[0] = '\0';
-        CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
-        CHECK_EQ(at("/var/lua/autorun.lua").mode & 07777, t[i].then);
-        CHECK_EQ(rep.boot_off, was_on);
-        CHECK(!!strstr(said, "adopt: /var/lua/autorun.lua switched off") == was_on);
-    }
-    // It can't be: then the card isn't adopted. No homes here: this is the first mode set.
-    formatted(THEIRS);
-    old_file("/var/lua/autorun.lua", 0);
-    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/lua/autorun.lua", 0755), FS_OK);
-    CHECK_EQ(mount(), FS_OWNERS_OTHER);
-    fs_mem_fail(FS_MEM_SET_MODE, 1, FS_IO);
-    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, NULL), OWNERS_ADOPT_FAILED);
-    fs_mem_fail(FS_MEM_SET_MODE, 0, FS_OK);
-    CHECK(fs_card_not_adopted() && strstr(said, "autorun.lua can't be switched off: "));
-    former_card();                                  // none there
-    CHECK_EQ(mount(), FS_OWNERS_OTHER);
-    owners_adopt_report_t rep;
-    CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep), OWNERS_ADOPT_DONE);
-    CHECK(!rep.boot_off && !there("/var/lua/autorun.lua"));
-}
-
 // The id is written last: a step that fails leaves the card not adopted, and a second run works.
 static bool is_empty(const char *dir) {
     fs_dir_t d;
@@ -909,11 +876,9 @@ TEST(the_layout_makes_the_gate) {
     CHECK(gate_is(0, 0, 0755));
     size_t n;
     const stage_gate_t *g = stage_gates(&n);
-    CHECK_EQ(n, 3);
+    CHECK_EQ(n, 2);
     // A program compiled from C: closed to all but root until root opens it (native.md §12.4).
     CHECK(!strcmp(g[1].name, "native") && !strcmp(g[1].path, "/sys/bin/native") && g[1].mode == 0700);
-    CHECK(!strcmp(g[2].name, "python") && !strcmp(g[2].path, "/sys/bin/python") && g[2].mode == 0700);
-    CHECK(!stage_gate_allows(&ALICE, &g[2], NULL) && stage_gate_allows(&FS_ROOT, &g[2], NULL));
     CHECK_EQ(mount(), FS_OWNERS_OURS);
     CHECK(may_start(&ALICE));                           // Lua: so the card is one gates are read from
     CHECK(!stage_gate_allows(&ALICE, &g[1], NULL) && !stage_gate_allows(&FS_USER, &g[1], NULL));
@@ -966,7 +931,6 @@ TEST(the_repair_makes_a_missing_gate_and_keeps_one_root_changed) {
     CHECK(strstr(said, "owners: /sys/bin/lua was missing: made, root's, 0755\n") != NULL);
     CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/native"), FS_OK);
-    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/python"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
     said[0] = '\0';
     CHECK_EQ(mount(), FS_OWNERS_OURS);
@@ -1068,7 +1032,6 @@ TEST(a_gate_that_is_missing_or_cant_be_read) {
     CHECK_EQ(why, FS_NOENT);
     CHECK(!may_start(&FS_USER) && may_start(&FS_ROOT));
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/native"), FS_OK);
-    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/python"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
     CHECK(!stage_gate_allows(&ALICE, g, &why));
     CHECK(why == FS_NOPATH || why == FS_NOENT);
@@ -1286,7 +1249,6 @@ TEST(adopt_resets_the_gates) {
     former_card();
     CHECK_EQ(fs_remove(&FS_SYSTEM, GATE), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/native"), FS_OK);
-    CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin/python"), FS_OK);
     CHECK_EQ(fs_remove(&FS_SYSTEM, "/sys/bin"), FS_OK);
     CHECK_EQ(mount(), FS_OWNERS_OTHER);
     CHECK_EQ(owners_adopt(&FS_ROOT, OURS, users, NUSERS, cron_off, say, NULL, &rep),
@@ -1337,7 +1299,6 @@ TEST_MAIN(
     RUN(adopt_gives_the_other_homes_to_root_and_keeps_the_matching_one);
     RUN(adopt_goes_the_way_of_the_homes_for_the_mail_directories);
     RUN(adopt_switches_off_the_schedule_and_empties_the_staging_directories);
-    RUN(adopt_switches_off_the_boot_script);
     RUN(adopt_empties_a_staging_directory_whole);
     RUN(adopt_gives_the_files_in_home_to_root);
     RUN(adopt_writes_the_id_last);

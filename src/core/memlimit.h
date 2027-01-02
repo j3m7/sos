@@ -22,8 +22,6 @@
 #include <stdint.h>
 
 typedef enum {
-    MEMLIMIT_LUA,           // bytes a script may allocate (script_job.mem_limit)
-    MEMLIMIT_LUA_PSRAM,     // the same for a script in PSRAM (psram.md §6)
     MEMLIMIT_TAR_PATHS,     // paths `tar x` remembers (files/extract.h), a multiple of 512
     MEMLIMIT_GZIP_WINDOW,   // deflate's window in bytes, a power of two (files/gzw.c)
     MEMLIMIT_GZIP_MEM,      // deflate's memLevel, 1 to 9 (files/gzw.c)
@@ -38,16 +36,9 @@ typedef enum {
 #define MEMLIMIT_EXT4_CACHE_SMALL     8u
 #define MEMLIMIT_EXT4_BUDGET_SMALL    (64u * 1024u)
 
-// In SRAM. On the Plus 2 W this is an arena taken whole (docs/design/lua-arena.md §5.2): 128 KB
-// wouldn't start beside three SSH sessions; and scripts go to PSRAM there unless `lua -s`.
-#if defined(SOS_BOARD_PLUS2) && SOS_BOARD_PLUS2
-#define MEMLIMIT_LUA_DEFAULT          (64u * 1024u)
-#else
-#define MEMLIMIT_LUA_DEFAULT          (128u * 1024u)
-#endif
+// The sizes that -m takes, a script's and a native program's (shell/script_opts.h).
 #define MEMLIMIT_LUA_MIN              (16u * 1024u)
 #define MEMLIMIT_LUA_MAX              (8u * 1024u * 1024u)
-#define MEMLIMIT_LUA_PSRAM_DEFAULT    (2u * 1024u * 1024u)  // the user's pick from #1169 (§8.1)
 #define MEMLIMIT_TAR_PATHS_STEP       512u        // tar's hash block (4 KB of hashes)
 // Per board (#1171): the Pico 2 W keeps 4,096 (32 KB of SRAM while a run lasts); on the Plus 2 W
 // the blocks are HEAP_BULK, in PSRAM, and 16,384 (128 KB of PSRAM) is the user's pick from dev-3's
@@ -86,8 +77,6 @@ typedef enum {
 
 static inline uint32_t memlimit_default(memlimit_t id) {
     switch (id) {
-    case MEMLIMIT_LUA:         return MEMLIMIT_LUA_DEFAULT;
-    case MEMLIMIT_LUA_PSRAM:   return MEMLIMIT_LUA_PSRAM_DEFAULT;
     case MEMLIMIT_TAR_PATHS:   return MEMLIMIT_TAR_PATHS_DEFAULT;
     case MEMLIMIT_GZIP_WINDOW: return MEMLIMIT_GZIP_WINDOW_DEFAULT;
     case MEMLIMIT_GZIP_MEM:    return MEMLIMIT_GZIP_MEM_DEFAULT;

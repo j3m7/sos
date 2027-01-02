@@ -3,9 +3,8 @@
 //
 // The core 1 runner (docs/design/card-jobs.md §3): the one owner of core 1, whatever it runs. It
 // starts a task, watches it, asks it to stop, and parks core 1 when nothing has run for a while.
-// It knows nothing about Lua, the card or any runtime: a task kind describes itself with a
-// core1_kind_t, and keeps its own shared state with core 0 (Lua's mailbox and output ring in
-// script/script_bridge.h).
+// It knows nothing about the card or any runtime: a task kind describes itself with a
+// core1_kind_t, and keeps its own shared state with core 0 (a program's in native/box.c).
 //
 // One task at a time. Its life: core 0 starts it (CORE1_START); core 1 runs the kind's entry
 // (CORE1_RUNNING); the entry returns and the runner marks it over (CORE1_DONE) and wakes core 0's
@@ -57,7 +56,7 @@ typedef struct core1_row {
 } core1_row_t;
 
 typedef struct {
-    const char *name;                   // for messages: "lua", "psram test", ...
+    const char *name;                   // for messages: "sd check", "psram test", ...
     void (*entry)(void *arg);           // runs on core 1; returns when the task is over
     size_t stack;                       // the most stack the kind needs (at most CORE1_STACK)
     bool resettable;                    // may be reset while it runs (§3.1); false for most kinds

@@ -484,14 +484,14 @@ def ps():
     p.run("kill %1")
     time.sleep(1.5)
     box = []
-    t = threading.Thread(target=lambda: box.append(r.run("lua -e 'while true do end'", 60)))
+    t = threading.Thread(target=lambda: box.append(r.run("native loop for-ever", 60)))
     t.start()                                       # root's, which others see without its text
     time.sleep(3)
     mine = list(rows(p).values())
-    say(len(mine) == 1 and mine[0]["user"] == "root" and mine[0]["what"] == "lua -e" and mine[0]["state"] == "runs" and
-        1.5 < seconds(mine[0]["cpu"]) < 4 and "while" not in str(mine), f"root's script, as {args.user} sees it: {mine}")
+    say(len(mine) == 1 and mine[0]["user"] == "root" and mine[0]["what"] == "loop" and mine[0]["state"] == "runs" and
+        1.5 < seconds(mine[0]["cpu"]) < 4 and "for-ever" not in str(mine), f"root's program, as {args.user} sees it: {mine}")
     second = shell("root")
-    say("while true" in str(rows(second)), f"and root: {rows(second)}")
+    say("for-ever" in str(rows(second)), f"and root: {rows(second)}")
     for n in rows(second):
         second.run(f"kill {n}")
     t.join()

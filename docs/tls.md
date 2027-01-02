@@ -77,7 +77,7 @@ Add it to /var/conf/tls/roots.pem and trust the file? Type 'yes':
   `trust` is installed): `GlobalSign Root CA: trusted for email only, not server auth`. Don't add it; if
   `tls roots add` names another root for the server, look that one up.
 - **Host names only:** `<host>` must be a DNS name. TLS to an IP address (here, or `https://`
-  in `http`, `fetch` and Lua) is refused at once: an address can't be checked against a
+  in `http`, `fetch` and programs) is refused at once: an address can't be checked against a
   certificate's names. Plain `http://<address>` still works.
 - **No URL in the certificate:** some sites (github.com, example.com) don't name their
   issuer's URL. The command stops and names the issuer: find that root's certificate (the CA
@@ -167,7 +167,7 @@ File SHA-256: 15:71:A0:3B:4B:28:5E:28:10:62:93:CD:24:14:B2:18:72:4C:9C:68:DA:87:
    that issued it instead.
 
 - **Only root can change `/var/conf`**, which holds the settings kept on the card (the
-  roots file, saved secrets). Other users' shells and SFTP, Lua and cron can read it but not
+  roots file, saved secrets). Other users' shells and SFTP, programs and cron can read it but not
   write, delete or rename anything in it, under any spelling the card accepts (`/var//conf`,
   `/x/../var/conf`; `/VAR/Conf` is another directory).
 - **A changed file isn't used** until it's approved again: TLS then logs a warning once and
@@ -184,7 +184,7 @@ Decisions recorded on 2026-12-01 (#499), answering the external audit's question
 - **Key sizes (F132):** a certificate's key must be at least RSA 2048 or ECC 256 bits (P-256,
   P-384, P-521). Smaller curves aren't built at all, and a root with a smaller key is refused
   by `tls roots approve` and `tls roots add` with the reason. wolfSSL's defaults were RSA 1024
-  and ECC 224. SHA-1 stays compiled: `sha1sum` and Lua's `sos.hash` use it. Public CAs haven't
+  and ECC 224. SHA-1 stays compiled: `sha1sum` uses it. Public CAs haven't
   issued SHA-1-signed certificates for years, and TLS 1.3 never signs a handshake with it.
   Since 2026-12-16 the same holds over TLS 1.2: SHA-1 signatures are neither offered nor
   accepted there ([TLS versions](#tls-versions)).
@@ -256,17 +256,17 @@ where it is set.
 
 ## HTTPS client
 
-The device can make HTTPS requests: from Lua scripts with `sos.http` (see [Lua scripts](lua.md#https)), and on a Pico Plus 2 W
+The device can make HTTPS requests: with `fetch`, and on a Pico Plus 2 W
 with the program `http` ([package](files.md#commands-that-are-programs)): `http get|head <url>` and `http post <url> <text>`, mostly for testing. Every request uses
 TLS 1.3, or TLS 1.2 when the server has no 1.3 ([TLS versions](#tls-versions)), with the server
 certificate checked against the trusted roots ([above](#trusted-root-certificates)), and redirects aren't followed (`fetch` follows them). The program `http`
 filters what the server sends before it reaches the terminal (no escape sequences, invisible or
-bidi characters); `sos.http` gives a script the bytes as they are.
+bidi characters).
 
-- Two connections (`http`, `sos.http`, `fetch` over https or plain http, a program's, `ssh` to another
+- Two connections (`http`, `fetch` over https or plain http, a program's, `ssh` to another
   host) can be open at once for all users together; a third is refused ("too many HTTP requests at
   once") until one ends. Root may open one more, and another is always kept free for time sync (NTS).
-- Only `fetch` takes plain `http://` URLs; `http` and `sos.http` refuse them.
+- Only `fetch` takes plain `http://` URLs; `http` refuses them.
 - A request is refused while the heap is too low for a TLS handshake (about 64 KB free), and
   when that much is free but in pieces: the connection's receive buffer (11.4 KB, 22.8 KB for
   `fetch`) and wolfSSL's 18 KB for a whole record must fit together in the largest free block
@@ -278,10 +278,10 @@ bidi characters); `sos.http` gives a script the bytes as they are.
   24, 22 KB for a file of 64 KB. A connection that is open and carrying data holds none of them. If
   memory runs out while they load, the connection fails with "out of memory".
 - While a TLS connection is opening (DNS lookup, connect, handshake, up to its time limit),
-  what the shell's buffers and Lua scripts must leave free grows by 64 KB for it, on top of
-  the usual 64 KB reserve (#763): a capture or a script growing meanwhile can't take the room
-  the connection was let in on, so a script or a capture near the memory limit may be refused for
-  that moment. The same holds for starting things (#914): a Lua script, gzip, gunzip, zcat and
+  what the shell's buffers must leave free grows by 64 KB for it, on top of
+  the usual 64 KB reserve (#763): a capture growing meanwhile can't take the room
+  the connection was let in on, so a capture near the memory limit may be refused for
+  that moment. The same holds for starting things (#914): gzip, gunzip, zcat and
   tar keep the raised reserve, and the RAM test (`health full`) keeps
   64 KB more on top of their own margin for each connection opening. Free memory that is all there but in pieces can still make a connection fail halfway,
   with "out of memory" for that connection alone.

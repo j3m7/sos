@@ -25,10 +25,6 @@
 #include "time/tzrule.h"
 #include "time/tzshow.h"
 #include "native/native.h"
-#if SOS_HAVE_LUA
-#include "lua/lua_lang.h"
-#include "script/script_host.h"
-#endif
 
 // POWMAN scratch 5: glitchdet.c owns 0-4 (its comment lists who has the others).
 #define REG_MARKER (powman_hw->scratch[5])
@@ -143,75 +139,6 @@ const char *cron_port_untrusted(uint16_t uid, const char *path, char *at, size_t
     return who ? files_untrusted_why(who, uid, path, at, at_size) : NULL;
 }
 
-const char *cron_port_boot_refused(char *todo, size_t size) {
-#if SOS_HAVE_LUA
-    _Static_assert(CRON_BOOT_TODO == SCRIPT_BOOT_TODO, "what cron.c gives is what the service fills");
-    return script_host_boot_refused(todo, size);
-#else
-    fs_stat_t st;
-    if (fs_card_not_adopted() || fs_stat(&FS_ROOT, CARD_AUTORUN, &st) != FS_OK)
-        return NULL;
-    snprintf(todo, size, "install an image with Lua");
-    return "needs Lua, and " NO_LUA;
-#endif
-}
-
-void cron_port_boot_note(void) {
-#if !SOS_HAVE_LUA
-    static bool said;
-    char todo[CRON_BOOT_TODO];
-    const char *why = said ? NULL : cron_port_boot_refused(todo, sizeof(todo));
-    if (why) {
-        said = true;
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_NOTICE, "cron: %s not started: it %s", CARD_AUTORUN, why);
-    }
-#endif
-}
-
-bool cron_port_has_lua(void) { return SOS_HAVE_LUA; }
-
-const char *cron_port_lua_start(const char *path, const char *tag, const script_opts_t *opts,
-                                uint16_t uid, const char *name, uint32_t *handle) {
-#if SOS_HAVE_LUA
-    const script_by_t by = {.kind = shell_user_is_root(uid) ? SCRIPT_BY_ROOTS_SCHEDULE : SCRIPT_BY_USERS_ENTRY, .uid = uid, .name = name};
-    return script_host_start_bg(&lua_lang, path, tag, opts, &by, handle);
-#else
-    (void)path;
-    (void)tag;
-    (void)opts;
-    (void)uid;
-    (void)name;
-    (void)handle;
-    return NO_LUA;
-#endif
-}
-
-int cron_port_lua_state(uint32_t handle) {
-#if SOS_HAVE_LUA
-    switch (script_host_bg_state(handle)) {
-    case SCRIPT_BG_RUNNING:
-        return CRON_LUA_RUNNING;
-    case SCRIPT_BG_OK:
-        return CRON_LUA_OK;
-    case SCRIPT_BG_STOPPED:
-        return CRON_LUA_STOPPED;
-    default:
-        return CRON_LUA_FAILED;
-    }
-#else
-    (void)handle;
-    return CRON_LUA_FAILED;
-#endif
-}
-
-void cron_port_lua_stop(uint32_t handle) {
-#if SOS_HAVE_LUA
-    script_host_bg_stop(handle);
-#else
-    (void)handle;
-#endif
-}
-
 cron_core1_t cron_port_core1(void) {
 #if SOS_HAVE_NATIVE
     if (native_stopping())
@@ -223,9 +150,6 @@ cron_core1_t cron_port_core1(void) {
 }
 
 void cron_port_shell_gone(shell_t *sh) {
-#if SOS_HAVE_LUA
-    script_host_forget(sh);
-#endif
 #if SOS_HAVE_NATIVE
     native_forget(sh);
 #endif

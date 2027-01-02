@@ -4,9 +4,8 @@
 // Running a script or a program by its name (docs/design/run-by-name.md): the words that may be looked up, where
 // they are looked for, and what a file's first line says it is. A first word that no command table
 // knows is looked for as a file in the caller's `bin` directories; the first regular file found
-// is read for its first bytes (a native program's magic, `#!/sys/bin/lua` for Lua, no `#!` for a shell
-// script), and the line becomes `native <file> <words>`, `lua [-p | -s] [-m <size>] [-f] <file> <words>`, with
-// the options of the first line, or `sh <file>`.
+// is read for its first bytes (a native program's magic, no `#!` for a shell script), and the line becomes
+// `native <file> <words>` or `sh <file>`. `#!/sys/bin/lua` is known as Lua's, and refused.
 //
 // Pure C over two callbacks: the card is behind byname_card_t (files/byname_fs.c implements it over
 // the file layer, as the shell's user; the host tests fake it).
@@ -47,10 +46,9 @@ typedef enum {
 #define BYNAME_USER_BIN "bin"
 
 // The interpreter a first line names, for the gate and for Tab: Lua's gate file itself, so
-// `#!/sys/bin/lua` runs `lua <file>` and the gate is tested where every Lua start is tested
-// (script_host.c, docs/design/groups.md §5).
+// a script with `#!/sys/bin/lua` is known as one, and refused: `lua <file>` starts it, with the program of that name.
 #define BYNAME_LUA_PATH CARD_GATE_LUA
-#define NO_LUA "this image has no Lua"      // what everything that would start a script says in a build without it
+#define NO_LUA "this image has no Lua"      // what is said of a script started by its name
 
 // The package with the program `name`, if this firmware has no command of that name because it is a program on the card. Else NULL.
 // A command on trial still has its built-in, which comes first, but for a build with SOS_FEATURE_PROGRAMS_ONLY. One more on trial: a
@@ -82,9 +80,9 @@ static inline const char *byname_package(const char *name) {
 // What to say of the word `name`, which no command has, if it starts a language left out of the build or is a program that this board
 // doesn't run. NULL: neither.
 static inline const char *byname_left_out(const char *name) {
-    if (!SOS_HAVE_LUA && !strcmp(name, "lua"))
+    if (!strcmp(name, "lua"))
         return NO_LUA;
-    if (!SOS_HAVE_PYTHON && !strcmp(name, "python"))
+    if (!strcmp(name, "python"))
         return "this image has no Python";
     if (!SOS_HAVE_NATIVE && byname_ported(name))
         return "only on a Pico Plus 2 W, as a program";

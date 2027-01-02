@@ -654,7 +654,7 @@ no ioctl to the chip, no gate held.
 `http.c` makes one HTTPS request per connection (HTTP/1.1, `Connection: close`) over `tls/`, or
 a plain http one for a caller that opts in (`fetch`).
 It's the base for talking to web services (issue #17): notifications, JSON APIs, and later
-Lua's networking.
+programs' networking.
 
 ```
 http_start() → HTTP_CONNECTING (tls/: DNS, TCP, handshake) → HTTP_SENDING → HTTP_WAITING
@@ -715,7 +715,7 @@ http_start() → HTTP_CONNECTING (tls/: DNS, TCP, handshake) → HTTP_SENDING �
 - **Not done yet:** keep-alive, compression other than gzip, proxies.
 
 `http get|head|post` (any shell, `docs/commands.md`) runs a request as a shell job, for
-testing. Lua scripts use the client through `sos.http` (`src/lua/README.md`), from any shell.
+testing.
 
 `fetch.c` runs `fetch [-f] [-k] <url> [<file>]` (docs/design/archives.md §3), a shell job like
 `cp`: it follows redirects (printing `-> <url>` per hop), writes a `2xx` body through a 4 KB
@@ -759,7 +759,7 @@ reply, and the statistics and their text (pure C, host tested).
   TTL to run out, and lwIP sends with 255.
 - **Several at once:** every run gets its own ICMP identifier (a counter, seeded at random once
   per boot), so runs in different shells don't take each other's replies. lwIP has a raw PCB
-  per shell (the console and the SSH shells) and one for a Lua script; a run more is refused.
+  per shell (the console and the SSH shells); a run more is refused.
 - **Names over Wi-Fi:** `net_resolve_wifi()` for the time servers and the tunnel's peer, which can't
   follow the routes: SOS's own query (`dns_wifi.c`, `dns_msg.c`) to Wi-Fi's servers. `dns_servers.c`
   owns lwIP's list of servers (`docs/design/routing.md` §6).

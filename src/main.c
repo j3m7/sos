@@ -83,11 +83,6 @@
 #endif
 #include "make/make.h"
 #include "native/native.h"
-#if SOS_HAVE_LUA
-#include "lua/lua_core1.h"
-#include "script/script_host.h"
-#include "lua/lua_lang.h"
-#endif
 #include "net/netrand.h"
 #include "net/wifi.h"
 #include "net/wifi_ap.h"
@@ -658,10 +653,6 @@ int main(void) {
         POLL_MARK(HTTPD);
         httpd_poll();                   // the web server: a chunk of a file at most
 #endif
-#if SOS_HAVE_LUA
-        POLL_MARK(LUA);
-        script_host_poll(true);            // requests from a Lua script on core 1
-#endif
 #if SOS_HAVE_NATIVE
         POLL_MARK(NATIVE);
         native_poll();                  // a native program: loads its file, collects it
@@ -719,9 +710,6 @@ int main(void) {
                 .net_ok = wifi_network(),
                 .clock_ok = timesync_clock_checked(),
             };
-#if SOS_HAVE_LUA
-            st.lua_running = script_host_runs(&lua_lang) && core1_running();
-#endif
             ledpat_t was = led_player.pat;
             uint32_t ms = ledpat_step(&led_player, &st, &on);
             if (led_player.pat != was)          // one line per change of what it shows

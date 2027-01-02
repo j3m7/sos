@@ -70,8 +70,8 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   root and the file's owner go first when other users are only reading it: their command stops (`the
   file was changed or removed meanwhile`). `tar x` and `unzip` skip such an entry and delete its
   `.part`.
-- **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip`, `tar` and
-  Lua's `sos.http.download` never write over one: they refuse with `x.part: exists (move or
+- **A `.part` already there is someone's file.** `cp`, `fetch`, `gunzip`, `gzip` and `tar`
+  never write over one: they refuse with `x.part: exists (move or
   remove it)` (`tar xf` skips that entry with the reason) and leave it as it was.
 - **A name too long to take `.part`** is written to its name cut short + `.part`, in the same
   directory, by all of them (`src/files/partname.h`, #882), so that SOS can still address a
@@ -81,7 +81,7 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   path of about 247 bytes or more; a few less when the name starts with a character of several
   bytes), the write is refused up front: `path too long`. A path that needs
   quotes (a space in it) takes 2 bytes more than the line may have left; remove such a
-  left-over from Lua instead: `os.remove("<path>")` takes up to 255 bytes.
+  left-over over SFTP instead.
 - **`tar x` and `unzip` write a deep file through the target directory.** They extract entries
   into directories with longer paths than you can type (next item). A file with no room for a
   `.part` beside it is written in the directory you extract into, as `tar-<8 hex
@@ -140,11 +140,11 @@ writes (`fetch <url> - | sha256sum`, `tar c dir | gzip > d.tgz`); see
   writer's try every minute), so the log files go on by themselves (#191). Run `sd unmount`
   before taking a card out anyway: nothing is cut mid-write.
 - **After `sd unmount`** the card stays unmounted until `sd mount` (root, #766):
-  nothing else mounts it, not a file command, SSH or SFTP, Lua, a TLS connection or the
+  nothing else mounts it, not a file command, SSH or SFTP, a program, a TLS connection or the
   log writer. They fail meanwhile with `the card was unmounted by 'sd unmount': 'sd mount' as
   root mounts it again`; `sd` says `unmounted by hand`. `sd format` still asks,
   and mounts the card it formatted. `sd unmount` (and `sd format`) refuses while
-  anything holds a file open: a file command, an SFTP transfer, the pager, a file a Lua script
+  anything holds a file open: a file command, an SFTP transfer, the pager, a file a program
   is reading (for up to 2 s after its last read) or a file being saved through the staging
   directory (a man page, the time zone bundle). The refusal says how many holders there are. `tail -f` opens the file only for each
   look, so it holds nothing: after the unmount it ends.
@@ -164,7 +164,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 |---|---|
 | `/home/<name>` | a user's own files: only that user (and root) may enter it (0700). The user's SSH shell and SFTP session start there |
 | `/root` | root's home (0700): root's SSH shell, SFTP session and cron tasks start there. The console starts at `/`; `cd` goes to `/root`. Root's scripts and programs run from there |
-| `/sys/bin/` | the runtimes' gates: `/sys/bin/lua` is an empty file whose owner, group and mode say who may start [Lua](lua.md#who-may-start-lua) (root's, 0755 when made; root narrows it). `/sys/bin/native` says it of native programs (root's, 0700 when made); those that root installed in `/var/bin` everybody may start by name (`man native`) |
+| `/sys/bin/` | the runtimes' gates: `/sys/bin/native` is an empty file whose owner, group and mode say who may start a native program by its path (root's, 0700 when made; `man group`); those that root installed in `/var/bin` everybody may start by name (`man native`) |
 | `/sys/log/` | the log files ([System](system.md)) |
 | `/sys/man/` | the manual pages ([how they get there](editor.md#manual-pages)) |
 | `/sys/tz/zones.bundle` | the time zone bundle (`timectl zone install`) |
@@ -173,11 +173,10 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/conf/tls/roots.pem` | the trusted TLS roots ([TLS](tls.md#trusted-root-certificates)) |
 | `/var/conf/mail/` | root's: the accounts of the firmware's `mail`, which is gone, stay here with their sealed passwords until root removes them |
 | `/var/mail/<uid>/` | the mail program's ([`mail`](../apps/mail/README.md)): accounts, mail (Maildir++), drafts, in the user's own directory |
-| `/var/lua/lib/`, `/var/lua/autorun.lua` | Lua modules and the script run after boot, root's ([Lua](lua.md)) |
-| `/var/python/lib/` | Python modules, root's; only an image built with Python makes it ([design](design/micropython.md)) |
-| `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`): [Lua](lua.md#running-by-name) |
+| `/var/lua/lib/` | Lua modules, root's ([the program `lua`](../apps/lua/README.md)) |
+| `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`) (`man intro`) |
 | `/var/lib/` | shared libraries for native programs, root's ([design](design/shared-code.md#11-shared-libraries)); empty until there is a package of one |
-| `/var/apps/` | apps of several files, one directory each, with a launcher in a `bin` (root's; a user's own go in `~/apps`): [Lua](lua.md#apps-of-several-files) |
+| `/var/apps/` | apps of several files, one directory each, with a launcher in a `bin` (root's; a user's own go in `~/apps`): [packages](design/packages.md) |
 | `/var/www/` | root's pages for the web server; a user's own go in `~/public_html` (`man httpd`) |
 | `/var/conf/httpd.conf` | the web server's rules, if you want any: types, headers, names, `.gz` copies (`man httpd`) |
 | `/var/man/` | manual pages root adds (`man man`) |
@@ -191,7 +190,7 @@ staging directory are made by `user add`, or by the next mount.
 **Who may change what.** Every file and directory has an owner and a mode, as on Unix
 (`ls -l` shows them; `chmod` changes a mode, for the owner and root, and `chown` an owner, for
 root only). The file commands,
-SFTP and Lua scripts all go through the same test: the caller's user against the file's owner
+SFTP and programs all go through the same test: the caller's user against the file's owner
 and mode, and against each directory on the way. Root passes every test but "run a file that
 has no execute bit". So:
 - `/`, `/sys`, `/var` and `/var/conf`, and what root puts in them, are root's, and readable by all
@@ -463,7 +462,7 @@ card, went in ext4 phase 4 ([ext4.md](design/ext4.md) §17, step 3; their design
 
 `sd format` encrypts the card by default, so a card taken out of the device can't be read
 without it. Everything written to the card from then on is encrypted, file names included; the
-file system, the file commands, SFTP and Lua work as before. Formatting alone doesn't erase the card's
+file system, the file commands, SFTP and programs work as before. Formatting alone doesn't erase the card's
 old contents, though: files from earlier, unencrypted use stay readable on it until new data
 overwrites them. `sd format erase` erases the card first. What it can't reach is old copies that only
 the card's own controller sees, so a card that held secrets unencrypted is best replaced by a new one.

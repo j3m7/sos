@@ -33,9 +33,9 @@ DESCRIPTION
     cpu     the processor time spent in the line's own steps, on core 0. What
             the board does meanwhile for others isn't in it, nor is receiving
             from the network between the steps; an interrupt during a step is.
-            'core 1' follows only if the line ran something there, as 'lua'
-            does. On a Pico Plus 2 W it is exact for scripts and programs.
-            Else it is sampled every 10 ms: 'core 1 under 0.010 s' means that
+            'core 1' follows only if the line ran something there, as a
+            program does. It is exact for programs. For a card job it
+            is sampled every 10 ms: 'core 1 under 0.010 s' means that
             no sample found it busy.
     card    what the SD card read and wrote during the line's steps, with the
             file system's own blocks and reading ahead. The file system keeps
@@ -53,11 +53,9 @@ DESCRIPTION
             line's last step stays in it. The file system's own memory isn't
             in it: its cache and journal are shared by all commands ('mem'
             shows them as 'ext4'). Core 1's stack (32 KB; on a Pico
-            Plus 2 W 12 KB) counts if the line was the one to start core 1,
-            and there a script's own of 32 KB always, in the heap or in PSRAM.
-            A script's memory in PSRAM counts whole.
-    mem     the most that a program or a script in Lua used of the memory it
-            was given ('native -m', 'lua -m'). If the line ran several, it is
+            Plus 2 W 12 KB) counts if the line was the one to start core 1.
+    mem     the most that a program used of the memory it
+            was given ('native -m'). If the line ran several, it is
             the one that used most. For a program it is its code, unless that
             can be shared ('progmem'), its variables and arguments, and, in
             brackets, how far its heap went, the most that malloc() had given
@@ -70,7 +68,6 @@ DESCRIPTION
             deepest seen at such a call: 'at least'. 'refused at 950 KB': it
             asked for memory that it didn't get, with which it would have had
             so much in all ('man native').
-            For a script it is what Lua took for it, without Lua's own stack.
             The line is left out for a program that doesn't say what it uses
             ('man ps').
 

@@ -62,7 +62,7 @@ if (SOS_TEST_FORTIFY)
 endif()
 # The host tests test the full build: every feature on (cmake/features.cmake,
 # docs/design/build-features.md decision 4: SOS_HAVE_<NAME> is always defined).
-foreach(f LUA HTTPD WIREGUARD NATIVE PYTHON AP FORWARD)
+foreach(f HTTPD WIREGUARD NATIVE AP FORWARD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
 add_compile_definitions(SOS_HAVE_PROGRAMS_ONLY=0)      # this one leaves the commands on trial out (src/shell/byname.h)
@@ -197,15 +197,6 @@ target_include_directories(test_shell_line_no_programs PRIVATE ${SOS_ROOT}/src)
 target_link_options(test_shell_line_no_programs PRIVATE -Wl,--wrap=heap_zalloc_in)
 target_compile_options(test_shell_line_no_programs PRIVATE -USOS_HAVE_NATIVE -DSOS_HAVE_NATIVE=0 -Wno-unused-function -Wno-unused-variable)
 add_test(NAME shell_line_no_programs COMMAND test_shell_line_no_programs)
-# What a build without Lua says of a script and of `lua`: one case of its own.
-add_executable(test_shell_line_no_lua test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
-    ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
-    ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
-    ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c ${SOS_ROOT}/src/shell/options.c)
-target_include_directories(test_shell_line_no_lua PRIVATE ${SOS_ROOT}/src)
-target_link_options(test_shell_line_no_lua PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
-target_compile_options(test_shell_line_no_lua PRIVATE -USOS_HAVE_LUA -DSOS_HAVE_LUA=0 -Wno-unused-function -Wno-unused-variable)
-add_test(NAME shell_line_no_lua COMMAND test_shell_line_no_lua)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
 # a full pool's fallback to SRAM, and a pool too small to grow them.
@@ -1032,16 +1023,6 @@ add_executable(test_utf8cut test_utf8cut.c)
 target_include_directories(test_utf8cut PRIVATE ${SOS_ROOT}/src)
 add_test(NAME utf8cut COMMAND test_utf8cut)
 
-# src/lua/lua_sleep.h: sos.sleep(ms)'s deadline, any length honoured (#897).
-add_executable(test_lua_sleep test_lua_sleep.c)
-target_include_directories(test_lua_sleep PRIVATE ${SOS_ROOT}/src)
-add_test(NAME lua_sleep COMMAND test_lua_sleep)
-
-# src/script/script_http_ask.c: sos.http's request between the cores (docs/design/lua-arena.md §5.4).
-add_executable(test_script_http_ask test_script_http_ask.c ${SOS_ROOT}/src/script/script_http_ask.c)
-target_include_directories(test_script_http_ask PRIVATE ${SOS_ROOT}/src)
-add_test(NAME script_http_ask COMMAND test_script_http_ask)
-
 # src/files/bigjob.c: one archive job (fetch, gunzip, tar...) at a time across all shells.
 add_executable(test_bigjob test_bigjob.c ${SOS_ROOT}/src/files/bigjob.c)
 target_include_directories(test_bigjob PRIVATE ${SOS_ROOT}/src)
@@ -1063,10 +1044,9 @@ add_executable(test_sensors test_sensors.c ${SOS_ROOT}/src/core/sensors.c)
 target_include_directories(test_sensors PRIVATE ${SOS_ROOT}/src)
 add_test(NAME sensors COMMAND test_sensors)
 
-# src/core/health.c: the health check framework (registry, results, scheduling, gates, text, the
-# Lua record) and the seed checks' judging, with the log, the clock and the Lua writer stood in for.
-add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c
-    ${SOS_ROOT}/src/script/script_health_table.c)
+# src/core/health.c: the health check framework (registry, results, scheduling, gates, text)
+# and the seed checks' judging, with the log and the clock stood in for.
+add_executable(test_health ${SOS_ROOT}/src/core/loopwake.c test_health.c ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c)
 target_include_directories(test_health PRIVATE ${SOS_ROOT}/src)
 add_test(NAME health COMMAND test_health)
 # src/shell/health_job.c: `health run` as a shell job, over the real checks' framework
@@ -1325,8 +1305,6 @@ if (BASH_EXE)
     add_test(NAME board_scripts COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/board-scripts-test.sh)
     # tools/board/provision-board.py against a board in memory: what it sends, refuses and trusts.
     add_test(NAME provision_board COMMAND python3 ${SOS_ROOT}/tools/test/provision-board-test.py)
-    # tools/board/beside.py against a board in memory, and the watcher scripts with each check spoiled.
-    add_test(NAME board_beside COMMAND python3 ${SOS_ROOT}/tools/test/beside-test.py)
     # tools/board/bench.py: the comparison's verdicts, the test data, the guards before a run.
     add_test(NAME board_bench COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/bench-test.sh)
     # tools/link-orders.py: the orders' lines, equal places from a map, the verdicts, what stops a run.
@@ -1438,7 +1416,7 @@ add_executable(test_script_screen_view test_script_screen_view.c ${SOS_ROOT}/src
 target_include_directories(test_script_screen_view PRIVATE ${SOS_ROOT}/src)
 add_test(NAME script_screen_view COMMAND test_script_screen_view)
 
-# src/shell/script_opts.c: `lua`'s -p and -m <size> (#1137), shared with cron's Lua tasks: the sizes
+# src/shell/script_opts.c: -p and -m <size> (#1137): the sizes
 # and their suffixes, the range, the order, an option twice.
 add_executable(test_script_opts test_script_opts.c ${SOS_ROOT}/src/shell/script_opts.c)
 target_include_directories(test_script_opts PRIVATE ${SOS_ROOT}/src)
@@ -1902,16 +1880,6 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
     target_link_libraries(test_wifi_psk PRIVATE wolfcrypt_host)
     add_test(NAME wifi_psk COMMAND test_wifi_psk)
 
-    # src/script/script_hash.c: sos.hash, sos.hmac and sos.hashfile's core 0 side, against published
-    # test vectors; sos.hashfile's file through the file layer over its card in memory
-    # (src/fs/fs_mem.c, FS_MEM_SRC).
-    add_executable(test_script_hash ${SOS_ROOT}/src/core/loopwake.c test_script_hash.c ${SOS_ROOT}/src/script/script_hash.c
-        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
-    target_include_directories(test_script_hash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs
-        ${SOS_ROOT}/src)
-    target_link_libraries(test_script_hash PRIVATE wolfcrypt_host)
-    add_test(NAME script_hash COMMAND test_script_hash)
-
     # src/files/sums.c: sha1sum, sha256sum, sha512sum and -c, through the file layer over its
     # card in memory (src/fs/fs_mem.c, FS_MEM_SRC).
     add_executable(test_sums ${SOS_ROOT}/src/core/loopwake.c test_sums.c ${SOS_ROOT}/src/files/sums.c
@@ -2366,265 +2334,10 @@ else()
                     "wolfSSL and wolfSSH (WOLFSSL_ROOT, WOLFSSH_ROOT)")
 endif()
 
-# src/python/py_run.c with the real MicroPython (lib/micropython). Not under MSan: its collector
-# reads the whole C stack, what was never written included.
-if (NOT SOS_TEST_MSAN)
-include(${SOS_ROOT}/cmake/micropython.cmake)
-sos_add_micropython(micropython_host)
-# Its collector reads the C stack, so locals must be there and not on ASan's fake stack. Clang also
-# refuses two things upstream does on purpose: calls through a cast function pointer, and backward
-# jumps in bytecode as unsigned offsets; and it passes for GCC 4.2, for which upstream's collector
-# doesn't tell ASan about its reads. And two that do no harm: memcpy() of no bytes from or to NULL
-# (an empty list's items), and a float too large for an integer as its hash (any number will do).
-if (SOS_TEST_SANITIZE)
-    target_compile_options(micropython_host PRIVATE -fno-sanitize=nonnull-attribute,float-cast-overflow)
-    if (CMAKE_C_COMPILER_ID MATCHES "Clang")
-        target_compile_options(micropython_host PRIVATE
-            -fsanitize-address-use-after-return=never -fno-sanitize=function,pointer-overflow -fgnuc-version=5.0)
-    else()
-        target_compile_options(micropython_host PRIVATE --param=asan-use-after-return=0)
-    endif()
-endif()
-# In the fuzz build the interpreter itself is instrumented: fuzz_python steers by its paths.
-if (SOS_FUZZ)
-    # Optimized, or a program takes 25 ms; but for one file, whose assembly clang refuses then.
-    target_compile_options(micropython_host PRIVATE -fsanitize=fuzzer-no-link -O1)
-    set_property(SOURCE ${SOS_ROOT}/lib/micropython/shared/runtime/gchelper_generic.c APPEND PROPERTY COMPILE_OPTIONS -O0)
-endif()
-# What stands in for src/python's files that need SOS, where a test isn't about them.
-set(PY_NO_SOS ${CMAKE_CURRENT_SOURCE_DIR}/py_no_sos.c)
-set(PY_NO_FILES ${CMAKE_CURRENT_SOURCE_DIR}/py_no_files.c)
-set(PY_NO_IO ${CMAKE_CURRENT_SOURCE_DIR}/py_no_io.c)
-set(PY_NONE ${PY_NO_SOS} ${PY_NO_FILES} ${PY_NO_IO})
-add_executable(test_py_run test_py_run.c)
-sos_add_python_sos(test_py_run micropython_host ${PY_NONE})
-target_include_directories(test_py_run PRIVATE ${SOS_ROOT}/src)
-find_package(Threads REQUIRED)
-target_link_libraries(test_py_run PRIVATE micropython_host m Threads::Threads)
-add_test(NAME py_run COMMAND test_py_run)
-# The prompt: its session in py_run.c, and py_complete.c.
-add_executable(test_py_prompt test_py_prompt.c)
-sos_add_python_sos(test_py_prompt micropython_host ${PY_NONE})
-target_include_directories(test_py_prompt PRIVATE ${SOS_ROOT}/src)
-target_link_libraries(test_py_prompt PRIVATE micropython_host m Threads::Threads)
-add_test(NAME py_prompt COMMAND test_py_prompt)
-# src/python/py_core1.c over it: a script as a task on core 1. (The sanitizers' frames are larger.)
-add_executable(test_py_core1 test_py_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/python/py_core1.c)
-sos_add_python_sos(test_py_core1 micropython_host ${PY_NONE})
-target_include_directories(test_py_core1 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
-target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
-target_link_libraries(test_py_core1 PRIVATE micropython_host m Threads::Threads)
-add_test(NAME py_core1 COMMAND test_py_core1)
-# src/python/py_sos.c, `import sos`, with stand-ins for script/script_core1.h's functions.
-add_executable(test_py_sos test_py_sos.c ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/net/script_codec.c
-    ${SOS_ROOT}/src/net/http_msg.c)
-target_include_directories(test_py_sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
-sos_add_python_sos(test_py_sos micropython_host ${SOS_ROOT}/src/python/py_sos.c
-    ${PY_NO_FILES} ${PY_NO_IO})
-target_link_libraries(test_py_sos PRIVATE micropython_host m Threads::Threads)
-add_test(NAME py_sos COMMAND test_py_sos)
-# src/python/py_files.c, open() and `os`, over the calls core 0 serves and a card in memory.
-add_executable(test_py_files test_py_files.c ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC})
-target_include_directories(test_py_files PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
-sos_add_python_sos(test_py_files micropython_host ${SOS_ROOT}/src/python/py_files.c ${PY_NO_SOS} ${PY_NO_IO})
-target_link_libraries(test_py_files PRIVATE micropython_host m Threads::Threads)
-add_test(NAME py_files COMMAND test_py_files)
-# src/python/py_io.c, input(), the standard streams and `time`, with stand-ins for core 0 and the clock.
-add_executable(test_py_io test_py_io.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c)
-target_include_directories(test_py_io PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
-sos_add_python_sos(test_py_io micropython_host ${SOS_ROOT}/src/python/py_io.c ${PY_NO_SOS} ${PY_NO_FILES})
-target_link_libraries(test_py_io PRIVATE micropython_host m Threads::Threads)
-add_test(NAME py_io COMMAND test_py_io)
-endif()
-
-# src/lua/lua_complete.c: Tab at the Lua prompt, with a real Lua state. LUA_ROOT: as for the
-# firmware (cmake/deps.cmake, included above).
-if (EXISTS ${LUA_ROOT}/lua.h)
-    include(${SOS_ROOT}/cmake/lua-copies.cmake)
-    sos_check_lua_copies()
-    set(LUA_HOST_SOURCES)
-    foreach(f lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser
-              lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ltablib lmathlib)
-        list(APPEND LUA_HOST_SOURCES ${LUA_ROOT}/${f}.c)
-    endforeach()
-    list(APPEND LUA_HOST_SOURCES ${SOS_ROOT}/src/lua/lstrlib_sos.c ${SOS_ROOT}/src/lua/lua_libtick.c
-        ${SOS_ROOT}/src/lua/lua_package.c)
-    # The loops of ltablib.c check for a stop, as in the firmware (src/lua/lua_libtick.h).
-    set_source_files_properties(${LUA_ROOT}/ltablib.c PROPERTIES COMPILE_OPTIONS
-        "-include;${SOS_ROOT}/src/lua/lua_libtick.h")
-    add_library(lua_host STATIC ${LUA_HOST_SOURCES})
-    target_include_directories(lua_host PUBLIC ${LUA_ROOT} PRIVATE ${SOS_ROOT}/src)
-    target_compile_options(lua_host PRIVATE -w)     # Lua's own code, not ours to warn about
-    target_link_libraries(lua_host PUBLIC m)
-    add_executable(test_lua_complete test_lua_complete.c ${SOS_ROOT}/src/lua/lua_complete.c)
-    target_include_directories(test_lua_complete PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_complete PRIVATE lua_host)
-    add_test(NAME lua_complete COMMAND test_lua_complete)
-    add_executable(test_lua_info test_lua_info.c ${SOS_ROOT}/src/lua/lua_info.c
-        ${SOS_ROOT}/src/script/script_info.c)
-    target_include_directories(test_lua_info PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_info PRIVATE lua_host)
-    add_test(NAME lua_info COMMAND test_lua_info)
-    # sos.health()'s pages (#1120): a full registry with long texts, through the real writer.
-    add_executable(test_health_page ${SOS_ROOT}/src/core/loopwake.c test_health_page.c ${SOS_ROOT}/src/lua/lua_info.c
-        ${SOS_ROOT}/src/script/script_info.c
-        ${SOS_ROOT}/src/script/script_health_table.c ${SOS_ROOT}/src/core/health.c ${SOS_ROOT}/src/shell/termtext.c)
-    target_include_directories(test_health_page PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_health_page PRIVATE lua_host)
-    add_test(NAME health_page COMMAND test_health_page)
-    # src/lua/lua_stdin.c: sos.stdin's read() and lines() (#336), with a real Lua state.
-    add_executable(test_lua_stdin test_lua_stdin.c ${SOS_ROOT}/src/lua/lua_stdin.c)
-    target_include_directories(test_lua_stdin PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_stdin PRIVATE lua_host)
-    add_test(NAME lua_stdin COMMAND test_lua_stdin)
-    # src/lua/lua_script.c: a script's arguments (#1135) and its directory on package.path (#1141).
-    add_executable(test_lua_script test_lua_script.c ${SOS_ROOT}/src/lua/lua_script.c
-        ${SOS_ROOT}/src/shell/script_opts.c)
-    target_include_directories(test_lua_script PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_script PRIVATE lua_host)
-    add_test(NAME lua_script COMMAND test_lua_script)
-    # src/lua/lua_input.c: sos.input's Lua side (#1138), with a fake question.
-    add_executable(test_lua_input test_lua_input.c ${SOS_ROOT}/src/lua/lua_input.c)
-    target_include_directories(test_lua_input PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_input PRIVATE lua_host)
-    add_test(NAME lua_input COMMAND test_lua_input)
-    # src/lua/lua_screen.c and script_screen_view.c: sos.screen's Lua side over the real rows and
-    # keys of core 0's side, and the rows as the frame driver gets them.
-    add_executable(test_lua_screen test_lua_screen.c ${SOS_ROOT}/src/lua/lua_screen.c
-        ${SOS_ROOT}/src/edit/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
-        ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
-        ${SOS_ROOT}/src/shell/charwidth.c)
-    target_include_directories(test_lua_screen PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_screen PRIVATE lua_host)
-    add_test(NAME lua_screen COMMAND test_lua_screen)
-
-    # src/lua/lua_mem.c: a script's allocator keeps the heap's reserve, and the start check (#710).
-    add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
-        ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
-        ${SOS_ROOT}/src/core/heaptag.c)
-    target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
-    target_compile_definitions(test_lua_mem PRIVATE SCRIPT_IN_PIECE=0)      # as on the Pico 2 W
-    target_link_libraries(test_lua_mem PRIVATE lua_host)
-    add_test(NAME lua_mem COMMAND test_lua_mem)
-    # The same over an arena of the script's own (the Plus 2 W, docs/design/lua-arena.md), in the
-    # PSRAM pool and in SRAM.
-    add_executable(test_lua_mem_arena test_lua_mem_arena.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
-        ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
-        ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
-    target_include_directories(test_lua_mem_arena PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
-    target_compile_definitions(test_lua_mem_arena PRIVATE SOS_PSHEAP_RESET=1 LUA_ARENA=1)
-    target_link_libraries(test_lua_mem_arena PRIVATE lua_host)
-    add_test(NAME lua_mem_arena COMMAND test_lua_mem_arena)
-
-    # src/lua/lua_core1.c, core 1's side of a script, whole: Lua compiled as in the firmware (lua_port.h),
-    # against a core 0 that answers each request on the spot (lua_core1/fake_core0.c). The seed is
-    # fixed and the cache of strings, which goes by addresses, has one place, so that tables and memory
-    # are the same in every run.
-    set(LUA_CORE1_VM)
-    foreach(f lapi lcode lctype ldebug ldo lfunc lgc llex lmem lobject lopcodes lparser
-              lstate lstring ltable ltm lvm lzio lauxlib lbaselib lmathlib ltablib
-              lutf8lib)
-        list(APPEND LUA_CORE1_VM ${LUA_ROOT}/${f}.c)
-    endforeach()
-    # core/core1_statics.h with sections, as on the board: a start clears Lua's.
-    set(LUA_CORE1_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include
-        ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include)
-    add_library(lua_core1_vm OBJECT ${LUA_CORE1_VM} ${SOS_ROOT}/src/lua/lstrlib_sos.c)
-    target_include_directories(lua_core1_vm PRIVATE ${LUA_CORE1_INCLUDE} ${LUA_ROOT}
-        ${SOS_ROOT}/src)
-    target_compile_definitions(lua_core1_vm PRIVATE STRCACHE_N=1 STRCACHE_M=1)
-    target_compile_options(lua_core1_vm PRIVATE -w "-Dluai_makeseed()=1u" "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
-    # Not the source files' own properties: lua_host compiles ltablib.c too, with the same loops that
-    # check for a stop (above). SOS_LUA_BASELIB means something with lua_port.h only.
-    set_source_files_properties(${LUA_ROOT}/lbaselib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_BASELIB)
-    add_library(lua_core1_coro OBJECT ${LUA_ROOT}/lcorolib.c)
-    target_include_directories(lua_core1_coro PRIVATE ${LUA_CORE1_INCLUDE}
-        ${LUA_ROOT} ${SOS_ROOT}/src)
-    target_compile_definitions(lua_core1_coro PRIVATE SOS_LUA_COROLIB STRCACHE_N=1 STRCACHE_M=1)
-    target_compile_options(lua_core1_coro PRIVATE -w "SHELL:-include ${SOS_ROOT}/src/lua/lua_port.h")
-    file(GLOB LUA_CORE1_SRC CONFIGURE_DEPENDS ${SOS_ROOT}/src/lua/lua_*.c)
-    list(FILTER LUA_CORE1_SRC EXCLUDE REGEX "/lua_(lang|fp|fp_heap|fp_pool)\\.c$")   # core 0's; newlib's
-    foreach (t test_lua_core1 test_lua_core1_statics)   # the same again as on the Pico 2 W: the mailbox in statics
-        add_executable(${t} test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
-            $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
-            ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/core/core1_wait.c
-            ${SOS_ROOT}/src/net/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
-            ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
-            ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/datefmt.c
-            ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
-        target_include_directories(${t} PRIVATE ${LUA_CORE1_INCLUDE}
-            ${CMAKE_CURRENT_SOURCE_DIR} ${LUA_ROOT} ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
-        target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_FILES=1 SOS_HAVE_LUA=1
-            SOS_HAVE_HTTPD=1 SOS_HAVE_WIREGUARD=1 SOS_FEATURE_LIST="made up"
-            RECORD_FILE="${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/record.txt")
-        target_link_libraries(${t} PRIVATE m)
-    endforeach()
-    target_compile_definitions(test_lua_core1_statics PRIVATE SCRIPT_IN_PIECE=0)
-    add_test(NAME lua_core1_statics COMMAND test_lua_core1_statics)
-    add_test(NAME lua_core1 COMMAND test_lua_core1)
-
-    # src/lua/lua_repl.c, lua_guard.c: a prompt line whose own text can't be allocated says so and
-    # the session goes on; an error outside any protected call ends the run instead of aborting.
-    add_executable(test_lua_repl test_lua_repl.c ${SOS_ROOT}/src/lua/lua_repl.c
-        ${SOS_ROOT}/src/lua/lua_guard.c)
-    target_include_directories(test_lua_repl PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_repl PRIVATE lua_host)
-    add_test(NAME lua_repl COMMAND test_lua_repl)
-
-    # src/lua/lua_fp_pool.c: the memory the C library's float conversions get on core 1.
-    add_executable(test_lua_fp_pool test_lua_fp_pool.c ${SOS_ROOT}/src/lua/lua_fp_pool.c)
-    target_include_directories(test_lua_fp_pool PRIVATE ${SOS_ROOT}/src)
-    add_test(NAME lua_fp_pool COMMAND test_lua_fp_pool)
-
-    # src/lua/lua_inttext.c: Lua's integers come out as snprintf writes them.
-    add_executable(test_lua_inttext test_lua_inttext.c ${SOS_ROOT}/src/lua/lua_inttext.c)
-    target_include_directories(test_lua_inttext PRIVATE ${SOS_ROOT}/src)
-    add_test(NAME lua_inttext COMMAND test_lua_inttext)
-
-    # src/lua/lua_numeral.c: the float conversion Lua uses converts numerals up to a length only.
-    add_executable(test_lua_numeral test_lua_numeral.c ${SOS_ROOT}/src/lua/lua_numeral.c)
-    target_include_directories(test_lua_numeral PRIVATE ${SOS_ROOT}/src)
-    add_test(NAME lua_numeral COMMAND test_lua_numeral)
-
-    # src/lua/lstrlib_sos.c: the pattern matcher's stop check (#483).
-    # src/lua/lua_la.c: sos.la gives the bits of the Lua it replaces, on tables made every way.
-    add_executable(test_lua_la test_lua_la.c ${SOS_ROOT}/src/lua/lua_la.c)
-    target_include_directories(test_lua_la PRIVATE ${SOS_ROOT}/src)
-    target_compile_options(test_lua_la PRIVATE -ffp-contract=off)
-    target_link_libraries(test_lua_la PRIVATE lua_host)
-    add_test(NAME lua_la COMMAND test_lua_la)
-
-    add_executable(test_lua_match test_lua_match.c)
-    target_include_directories(test_lua_match PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_match PRIVATE lua_host)
-    add_test(NAME lua_match COMMAND test_lua_match)
-
-    # src/lua/lua_headers.c: sos.http's response headers as a table, a cut last line included (#518).
-    add_executable(test_lua_headers test_lua_headers.c ${SOS_ROOT}/src/lua/lua_headers.c)
-    target_include_directories(test_lua_headers PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_headers PRIVATE lua_host)
-    add_test(NAME lua_headers COMMAND test_lua_headers)
-    add_executable(test_lua_date test_lua_date.c ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/datefmt.c
-                   ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c)
-    target_include_directories(test_lua_date PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_date PRIVATE lua_host)
-    add_test(NAME lua_date COMMAND test_lua_date)
-    add_executable(test_script_codec test_script_codec.c ${SOS_ROOT}/src/net/script_codec.c)
-    target_include_directories(test_script_codec PRIVATE ${SOS_ROOT}/src)
-    add_test(NAME script_codec COMMAND test_script_codec)
-    add_executable(test_lua_json test_lua_json.c ${SOS_ROOT}/src/lua/lua_json.c)
-    target_include_directories(test_lua_json PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_json PRIVATE lua_host)
-    add_test(NAME lua_json COMMAND test_lua_json)
-    # src/lua/lua_sandbox.c: `load` text only, no string.dump (#476), with a real Lua state.
-    add_executable(test_lua_sandbox test_lua_sandbox.c ${SOS_ROOT}/src/lua/lua_sandbox.c)
-    target_include_directories(test_lua_sandbox PRIVATE ${SOS_ROOT}/src)
-    target_link_libraries(test_lua_sandbox PRIVATE lua_host)
-    add_test(NAME lua_sandbox COMMAND test_lua_sandbox)
-else()
-    message(WARNING "LUA_ROOT (${LUA_ROOT}) has no lua.h: test_lua_complete is skipped")
-endif()
+# src/net/script_codec.c: base64 and names of hashes, for programs' `secret` and their connections.
+add_executable(test_script_codec test_script_codec.c ${SOS_ROOT}/src/net/script_codec.c)
+target_include_directories(test_script_codec PRIVATE ${SOS_ROOT}/src)
+add_test(NAME script_codec COMMAND test_script_codec)
 
 # src/files/sdfault.c: `sd fault`'s count and decision (test builds only, so built here with
 # SOS_TEST_COMMANDS like the firmware's test image).
@@ -2755,31 +2468,6 @@ add_executable(test_vendor_read test_vendor_read.c ${SOS_ROOT}/src/files/vendor_
 target_include_directories(test_vendor_read PRIVATE ${SOS_ROOT}/src ${SDCARD_DIR}/sd_driver)
 add_test(NAME vendor_read COMMAND test_vendor_read)
 
-# src/script/script_held.c: the file or directory a script reads, held open between requests (#517),
-# through the file layer: over its card in memory (FS_MEM_SRC, room for 4096 entries; over ext4
-# as its twin).
-add_executable(test_script_held test_script_held.c layer_files.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${SOS_ROOT}/src/files/path.c ${FS_MEM_SRC})
-target_include_directories(test_script_held PRIVATE ${SOS_ROOT}/src)
-target_compile_definitions(test_script_held PRIVATE FS_MEM_ENTRIES=4096)
-add_test(NAME script_held COMMAND test_script_held)
-# src/lua/lua_file.c: io.open with a real Lua state in 128 KB, over script_files.c and the calls it serves
-# (src/files/openfiles.c) on the layer's card in memory: every mode, reads and writes mixed, files never closed,
-# a full or failing card, a stop at each call, memory running out, and chance work as Lua's own io does it.
-# And src/lua/lua_os.c, Lua's os, and src/lua/lua_lfs.c, lfs, over the same.
-add_executable(test_lua_file test_lua_file.c ${SOS_ROOT}/src/lua/lua_file.c ${SOS_ROOT}/src/lua/lua_os.c
-    ${SOS_ROOT}/src/lua/lua_lfs.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c
-    ${SOS_ROOT}/src/lua/lua_date.c ${SOS_ROOT}/src/time/datefmt.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/script/script_files.c
-    ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c ${FS_MEM_SRC}
-    ${LUA_ROOT}/liolib.c)                       # Lua's own, to compare with
-set_source_files_properties(${LUA_ROOT}/liolib.c PROPERTIES COMPILE_OPTIONS -w)
-target_compile_definitions(test_lua_file PRIVATE SOS_HAVE_FILES=1 FS_MEM_ENTRIES=1024
-    LFS_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/lfs_same.lua")
-target_include_directories(test_lua_file PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
-target_link_libraries(test_lua_file PRIVATE lua_host)
-add_test(NAME lua_file COMMAND test_lua_file)
-
-
 # apps/mail/proto/folder.c: folder names on the card.
 add_executable(test_mail_folder test_mail_folder.c ${SOS_ROOT}/apps/mail/proto/folder.c
     ${SOS_ROOT}/apps/mail/proto/mutf7.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c)
@@ -2839,13 +2527,13 @@ add_test(NAME owners COMMAND test_owners)
 # Started first on a first run (later runs use ctest's own timings).
 set_tests_properties(tzrule PROPERTIES COST 100)
 
-# Readers of the log files as `cat`, SFTP, a script's held file and `tail -f` take them, through
+# Readers of the log files as `cat`, SFTP and `tail -f` take them, through
 # the file layer over its card in memory (FS_MEM_SRC) and over ext4 as its twin.
 add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logreaders_cmds.c
     ${SOS_ROOT}/src/ssh/sftp_fs.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/files/rm_cwd.c
     ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/words.c
     ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/logfile_fat.c
-    ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c ${SOS_ROOT}/src/files/tail.c
+    ${SOS_ROOT}/src/files/untrusted.c ${SOS_ROOT}/src/files/tail.c
     ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
@@ -2963,17 +2651,8 @@ add_executable(test_byname_fs_plain test_byname_fs.c ${SOS_ROOT}/src/files/bynam
 target_include_directories(test_byname_fs_plain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_byname_fs_plain PRIVATE FS_MEM_ENTRIES=1024)
-target_compile_options(test_byname_fs_plain PRIVATE -USOS_HAVE_NATIVE -DSOS_HAVE_NATIVE=0)
+target_compile_options(test_byname_fs_plain PRIVATE -USOS_HAVE_NATIVE -DSOS_HAVE_NATIVE=0 -Wno-unused-function -Wno-unused-variable)
 add_test(NAME byname_fs_plain COMMAND test_byname_fs_plain)
-# The same in a build without Lua.
-add_executable(test_byname_fs_no_lua test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c
-    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
-    ${FS_MEM_SRC})
-target_include_directories(test_byname_fs_no_lua PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_compile_definitions(test_byname_fs_no_lua PRIVATE FS_MEM_ENTRIES=1024)
-target_compile_options(test_byname_fs_no_lua PRIVATE -USOS_HAVE_LUA -DSOS_HAVE_LUA=0 -Wno-unused-function -Wno-unused-variable)
-add_test(NAME byname_fs_no_lua COMMAND test_byname_fs_no_lua)
 # src/files/samepath.c: a directory moved into itself (#492), a file onto itself, refused by mv,
 # cp and SFTP rename, through the file layer over its card in memory (FS_MEM_SRC) and over ext4
 # as its twin.
@@ -3439,67 +3118,6 @@ add_custom_target(updimg_seed_files DEPENDS ${updimg_made}/seed-signed)
 list(APPEND SOS_FUZZ_MADE_SEEDS updimg)
 sos_fuzz(updimg ${SOS_ROOT}/src/core/updimg.c ${SOS_ROOT}/src/core/bootkey.c)
 sos_fuzz(terminal ${SOS_ROOT}/src/shell/keys.c ${SOS_ROOT}/src/shell/termtext.c)
-if (TARGET lua_host)                                # sos.json.decode: what HTTPS servers send
-    sos_fuzz(json ${SOS_ROOT}/src/lua/lua_json.c)
-    target_link_libraries(replay_json PRIVATE lua_host)
-    if (SOS_FUZZ)
-        target_link_libraries(fuzz_json PRIVATE lua_host)
-    endif()
-    sos_fuzz(lua_la ${SOS_ROOT}/src/lua/lua_la.c)       # sos.la: every call a script can make
-    sos_fuzz_use(lua_la LINK lua_host)
-    if (TARGET wolfcrypt_host)
-        # Core 0's side of a script, against a core 1 that writes anything (tests/lua_service).
-        set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_run.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c
-            ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
-            ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
-            ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/shell/script_rights.c
-            
-            ${SOS_ROOT}/src/edit/script_screen_view.c ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
-            ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
-            ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
-            ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/lib/tlsf/tlsf.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/fake_core1.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/service_stubs.c
-            ${CMAKE_CURRENT_SOURCE_DIR}/stub_sdcard_gen.c ${FS_MEM_SRC})
-        sos_fuzz(lua_bridge ${LUA_SERVICE_SRC})
-        sos_fuzz_use(lua_bridge INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
-            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf LINK lua_host wolfcrypt_host)
-        # When a request is let go of, over the same service.
-        add_executable(test_script_requests test_script_requests.c ${LUA_SERVICE_SRC} ${SOS_ROOT}/src/core/psheap.c)
-        target_include_directories(test_script_requests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
-            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf ${SOS_ROOT}/src)
-        target_link_libraries(test_script_requests PRIVATE lua_host wolfcrypt_host)
-        add_test(NAME script_requests COMMAND test_script_requests)
-        # The same with the mailbox in statics, as on the Pico 2 W.
-        add_executable(test_script_requests_statics test_script_requests.c ${LUA_SERVICE_SRC} ${SOS_ROOT}/src/core/psheap.c)
-        target_include_directories(test_script_requests_statics PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
-            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf ${SOS_ROOT}/src)
-        target_compile_definitions(test_script_requests_statics PRIVATE SCRIPT_IN_PIECE=0)
-        target_link_libraries(test_script_requests_statics PRIVATE lua_host wolfcrypt_host)
-        add_test(NAME script_requests_statics COMMAND test_script_requests_statics)
-        # The boot after `sd adopt`, with the real adopt (owners.c) and gates (stage.c).
-        add_executable(test_boot_adopted test_boot_adopted.c ${LUA_SERVICE_SRC} ${SOS_ROOT}/src/core/psheap.c
-            ${SOS_ROOT}/src/files/owners.c ${SOS_ROOT}/src/files/stage.c)
-        target_include_directories(test_boot_adopted PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_service/include
-            ${CMAKE_CURRENT_SOURCE_DIR} ${SOS_ROOT}/lib/tlsf ${SOS_ROOT}/src)
-        target_link_libraries(test_boot_adopted PRIVATE lua_host wolfcrypt_host)
-        add_test(NAME boot_adopted COMMAND test_boot_adopted)
-        foreach (t replay_lua_bridge fuzz_lua_bridge test_script_requests test_script_requests_statics test_boot_adopted)
-            if (TARGET ${t})
-                target_compile_definitions(${t} PRIVATE LUA_ARENA=1 SOS_HAVE_LUA=1 SOS_HAVE_FILES=1 SOS_UPDATE_INSTALL=1 SOS_PSHEAP_RESET=1)
-            endif()
-        endforeach()
-    endif()
-endif()
-if (TARGET micropython_host)                        # any script: compiler, interpreter, modules
-    sos_fuzz(python)
-    sos_fuzz_use(python LINK micropython_host m Threads::Threads)
-    foreach(t replay_python fuzz_python)
-        if (TARGET ${t})
-            sos_add_python_sos(${t} micropython_host ${PY_NONE})
-        endif()
-    endforeach()
-endif()
 sos_fuzz(irc_msg ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_conf ${SOS_ROOT}/apps/irc/irc_conf.c ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
 sos_fuzz(irc_session ${SOS_ROOT}/apps/irc/irc_session.c ${SOS_ROOT}/apps/irc/irc_msg.c ${SOS_ROOT}/src/shell/termtext.c)
@@ -4091,8 +3709,8 @@ foreach(t ${sos_test_targets})
     endforeach()
 endforeach()
 
-# src/files/rm_cwd.c (linked with every files.c) asks for the other shells, scripts and the Lua
-# script: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
+# src/files/rm_cwd.c (linked with every files.c) asks for the other shells and programs
+# on core 1: none, in the programs without the shell core (stub_rm_cwd.c). Listed by name, so a
 # program that links files.c without either fails to build.
 foreach(t test_cred test_cmp test_find test_du test_gzip test_gzip_psram test_logreaders_cmds test_samepath
           test_sftp_fs test_sshd_authlog test_sshd_write_wait test_sshd_err
@@ -4214,7 +3832,6 @@ function(sos_ext4_twin t)
 endfunction()
 sos_ext4_twin(test_sums)
 sos_ext4_twin(test_certstore)
-sos_ext4_twin(test_script_hash)
 sos_ext4_twin(test_gzip)
 sos_ext4_twin(test_tar)
 sos_ext4_twin(test_unzip)
@@ -4351,10 +3968,6 @@ if (TARGET lwip_host)
 endif()
 if (TARGET test_tz_install)
     sos_ext4_twin(test_tz_install)
-endif()
-sos_ext4_twin(test_script_held)
-if (TARGET test_script_requests)
-    sos_ext4_twin(test_script_requests)
 endif()
 # The replace sweep (about 50 s) beside the rest (about 45 s).
 sos_ext4_twin(test_stage NO_TEST)

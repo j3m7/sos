@@ -109,7 +109,7 @@ nts: large correction (-134077265 s); the RTC was off
 ```
 
 The keys from that exchange serve that one sync and are then dropped, as after a first sync with
-no time. Only the system's own connection can relax dates: `fetch`, `http`, `sos.http`, programs and
+no time. Only the system's own connection can relax dates: `fetch`, `http`, programs and
 `tls roots add` always check them once the clock is set.
 
 **The floor.** No NTS sync may take the clock more than a day before the *floor*: the
@@ -350,8 +350,6 @@ Still UTC, and saying so:
 - **`tz = <name>`** in the provisioning file sets it when provisioning: `tools/provision.sh`
   looks the name up in the repository's `tz/zones.bundle`, so a new board shows local time
   before any card is in.
-- **Lua scripts** get local time from `os.date` and `os.time`, and UTC with a `!` before the format and
-  from `sos.time`; `sos.zone()` is the zone (see [Dates and the clock](lua.md#dates-and-the-clock)).
 
 The bundle holds each zone's current rule, not its history: local time is right from the
 release's date onwards, which is what a clock needs. It is built from IANA's signed tzdata

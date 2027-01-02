@@ -73,7 +73,7 @@ include(cmake/board.cmake)
 # combinations worth checking.
 include(cmake/features.cmake)
 
-# --- The libraries taken as submodules: wolfSSL, wolfSSH, Lua, zlib -----------------------------
+# --- The libraries taken as submodules: wolfSSL, wolfSSH, zlib (and Lua, for apps/lua) ------------
 # cmake/deps.cmake sets WOLFSSL_ROOT, WOLFSSH_ROOT, LUA_ROOT and ZLIB_ROOT: the submodules under
 # lib/ by default; a tree named in local.cmake (or with -D / CMakeUserPresets.json), which must
 # be at the commit this checkout pins; or, with SOS_DEPS_DIR, a tree outside the checkout that
@@ -131,41 +131,6 @@ target_link_libraries(no-OS-FatFS-SD-SDIO-SPI-RPi-Pico INTERFACE
     pico_stdlib
     cmsis_core
 )
-
-# Lua 5.5 (LUA_ROOT: cmake/deps.cmake, above), run on core 1 by src/lua/lua_core1.c.
-if (NOT EXISTS "${LUA_ROOT}/lua.h")
-    message(FATAL_ERROR "LUA_ROOT (${LUA_ROOT}) is empty or missing. "
-        "Run 'git submodule update --init', or set SOS_DEPS_DIR in local.cmake "
-        "(docs/development.md, \"Dependencies outside the repository\").")
-endif()
-# The core and the safe libraries only: no io, os or debug, and no linit.c (src/lua/lua_core1.c opens the
-# libraries itself). Three files are SOS's own: lstrlib.c is a copy with a stop check in the pattern
-# matcher (#483, src/lua/patches/lstrlib-tick.patch); src/lua/lua_package.c has what is used of loadlib.c;
-# and src/lua/lua_bytecode.c stands in for ldump.c and lundump.c, as SOS loads text only.
-include(cmake/lua-copies.cmake)
-sos_check_lua_copies()
-set(LUA_SOURCES)
-foreach(f lapi lcode lctype ldebug ldo lfunc lgc llex lmem lobject lopcodes lparser
-          lstate lstring ltable ltm lvm lzio
-          lauxlib lbaselib lcorolib lmathlib ltablib lutf8lib)
-    list(APPEND LUA_SOURCES ${LUA_ROOT}/${f}.c)
-endforeach()
-list(APPEND LUA_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lstrlib_sos.c)
-# Lua formats floats with snprintf("%.15g"), and "%.17g" when that doesn't read back as the same
-# number; the SDK's lightweight printf (which SOS's own code uses) prints doubles with ~10 digits
-# and trailing zeros, so Lua uses the C library's. sos.json.encode gets a number's text from Lua
-# (lua_numbertocstring), so it writes what tostring does.
-# It runs on a state of the script's own (src/lua/lua_fp.h, docs/design/lua-arena.md §5.3).
-set_source_files_properties(${LUA_SOURCES} PROPERTIES
-    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_port.h;-Dsnprintf=sos_lua_snprintf")
-# lcorolib.c's resume and close go through lua_core1.c, which keeps the running thread for the
-# stop check's tick (#1431, lua_port.h).
-set_source_files_properties(${LUA_ROOT}/lcorolib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_COROLIB)
-# lbaselib.c's dofile and loadfile, which lua_core1.c takes away, don't bring luaL_loadfilex() (lua_port.h).
-set_source_files_properties(${LUA_ROOT}/lbaselib.c PROPERTIES COMPILE_DEFINITIONS SOS_LUA_BASELIB)
-# The loops of ltablib.c check for a stop (src/lua/lua_libtick.h).
-set_property(SOURCE ${LUA_ROOT}/ltablib.c APPEND PROPERTY COMPILE_OPTIONS
-    "-include;${CMAKE_CURRENT_SOURCE_DIR}/src/lua/lua_libtick.h")
 
 # zlib (lib/zlib by default; cmake/zlib.cmake): gunzip and zcat (src/files/gz.c), gzip
 # (src/files/gzw.c).
@@ -411,7 +376,7 @@ set(SOS_SOURCES
     src/shell/options.c
     src/shell/pipe.c
     src/shell/words.c
-    src/shell/script_opts.c              # `lua`'s -p and -m, also cron's (every build: pure C)
+    src/shell/script_opts.c              # the options in a script's first line, and -m's sizes
     src/shell/cmdcheck.c
     src/shell/complete.c
     src/shell/console_hold.c
@@ -595,48 +560,6 @@ set(SOS_SOURCES_FILES
     src/tls/certcheck.c
 )
 # Each option's own files (cmake/features.cmake), added when it is on.
-set(SOS_SOURCES_LUA
-    src/script/script_host.c
-    src/script/script_run.c
-    src/script/script_net.c           # sos.wifi.scan, sos.net.resolve, sos.ping
-    src/lua/lua_core1.c
-    src/lua/lua_lang.c
-    src/script/script_http_ask.c
-    src/net/script_codec.c
-    src/lua/lua_complete.c
-    src/lua/lua_date.c
-    src/lua/lua_os.c
-    src/lua/lua_guard.c
-    src/script/script_hash.c
-    src/script/script_health.c
-    src/script/script_health_table.c
-    src/script/script_info.c
-    src/script/script_mem.c
-    src/script/script_runner.c
-    src/script/script_core1.c
-    src/lua/lua_info.c
-    src/lua/lua_input.c
-    src/lua/lua_screen.c
-    src/lua/lua_json.c
-    src/lua/lua_la.c            # sos.la
-    src/lua/lua_sandbox.c
-    src/lua/lua_libtick.c
-    src/lua/lua_package.c
-    src/lua/lua_bytecode.c
-    src/lua/lua_script.c
-    src/lua/lua_stdin.c
-    src/lua/lua_headers.c
-    src/lua/lua_mem.c
-    src/lua/lua_inttext.c
-    src/lua/lua_numeral.c
-    src/lua/lua_seed.c
-    src/lua/lua_repl.c
-)
-if (SOS_BOARD_FAMILY STREQUAL "plus2")
-    list(APPEND SOS_SOURCES_LUA src/lua/lua_fp.c src/lua/lua_fp_pool.c)
-else()
-    list(APPEND SOS_SOURCES_LUA src/lua/lua_fp_heap.c)
-endif()
 # HTTPD: the web server (docs/design/httpd.md).
 set(SOS_SOURCES_HTTPD
     src/httpd/http_req.c
@@ -682,6 +605,10 @@ set(SOS_SOURCES_NATIVE
     src/files/maystart.c
     src/net/progconn.c              # a program's connections (docs/design/program-net.md), and
     src/core/secrets.c              # `secret`, whose secrets it may have sent on them
+    src/net/script_codec.c          # ... and their base64
+    src/edit/taskscreen.c           # its full screen
+    src/edit/script_screen_view.c
+    src/files/openfiles.c           # its open files
     src/make/makefile.c             # `make`, which starts the compiler
     src/make/make.c
     src/make/make_fs.c
@@ -694,32 +621,11 @@ cmake_dependent_option(SOS_CODE_IN_FLASH "Programs' code is copied to flash and 
 if (SOS_CODE_IN_FLASH)
     list(APPEND SOS_SOURCES_NATIVE src/core/codearea.c src/core/codeuse.c src/core/codeflash.c src/native/codecopy.c src/shell/codecopy_cmd.c)
 endif()
-# PYTHON: MicroPython (docs/design/micropython.md). The interpreter and py_run.c are a library, below.
-set(SOS_SOURCES_PYTHON
-    src/python/py_core1.c
-    src/python/py_lang.c
-)
-if (NOT SOS_FEATURE_LUA)
-    list(APPEND SOS_SOURCES_NATIVE src/net/script_codec.c)
-endif()
-if (SOS_FEATURE_LUA OR SOS_FEATURE_NATIVE)       # the full screen of a script or a program
-    list(APPEND SOS_SOURCES src/edit/taskscreen.c src/edit/script_screen_view.c)
-endif()
-if (SOS_FEATURE_NATIVE OR SOS_FEATURE_PYTHON OR (SOS_HAVE_FILES AND SOS_FEATURE_LUA))
-    list(APPEND SOS_SOURCES src/files/openfiles.c)       # a program's or a script's open files
-endif()
 if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES_WIREGUARD src/net/wg_card.c)
 endif()
 if (SOS_HAVE_FILES)
     list(APPEND SOS_SOURCES ${SOS_SOURCES_FILES})
-    if (SOS_FEATURE_LUA)
-        list(APPEND SOS_SOURCES src/script/script_held.c     # a script's open file or directory
-            src/lua/lua_file.c src/lua/lua_lfs.c)
-    endif()
-    if (SOS_FEATURE_LUA OR SOS_FEATURE_PYTHON)
-        list(APPEND SOS_SOURCES src/script/script_files.c)   # the files a script keeps open
-    endif()
     if (SOS_SLOTS)          # `update install`, `keep`, `back` and an installed image's trial
         list(APPEND SOS_SOURCES src/shell/update_install.c
             src/core/updwrite.c src/core/updback.c src/core/updrun.c
@@ -734,8 +640,7 @@ foreach(f ${SOS_FEATURES})
     endif()
 endforeach()
 # The box on core 1 (docs/design/script-box.md, docs/design/native.md): the switch into code without
-# privilege and back, its checks, and the runner of a script's interpreter. Every Plus 2 W image:
-# there a script runs in no other way. The Pico 2 W has no memory protection for it and none of this.
+# privilege and back, its checks, and its memory. Every Plus 2 W image. The Pico 2 W has no memory protection for it and none of this.
 if (SOS_BOARD_FAMILY STREQUAL "plus2")
     list(APPEND SOS_SOURCES
         src/core/core1_box.c
@@ -783,11 +688,8 @@ if (SOS_HAVE_FILES)
     set_property(SOURCE src/ssh/sftp_wolf.c APPEND PROPERTY COMPILE_DEFINITIONS
         SOS_WOLFSFTP_C="${SOS_WOLFSFTP_C}")
 endif()
-if (SOS_FEATURE_LUA)
-    target_sources(sos PRIVATE ${LUA_SOURCES})
-endif()
 # wolfSSL's Thumb-2 AES (see above), linked last. Where its code lands in flash matters: listed
-# before the Lua sources, encrypted SD card reads ran 16% slower (841 vs 1000 KB/s), from code
+# before Lua's sources, which were in the image then, encrypted SD card reads ran 16% slower (841 vs 1000 KB/s), from code
 # competing for the same XIP cache lines. Re-measure with `sd test` after moving it.
 target_sources(sos PRIVATE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC})
 
@@ -799,8 +701,6 @@ target_sources(sos PRIVATE ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC})
 include(cmake/warnings.cmake)
 set(SOS_FIRMWARE_WARNINGS ${SOS_WARNINGS} -Wstack-usage=1536)
 set_source_files_properties(${SOS_SOURCES} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS}")
-# sos.la repeats a Lua expression's arithmetic exactly: no multiply-add fused into one rounding.
-set_property(SOURCE src/lua/lua_la.c APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
 # The copied pico-sshd files come in through the sos-ssh and sos-ringbuffer interface libraries,
 # not SOS_SOURCES. The property is per source file, so it holds whichever features link them.
 set_source_files_properties(
@@ -834,7 +734,6 @@ endif()
 
 target_include_directories(sos PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src             # "subsystem/header.h"
-    ${LUA_ROOT}
     ${CMAKE_CURRENT_SOURCE_DIR}/config          # lwipopts.h, user_settings.h
     ${CMAKE_CURRENT_BINARY_DIR}/generated       # sos_config.h, sos_bundle_hashes.h
 )
@@ -953,16 +852,6 @@ endif()
 if (SOS_HAVE_FILES)
     target_link_options(sos PRIVATE -Wl,--wrap=localtime_r -Wl,--wrap=mktime)
 endif()
-# The C library's allocator and errno, for the float conversions Lua makes on core 1 with a state of
-# its own (src/lua/lua_fp.h); every other call goes on to the library.
-if (SOS_FEATURE_LUA)
-    foreach(sym _malloc_r _calloc_r _realloc_r _free_r)
-        target_link_options(sos PRIVATE -Wl,--wrap=${sym})
-    endforeach()
-    if (SOS_BOARD_FAMILY STREQUAL "plus2")
-        target_link_options(sos PRIVATE -Wl,--wrap=__errno)
-    endif()
-endif()
 # Every flash_range_program() goes through core/flashop.c, which refuses a source outside RAM
 # (a source in flash locks the chip up mid-write; #421).
 target_link_options(sos PRIVATE -Wl,--wrap=flash_range_program)
@@ -1011,24 +900,9 @@ endif()
 # lwIP's init.c and tcp_in.c with SOS's patches (src/net/patches; the reasons are in each)
 include(cmake/lwip_patch.cmake)
 sos_lwip_patched()
-# The core 1 runner (src/core/core1.c), built whatever runs on core 1: Lua, the card jobs, `psram
+# The core 1 runner (src/core/core1.c), built whatever runs on core 1: programs, the card jobs, `psram
 # test`. Also makes malloc mutex-protected, which a task on core 1 needs.
 target_link_libraries(sos pico_multicore)
-if (SOS_FEATURE_PYTHON)
-    include(cmake/micropython.cmake)
-    sos_add_micropython(micropython)
-    sos_add_python_sos(sos micropython)
-    set(SOS_PYTHON_GLUE src/python/py_sos.c src/python/py_files.c src/python/py_io.c)
-    list(TRANSFORM SOS_PYTHON_GLUE PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
-    foreach(f ${SOS_PYTHON_GLUE})           # the warnings first: the file's own options turn two of them off
-        get_source_file_property(own ${f} COMPILE_OPTIONS)
-        set_source_files_properties(${f} PROPERTIES COMPILE_OPTIONS "${SOS_FIRMWARE_WARNINGS};${own}")
-    endforeach()
-    # wipe_stack() clears 2 KB on purpose. These files run on a script's own stack of 32 KB.
-    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/python/py_files.c APPEND PROPERTY COMPILE_OPTIONS -Wstack-usage=2200)
-    target_link_libraries(sos micropython)
-endif()
-
 pico_set_program_name(sos "SOS")
 pico_set_program_description(sos "Small/Secure OS")
 
@@ -1356,7 +1230,7 @@ endif()
 # the SDK's own code (runtime, hardware drivers, stdio) stays unprotected, and so does
 # stackguard.c itself. Protected: SOS's sources, the copied pico-sshd, the test and burn-image
 # files, and the third-party code that takes input from outside: wolfSSL and wolfSSH (TLS, SSH,
-# SFTP, certificates), Lua (scripts), zlib (gzip, tar z), the SD card driver (the card), lwext4
+# SFTP, certificates), zlib (gzip, tar z), the SD card driver (the card), lwext4
 # and SOS's code over it (the card's ext4 structures), lwIP (every packet), the CYW43 driver (the
 # Wi-Fi chip's events) and TinyUSB (the USB host's requests). Also the PSRAM pool on the Plus 2 W
 # (core/psheap, its check, TLSF): SOS's own code, added apart from SOS_SOURCES. None of them runs
@@ -1386,12 +1260,10 @@ if (SOS_STACK_PROTECTOR)
         ${CMAKE_CURRENT_SOURCE_DIR}/src/ssh/pico-sshd/ringbuffer.c
         ${WOLFSSL_SRC} ${SOS_AES_ASM_SRC} ${SOS_CURVE25519_ASM_SRC}
         ${WOLFSSH_SRC}
-        ${LUA_SOURCES}
         ${ZLIB_SOURCES}
         ${SDCARD_SOURCES}
         ${LWEXT4_SOURCES} ${SOS_EXT4_BOARD_SOURCES}              # SOS_HAVE_FILES (#1405)
         ${SOS_PSRAM_SOURCES}                                    # the Plus 2 W (#1418)
-        ${SOS_PYTHON_GLUE}                                      # SOS_FEATURE_PYTHON
     )
     # lwIP, the CYW43 driver and TinyUSB come with the SDK (its lib/), as INTERFACE libraries:
     # their sources are read from the targets. Sources of a library this image doesn't build are
@@ -1532,17 +1404,14 @@ if (SOS_BOARD_FAMILY STREQUAL "plus2")
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/hot-code.cmake
         COMMENT "Checking that the hot code is in its groups"
         VERBATIM)
-    # What a script's task on core 1 may reach in RAM (docs/design/script-box.md §4).
+    # What a task on core 1 may reach in RAM (docs/design/script-box.md §4).
     set(script_objects "$<JOIN:$<TARGET_OBJECTS:sos>,\n>\n")
-    if (SOS_FEATURE_PYTHON)             # the interpreter is a library of its own
-        string(APPEND script_objects "$<JOIN:$<TARGET_OBJECTS:micropython>,\n>\n")
-    endif()
     file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt CONTENT "${script_objects}")
     add_custom_command(TARGET sos POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:sos> -DMAP=$<TARGET_FILE:sos>.map
                 -DOBJECTS=${CMAKE_CURRENT_BINARY_DIR}/sos-objects.txt "-DREMOVE=${sos_outputs}"
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/core1-reads.cmake
-        COMMENT "Checking what a script's task reaches in RAM"
+        COMMENT "Checking what a task on core 1 reaches in RAM"
         VERBATIM)
     # ... that its calls and waits run from RAM
     add_custom_command(TARGET sos POST_BUILD

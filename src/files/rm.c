@@ -46,9 +46,6 @@
 #include "files/sdcard.h"
 #include "files/walk.h"
 #include "fs/fs.h"
-#if SOS_HAVE_LUA
-#include "script/script_host.h"
-#endif
 #include "shell/options.h"
 #include "shell/script.h"
 

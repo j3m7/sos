@@ -24,7 +24,6 @@
 #include "ssh/ssh_cmd.h"
 #include "files/files.h"
 #include "files/sdcard.h"
-#include "script/script_host.h"
 #include "fs/fs.h"
 #include "ssh/sshd.h"
 #include "fs/fs.h"
@@ -148,28 +147,16 @@ fs_err_t sdcard_owners_user_added(uint16_t uid, const char *name) {
     return home_answer;
 }
 
-// What `user del` stops and hands to "nobody" (script_host.h, files.h): the running script's starter
+// What `user del` stops and hands to "nobody" (native.h, files.h): the running program's starter
 // here, and the uids it was asked about.
-static uint16_t lua_running_uid;
-static int lua_stopped_uid = -1, cred_removed_uid = -1;
-bool script_host_stop_user(uint16_t uid) {
-    if (!lua_running_uid || uid != lua_running_uid)
-        return false;
-    lua_stopped_uid = uid;
-    return true;
-}
 static uint16_t native_running_uid;
-static int native_stopped_uid = -1;
+static int native_stopped_uid = -1, cred_removed_uid = -1;
 bool native_stop_user(uint16_t uid);
 bool native_stop_user(uint16_t uid) {
     if (!native_running_uid || uid != native_running_uid)
         return false;
     native_stopped_uid = uid;
     return true;
-}
-// `group leave`'s word about a script that runs on (script_host.h, groups.md §6).
-bool script_host_user_running(uint16_t uid) {
-    return lua_running_uid && uid == lua_running_uid;
 }
 // What `user del` asks cron to remove (cron.h): the uids asked about, and what is "removed".
 static int cron_asked_uid = -1;
@@ -368,45 +355,42 @@ TEST(user_del_removes_a_user_and_the_keys_only_it_had) {
     CHECK_EQ(config.users[1].uid, 1002);
 }
 
-// Nothing of hers runs on (permissions.md §8): her `lua -b` script is stopped and her credential
-// record handed to "nobody"; bob's script is left alone, and a failed `user del` touches nothing.
-TEST(user_del_stops_her_script_and_hands_her_record_to_nobody) {
+// Nothing of hers runs on (permissions.md §8): her program is stopped and her credential
+// record handed to "nobody"; bob's is left alone, and a failed `user del` touches nothing.
+TEST(user_del_stops_her_program_and_hands_her_record_to_nobody) {
     fresh(true);
     run("user", "add alice");
     run("user", "add bob");
-    lua_running_uid = native_running_uid = 1001;    // bob's script and program run
-    lua_stopped_uid = native_stopped_uid = cred_removed_uid = -1;
+    native_running_uid = 1001;    // bob's program runs
+    native_stopped_uid = cred_removed_uid = -1;
     run("user", "del alice");
-    CHECK_EQ(lua_stopped_uid, -1);
     CHECK_EQ(native_stopped_uid, -1);
     CHECK_EQ(cred_removed_uid, 1000);
-    CHECK(!said("Lua script"));
+    CHECK(!said("native program"));
     run("user", "del nosuch");
     CHECK_EQ(cred_removed_uid, 1000);
     run("user", "del bob");
-    CHECK_EQ(lua_stopped_uid, 1001);
     CHECK_EQ(native_stopped_uid, 1001);
     CHECK_EQ(cred_removed_uid, 1001);
-    CHECK(said("stopping bob's Lua script"));
-    lua_running_uid = native_running_uid = 0;
+    CHECK(said("stopping bob's native program"));
+    native_running_uid = 0;
 }
 
-// `config reset` (permissions.md §8): before the users are erased every script of theirs is
+// `config reset` (permissions.md §8): before the users are erased every program of theirs is
 // stopped and every record handed to "nobody", so that no uid runs on under a new user; and a
 // `user add` that would take a uid with no record is refused (the board restarts first).
-TEST(config_reset_stops_every_script_and_records_and_a_reused_uid_is_refused) {
+TEST(config_reset_stops_every_program_and_records_and_a_reused_uid_is_refused) {
     fresh(true);
     run("user", "add alice");
     run("user", "add bob");
-    lua_running_uid = native_running_uid = 1001;    // bob's script and program run
-    lua_stopped_uid = native_stopped_uid = cred_removed_uid = -1;
+    native_running_uid = 1001;    // bob's program runs
+    native_stopped_uid = cred_removed_uid = -1;
     cred_removed_count = 0;
-    CHECK_EQ(user_reset_all(), 2);
-    CHECK_EQ(lua_stopped_uid, 1001);
+    CHECK_EQ(user_reset_all(), 1);
     CHECK_EQ(native_stopped_uid, 1001);
     CHECK_EQ(cred_removed_count, 2);                // alice's and bob's
-    lua_running_uid = native_running_uid = 0;
-    CHECK_EQ(user_reset_all(), 0);                  // no script now, the records go again
+    native_running_uid = 0;
+    CHECK_EQ(user_reset_all(), 0);                  // no program now, the records go again
     // After the reset the uids start over; the first one has no record in this run.
     config_defaults(&config);
     no_record_uid = 1000;
@@ -1179,36 +1163,6 @@ TEST(group_changes_are_root_only) {
     CHECK(strstr(out, "dev"));
 }
 
-// A change of groups counts at a runtime's next start; what runs keeps running (§6): `group leave`
-// tells root when a user it takes out has a script running, and a join or another user's script
-// says nothing.
-TEST(group_leave_says_a_script_runs_on) {
-    group_state();
-    run("group", "join dev bob");
-    forget();
-    lua_running_uid = 1001;                                 // bob's script runs
-    run("group", "leave dev alice");
-    CHECK(said("alice left dev") && !said("still has a script running"));
-    run("group", "leave dev bob");
-    CHECK_EQ(failed, 0);
-    CHECK(said("bob left dev"));
-    CHECK(said("bob still has a script running (ps, kill)"));
-    forget();
-    run("group", "join dev bob");                           // a join: nothing to say
-    CHECK(said("bob joined dev") && !said("still has a script running"));
-    run("group", "join dev alice");
-    forget();
-    run("group", "leave dev alice bob");                    // several: the ones with a script
-    CHECK(said("alice,bob left dev"));
-    CHECK(said("bob still has a script running (ps, kill)"));
-    CHECK(!said("alice still has"));
-    forget();
-    lua_running_uid = 0;                                    // none: nothing
-    run("group", "join dev alice bob");
-    run("group", "leave dev alice bob");
-    CHECK(!said("still has a script running"));
-}
-
 TEST(group_join_and_leave) {
     group_state();
     run("user", "add carol");
@@ -1390,7 +1344,7 @@ TEST_MAIN(
     RUN(user_del_removes_a_user_and_the_keys_only_it_had);
     RUN(user_del_removes_her_scheduled_entries);
     RUN(users_stay_as_they_are_on_trial); RUN(user_del_the_last_key_warns);
-    RUN(user_del_stops_her_script_and_hands_her_record_to_nobody);
+    RUN(user_del_stops_her_program_and_hands_her_record_to_nobody);
     RUN(user_del_refuses_root_and_strangers);
     RUN(key_list_shows_users);
     RUN(key_add_with_a_line);
@@ -1416,12 +1370,11 @@ TEST_MAIN(
     RUN(group_usage);
     RUN(group_changes_are_root_only);
     RUN(group_join_and_leave);
-    RUN(group_leave_says_a_script_runs_on);
     RUN(group_del_removes_the_group_and_keeps_the_files);
     RUN(user_del_takes_the_user_out_of_every_group);
     RUN(user_shows_each_users_groups);
     RUN(id_shows_the_uid_the_gid_and_the_groups);
     RUN(whoami_and_groups_print_names);
     RUN(user_del_with_a_shared_key);
-    RUN(config_reset_stops_every_script_and_records_and_a_reused_uid_is_refused);
+    RUN(config_reset_stops_every_program_and_records_and_a_reused_uid_is_refused);
 )

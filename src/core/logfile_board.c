@@ -3,7 +3,7 @@
 //
 // The log files' platform side (core/logfile.h): the SD card through the file layer, the clock,
 // and the boot marker's text. Everything runs on core 0, in the main loop, like every other user
-// of the card (the shell, SFTP, Lua's requests), so the card is never used from two places at once.
+// of the card (the shell, SFTP, programs' calls), so the card is never used from two places at once.
 
 #include "core/logfile.h"
 #include "core/logfile_fat.h"

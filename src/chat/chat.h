@@ -20,7 +20,7 @@
 // taken (the heap's reserve, core/heaptag.h), wall, chat and sos.wall refuse. The peer table
 // stays static: every login is registered in it, and `who` must never fail for memory.
 // Lifetime: pointers into the ring exist only inside chat.c's own calls, never across them.
-// Callers (shells, SSH sessions, jobs, the Lua host) hold peers and copies, never a message,
+// Callers (shells, SSH sessions, jobs) hold peers and copies, never a message,
 // and chat.c runs on core 0's main loop only, so chat_poll() frees it with none outstanding.
 
 #ifndef SOS_CHAT_H
@@ -88,7 +88,7 @@ const char *chat_name(const shell_t *sh);
 #define CHAT_WHO_MAX (CHAT_NAME_MAX + 8)
 void chat_who(const shell_t *sh, char *out, size_t len);
 
-// A wall from something that isn't a shell (a Lua script): `name` is shown as the sender. It's
+// A wall from something that isn't a shell: `name` is shown as the sender. It's
 // posted at once or not at all: -1 if the ring is full of messages someone hasn't had yet (try
 // again shortly), -2 if there's no memory for the ring (chat_poll()), else the number of shells
 // it goes to (0: nobody is logged in; nothing posted).

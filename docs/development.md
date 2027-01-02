@@ -114,7 +114,7 @@ PASS  just lint
 PASS  clang-tidy (changed sources)
 PASS  Fortify build
 PASS  fuzz programs build (clang)
-PASS  features-fast (full lua-release plus2w full-test release minsize plus2w-release pico2w-none)
+PASS  features-fast (full plus2w full-test release minsize plus2w-release pico2w-none)
 
 pr-ready: ready
 ```
@@ -554,8 +554,8 @@ tools/board/lock.sh release --who NAME
 
 - **Over SSH:** `version`, `uptime`, `glitch`, `health` (any FAIL fails the step), `mem`,
   `net`, `temp`, `clocks`, `power`, `timectl`, `timectl zone`, `tls roots`, `wifi`, two pings (one by name),
-  `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and Lua (`sos.hash`,
-  `sos.http`).
+  `sd`, `dmesg`, `log`, `who`, `help`, `man`, an HTTPS request, and one to a site that
+  isn't trusted.
 - **In `/smoke`:** a file round trip: write and hash, `fetch`, gzip (the decompressed hash must
   match), tar, and SFTP up and back (256 KB, hashed on both sides). `/smoke` is removed at the
   end.
@@ -567,9 +567,8 @@ tools/board/lock.sh release --who NAME
   console.
 - **Modules** (`tools/board/smoke.d/`), one per feature, each from its feature-review section:
   `pipes` (section 9: grep, head, tail, tee, `>`, errors kept out of a pipe, gzip in a pipe,
-  the pager) and `lua` (section 15: JSON, `require`, `sos.http` redirects and an untrusted
-  site, `sos.hashfile`, `sos.stdin`, a background script, Ctrl-C). Each runs over SSH in a
-  directory of its own (`/smoke-pipes`, `/smoke-lua`), removed at the end.
+  the pager) and `jobs` (section 2), among others. Each runs over SSH in a
+  directory of its own (`/smoke-pipes`), removed at the end.
 - **Right after a boot or a flash**, a background health check that a step reads (`card`,
   `load`) hasn't run yet: its first run is up to 2 minutes after boot. The step reads `health`
   again every 5 s until the check has run, for up to 3 minutes (`boardio.health_row()`), then
@@ -584,7 +583,7 @@ card mounted` and that the `card` health check is a SKIP. A module needs the car
 card-less run): `load` and `jobs` do. `--only` naming a module that needs the card, with
 `--no-card`, is refused.
 
-`--only pipes,lua` runs only those modules (`core` names the steps above). A PR that adds or
+`--only pipes,jobs` runs only those modules (`core` names the steps above). A PR that adds or
 changes a feature adds or extends its module, instead of a scratch script for its board run:
 
 ```python
@@ -631,7 +630,6 @@ One build of a change against one of main says little about speed, because the o
 | `system` | once the board has been up 200 s, then a minute apart: heap in use, largest free block, core 0's load, the main loop's pass; at the end of the run, heap and peak stack; the image's size (`--image`) | no |
 | `ssh` | key exchange (`ssh-keyscan`), a login, a command's round trip, a keystroke's echo (median, 90th percentile), `cat` to the terminal | `ssh.output` only |
 | `net` | the board answering a ping, a small page over HTTPS (`fetch`), downloads over HTTPS and plain HTTP into a pipe and to a file | to a file only |
-| `lua` | start, an arithmetic loop, strings, floating point, `math.sin`, tables, calls, `sos.hash`, `print` | no |
 | `sftp` | upload and download of the big file; 1 KB files up, listed, removed | yes |
 | `fs` | `sd test` (console), `wc` (a plain read), `cp`, `gzip`, `zcat`, an `sh` script writing 100 small files | yes |
 | `hash` | `sha256sum`, `sha1sum`, `sha512sum` of the big file | yes |
@@ -758,8 +756,8 @@ threshold. The percent is the figure's own change: for a time, `-20 %` is better
 `+20 %` is. A figure only the newer run has is `new`; one a run left out says which run has it
 and why the other doesn't. It notes runs made on different boards or with different options.
 
-**A slower processor figure (`lua.*`, `hash.*`) between two builds may be only where the linker put the code**: up to a third
-for `lua.string` on a Pico 2 W with nothing changed in what it runs. Before calling a change slow, measure it with the hot
+**A slower processor figure (`hash.*`) between two builds may be only where the linker put the code**: up to a third
+on a Pico 2 W, measured with Lua's strings when it was in the firmware, with nothing changed in what it runs. Before calling a change slow, measure it with the hot
 code at equal positions ([code-placement.md](design/code-placement.md) §4).
 
 `--quick` (one sample, small files, no reboot, idle wait; about a minute) and `--only
@@ -955,8 +953,7 @@ at boot since #1119; this option adds the command only. Root's, on the console o
 Every figure is one line starting with its measurement's name (`m1 `, `m2 `, ...). A stop
 condition of the design prints `<m>: STOP: <why>`, and a failure of the tool's own (no memory,
 core 1 didn't start) `<m>: ABORT: <why>`; either ends the run, failing the command. Core 1 must
-be parked (30 s after the last Lua script); a test keeps it for the whole run, and meanwhile `lua`
-refuses to start a script.
+be parked (30 s after the last task); a test keeps it for the whole run, and meanwhile no program starts.
 
 M3 runs once per boot (reboot to run it again). Each run erases the history sector and both copies
 of the system record about 60 times (60 saves of the same values), against the flash's 100,000 cycles per sector. It also:
@@ -982,7 +979,7 @@ runner, its ticks, the time to clear its arena. `core1 arena <bytes>` sets where
 the next arenas in PSRAM start (`core1_mem.h`). `core1 aside sram` keeps the large part of a
 program's record in SRAM from the next start on, `core1 aside psram` as it is otherwise, to compare.
 `core1 places` lists the memory of what runs, a line for each part (`<ID> <part> <start> <end>`, the
-ID as in `ps`), for tools/board/beside.py. `core1 user <program>` runs one small program in that box
+ID as in `ps`), . `core1 user <program>` runs one small program in that box
 and prints `OK` when it ended as it must, `core1 user list` names them: the box's own checks, and
 the ways out of it, `core1 box`'s where the two boxes agree. They provoke faults on core 1 on
 purpose too, each of which the `core1` health check counts until the next boot.
@@ -1035,7 +1032,7 @@ as `crash` does. Every write before N is on the card; N and the later writes are
 Nothing is logged before the reset, since the log files are on that card. Unwritten log
 lines are lost, as in a power cut. The next boot says
 `last reset: test reset: 'sd fault reboot' fired before card write N` (in `uptime` and the
-log). As after a crash, `/var/lua/autorun.lua` isn't started on that boot. Nothing stays armed across
+log). Nothing stays armed across
 the reset.
 
 What a real power cut can do and this can't: lose the write the card was still programming,
@@ -1224,37 +1221,12 @@ The boot log's `stack guard: the TRNG gave no bits at boot` warning, and a `trng
 WARN `stack guard seeded without the TRNG at boot; TRNG now passes`, mean the guard came from the
 fallback; on a healthy board neither appears.
 
-To check the record on core 1, run the same overrun from Lua, which runs on core 1 (the image
-needs Lua): `lua -e 'sos.crash_canary()'` (test builds only). The boot log then says `on core 1`,
-and `sp` is inside Lua's stack. On a Pico Plus 2 W there is no reset: core 1's memory protection
-is on, so only the script ends (`lua: lua -e stopped: stack smashing detected at 0x...`).
-
 `crash rcp` and `crash core1 rcp` make a check of the redundancy coprocessor fail, on core 0 and on core 1
 ([fault record](../src/core/README.md#fault-record-faultc)). The board resets at once, not after the
 watchdog's 8 s, and the boot log says `last reset: redundancy coprocessor fault (RCP/NMI), core 0 at 0x...,
-core 1 at ?`. Core 1 has an address if it had a task in the last 30 s (run `lua -e 'x = 1'` first). A program can't do it: the coprocessor is closed to it, and `core1 box` tries.
+core 1 at ?`. Core 1 has an address if it had a task in the last 30 s (run `sd check` first). A program can't do it: the coprocessor is closed to it, and `core1 box` tries.
 `crash flash-off` and `crash flash-off rcp` do a bad read and that check on core 0 while the flash can't be read,
 as in the middle of an erase: the record and the reset must not need it. Nothing is erased or written.
-
-`sos.fault(how)` (test builds, Pico Plus 2 W) does what that protection must refuse or contain
-([lua-arena.md](design/lua-arena.md) §5.5 to §5.7). `how` is one of:
-
-- `bss`, `block`, `stack`, `arena`, `end`: write outside the script's memory (core 0's statics, below its
-  block, past core 1's stack, below and past the arena; `arena` needs one in PSRAM, not `lua -s`);
-- `code`: run data; `overflow`: use up core 1's stack; `panic`, `assert`, `canary`, `undefined`: what
-  the names say;
-- `hang`: loop in C, so that Ctrl-C or `kill` has to cut it off after 10 s;
-- `irq`: fault in an interrupt handler, which **resets the board**;
-- `flash`: fault while core 0 waits for core 1 before the next flash write (any saved setting makes one,
-  within 20 s): the write must still succeed, about a second late (with no write in
-  that time it returns false);
-- `read`: read all of core 0's memory, which is allowed: returns true.
-
-Each but `read`, `hang` and `irq` ends the script with a message, logs two error lines, and leaves the
-`core1` health check at WARN until the next boot. A write that gets through returns false.
-
-A reset within 3 minutes of a boot at 200 or 218 MHz is a failed trial of that clock, and the board
-goes back to 150 MHz (`man clocks`): wait those out before `sos.fault("irq")`.
 
 The address is just after the failed check (the `bl __stack_chk_fail` at the end of the function
 that overran; the address minus 4 is that call). To name the function, with the image's ELF:
@@ -1825,51 +1797,12 @@ encoding, charset, HTML, safe step) is compared whole vs pieces. It aborts unles
 
 `FMM_DEBUG=1` prints the parts.
 
-`lua_la` calls `sos.la` (`src/lua/lua_la.c`) as any script can. The input is a program over eight
-slots: it makes tables, `floats` vectors and matrices, puts one inside another, drops them, and
-calls every function with them, so rows are short, shared, missing or of mixed kinds, one object
-is several arguments, and sizes and ranges reach the integers' ends. The sanitizers are the
-check: the results' bits are `test_lua_la`'s. `FLA_DEBUG=1` prints each operation and its error.
-
-`lua_bridge` runs core 0's side of a script (`src/script/script_host.c` and what it is made of) against a
-core 1 that writes anything, at any moment, into what the two share: requests, payloads, the output
-and its index, and bytes that change while core 0 works. `tests/lua_service/` has that core 1 (`fake_core1.c`, the
-only code there that writes the shared state) and stand-ins for the shell, HTTP and the rest. The
-input also drives the shell, the main loop, the card and the clock. It aborts unless a script that
-is over is collected, with nothing of it still held: memory, files, HTTP, a question, the screen.
-
 `taskscreen` is a program's full screen (`src/edit/taskscreen.c` with the real host, frame driver and terminal
 side) against a program that asks for anything: draws of any bytes, some changing while core 0 reads them,
 requests of any number and size, its end at any moment, with any keys and sizes of the terminal, a slow
 channel and memory that runs out. A model terminal reads what comes out. It aborts on a control or a sequence that
 SOS doesn't send, on a row wider than the screen, on an answer that breaks `edit/taskscreen_abi.h`'s promise,
 and if anything is kept after the end.
-
-`python` runs any Python script through the real MicroPython with SOS's configuration
-(`src/python/py_run.c`): the lexer, the compiler, the interpreter and its modules, `json` and `re`
-among them. The heap is 16 to 128 KB, the C stack has a limit as on core 1, and the input's first two
-bytes also choose a collection at almost every allocation, or a stop (`KeyboardInterrupt` or an
-abort) at some moment. The sanitizers and MicroPython's asserts are the check. MicroPython's heap
-is one block to them, so under ASan its collector marks what is free or past an object's size
-(`lib/micropython/SOS-CHANGES.md`). The input is the script's text, where half the mutations put in or
-repeat words and lines of Python, or (bit 5 of the first byte) bytes that choose statements over eight
-shared variables. In that form objects' own methods change containers while C code is using them, which
-is where most of MicroPython's bugs found so far were: on the release as it was, 85 of 1,000 random
-programs failed, while six minutes of text found none.
-`FPY_DEBUG=1` prints a script's output. **An input that shows a bug in MicroPython itself isn't
-committed** before the user has decided: ask first.
-The board's sizes are 32 bits, so after a change to `lib/micropython` run the test and this fuzzer
-that way too; both then use the limits of 32 bits. It needs the 32-bit C library (on Arch
-`lib32-glibc` and `lib32-gcc-libs`; on Debian and Ubuntu probably `gcc-multilib`, not tried). Neither
-`just test` nor CI does this: they need no such package.
-
-```sh
-tools/build-dir.sh build-fuzz32
-cmake -G Ninja -S tests -B build-fuzz32 -DCMAKE_C_COMPILER=clang -DSOS_FUZZ=ON \
-      -DCMAKE_C_FLAGS=-m32 -DCMAKE_ASM_FLAGS=-m32 -DCMAKE_EXE_LINKER_FLAGS=-m32
-cmake --build build-fuzz32 --target test_py_run replay_python fuzz_python
-build-fuzz32/test_py_run && build-fuzz32/fuzz_python -max_total_time=600 -max_len=2048 <corpus copy>
-```
 
 ```sh
 just fuzz nts_ntp 300        # five minutes; needs clang

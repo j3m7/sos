@@ -8,8 +8,8 @@
 // clock and the wait are the caller's (main.c gives the SDK's), so the logic is host tested
 // (tests/test_loopwake.c).
 //
-// The wake sources: core 1 (WAKE_CORE1: a Lua request, its output, a prompt line or a script
-// ending, lua_core1.c); console input and the USB link (WAKE_CONSOLE, main.c); SSH input and
+// The wake sources: core 1 (WAKE_CORE1: a program's call, its output or its
+// end, native/); console input and the USB link (WAKE_CONSOLE, main.c); SSH input and
 // room (WAKE_SSH_IN and WAKE_SSH_ROOM for a logged-in shell, WAKE_SSH_SFTP, WAKE_SSH_PRE before
 // the login, pico-sshd/server.c); the network (WAKE_NET: TLS, NTS, SNTP, DNS, ping, the Wi-Fi
 // scan and link); the loop's own work (WAKE_LOOP: a ring drained, held output shown or freed, a
@@ -26,7 +26,7 @@
 #define LOOP_SLEEP_MAX_US 100000u
 
 // Wake classes (§3.3, decision 2): one bit each.
-#define WAKE_CORE1 (1u << 0)            // core 1 handed core 0 something (lua_core1.c)
+#define WAKE_CORE1 (1u << 0)            // core 1 handed core 0 something
 #define WAKE_CONSOLE (1u << 1)          // console input, USB or UART (main.c)
 // SSH from a connection not logged in yet: accepted, data in, lost. Passes it wakes are at least
 // LOOP_GAP_US apart, so a peer that hasn't logged in can't keep core 0 busy (decision 5).

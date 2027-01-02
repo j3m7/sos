@@ -112,11 +112,11 @@ static __attribute__((noinline)) size_t list(void *ctx, const char *dir, const c
 
 // Does this firmware have what runs a `kind`?
 static bool in_build(byname_kind_t kind) {
-    return kind == BYNAME_LUA ? SOS_HAVE_LUA : kind == BYNAME_NATIVE ? SOS_HAVE_NATIVE : true;
+    return kind == BYNAME_LUA ? false : kind == BYNAME_NATIVE ? SOS_HAVE_NATIVE : true;
 }
 
 // May the file run as `kind` says: read and execute for the credential the run tests (may_run() in
-// script_host.c, script_fs.c; start() in native/run_host.c). The caller's. A small handle, in SRAM as head()'s.
+// script_fs.c; start() in native/run_host.c). The caller's. A small handle, in SRAM as head()'s.
 static bool may_exec(void *ctx, const char *path, byname_kind_t kind) {
     const lookup_t *l = ctx;
     if (!in_build(kind))
@@ -147,14 +147,13 @@ static bool native_may(const lookup_t *l, const char *path, fs_err_t *err) {
 #endif
 }
 
-// The gate of what runs a `kind` (docs/design/groups.md §5), as a start tests it (start_job() in
-// script_host.c, start_refusal() in native/run_host.c): the caller's credential is the starter's, a shell with no channel
+// The gate of what runs a `kind` (docs/design/groups.md §5), as a start tests it (start_refusal() in native/run_host.c): the caller's credential is the starter's, a shell with no channel
 // being nobody. NULL if it may be started, else why, for `which`'s "not allowed: ...".
 static const char *gate(void *ctx, byname_kind_t kind, const char *path) {
     lookup_t *l = ctx;
     if (kind == BYNAME_NATIVE && !SOS_HAVE_NATIVE)
         return "not in this firmware";
-    if (kind == BYNAME_LUA && !SOS_HAVE_LUA)
+    if (kind == BYNAME_LUA)
         return NO_LUA;
     const char *name = byname_runner(kind);
     const stage_gate_t *g = stage_gate_find(name);
@@ -244,8 +243,8 @@ __attribute__((noinline)) bool shell_byname_which(shell_t *sh, const char *word,
     return byname_which(word, search_user(&l), &card, &l, out, size);
 }
 
-// Is `word` an app (Lua's or a native program) the caller's shell would run by that name: Tab then completes file names
-// after it, as after `lua`. The path is in the scratch block, not on the stack: Tab is in the
+// Is `word` a program the caller's shell would run by that name: Tab then completes file names
+// after it. The path is in the scratch block, not on the stack: Tab is in the
 // console's input path.
 __attribute__((noinline)) bool shell_byname_app(shell_t *sh, const char *word) {
     if (!sh || !word || no_card() || (!strchr(word, '/') && !byname_name_ok(word)))

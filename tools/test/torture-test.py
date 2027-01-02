@@ -79,18 +79,16 @@ class Board:
         self.big_s = 1.5                    # seconds a large job takes
         self.runs = set()                   # files marked to run
         self.core1_id = 104                 # its number in `ps`
-        self.core1 = None                   # the script on core 1: [user, path, args, its end, in the background]
+        self.core1 = None                   # the program on core 1: [user, path, args, its end, in the background]
         self.kept = [None, None]            # detached shells
         self.cron, self.cron_at, self.cron_most = {}, clock.now() // 60, 4
-        self.lua_kb = 1 << 20               # a script gets no more than this
-        self.lua_why = None                 # why an entry's Lua script doesn't start
+        self.entry_why = None               # why an entry's script is refused
         self.in_use = 0                     # this many looks at an entry's file find it open
         self.cron_wrong = None              # what one run of an entry writes instead of its line
         self.polls = None                   # a test image's `load polls`: us of the longest pass
         self.mute = False                   # messages between the sessions aren't shown
         self.left_open = []                 # full-screen programs whose connection was dropped
         self.nodrop = False                 # detached shells aren't kept
-        self.nostop = False                 # `kill` does nothing
         self.edit_wrong = False             # `edit` saves something else
 
     # sessions, and the rule about failed connections (server.c)
@@ -143,7 +141,7 @@ class Board:
                 if sftp and self.sftp:
                     self.transfers.remove(user)
 
-    # what goes on by itself: cron's minute (src/cron/cron.c), a script's end (src/script/)
+    # what goes on by itself: cron's minute (src/cron/cron.c), a program's end
     def tick(self):
         with self.lock:
             minute = self.clock.now() // 60
@@ -153,25 +151,15 @@ class Board:
                     if e["every"] == "1m":
                         self.scheduled(e)
             c = self.core1
-            if c and c[4] and c[1].endswith("follow.lua"):
-                source, out, last = c[2]
-                data = self.files.get(source, b"")
-                if data.endswith(last.encode() + b"\n"):
-                    self.put(out, f"{hashlib.sha256(data).hexdigest()} {len(data)}\n".encode())
-                    self.core1 = None
-            elif c and self.clock.now() > c[3]:
+            if c and self.clock.now() > c[3]:
                 self.core1 = None
 
     def scheduled(self, e):
         w, e["last"] = e["what"].split(), "ok"
-        if w[0] == "lua":
-            why = self.lua_why or self.core1 and "a script is already running (one at a time; see 'ps')"
-            if why:
-                e["last"], log = "refused", f"/home/{e['user']}/cron.log"
-                n = next(n for n, x in self.cron.items() if x is e)
-                self.files[log] = self.files.get(log, b"") + f"2026-12-24 12:00:00 cron {n}: refused: {why}\n".encode()
-            else:
-                self.put(w[1] + ".txt", self.files.get(w[1] + ".txt", b"") + b"tick\n")
+        if w[0] == "sh" and self.entry_why:
+            e["last"], log = "refused", f"/home/{e['user']}/cron.log"
+            n = next(n for n, x in self.cron.items() if x is e)
+            self.files[log] = self.files.get(log, b"") + f"2026-12-24 12:00:00 cron {n}: refused: {self.entry_why}\n".encode()
         else:
             sh = Shell.__new__(Shell)
             sh.b, sh.user, sh.bg = self, e["user"], {}
@@ -414,43 +402,8 @@ class Shell:
         if not b.core1 or args != [str(b.core1_id)]:
             return f"kill: no program {args[0]} ('ps')".encode()
         path = " ".join([b.core1[1], *b.core1[2]])
-        if not b.nostop:
-            b.core1 = None
-        return f"stopping {b.core1_id} {path}".encode()
-
-    def do_lua(self, args):
-        """Runs without the board's lock held while it takes its time."""
-        b, limit, bg = self.b, 2048, False
-        if args[0] == "-m":
-            limit, args = int(args[1][:-1]), args[2:]
-        if args[0] == "-b":
-            bg, args = True, args[1:]
-        path, args = args[0], args[1:]
-        if b.core1:
-            return b"lua: a script is already running (one at a time; see 'ps')"
-        if path != "-e" and path not in b.runs:
-            return f"lua: {path}: not marked to run: chmod +x".encode()
-        b.core1_id += 1
-        b.core1 = [self.user, path, args, b.clock.now() + 120, bg]
-        if bg:
-            return f"{path} runs in the background; output goes to the log ('dmesg'). 'ps', 'kill'.".encode()
-        name, out = os.path.basename(path), ""
-        if name == "la.lua":
-            out = f"la ok {args[0]} {args[1]}"
-        elif name == "timers.lua":
-            out = f"ticks {args[0]}"
-        elif name == "fill.lua":
-            most = min(limit, b.lua_kb) * 9 // 10
-            out = "".join(f"held {k}\n" for k in range(16, most, 16)) + "lua: not enough memory"
-        elif name == "-e":
-            out = "1"
-        b.lock.release()
-        try:
-            b.clock.sleep(2)
-        finally:
-            b.lock.acquire()
         b.core1 = None
-        return out.encode()
+        return f"stopping {b.core1_id} {path}".encode()
 
     others = ""                     # entries of the user's that aren't the run's
 
@@ -827,7 +780,7 @@ def all_lanes():
         def enough():
             did = now()
             return all(did.get(n, {}).get(k, 0) > since.get(n, {}).get(k, 0) + more for n, k, more in
-                       (("files", "ops", 2), ("sftp", "ups", 0), ("typing", "typed", 0), ("core1", "scripts", 0),
+                       (("files", "ops", 2), ("sftp", "ups", 0), ("typing", "typed", 0),
                         ("cron", "cron_runs", 0), ("cron", "shown", 0)) if n in r.mix)
         real = r.pause
 
@@ -839,15 +792,15 @@ def all_lanes():
     code, r, b, text, _ = run("all", args=["--level", "2", "--minutes", "5"], during=busy)
     check(code == 0, f"all lanes: {code}, {r.hard}, {r.couldnt}, {r.failures[:3]}")
     did = {n: dict(c) for n, c in r.phases[0].lanes.items()}
-    check(set(did) == {"files", "sftp", "typing", "core1", "cron"}, f"every lane had its turn: {sorted(did)}")
+    check(set(did) == {"files", "sftp", "typing", "cron"}, f"every lane had its turn: {sorted(did)}")
     mixes = [x["mix"] for x in r.phases[0].pauses]
-    check(len(set(mixes)) == 5 and len(mixes) > 5, f"five mixes, one of them twice: {mixes}")
+    check(len(set(mixes)) == 2 and len(mixes) > 2, f"two mixes, one of them twice: {mixes}")
     check(b.most_users == 2 and b.fail_most < 10, f"{b.most_users} users' sessions, {b.fail_most} failed")
     found = dict(r.limits)
     check(found["cron entries of claude"] == "4" and "Detached shells" not in found, f"limits: {found}")
     check(not b.cron and b.kept == [None, None] and not b.sessions and not any(tt.TOP in p for p in b.files),
           f"nothing left on the board: {b.cron} {b.kept}")
-    check("| edit |" in text and "Lua scripts" in text and "scheduled runs" in text, "the report has the new lanes")
+    check("| edit |" in text and "scheduled runs" in text, "the report has the new lanes")
 
 
 def lanes_alone():
@@ -862,11 +815,11 @@ def lanes_alone():
 
         def enough():
             did = {n: dict(c) for n, c in list(r.phase.lanes.items())}
-            lane, key = {"typing alone": ("typing", "typed"), "core1 alone": ("core1", "scripts"),
+            lane, key = {"typing alone": ("typing", "typed"),
                          "cron alone": ("cron", "cron_runs")}[r.phase.name]
             return did.get(lane, {}).get(key, 0) > 1
         when_paused(r, lambda: None, enough, each=True)
-    code, r, b, text, _ = run("alone", args=["--level", "1", "--only", "typing,core1,cron"], during=before)
+    code, r, b, text, _ = run("alone", args=["--level", "1", "--only", "typing,cron"], during=before)
     check(code == 0, f"the new lanes alone: {code}, {r.hard}, {r.couldnt}, {r.failures[:3]}")
     check({n: e["what"] for n, e in b.cron.items()} == {n: e["what"] for n, e in theirs.items()},
           f"the users' own entries stay: {b.cron}")
@@ -889,7 +842,7 @@ def one_limit(name, only, fault, want, minutes="5"):
         when_paused(r, lambda: fault(b), lambda: r.failures)
     code, r, b, _, _ = run(name, args=["--level", "2", "--only", only, "--minutes", minutes], during=later)
     kinds = {k for k, _, _ in r.failures}
-    check(code == 1 and not r.hard and not r.couldnt and kinds - {"refused: core1"} == want, f"{name}: {code} {kinds} {r.hard} {r.couldnt}")
+    check(code == 1 and not r.hard and not r.couldnt and kinds == want, f"{name}: {code} {kinds} {r.hard} {r.couldnt}")
     check(not b.cron and not any(tt.TOP in p for p in b.files), f"{name}: cleaned up")
 
 
@@ -903,12 +856,12 @@ def edit_wrong():
 def level_three():
     """What waits for level 3: detached shells taken up again, and tries past a limit."""
     def later(b, r):
-        r.a.level, r.plan = [3], lambda: [(3, "x", ["detached", "core1", "cron", "core1"], 4, 300)]
+        r.a.level, r.plan = [3], lambda: [(3, "x", ["detached", "cron", "cron", "files"], 4, 300)]
 
         def enough():
             d = {n: dict(c) for n, c in list(r.phase.lanes.items())}
             past = {(k[0], k[1]) for k in list(r.phase.refusals)}
-            return d.get("detached", {}).get("detached", 0) > 1 and {("core1", "core1"), ("cron", "cron")} <= past
+            return d.get("detached", {}).get("detached", 0) > 1 and ("cron", "cron") in past
         when_paused(r, lambda: None, enough)
     code, r, b, _, _ = run("three", {"sessions": 5}, during=later)
     check(code == 0 and all(k[2] for k in r.phase.refusals), f"level 3's parts: {code} {r.hard} {r.couldnt} {r.failures[:3]} {r.phase.refusals}")
@@ -1027,7 +980,7 @@ def places_of_their_own():
     check((found["SSH sessions"], found["SSH sessions users may hold"], found["... of them shells"],
            found["... of them SFTP"]) == (6, 5, 3, 2), f"limits: {found}")
     check(b.fail_most <= 1, f"no refusal counted as a failed login (the look after the reboot is one): {b.fail_most}")
-    casts = [r.cast(["files", "sftp", "typing", "core1", "cron"], 5, i) for i in range(4)]
+    casts = [r.cast(["files", "sftp", "typing", "detached", "cron"], 5, i) for i in range(4)]
     check(all(c.count("sftp") == 2 and len(set(c)) == 4 for c in casts), f"casts: {casts}")
 
 
@@ -1120,12 +1073,12 @@ def hard_leaves_all():
 
 
 def quiet_after_failure():
-    """A failure with a script on core 1, a shell detached and a program open: all of it ended."""
+    """A failure with a program on core 1, a shell detached and a program open: all of it ended."""
     def later(b, r):
-        r.a.level, r.plan = [3], lambda: [(3, "x", ["typing", "core1", "cron", "files"], 4, 300)]
+        r.a.level, r.plan = [3], lambda: [(3, "x", ["typing", "sftp", "cron", "files"], 4, 300)]
 
         def fault():
-            b.core1 = ["alice", "/home/jmartinez/torture/seed/spin.lua", [], b.clock.now() + 1e6, True]
+            b.core1 = ["alice", "/home/jmartinez/torture/seed/spin", [], b.clock.now() + 1e6, True]
             sh = Shell(b, "claude")
             sh.line("tail -f /home/claude/torture/made-by-torture &")
             sh.drop()
@@ -1139,11 +1092,11 @@ def quiet_after_failure():
 
     def theirs(b, r):
         def fault():
-            b.core1 = ["bob", "/home/bob/sims/torture/run.lua", [], b.clock.now() + 1e6, True]
+            b.core1 = ["bob", "/home/bob/sims/torture/run", [], b.clock.now() + 1e6, True]
             b.boot = b.clock.now()
         when_paused(r, fault, lambda: False)
     code, r, b, _, _ = run("quiet-theirs", args=["--level", "2", "--only", "files"], during=theirs)
-    check(code == 1 and r.hard and b.core1, f"somebody else's script goes on: {code} {r.hard} {b.core1}")
+    check(code == 1 and r.hard and b.core1, f"somebody else's program goes on: {code} {r.hard} {b.core1}")
 
 
 def slot_lost():
@@ -1388,12 +1341,12 @@ def parts():
     clock = FastClock(1000)
     m = tl.parse_mem("heap:  88208 in use, 120000 top, 380000 total\n       largest free block 250000 (260000 above the top)\n"
                      "psram: 4096 in use, 8388608 total, largest request it surely meets 4194304; 2 bulk requests went to SRAM\n"
-                     "              sram    psram\n  ssh/tls    1234        0, 5678 peak\n  lua           0     2048, 4096 peak\n"
+                     "              sram    psram\n  ssh/tls    1234        0, 5678 peak\n  nat           0     2048, 4096 peak\n"
                      "  other      9999\nlwip:  100 in use, 200 peak, 300 total (x)\nstack: 4376 peak of 16384 bytes\n")
-    check(m["heap_free"] == 291792 and m["psram_fallbacks"] == 2 and m["features"]["lua"] == (0, 2048, 4096)
+    check(m["heap_free"] == 291792 and m["psram_fallbacks"] == 2 and m["features"]["nat"] == (0, 2048, 4096)
           and m["features"]["ssh/tls"] == (1234, 0, 5678) and m["stack_peak"] == 4376 and m["lwip_peak"] == 200, f"mem: {m}")
-    m = tl.parse_mem("heap:  1 in use, 2 top, 3 total\n       largest free block 1 (1 above the top)\n  lua            7, 9 peak\n")
-    check("psram_used" not in m and m["features"] == {"lua": (7, 0, 9)}, f"mem without PSRAM: {m}")
+    m = tl.parse_mem("heap:  1 in use, 2 top, 3 total\n       largest free block 1 (1 above the top)\n  nat            7, 9 peak\n")
+    check("psram_used" not in m and m["features"] == {"nat": (7, 0, 9)}, f"mem without PSRAM: {m}")
     check(tl.parse_mem("mem: unknown command") is None, "no mem")
     check(tl.refusal("tar: busy: gzip is running in another shell") == "busy" and
           tl.refusal("busy: tar is running in job 2") == "busy" and
@@ -1417,13 +1370,8 @@ def parts():
         "auth.log: err sshd: SSH connection from 10.0.0.1:1 rejected: all 3 sessions in use", "kern.log: err sd: bad"])
     text = tl.report(facts)
     check("| 200 % |" in text and "too few (3 and 19)" in text and "1 new warnings or errors, and 1 of the kind" in text, text)
-    check(tl.refusal("lua: a script is already running (one at a time; see 'ps')") == "core1" and
-          tl.refusal("lua: not enough free memory to start a script (mem shows it)") == "memory" and
-          tl.refusal("a script is running, started by alice, for 3 s") is None, "core 1's refusals")
-    check(tl.OWN_DOING_RE.search("daemon.log: warning cron: entry 3 of alice 'lua /home/alice/torture/s0/lua3.lua' "
-                                 "refused: a script is already running (one at a time; see 'ps')") and
-          not tl.OWN_DOING_RE.search("cron: entry 3 of alice 'lua /home/alice/my.lua' refused: a script is already running"),
-          "whose refused script")
+    check(tl.refusal("native: core 1 is running cc") == "core1" and
+          tl.refusal("a program is running, started by alice, for 3 s") is None, "core 1's refusals")
     s = tl.Screen()
     for piece in (b"\x1b[?1049h\x1b[?7l\x1b[999;999H\x1b[6", b"n\x1b[?25l\x1b[1;1H\x1b[Khello\x1b[2;1H\x1b[K\x1b[7m st\x1b", b"[m\x1b[1;3H"):
         s.feed(piece)
@@ -1445,10 +1393,7 @@ def parts():
 with tempfile.TemporaryDirectory() as TMP, contextlib.redirect_stdout(io.StringIO()) as said:
     tests = [all_lanes, lanes_alone, cron_writes_wrong, edit_wrong, level_three, anothers_detached, detached_search, cron_cases, left_program, lines, dead_keys,
              lambda: one_limit("mute", "cron", lambda b: setattr(b, "mute", True), {"a wall message wasn't shown"}),
-             lambda: one_limit("lua-refused", "cron", lambda b: setattr(b, "lua_why", "not allowed"), {"a cron entry's run refused"}),
-             lambda: one_limit("short", "core1", lambda b: setattr(b, "lua_kb", 64), {"refused: memory"}),
-             lambda: one_limit("unstopped", "core1", lambda b: setattr(b, "nostop", True),
-                               {"`kill` didn't end a script in 30 s"}),
+             lambda: one_limit("script-refused", "cron", lambda b: setattr(b, "entry_why", "not allowed"), {"a cron entry's run refused"}),
              interrupted_then_corrupt, hard_leaves_all, quiet_after_failure, slot_lost, no_such_user, most_failed,
              anothers_login, login_during_the_search, normal, five_sessions, places_of_their_own, corrupt, reset, locked_out, leak, interrupted, not_ours, never_locks_out, parts,
              lambda: memory(True, False, {"refused: memory"}),

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
-"""How native programs and scripts end on a board (docs/design/program-end.md section 6), about 11 minutes. By hand only.
+"""How native programs end on a board (docs/design/program-end.md section 6), about 11 minutes. By hand only.
 
     sdk/tests/ends-board.py --board <name> --who <who holds its slot> [--runs 1000] [<step>...]
 
 The board needs an image with the test commands, and the user (--user, claude) must be allowed to run native programs.
 Build the programs first: `just test-sdk`, or sdk/tests/programs.sh, sdk/tools/libc.sh, in_screen and ways (this says how).
 
-Steps, all of them if none is named: hostile, ways, spins, two, scripts, screen, after, flash, many, time. Files go to ~/ends and are removed
+Steps, all of them if none is named: hostile, ways, spins, two, box, screen, after, flash, many, time. Files go to ~/ends and are removed
 at the end; `flash` changes the time zone over and over and puts the old one back. No flashing, no restart.
 Exit status 0: every line was as it must be, the board never restarted, and core 1 was reset as often as --resets says (0).
 """
@@ -36,7 +36,7 @@ ap.add_argument("--stop", action="store_true", help="end at the first line that 
 ap.add_argument("--programs", help="the directory they are in, if not sdk/out: those of another form, or another compiler")
 ap.add_argument("steps", nargs="*")
 args = ap.parse_args()
-STEPS = args.steps or ["hostile", "ways", "spins", "two", "scripts", "screen", "after", "flash", "many", "time"]
+STEPS = args.steps or ["hostile", "ways", "spins", "two", "box", "screen", "after", "flash", "many", "time"]
 board, HOST, why = boardio.pick_target(args.board)
 why = why or boardio.slot_holder_check(args.who, board["name"])
 if why:
@@ -119,7 +119,7 @@ def stopped_by_other(line, after=1.5, then=(), both=False):
     return (out, said) if both else out
 
 
-# With no more memory than they need: beside two scripts of 2 MB the free PSRAM can lie in pieces that are smaller than what a program
+# With no more memory than they need: beside two programs of 2 MB the free PSRAM can lie in pieces that are smaller than what a program
 # gets that says nothing (1 MB of heap, and its data), and one that gets none is refused. `dirty` has 1.6 MB of its own.
 DIRTY, HELLO, WAYS = "native -m 1700K dirty", "native -m 64K hello", "native -m 64K ways"
 
@@ -192,31 +192,24 @@ PLACES = ["0x20081f00", "0x20002000", "0x20080f00", "0x10001000", "0x100", "0x40
           "0xe0080010", "0xf0000000", "0xfffffff8"]
 
 
-SUM = ("lua -e \"local s,x=0.5,1.0 for i=1,300000 do x=(x*1.0000001+i/3.0)/1.5 s=s+x-i*0.1 end "
-       "print(string.format('%.17g',s))\"")       # doubles, all the time
-
-
-def alone():
-    m = re.search(r"^-?\d\S*$", p.run(SUM, 120), re.M)
-    if not m:
-        raise SystemExit("doubles in a script: no result")
-    return m[0]
+SUM = "native doubles"          # doubles, all the time
+SUM_OK = r"^good$"
 
 
 def ways():
-    """Odd stack pointers and instructions (ways.c), then the same beside another program and two scripts with doubles."""
+    """Odd stack pointers and instructions (ways.c), then the same beside two programs, one of them with doubles."""
     def one(line, want=None):
         out = p.run(f"time {WAYS} {line}", 60)
         failed = "(failed)" in out
         good = not failed and exact("held", out) == 1 if want else failed and re.search("(?m)" + STOPPED, out) and "GOT OUT" not in out
         say(good, f"ways {line}: {' '.join(re.findall('^native: .*|^held|^WRONG|^GOT OUT', out, re.M))[-110:]!r}")
 
-    want = [rf"^{re.escape(alone())}$"]
+    want = [SUM_OK]
     for beside in (False, True):
         with contextlib.ExitStack() as others:
             if beside:
-                # Two sessions, as the board has four shells: one script all the time, another in turns with a program.
-                others.enter_context(Beside(args.user, [SUM], want))
+                # Two sessions, as the board has four shells: one with doubles all the time, another in turns with a second program.
+                others.enter_context(Beside(args.user, [SUM], want, ["cd ends"]))
                 others.enter_context(Beside(args.user, [SUM, *[HELLO] * 5], [*want, r"^hello$"], ["cd ends"]))
             for at in PLACES:
                 for how in ("svc", "udf", "bkpt", "bxns", "load"):
@@ -249,45 +242,24 @@ def spins():
 
 
 def two():
-    """Two scripts at once, each half way through an operation on doubles when the other's turn comes."""
-    want = alone()
-    with Beside(args.user, [SUM], [rf"^{re.escape(want)}$"]):
-        n = sum(exact(want, p.run(SUM, 120)) for _ in range(20))
-    say(n == 20, f"doubles in two scripts at once: {n} of 20 as alone, {want}")
+    """Two programs at once, each half way through an operation on doubles when the other's turn comes."""
+    with Beside(args.user, [SUM], [SUM_OK], ["cd ends"]):
+        n = sum(exact("good", p.run(SUM, 120)) for _ in range(20))
+    say(n == 20, f"doubles in two programs at once: {n} of 20 good")
 
 
-GOOD = ('lua -e "local s=0.5 for i=1,2000 do s=s+i*0.25 end print(s)"', "500250.5")
+GOOD = ("native doubles", "good")
 
 
-def scripts():
-    """The test image's own programs in a script's box (`core1 user`), then Lua's ends, each followed by a good script."""
+def box():
+    """The test image's own programs in a box (`core1 user`), each followed by a good program."""
     names = r.run("core1 user list").split()
-    say(len(names) > 30, f"{len(names)} programs for a script's box")
+    say(len(names) > 30, f"{len(names)} programs for the box")
     for name in names:
         out = r.run(f"core1 user {name}", 60)
         line = out.strip().splitlines()[-1] if out.strip() else ""
         good = re.search(rf"^OK +{re.escape(name)}:", out, re.M) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
         say(good, f"in the box, {name}: {line[-120:]!r}")
-    for name, line, want in (("an error", "lua -e \"error('no')\"", r"^lua: .*no"),
-                             ("a loop", 'lua -e "while true do end"', r"^lua: .*interrupted"),
-                             ("a sleep", 'lua -e "sos.sleep(100000)"', r"^lua: .*interrupted"),
-                             ("a long call", "lua -e \"print(('a'):rep(9999):find(('.-'):rep(9)..'b'))\"", r"^lua: .*interrupted"),
-                             ("no memory", "lua -e \"local t={} for i=1,1e9 do t[i]=('x'):rep(9999)..i end\"", r"^lua: .*memory")):
-        out = p.run(line, 60) if name in ("an error", "no memory") else stopped_by_other(line)
-        good = re.search("(?m)" + want, out) and exact(GOOD[1], lines(p, [GOOD[0]])) == 1
-        say(good, f"a script with {name}: {out.strip()[-110:]!r}")
-        fine(f"a script with {name}")
-    for how in ("bss", "block", "stack", "arena", "code", "overflow", "panic", "assert", "canary", "undefined",
-                "irq"):                 # the last in a tick
-        out = lines(p, [f"lua -e \"print(sos.fault('{how}'))\"", GOOD[0]])
-        say(re.search(r"^lua: .*stopped: ", out, re.M) and exact(GOOD[1], out) == 1,
-            f"Lua, its C code at fault, {how}: {' '.join(re.findall('^lua: .*', out, re.M))[-120:]!r}")
-    out = stopped_by_other("lua -e \"sos.fault('hang')\"")   # in C code that never looks: cut off 10 s after the stop
-    say("it was cut off" in out and exact(GOOD[1], lines(p, [GOOD[0]])) == 1, f"Lua, cut off: {out.strip()[-120:]!r}")
-    fine("a cut script")
-    out = lines(p, [GOOD[0], "native -m 64K hello", "native -m 64K read_sram"] * 100, 300)
-    n = exact(GOOD[1], out), exact("hello", out), len(re.findall(r"^native: .*stopped: ", out, re.M))
-    say(n == (100, 100, 100), f"scripts and programs in turn: {n} of 100 each")
 
 
 def screen():
@@ -311,9 +283,8 @@ def screen():
 
 
 def after():
-    """A script, a card job, doubles and the compiler, each straight after a program that faulted and one that was cut."""
-    lua = "local s=0.5 for i=1,20000 do s=s+i*0.25 end print(s)"
-    others = [("a script", f'lua -e "{lua}"', r"^50002500\.5$"), ("a card job", "sha256sum hello", r"[0-9a-f]{64}"),
+    """A card job, doubles and the compiler, each straight after a program that faulted and one that was cut."""
+    others = [("a card job", "sha256sum hello", r"[0-9a-f]{64}"),
               ("doubles", "native doubles", r"^good$")]
     if "(native)" in p.run("which cc"):
         others.append(("the compiler", "cc hello.c -o made", None))
@@ -411,7 +382,7 @@ try:
     print(r.run("version").strip().splitlines()[0])
     print("before:", " | ".join(x.strip() for x in r.run("mem").splitlines()[:3]))
     for step in STEPS:
-        {"hostile": hostile, "ways": ways, "spins": spins, "two": two, "scripts": scripts, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
+        {"hostile": hostile, "ways": ways, "spins": spins, "two": two, "box": box, "screen": screen, "after": after, "flash": flash, "many": many, "time": time_}[step]()
 finally:
     p.close()                           # and new sessions, whatever these two were in the middle of
     r.close()

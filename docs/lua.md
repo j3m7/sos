@@ -1,10 +1,8 @@
 # Lua scripts (prototype)
 
-> **Not in the images by default.** Lua is to become a program of its own on the Pico Plus 2 W, and the Pico 2 W's
-> image doesn't keep it. In an image without Lua, `lua`, apps in Lua, `lua` entries of `cron` and the boot script don't
-> start, and each says that the image has no Lua. Scripts and entries stay as they are. To build with it:
-> `cmake --preset release -DSOS_FEATURE_LUA=ON` (a Pico Plus 2 W: `--preset plus2w-release`)
-> ([building.md](building.md#build-features)). This page is about an image with Lua.
+> **Out of the firmware since 2027-01-01.** This page describes the Lua that SOS had built in, up to commit `4442babfd`, with its
+> library `sos`. Lua is a program of its own now, for a Pico Plus 2 W ([apps/lua](../apps/lua/README.md)): Lua as it comes
+> from lua.org, so far without `sos`. What the next steps bring back is in [#2204](https://github.com/j3m7/sos/issues/2204), and this page is their reference.
 
 Lua 5.5 runs on the second core (core 1), so a script can compute flat out without slowing the
 console, SSH or the watchdog on core 0. Core 1 is launched for the first script on 32 KB of heap

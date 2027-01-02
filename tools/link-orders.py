@@ -10,7 +10,7 @@
 #
 #   tools/link-orders.py build DIR [--tree CHECKOUT] [--preset P] [--orders built,r1,r2,r3]
 #   tools/link-orders.py build DIR2 --places DIR [--tree CHECKOUT]
-#   tools/link-orders.py time DIR [DIR2] --who NAME [--board B] [--rounds 2] [--only lua,hash]
+#   tools/link-orders.py time DIR [DIR2] --who NAME [--board B] [--rounds 2] [--only hash]
 #   tools/link-orders.py report DIR [DIR2]
 #
 # build: the commit CHECKOUT is at (default: this one; a clean tree, just new-worktree makes one),
@@ -36,9 +36,7 @@
 # Ctrl-C, TERM or HUP (--held: you hold it already, and keep it); a flash that is going on is waited
 # for. What it runs on the board is bench.py's: /bench on the card, removed at the end. The board
 # keeps the last image. It stops when the board isn't free (--wait: it waits), runs another commit,
-# clock or program than it should, or has restarted in between. The release presets build without Lua: for
-# bench.py's group lua, configure the tree first with `cmake --preset plus2w-release -DSOS_FEATURE_LUA=ON` (or the
-# preset you name), which its build directory keeps; else say --only hash.
+# clock or program than it should, or has restarted in between.
 #
 # report: the table again. A figure's range is over its orders. Two versions differ when the ranges
 # don't overlap, or, with the second at the places of the first, when it is faster (or slower) in
@@ -72,7 +70,8 @@ MARK = "sos_link_order_start"   # a symbol where an order's lines begin, for rea
 LAST_LINE = r"^ \*\((?:EXCLUDE_FILE\([^)]*\) ?)?\.text\*\)$"       # as the map shows the list's last line
 WAY = 0x2000                    # one way of the cache: addresses this far apart share a place
 PRESETS = {"pico2_w": "release", "pimoroni_pico_plus2_w_rp2350": "plus2w-release"}
-# What an order moves: files by their path in the link.
+# What an order moves: files by their path in the link. Those of directories that are gone stay in the list: an order
+# is drawn from it, and is then the one it always was.
 BLOCKS = [*(f"*sos.dir/src/{d}/*" for d in (
               "chat", "core", "cron", "edit", "files", "fs", "httpd", "lua", "make", "man", "native",
               "net", "pkg", "script", "shell", "ssh", "time", "tls")),
@@ -538,7 +537,7 @@ def cmd_time(a):
             out = os.path.join(d, f"{name}-{n}")
             cmd = [sys.executable, os.path.join(ROOT, "tools", "board", "bench.py"), "run",
                    "--who", a.who, "--board", board["name"], "--only", a.only, "--no-reboot",
-                   "--no-cold", "--repeat", str(a.repeat), "--label", name, "--out", out]
+                   "--repeat", str(a.repeat), "--label", name, "--out", out]
             try:
                 text = run(cmd + (["--user", a.user] if a.user else []), stop=signal.SIGINT, wait=90)
                 with open(out + ".log", "w") as f:
@@ -677,7 +676,7 @@ def main():
     t.add_argument("--who", required=True, help="your name in the board slot")
     t.add_argument("--board", help="the board's name in boards.conf")
     t.add_argument("--user", help="SSH user on the board (default: ssh's own choice)")
-    t.add_argument("--only", default="lua,hash", help="bench.py's groups (default lua,hash)")
+    t.add_argument("--only", default="hash", help="bench.py's groups (default hash)")
     t.add_argument("--repeat", type=int, default=5, help="samples of each figure (default 5)")
     t.add_argument("--rounds", type=int, default=2, help="series of each image (default 2)")
     t.add_argument("--settle", type=int, default=20, help="seconds to wait after a start")

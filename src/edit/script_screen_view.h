@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// sos.screen on core 0 (edit/taskscreen_abi.h): what the script's screen shows and the keys waiting for
+// A program's screen on core 0 (edit/taskscreen_abi.h): what the script's screen shows and the keys waiting for
 // it, without the shell. A draw from core 1 is applied to the rows kept here; the frame driver
 // (edit/screen.h) asks for each row rendered, its attributes as SGR switches, laid out like any
 // text on the screen (a control or an escape shows as '?', so a script can't move the cursor or
 // change the terminal). Keys are queued as the script reads them: a character past ASCII whole,
-// a new size as SOS_KEY_RESIZE. Pure C, host tested with the Lua side
-// (tests/test_lua_screen.c); the view around it is edit/taskscreen.c's.
+// a new size as SOS_KEY_RESIZE. Pure C, host tested
+// (tests/test_script_screen_view.c); the view around it is edit/taskscreen.c's.
 
 #ifndef SOS_SCRIPT_SCREEN_VIEW_H
 #define SOS_SCRIPT_SCREEN_VIEW_H

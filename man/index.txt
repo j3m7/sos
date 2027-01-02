@@ -13,5 +13,3 @@ Packages: pkg
 Editor: edit
 Pager and pipes: more less watch grep head tail tee wc
 Manual pages: man
-Lua: lua
-Python: python

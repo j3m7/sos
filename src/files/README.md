@@ -278,8 +278,7 @@ its own working directory (`shell_t.cwd`).
   `cp -r` names what it makes by path: in a directory someone else may change, a copy goes where the name leads at that
   moment. Only the mode it gives a made directory at the end is for that very directory.
 - **Open files:** `files_hold()`/`files_release()` (`holds.h`) count the holders of open files:
-  running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), Lua's
-  held file (`script/script_held.c`), a program's open files (`openfiles.c`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
+  running jobs, SFTP transfers, a staged write while its `.new` is open (`stage.c`), a program's open files (`openfiles.c`) (#849). `files_holders()` is the count the refusals show. While a file is held it can't be removed or renamed, and the card
   can't be formatted or unmounted. A hold is the card it was taken on (`files_card()`, i.e.
   `fs_card_id()`, 0 while none is mounted): one from a card since pulled and mounted again no longer counts, so a
   forgotten holder (an idle SFTP handle, the pager) doesn't keep `sd format` or
@@ -290,9 +289,9 @@ its own working directory (`shell_t.cwd`).
   `.part` deletes of `cp`, `tar x`, `tar c`, `gunzip`/`gzip` and `fetch` (and gzip's input
   delete), `tar c`'s directories opened again by path, tee's and `>`'s late open (the card is
   taken at the line's parse, `pipe_file_check()`), `stage.c`'s close, commit and abort. The editor refuses the first save onto another card and saves on a second Ctrl-S.
-  Lua's writes: below and `src/lua/README.md`. Work done within one call needs no check.
+  Work done within one call needs no check.
 - **The test of owner and mode** (docs/design/permissions.md §3, §4): every call on the card, from
-  the file commands, SFTP (`ssh/sftp_fs.c`) and Lua, is tested inside the file layer (`src/fs`)
+  the file commands, SFTP (`ssh/sftp_fs.c`) and programs, is tested inside the file layer (`src/fs`)
   against the caller's credential, with each directory on the way needing search. `/sys` (system
   data: the log files, the manual pages, the time zone bundle), `/var/conf` (settings: TLS
   roots, saved secrets) and `/var` itself are root's by owner and mode, not by path. The path rule is gone:
@@ -301,7 +300,7 @@ its own working directory (`shell_t.cwd`).
   `FS_SYSTEM`, from any shell, since their sources are fixed (docs/design/fs-layout.md §3.1). The
   card paths are in `core/cardpaths.h`. **`files_note_change(sh, path)`** only records a change
   by root's shell in the auth log (once per command line); it allows and refuses nothing.
-  **Running a file** (`sh`, a Lua script, a cron line, the boot script) is `fs_open()` with
+  **Running a file** (`sh`, a program, a cron line) is `fs_open()` with
   `FS_O_EXEC`: read and execute for the credential, root needs an execute bit somewhere. The places
   that do it are the ones named in `tools/lint-run-files.allow`, which `tools/lint-fixed-creds.py`
   holds the code to.
@@ -416,7 +415,7 @@ clears its state before trying the lock. Fed by the CPU a word at a time (4-byte
 buffers), no DMA: the job waits for each 4 KB chunk anyway, and DMA would claim a channel.
 The first successful begin hashes two FIPS 180-2 vectors on the block; a wrong answer is logged
 once (`sha256: the SHA-256 block gave a wrong answer; hashing in software`) and the block is
-never used again. Core 0 only; TLS, SSH and Lua's `sos.hash` stay on wolfCrypt. Host tests:
+never used again. Core 0 only; TLS and SSH stay on wolfCrypt. Host tests:
 `tests/test_sha256hw.c` (and `test_sha256hw_broken`, the same file built for a broken block)
 over `tests/fake_sha256.c`, a fake `pico_sha256` made with wolfCrypt.
 
@@ -642,14 +641,14 @@ removal directory, and runs `e2fsck -fn` on every cut image.
   `stage_put_right()` sets a directory's owner and mode only where they differ.
 - **The gates** (`stage_gates()`, docs/design/groups.md §5): `/sys/bin/<runtime>`, an empty regular
   file per runtime whose owner, group and mode say who may start it; `stage_gate_put()` makes a
-  missing one (root's, at its default mode: Lua's 0755, a new runtime's 0700; a failure removes
+  missing one (root's, at its default mode; a failure removes
   what it made) and leaves one that is there as it is, or with `reset` (`sd adopt`) puts its owner
   and mode back. `stage_make_layout()` and the mount's repair (`repair_gates()`, owners.c) make
   them, after the directory. `stage_gate_allows(starter, gate, &why)` is the test: the starter's
   credential and groups against the file's owner, group and mode by `fs_access_ok()`, read as
   the system and never mounting a card. With no card, one that isn't adopted, no such file or one
   that can't be read (a read error, not a regular file) it is closed to all but root, `why`
-  saying which (`FS_NOCARD` for the first two). Lua's start asks it (`gate_refusal()`, script_host.c).
+  saying which (`FS_NOCARD` for the first two).
 
 ## `owners.c`: whose the card is, the repair, the homes (pure C over the file layer, host tested)
 
@@ -696,8 +695,7 @@ The files and directories that a program on core 1 has open, by number, and the 
 write, seek, stat, rename and so on, in C's terms. It knows no mailbox, core or shell: the owner passes a
 request, 4 KB for its data and the credential, calls it again on the next pass while it isn't finished, and
 closes what is left open at the end. Native programs use it (docs/design/native.md §12). The calls' numbers,
-flags, errors and structures are in `openfiles_abi.h`, a promise to programs on the card. Built with `NATIVE`
-or `PYTHON`. `tests/test_openfiles.c`, its ext4 twin, and `fuzz_openfiles`.
+flags, errors and structures are in `openfiles_abi.h`, a promise to programs on the card. Built with `NATIVE`. `tests/test_openfiles.c`, its ext4 twin, and `fuzz_openfiles`.
 
 ## `path.c`: paths (pure C, host tested)
 

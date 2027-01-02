@@ -439,14 +439,12 @@ class Phase:
 
 
 RATES = (("ops", "file operations", "a minute", 60.0, "ops"), ("archives", "archives", "a minute", 60.0, "archives"),
-         ("scripts", "Lua scripts", "a minute", 60.0, "scripts"),
          ("cron_runs", "scheduled runs", "a minute", 60.0, "cron_runs"),
          ("up", "upload", "KB/s", 1 / 1024, "ups"), ("down", "download", "KB/s", 1 / 1024, "downs"))
 ENOUGH = 10                                 # fewer than this many say nothing beside another figure
 # What the harness brings about itself: it kills clients, and may be back before the board has
-# freed their places; and a scheduled script of its own comes due while another of its own runs.
-OWN_DOING_RE = re.compile(r"client disconnected: connection reset|rejected: all \d+ sessions in use|"
-                          r"cron: entry \d+ of \S+ 'lua \S*/torture/\S* refused: a script is already running")
+# freed their places.
+OWN_DOING_RE = re.compile(r"client disconnected: connection reset|rejected: all \d+ sessions in use")
 
 
 def pause_row(first, now):
@@ -494,8 +492,7 @@ def report(run):
     out += [f"- image: {f['image']}", f"- board: {f['kind']}", f"- seed: {f['seed']}; "
             f"mode: {f['mode']}; users: {', '.join(f['users'])}", f"- began {f['began']}, "
             f"ran {f['minutes']:.0f} minutes", f"- workstation load average: {f['load']}",
-            "- lanes built so far: 1 (files), 2 (sftp), 3 (typing, without the mail reader), 4 (core1, "
-            "without sos.http), 8 (cron, with wall) and 10 (the monitor); levels 1 and 2. Nothing goes "
+            "- lanes built so far: 1 (files), 2 (sftp), 3 (typing, without the mail reader), 8 (cron, with wall) and 10 (the monitor); levels 1 and 2. Nothing goes "
             "out over TLS yet, and nothing comes in but SSH.", ""]
     out += ["## Limits found", "", "| Limit | Found |", "|---|---|"]
     out += [f"| {k} | {v} |" for k, v in f["limits"]]

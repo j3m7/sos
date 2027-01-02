@@ -75,7 +75,7 @@ static bool ring_take(card_job_ring_t *r, char *out, size_t cap) {
     return true;
 }
 
-// Core 1: wake core 0 when a ring was empty or passes half full, as sos_lua_write() does.
+// Core 1: wake core 0 when a ring was empty or passes half full.
 static void wake_for(const card_job_ring_t *r, uint32_t before) {
     uint32_t used = r->head - r->tail;
     if (before == 0 || (before < CARD_JOB_RING / 2 && used >= CARD_JOB_RING / 2))

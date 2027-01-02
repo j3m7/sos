@@ -15,7 +15,7 @@
 # also what its time sync needs: SSL.com's ECC root for time.cloudflare.com, the default server,
 # and ISRG Root X1 for most other NTS servers.
 #
-# Certum's roots stay out of this list: the board smoke test (tools/board/smoke.d/lua.py, "http
+# Certum's roots stay out of this list: the board smoke test (tools/board/smoke.py, "https
 # untrusted") needs a site that a board with this bundle still refuses, and uses www.certum.pl.
 #
 # To check a line: tools/root-lookup.sh <fingerprint> prints the root's name and expiry.

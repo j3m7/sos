@@ -84,9 +84,7 @@ LIMITS
     question in the background (a confirmation, a password) stops, with
     "[n] stopped: ... (asks a question)", until 'fg %n' poses the question;
     one that turns into a full-screen program stops the same way ("needs
-    the screen"). A Lua script runs so too ('lua <file> &', on a Pico Plus
-    2 W several); 'lua -b' runs one that belongs to no session and writes to
-    the log.
+    the screen").
 
     'logout' (or exit, or Ctrl-D) with background jobs says how many and
     doesn't end the session; a second logout in a row ends them and the
@@ -103,4 +101,4 @@ LIMITS
     itself; their notices are shown after the next login.
 
 SEE ALSO
-    fg, bg, kill, ps, intro, attach, lua
+    fg, bg, kill, ps, intro, attach

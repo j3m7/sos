@@ -29,7 +29,7 @@ DESCRIPTION
     root it chains to and adds it:
 
       <host> is a DNS name: TLS to an IP address is refused (an address can't
-      be checked against a certificate), here and in http, fetch and Lua.
+      be checked against a certificate), here and in http, fetch and programs.
 
       1. It connects to <host> (port 443, or :port; 4460 is NTS-KE) and keeps
          the certificates the server sends.
@@ -72,8 +72,8 @@ DESCRIPTION
     'tls roots approve' (below).
 
     TLS VERSIONS. SOS speaks TLS 1.3, and TLS 1.2 with a server that has
-    no TLS 1.3 (cdn.kernel.org, for one): 'http', 'fetch', programs, Lua's
-    sos.http and 'tls roots add' all do. Nothing older. When a connection
+    no TLS 1.3 (cdn.kernel.org, for one): 'http', 'fetch', programs
+    and 'tls roots add' all do. Nothing older. When a connection
     ends up on TLS 1.2 the log says so ("tls: <host> has no TLS 1.3:
     connected with TLS 1.2"), 'http' shows it in its last line, and a
     script reads it as tls.version. TLS 1.2 is used the way RFC 9325 has
@@ -141,7 +141,7 @@ DESCRIPTION
     While the clock isn't set, certificate dates can't be checked: NTS's
     first key exchange accepts certificates whatever their dates (signatures
     and the host name are still checked) and logs it. Everything else that
-    uses TLS (fetch, http, Lua, programs) is refused until 'timectl sync' has
+    uses TLS (fetch, http, programs) is refused until 'timectl sync' has
     set the clock.
 
     One question at a time, each kind by itself: while another shell has a

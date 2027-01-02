@@ -46,4 +46,4 @@ DESCRIPTION
     while the heap is too low for a TLS handshake (about 64 KB free).
 
 SEE ALSO
-    fetch, tls, lua, mem, pkg
+    fetch, tls, mem, pkg

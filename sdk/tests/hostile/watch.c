@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// watch <seconds> <file> [<spoil>]: not hostile, a watcher beside those that are (tools/board/beside.py). The checks of
-// tests/scripts-beside/keeps.lua as a program, with the same last line and the same words for <spoil>, but for the hash: it has none.
+// watch <seconds> <file> [<spoil>]: not hostile, a watcher to run beside those that are. It fills its memory and checks it.
+// <spoil> makes one of its checks fail, to show that it looks.
 
 #include "sos.h"
 

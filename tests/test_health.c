@@ -3,8 +3,7 @@
 //
 // Unit tests for src/core/health.c, the health check framework (docs/design/health.md, #233):
 // status changes and what is logged, gates, the boot tier, background scheduling, jobs and
-// cancel, the text table, the Lua record, and the seed checks' judging. The log, the clock and
-// lua_info.h's writer are stand-ins here (the writer records a trace of what was written).
+// cancel, the text table, and the seed checks' judging. The log and the clock are stand-ins here.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -12,7 +11,6 @@
 #include <string.h>
 
 #include "core/health.h"
-#include "script/script_health_table.h"
 #include "core/log.h"
 #include "core/sensors.h"
 #include "test.h"
@@ -36,32 +34,6 @@ void log_msg(int priority, const char *fmt, ...) {
     logged_level[log_count++] = priority;
 }
 static void log_reset(void) { log_count = 0; }
-
-// The writer: each call appends "name=value " or "{name " / "} " to a trace.
-static char trace[2048];
-static void tr(const char *fmt, ...) {
-    size_t len = strlen(trace);
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(trace + len, sizeof(trace) - len, fmt, ap);
-    va_end(ap);
-}
-void script_info_begin(script_info_t *w, uint8_t *buf, size_t cap) {
-    memset(w, 0, sizeof(*w));
-    w->buf = buf;
-    w->cap = cap;
-    trace[0] = '\0';
-}
-void script_info_int(script_info_t *w, const char *name, int64_t v) { (void)w; tr("%s=%lld ", name, (long long)v); }
-void script_info_num(script_info_t *w, const char *name, double v) { (void)w; tr("%s=%g ", name, v); }
-void script_info_bool(script_info_t *w, const char *name, bool v) { (void)w; tr("%s=%d ", name, v); }
-void script_info_str(script_info_t *w, const char *name, const char *s) {
-    (void)w;
-    if (s)
-        tr("%s=%s ", name, s);
-}
-void script_info_open(script_info_t *w, const char *name) { (void)w; tr("{%s ", name); }
-void script_info_close(script_info_t *w) { (void)w; tr("} "); }
 
 // --- test checks ---------------------------------------------------------------------------------
 
@@ -571,7 +543,7 @@ TEST(run_now_restarts_a_background_check) {
     CHECK_EQ(fakes[4].calls, calls + 1);
 }
 
-// --- text and Lua --------------------------------------------------------------------------------
+// --- text ----------------------------------------------------------------------------------------
 
 TEST(text_table) {
     setup();
@@ -606,24 +578,12 @@ TEST(text_table) {
     CHECK_EQ(strlen(small), 9);
 }
 
-TEST(lua_record) {
+TEST(worst_counts_neither_skip_nor_none) {
     setup();
     health_run_boot();
     advance_s(7);
     health_inject("heap", HEALTH_WARN, "40 KB free");
     advance_s(3);
-    script_info_t w;
-    uint8_t buf[256];                           // the stand-in writer counts no bytes: room enough
-    script_info_begin(&w, buf, sizeof(buf));
-    script_health_table(&w, 0);
-    CHECK(!strcmp(trace,
-        "worst=warn boot_ms=0 {checks "
-        "{ name=trng status=pass tier=boot text=ok ago_s=10 runs=1 fails=0 } "
-        "{ name=kat status=pass tier=boot text=ok ago_s=10 runs=1 fails=0 } "
-        "{ name=stack status=none tier=background runs=0 fails=0 } "
-        "{ name=heap status=warn tier=background text=40 KB free ago_s=3 runs=1 fails=0 } "
-        "{ name=walk status=none tier=background runs=0 fails=0 } "
-        "{ name=ram status=none tier=full runs=0 fails=0 } } next=6 more=0 "));
     CHECK_EQ(health_worst(), HEALTH_WARN);
     health_inject("heap", HEALTH_SKIP, "x");
     CHECK_EQ(health_worst(), HEALTH_PASS);      // SKIP and NONE count as pass
@@ -787,7 +747,7 @@ TEST_MAIN(
     RUN(run_now_refusals);
     RUN(run_now_restarts_a_background_check);
     RUN(text_table);
-    RUN(lua_record);
+    RUN(worst_counts_neither_skip_nor_none);
     RUN(judge_glitch);
     RUN(judge_stack);
     RUN(judge_heap_with_hysteresis);

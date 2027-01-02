@@ -1,1 +1,1 @@
-bn-opts a btime bn-lua | wc/var/bin/bn-env &
+bn-opts a btime bn-kit | wc/var/bin/bn-env &

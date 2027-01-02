@@ -52,7 +52,7 @@ ssh <device-ip>
   is kept for root: ordinary users hold at most 2 sessions on a Pico 2 W, and 3 shells and 2 SFTP
   sessions on a Plus 2 W. There, a shell too many is told so and closed, and for a third SFTP
   session the client says "subsystem request failed". With work in all six at once memory gets
-  short: `gzip` and Lua scripts may be refused, and a TLS connection (a program's, `https`) can
+  short: `gzip` may be refused, and a TLS connection (a program's, `https`) can
   be too. Each session gets its own shell, separate from the others and from the USB console.
 - Connections that don't log in can't hold the server. A connection has 30 s to log in, but
   only 5 s once another connection has been refused while it is still logging in (someone is
@@ -141,7 +141,7 @@ it runs `scp -t` on the device, and SOS's own `scp` has no such option. `scp -p`
 
 When an SSH connection drops (you kill the client, Wi-Fi is lost, you type ssh's `~.`) while its
 shell has a running command (in the foreground or in the background, `&`), commands typed ahead,
-an open question (`cp`'s overwrite question, the `lua` prompt), or a background job's notice
+an open question (`cp`'s overwrite question, a program's), or a background job's notice
 not yet shown, the shell is not ended. It is **detached**: the command keeps
 running and the newest 4 KB of its output is kept. A shell at an idle prompt is ended as before.
 Being in the chat room alone doesn't keep a shell; a detached shell leaves the room.
@@ -153,7 +153,7 @@ the old one; `more` goes on below what is there.
 
 ```
 detached: d1  fetch https://example.org/big.tar.gz   12m ago, running
-detached: d2  lua                                    40m ago, question open
+detached: d2  cp a.txt b.txt                         40m ago, question open
 attach with 'attach d<n>'
 ```
 
@@ -195,8 +195,7 @@ Rules:
   log).
 - `ssh` lists detached shells under the sessions (`  d1 alice (laptop)  detached  12m
   running  fetch https://...`, the command only to the console and to the same user with the same
-  key), and `who` shows them as `  d1 <user>  (detached 12m)`. In Lua,
-  `sos.ssh.status()` has a `detached` field with their number.
+  key), and `who` shows them as `  d1 <user>  (detached 12m)`.
 - Each login's shell takes about 3.5 KB of heap, shown as the `shell` line of `mem`, and each of
   its background jobs about 0.4 KB more while it is there. A detached shell adds its 4 KB of kept
   output.

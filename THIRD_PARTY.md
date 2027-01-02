@@ -74,11 +74,7 @@ Not in the firmware: `apps/foil` is ported from XFOIL 6.99 and `apps/vlm` from A
 - Copyright (C) 1994-2026 Lua.org, PUC-Rio
 - License: MIT, the notice below (also at the end of `lua.h` in the submodule, and in the
   release's `licenses/lua.txt`)
-
-| SOS path | Upstream path | SOS changes |
-|---|---|---|
-| `src/lua/lstrlib_sos.c` | `lstrlib.c` | A stop check in `match()` (#483); the change is `src/lua/patches/lstrlib-tick.patch`, and `cmake/lua-copies.cmake` checks the upstream file it applies to is unchanged |
-| `src/lua/lua_package.c` | `loadlib.c` | `require`, `package.preload`'s searcher and the table `package`, rewritten in SOS's style; the loaders of files and C libraries, `searchpath` and the paths from the environment left out. `cmake/lua-copies.cmake` checks the upstream file is unchanged |
+- Unchanged, for the program `lua` ([above](#lua-as-a-program)).
 
 > Copyright (C) 1994-2026 Lua.org, PUC-Rio.
 >
@@ -348,8 +344,8 @@ when to drop each, are in `lib/lwext4/SOS-CHANGES.md`:
 - Some of SOS's changes use the code of pull requests open upstream, offered there under the same
   MIT license: Adam Hassan's #20141 to #20143, #20145, #20146, #20148, #20151, #20153, #20157 and #20158, and Angus Gratton's #20179.
 
-`lib/micropython` holds what SOS builds of it, at upstream's paths. Only an image
-built with `SOS_FEATURE_PYTHON` links it, which no preset sets (docs/design/micropython.md §10). SOS's changes, with why and when to drop each, are
+`lib/micropython` holds what SOS builds of it, at upstream's paths. No image
+has it: it is kept for a program (docs/design/micropython.md). SOS's changes, with why and when to drop each, are
 in `lib/micropython/SOS-CHANGES.md`:
 
 | SOS path | Upstream path | SOS changes |

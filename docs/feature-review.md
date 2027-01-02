@@ -26,9 +26,6 @@ last ones change or erase things and are marked.
   dev-1's `min-image`. If not, flash main in your slot first, with
   `SOS_BOARD_WHO="<your name>"` set (`tools/flash.sh` refuses an older image or a slot that
   isn't yours).
-- [ ] The image has Lua (`version`: `LUA` before `(off:`) for section 15 and the other steps that
-  run `lua`. Neither board's image has it by default: build with `-DSOS_FEATURE_LUA=ON`
-  ([building.md](building.md#build-features)), or skip those steps.
 - [ ] You know the console password, and your SSH key is one the board trusts.
 - [ ] You have `sftp`, `ssh` and `picocom` on this machine, and a terminal at least 80x24.
 
@@ -128,18 +125,18 @@ Background jobs (#716, #717, docs/design/jobs.md; `tools/board/smoke.py --only j
 
 17. **[ssh]** `echo hi &`
    You should see: `[1] echo hi`, the prompt, and at once `[1] done: echo hi` and `hi`.
-18. **[ssh]** `lua -e 'for i = 1, 300 do print("tick " .. i) sos.sleep(100) end' &`, then
+18. **[ssh]** `ping 1.1.1.1 60 &`, then
    `version`, then `jobs`.
-   You should see: the prompt back at once; no `tick` line on the screen while you type;
-   `jobs` lists `[1] running  <n> s  lua -e ...` and how many bytes of output it holds.
+   You should see: the prompt back at once; no answer on the screen while you type;
+   `jobs` lists `[1] running  <n> s  ping 1.1.1.1 60` and how many bytes of output it holds.
 19. **[ssh]** `jobs -o %1`, then `kill %1`.
-   You should see: the ticks so far; then `[1] killed: lua -e ...` and the ticks printed since.
+   You should see: the answers so far; then `[1] killed: ping 1.1.1.1 60` and those printed since.
    `jobs` says `no background jobs`.
-20. **[ssh]** `lua -e 'for i = 1, 2000 do print(string.rep("x", 60)) end' &`, wait 5 s, then
+20. **[ssh]** `cat /sys/log/kern.log &` (over 4 KB), wait 5 s, then
    `jobs`.
    You should see: `(paused: 'jobs -o' shows its output)` with `4096 bytes of output held`: a
    job that fills its 4 KB waits instead of losing output. `jobs -o %1` until it ends shows
-   all 2000 lines, without a `not shown` note.
+   the whole file, without a `not shown` note.
 21. **[ssh]** `more /x &`, `edit /x &`, `kill %3`; then `ping <router> 60 &` four times (the
    router's address is in `net`), and `kill` the three that started.
    You should see: `&: more runs only in the foreground`, the same for edit,
@@ -150,10 +147,10 @@ Background jobs (#716, #717, docs/design/jobs.md; `tools/board/smoke.py --only j
    You should see: `^Z` and `[1] stopped: sd test 16384`, the prompt back; `jobs` lists it as
    `stopped`; `bg` prints `[1] sd test 16384 &`; `fg` prints the line, what it printed in the
    background, then its progress live until its result.
-23. **[ssh]** `lua &`, then `bg`, then `fg`; at the Lua prompt `1+1`, then `exit`.
-   You should see: `[1] stopped: lua (asks a question; 'fg %1')`; `bg` refuses (`asks a
-   question: 'fg %1' answers it`); `fg` prints `lua` and the Lua prompt, `2`, and the prompt
-   back after `exit`. (#717's board text: the same with a command that asks for a password.)
+23. **[ssh]** `cp /review/a.txt /review/b.txt &` with both there, then `bg`, then `fg`; answer `n`.
+   You should see: `[1] stopped: cp ... (asks a question; 'fg %1')`; `bg` refuses (`asks a
+   question: 'fg %1' answers it`); `fg` prints the line and the question, and the prompt
+   comes back after the answer. (#717's board text: the same with a command that asks for a password.)
 24. **[ssh]** `edit /review/jobs.txt`, press Ctrl-Z, then leave the editor (Ctrl-Q).
    You should see: nothing stops: in a full-screen program Ctrl-Z is a key (the editor's undo:
    "nothing to undo").
@@ -171,7 +168,7 @@ root only, so also **[root]**).
 |---|---|---|
 | 1 | `version` | commit, board serial `F94525FD61D9A1CC`, chip revision A2, and how it is secured: secure boot, debug port, root secret, console-only setup (the key hash is `bootkey`'s, section 19) |
 | 2 | `uptime` | time since boot and the last reset's cause, then `load: core 0 N % N % N %, core 1 N % N % N % (1, 5, 15 min)` (#655) |
-| 2a | `load` | three lines (#655): `core 0:` and `core 1:` with each core's busy share over the last 1, 5 and 15 minutes (`(idle)` or the task running, `(lua running)`, after core 1; an idle dev-1 shows core 0 under about 10 % and core 1 near 0), then `pass:` with the main loop's average and longest pass of the last complete minute and of the current one (`no complete minute yet` in the first minute after boot) |
+| 2a | `load` | three lines (#655): `core 0:` and `core 1:` with each core's busy share over the last 1, 5 and 15 minutes (`(idle)` or the task running, `(sd scan running)`, after core 1; an idle dev-1 shows core 0 under about 10 % and core 1 near 0), then `pass:` with the main loop's average and longest pass of the last complete minute and of the current one (`no complete minute yet` in the first minute after boot) |
 | 3 | `uptime history` | the recent resets, each with its cause and how long the board had been up, and RTC events such as `rtc set (no cal, 12.5 pF)` |
 | 4 | `temp` | chip temperature, lowest and highest since boot, then either `Calibrated ...` or `Uncalibrated:` |
 | 5 | `power` | supply voltage, and USB power present |
@@ -238,13 +235,9 @@ Write down any WARN or FAIL with its reason.
     You should see: `cron: off (cron on turns it on)`; while off, the uptime entry's skip is
     logged once, `skipped: cron is off (said once until cron is on again)`, not each minute.
     Then `cron: on`.
-14. **[console]** A Lua task: `echo "print('hi from lua')" > /var/conf/hi.lua`, `cron add every
-    1d -- lua /var/conf/hi.lua` (entry L), `cron run L`, then `dmesg | tail 4`
-    You should see: `cron L: hi from lua` and `cron: entry L 'lua /var/conf/hi.lua' ended: ok`.
-    `cron add every 1d -- lua -e 'print(1)'` and `cron add every 1d -- 'say x | lua
-    /var/conf/hi.lua'` both say `a Lua task is 'lua <file>', nothing else`.
-15. Clean up: `cron del N`, `cron del M`, `cron del L`, `rm /var/conf/p.sh`, `rm
-    /var/conf/hi.lua`, `cron`
+14. **[console]** `cron add every 1d -- lua /var/conf/hi.lua`
+    You should see: refused, with the program's path to give (on a Pico 2 W: `this image has no Lua`).
+15. Clean up: `cron del N`, `cron del M`, `rm /var/conf/p.sh`, `cron`
     You should see: `cron: no entries` (unless the board had its own before).
 
 ## 5. SSH
@@ -297,10 +290,10 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
     `[... <n> bytes not shown ...]` first if more than 4 KB came), then new ping lines as they
     arrive. The session you typed `attach` in is gone; `ssh` on the console shows only the
     attached one.
-13. **[ssh]** `lua`, type `x = 42`, then press Enter, `~` and `.` (ssh's own disconnect). Log in
-    again and type `attach d1`, then `x`.
-    You should see: the greeting listed `d1  lua ... question open`. After attaching, the `lua`
-    prompt is back and `x` prints `42`. Then `exit` and `logout`.
+13. **[ssh]** `cp /review/a.txt /review/b.txt` with both there, and at the question press Enter, `~` and `.` (ssh's own
+    disconnect) without an answer. Log in again and type `attach d1`.
+    You should see: the greeting listed `d1  cp ... question open`. After attaching, the question
+    is back. Answer `n`, then `logout`.
 14. **[ssh]** `ping 1.1.1.1 120`, press Ctrl-C, then close the terminal window.
     You should see: nothing is detached afterwards (`ssh` on the console lists no `d` entries):
     an idle prompt isn't kept.
@@ -324,8 +317,6 @@ second trusted key (`ssh -i <other key> $B`); skip them if you have only one.
     You should see: `attach d1` works as in step 12, and `attach` alone also lists `d2`. `mem`
     has a `shell` line: about 3.5 KB for each login plus 4 KB for each detached shell. Ctrl-C,
     then `attach d2`, Ctrl-C, and `logout`: `mem` on the console then shows the `shell` line at 0.
-20. **[ssh]** `lua -e 'print(sos.ssh.status().detached)'`
-    You should see: the number of detached shells (0 or more).
 20a. **[ssh]** `ping <router> 60 &` and `ping 1.1.1.1 60 &` (the router's address is in
     `net`), then `ping 9.9.9.9 30`, and close the terminal window. Log in again after about
     15 s and `attach d1`.
@@ -445,8 +436,8 @@ Keep one SSH session open beside the console.
    You should see: `cp: c.part: exists (move or remove it)`: a `.part` already there is someone's
    file, never written over (`fetch` and `gzip` say the same; `tar xf` skips the entry with
    `c.part exists (move or remove it)`). `rm c.part`.
-9. A file with escape sequences: `cd /review`, then
-   `lua -e "io.open('/review/esc.txt', 'w'):write('\27]0;pwned\7 \27[31mred\27[0m \226\128\174 x\n')"`,
+9. A file with escape sequences: **[host]** `printf '\033]0;pwned\007 \033[31mred\033[0m \342\200\256 x\n' > esc.txt`, send it to
+   `/review/` with `sftp`, then `cd /review`,
    then `cat esc.txt`.
    You should see: `.]0;pwned. .[31mred.[0m . x`. The terminal's title and colours stay as they
    were.
@@ -887,139 +878,7 @@ if you want to review them, and `tls roots forget` afterwards if you don't want 
 
 ## 15. Lua
 
-1. **[console]** `lua -e 'print(1 + 1)'`
-   You should see: `2`.
-2. `lua`, then type `2^10`, `x = 5`, `x * 2`, `string.fo` and Tab, then `exit`.
-   You should see: `1024.0`, `10`, Tab completing `string.format`, and the shell prompt.
-   Then `lua` again, `y = 7`, `y + 1`, then Up twice and Enter; then Ctrl-R, type `+ 1`, Enter;
-   then `exit` and Up.
-   You should see: Up recalls `y + 1` and then `y = 7` (Enter prints nothing new); Ctrl-R finds
-   `y + 1` and prints `8`; after `exit`, Up at `alice@sos>` offers `lua`, never a Lua line.
-3. Make a module and a script:
-   ```
-   mkdir /var
-   mkdir /var/lua
-   mkdir /var/lua/lib
-   echo 'return { hello = function(w) return "hello, " .. w end }' > /var/lua/lib/greet.lua
-   echo 'print(require("greet").hello("pico"))' > /review/g.lua
-   lua /review/g.lua
-   ```
-   You should see: `hello, pico`. (Skip each `mkdir` whose directory exists; remove
-   `/var/lua/lib/greet.lua` at the end.)
-4. `lua -e 'print(sos.hash("sha256", "abc"))'`
-   You should see: `ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad`.
-5. `lua -e 'print(sos.json.encode({a=1, b={true, false}}))'`
-   You should see: JSON for that table (key order may differ).
-6. `lua -e 'local r = sos.http.get("https://letsencrypt.org/") print(r.status, #r.body)'`
-   You should see: `200` and the body's size.
-7. `lua -e 'local r = sos.http.get("https://letsencrypt.org/docs") print(r.status, r.redirects)'`
-   You should see: `301` and `0`, tab-separated: without the `redirects` option a script gets
-   the redirect itself.
-8. `lua -e 'local r = sos.http.get("https://letsencrypt.org/docs", {redirects = 5}) print(r.status, r.redirects, r.url)'`
-   You should see, tab-separated: `200`, the number of hops (1 or 2: that depends on how the
-   site redirects that day, not on SOS) and `https://letsencrypt.org/docs/`, where they led.
-9. `lua -e 'print(sos.http.get("https://github.com/"))'`
-   You should see, tab-separated: `nil` and `TLS handshake: the server's certificate isn't
-   signed by a root this firmware trusts (-188)`, whole, not cut short (#288). (The issuer's
-   name is `fetch`'s addition, section 14, not `sos.http`'s.)
-10. `lua -e 'print(sos.hashfile("/review/r.bin"))'`
-   You should see: the same SHA-256 as section 11 gave for `r.bin`, after a few seconds
-   (`sos.hashfile` always hashes in software, about 20 s for 10 MB; the SHA-256 hardware isn't
-   given to Lua).
-   `lua -e 'print(sos.hashfile("/review/r.bin", "sha512"))'` gives the file's SHA-512.
-11. `lua -e 'print(os.date("!%Y-%m-%d %H:%M:%S"), os.date("%H:%M %Z"))'`
-   You should see: UTC now, and local time in the board's zone.
-12. `echo 'sos.every(2, function() sos.log("tick") end)' > /review/tick.lua`, then
-   `lua -b /review/tick.lua`, then `ps`.
-   You should see: the script listed, with `-` under WHERE: no session holds it.
-13. Wait 5 s, then `dmesg -f user | tail 3`.
-   You should see: `tick` lines tagged with the script's path.
-14. **[ssh]** `kill <its ID>`; then **[console]** `ps`.
-   You should see: stopped from another shell; nothing running, and its end in the log.
-15. `lua -e 'while true do end'`, then Ctrl-C.
-   You should see: the script stops; the console stayed responsive meanwhile.
-15a. **[console]** `echo 'while true do end' > /review/busy.lua`, `lua -b /review/busy.lua`,
-   wait a minute, then `load` and `health run load`; then `kill <its ID>` and, after another minute,
-   `load`.
-   You should see: `core 1:` climbing to about 60 % in the first column after a minute (the
-   1-minute average answers a step in about 60 s; dev-1 showed 66 % at 65 s) with `(lua running)`,
-   core 0 unchanged; the health row `load  PASS  <when>  core 0 N %, core 1 N %, pass max N ms`
-   (a WARN only over 80 % on core 0; `health run` is root only, `health` over SSH shows the
-   row updated within a minute); after the stop, core 1 falling back toward 0 (#655).
-15b. Right after 15a's `kill`: `mem`; then wait 35 s and `mem` again.
-   You should see: first `lua` at about 32 KB (32772: the stack plus the allocator's tag) with the line `lua:   N peak of 32768 bytes of core 1
-   stack (last script)`; after the wait `lua` at 0 and the same line ending `(last script, parked:
-   the stack is given back)`: core 1 is parked 30 s after the last script and its stack returns
-   to the heap (#657). `lua -e 'print(1)'` then runs as before (the core is launched again).
-16. `echo 'local n = 0 for l in sos.stdin.lines() do n = n + 1 end print(n)' > /review/n.lua`,
-   then `dmesg | lua /review/n.lua` and `dmesg | wc`
-   You should see: the script prints the same number of lines as `wc` counts (give or take a
-   log line written between the two).
-17. `lua -e 'print(sos.stdin.read())'`, then `dmesg | lua`
-   You should see: `nil` (no pipe, nothing to read); then `lua: the prompt doesn't read a
-   pipe; use lua <file> or lua -e <code>`.
-18. `fetch https://nosuch.invalid/ - | lua -e 'print(sos.stdin.read())'`
-   You should see: fetch's error, then `nil` and `input failed`, tab-separated (the command
-   before failed partway).
-19. `ls /var/lua/autorun.lua`
-   You should see: whether dev-1 has an autorun script. Don't add one: it runs at every boot,
-   for every session that uses dev-1.
-20. `lua -e 'print(load("\27Lua", nil, "b")) print(load("\27Lua")) print(load("return 1")(), string.dump)'`
-   You should see, tab-separated on three lines: `nil` and `only text chunks can be loaded (mode
-   is 'b')`; `nil` and `attempt to load a binary chunk (mode is 't')`; `1` and `nil`. Scripts
-   load source only, never bytecode (#476).
-21. `echo 'print(arg[0], #arg, ...) if arg[1] == "wait" then sos.sleep(60000) end' > /review/a.lua`,
-   then `lua /review/a.lua one 'two words' 3`.
-   You should see, tab-separated: `/review/a.lua`, `3`, `one`, `two words`, `3`: the words after
-   the file are the script's (#1135).
-   Then `lua -b /review/a.lua wait 'two words' 0123456789 0123456789 0123456789 0123456789 0123456789`,
-   `ps | grep wait`, `kill <its ID>`, and `lua -x /review/a.lua`.
-   You should see: `ps` lists `/review/a.lua wait two words 0123456789 ...` with the words
-   cut after 60 characters and `...`; the last command prints the usage (an unknown option
-   isn't run as a file).
-22. `echo 'return { where = "beside" }' > /review/side.lua`, then
-   `echo 'print(require("side").where)' > /review/main.lua`, then `cd /` and
-   `lua /review/main.lua`.
-   You should see: `beside`: a script finds the modules in its own directory wherever it is
-   started from (#1141).
-23. `echo 'local n = sos.input("name? ") print("hello", n, sos.input("more? "))' > /review/ask.lua`,
-   then `lua /review/ask.lua`, answer `pico`, then Ctrl-D at the second question.
-   You should see: `name? ` as the prompt, then `more? `, then `hello`, `pico` and `nil`,
-   tab-separated, and Up at `alice@sos>` afterwards offers the `lua` line, not `pico` (#1138).
-   Then `lua /review/ask.lua` and Ctrl-C at the first question: the shell prompt comes back and
-   `ps` says that nothing runs. Then `lua /review/ask.lua` on the **[console]** and,
-   type `ls` without Enter; while it waits, **[ssh]** `ps` and `kill <its ID>`.
-   You should see: `asks` under STATE; then on the console `lua: the script was stopped
-   ('kill')` and an empty shell prompt: the half-typed `ls` went with the question.
-24. `lua -b /review/ask.lua`, then `dmesg -f user | tail 3`; then `lua /review/ask.lua | grep hello`.
-   You should see: both run to the end without waiting: `hello`, `nil`, `nil` and `nobody to
-   ask: ...` with the reason (in the log for the first): a script with nobody to ask gets
-   `nil` and why at once.
-25. **[ssh]** `lua /review/ask.lua` and, at `name? `, drop the connection (Enter, then `~.`).
-   Log in again, then `ps`, `attach`, and `attach d1`; answer `pico`, then Ctrl-D.
-   You should see: the greeting lists the detached shell; `ps` says `asks`; `attach` lists `d1` with `lua /review/ask.lua` and `question open`; `attach d1`
-   shows `name? ` again, and the answers end the script as in step 23. (An SSH connection that
-   drops doesn't stop a script that waits for an answer; `kill` does, and so does the
-   detached shell's release after 30 minutes.)
-26. `lua -e 'local a = {{4, 1, 1}, {1, 4, 1}, {1, 1, 4}} local b = {1, 2, 3} sos.la.solve(a, 3, sos.la.lu(a, 3), b) local f = sos.la.floats(2) f[1] = 0.1 print(string.format("%.6f %.6f %.6f", b[1], b[2], b[3]), #f, f[1] == 0.1, f[1] - 0.1 < 1e-8, f[3])'`
-   You should see: `0.000000 0.333333 0.666667` (the solution of the 3 by 3 system), then `2`,
-   `false` (0.1 rounded to single precision isn't the double 0.1), `true` and `nil`.
-27. `lua -e 'local d = {} sos.la.mv(d, {{1, 2}, {3, 4}}, {5, 6}, 1, 2, 2) print(d[1], d[2])'`
-   You should see: `17.0` and `39.0`, the matrix times the vector (1·5 + 2·6, 3·5 + 4·6).
-28. **[ssh]** `echo 'local s <close> = sos.screen.open() local n = 0 while true do local r, c = s:size() s:row(1, {{" keys ", "reverse"}, " " .. r .. "x" .. c}) s:row(3, {"n = ", {tostring(n), "bold red"}}) local k = s:key() if k == "q" then break end s:row(5, "last: " .. k) n = n + 1 end' > /review/scr.lua`,
-   then `lua /review/scr.lua`; type `a`, Up, `é`, resize the window, then `q`.
-   You should see: the whole terminal taken, ` keys ` in reverse video with the size beside it,
-   `n = ` counting in bold red, `last: up` for Up and `last: é` for `é`; a resize shows
-   `last: resize` and the new size. `q` gives back the shell's screen as it was, with the prompt.
-   Then `lua /review/scr.lua` and Ctrl-C: `^C` and the prompt, and `ps` says that
-   nothing runs. Then `lua /review/scr.lua | grep x`: `lua: /review/scr.lua:1: attempt to index a nil
-   value (local 's')` (no screen in a pipe: `open` returned nil and why).
-29. **[host]** `echo "lua -e 'print(sos.input(\"name? \"))'" | ssh -T $B`, then
-   `echo "lua -e 'while true do sos.input(\"again? \") end'" | ssh -T $B`, then
-   `printf 'lua\nprint(1)\n' | ssh -T $B`, and after each `echo 'ps' | ssh -T $B`.
-   You should see: `nil`; then `lua: the script was stopped (it asked again after the input
-   ended)`; then `1`. `ps` says that nothing runs each time, and `attach` lists no
-   detached shell: the end of piped input answers an open question (#1155).
+Nothing to do: Lua isn't in the firmware since 2027-01-01. Its program has tests of its own ([apps/lua](../apps/lua/README.md)).
 
 ## 16. SD card
 
@@ -1117,8 +976,8 @@ If `glitch` shows a detector reset you didn't cause, note it: issue #100 tracks 
 
 ## 20. Build features
 
-Parts of SOS can be left out of the image at build time, Lua and the directory
-tables among them, each a plain CMake option `SOS_FEATURE_<NAME>`, `ON` (the default) or `OFF`
+Parts of SOS can be left out of the image at build time, the web server
+among them, each a plain CMake option `SOS_FEATURE_<NAME>`, `ON` (the default) or `OFF`
 ([docs/building.md](building.md#build-features)). Everything else is always built. This section
 builds images on this machine, then flashes a reduced one to the board and puts main back.
 Flashing leaves the configuration alone, so Wi-Fi, keys and the password are the same
@@ -1133,11 +992,11 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 
 1. **[host]** `just features`
    You should see: `cache ok: unknown boards and carriers, and HTTPD with none, are
-   refused`, 21 combinations built into `build-features/<name>`, no warnings, and their sizes
-   (2026-12-23): about 2.08 MB of code for the full image, 1.86 MB without Lua. It takes a while.
+   refused`, all combinations built into `build-features/<name>`, no warnings, and their sizes
+   It takes a while.
 2. **[host]** The reduced image, everything off that can be:
    `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced
-   -DSOS_FEATURE_LUA=OFF -DSOS_FEATURE_HTTPD=OFF
+   -DSOS_FEATURE_HTTPD=OFF
    -DSOS_FEATURE_WIREGUARD=OFF &&
    cmake --build build-reduced`, then
    `just flash-check build-reduced`
@@ -1150,10 +1009,9 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
    Then `just flash build-reduced $SOS_FLASH_SERIAL`, answer `y`.
    You should see: the board flashed and restarted. Reopen picocom and log in.
 4. **[console]** `version`
-   You should see: `features: none (off: LUA HTTPD WIREGUARD NATIVE PYTHON AP)`.
-5. `lua`, `httpd`, `wg`
-   You should see: `lua: unknown command (this image has no Lua)`; the others answer
-   `<command>: unknown command (try 'help')`.
+   You should see: `features: none (off: HTTPD WIREGUARD NATIVE AP FORWARD)`.
+5. `httpd`, `wg`
+   You should see: `<command>: unknown command (try 'help')`.
 6. `ls /`, `dmesg | more` (then `q`), `sd unmount`, `sd mount`, `sd check`, `net`
    You should see: the card's files, the pager, the card mounted again, `sd check`'s report of
    the mount (`sd check: ext4, mounted clean`, `sd check: writable`), and Wi-Fi connected: the
@@ -1161,7 +1019,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 7. **[host]** Put main back: `cmake --preset debug && cmake --build --preset debug`, then
    `just flash debug $SOS_FLASH_SERIAL`, and `rm -rf build-reduced`.
    You should see: after login, `version` shows
-   `features: HTTPD WIREGUARD (off: LUA NATIVE PYTHON AP FORWARD)` (on a Pico 2 W, LUA, NATIVE and PYTHON are off by default); `ssh $B` logs in.
+   `features: HTTPD WIREGUARD (off: NATIVE AP FORWARD)` (on a Pico 2 W); `ssh $B` logs in.
 
 ## 21. Disruptive steps (optional)
 
@@ -1177,7 +1035,7 @@ at a time, and on dev-1 only while you hold its slot.
   3. `crash hang`. You should see: nothing for about 8 s, then a watchdog reset; `uptime`
      shows `(last reset: watchdog timeout)`.
   4. Don't run three crashes in a row within three minutes of each other: that counts as a
-     boot loop (and `/var/lua/autorun.lua` is skipped after each).
+     boot loop.
 - **Glitch detector:** `glitch trig` resets the board through the detector (it is armed).
   You should see: after login, `glitch` counts one more reset and names the detector. Note on
   issue #100 that this one was forced.
@@ -1219,8 +1077,7 @@ at a time, and on dev-1 only while you hold its slot.
 
 ## When you finish
 
-- [ ] `/review` removed (section 16), `~/sos-review` on this machine removed, the time zone back as it was, `/var/lua/lib/greet.lua` removed
-  if you made it.
+- [ ] `/review` removed (section 16), `~/sos-review` on this machine removed, the time zone back as it was.
 - [ ] The board is on the full main image (section 20 step 11 if you did section 20) and logged
   out (`logout` on the console).
 - [ ] Release the slot: `tools/board/lock.sh release --who "<your name>"`.

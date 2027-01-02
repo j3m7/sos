@@ -10,9 +10,6 @@
 
 #include "files/files.h"
 #include "files/samepath.h"
-#if SOS_HAVE_LUA
-#include "script/script_host.h"
-#endif
 #if SOS_HAVE_NATIVE
 #include "make/make.h"
 #endif
@@ -72,18 +69,6 @@ const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *sh, const char *pa
         if (rm_cwd_within(cred, path, cwd)) {
             *who = owner && owner->io ? owner->io->name : "?";
             return "a running make's working directory is in it";
-        }
-    }
-#endif
-#if SOS_HAVE_LUA
-    for (unsigned i = 0;; i++) {            // and each script's, kept apart the same way (#881)
-        const shell_t *owner;
-        const char *cwd = script_host_cwd(i, &owner);
-        if (!cwd)
-            break;
-        if (rm_cwd_within(cred, path, cwd)) {
-            *who = owner && owner->io ? owner->io->name : "lua -b";
-            return "a running Lua script's working directory is in it";
         }
     }
 #endif

@@ -38,7 +38,7 @@ DESCRIPTION
 
     The last lines are the programs that can now be typed, and what each is:
     lua, native or sh. Each runs with the rights of whoever starts it, root's
-    too ('man lua').
+    too ('man native').
 
     A program may have the name of a built-in command. The built-in comes
     first then ('which <name>' says what a name starts), and the program runs
@@ -53,9 +53,9 @@ DESCRIPTION
     against it is said at once.
 
     web, vlm, foil, geom and vpnconf, and airfoils, files and tui that they
-    use, are in Lua. They run only on an image with it ('man lua'), which the
-    images aren't by default. pkg can't tell which yours is: it installs them
-    and says "in Lua: it runs only on an SOS that has Lua".
+    use, are in Lua. They need a Lua with SOS's own library, which SOS
+    doesn't have now ('man lua'). pkg installs them and says "in Lua: it runs
+    only on an SOS that has Lua".
 
 WHERE
     root          /var/apps/<name>, /var/bin, /var/man: for everyone

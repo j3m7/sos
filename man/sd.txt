@@ -47,17 +47,16 @@ DESCRIPTION
     'sd unmount' unmounts the card before it is taken out; refused while a
     file is open. The card then stays unmounted until 'sd mount' (root
     only) mounts it again: nothing else does, not a file command, SSH or
-    SFTP, a Lua script, a TLS connection or the log files. They fail
+    SFTP, a program, a TLS connection or the log files. They fail
     meanwhile with 'the card was unmounted by 'sd unmount': 'sd mount' as
     root mounts it again', and 'sd' says 'unmounted by hand'.
     'clocks sd <MHz>' sets the clock for the next mount; 'sd format' still
     asks, and mounts the card it formatted. No card-detect switch is wired
     by default, so the board doesn't notice a swap: unmount, swap, then
     'sd mount'. Open files are a file command's, an SFTP transfer's, the
-    pager's, a file a Lua script is reading (up to 2 s after its last
-    read), a file being saved (a man page, the time zone bundle); the
-    refusal says how many there are. 'tail -f' opens the file only to
-    look, so it holds nothing and ends at the unmount.
+    pager's, a file a program has open, a file being saved (a man page, the
+    time zone bundle); the refusal says how many there are. 'tail -f' opens
+    the file only to look, so it holds nothing and ends at the unmount.
 
     'sd check' checks the file system of an unmounted card ('sd unmount'
     first), reading only what is in use and writing nothing. It says each
@@ -103,7 +102,7 @@ DESCRIPTION
     given). At about 2 MB/s a whole card takes about an hour for 8 GB. It
     runs on core 1, so the board stays usable: 'sd' shows its progress,
     other card users are told "the card is in use by sd scan", and 'sd scan
-    ... &' runs it in the background ('jobs', 'kill'). A Lua script can't
+    ... &' runs it in the background ('jobs', 'kill'). A program can't
     run meanwhile (core 1 is busy), and a scan refuses to start while one
     runs. After 8 failed reads in a row it stops: the card stopped
     answering. Afterwards the card stays unmounted until 'sd mount'. Cards
@@ -305,15 +304,15 @@ DESCRIPTION
     alone: every other user is refused on every path, with 'the card was made
     before owners: root copies off and runs 'sd format'' (a card without the
     file) or 'the card's owners aren't this configuration's: root runs 'sd
-    adopt'', and nothing runs from it: not /var/lua/autorun.lua, no scheduled
-    entry. For a card without the file root copies off what is to be kept
-    (SFTP), runs 'sd format', and copies it back. At every mount of an
-    adopted card SOS puts the layout right (each directory's owner and mode,
-    where they differ), makes /sys/bin/lua if it is missing (and leaves one
-    that is there as root set it), makes each user's home and staging directory
-    (/var/tmp/<uid>) if missing, and empties the staging directories; the
-    log ('dmesg') says what it changed. A home whose owner is someone else
-    is left alone, and logged.
+    adopt'', and nothing runs from it: no scheduled
+    entry, no program. For a card without the file root copies off what is to
+    be kept (SFTP), runs 'sd format', and copies it back. At every mount of
+    an adopted card SOS puts the layout right (each directory's owner and
+    mode, where they differ), makes the gates in /sys/bin if they are missing
+    (and leaves one that is there as root set it), makes each user's home and
+    staging directory (/var/tmp/<uid>) if missing, and empties the staging
+    directories; the log ('dmesg') says what it changed. A home whose owner
+    is someone else is left alone, and logged.
 
     A /sys/owners that can't be read at a mount leaves the card root's alone
     until the next mount ('sd unmount', 'sd mount'); 'sd info' says so.
@@ -327,11 +326,8 @@ DESCRIPTION
     any other entry of /home that isn't a directory; every scheduled entry
     is switched off, root's too ('cron' lists them: look at each before
     'cron enable'; lines of the table that don't load are in the way: it
-    refuses until root has fixed or removed them); the boot script,
-    /var/lua/autorun.lua, is no longer marked to run, since the boot would
-    run it as root (look at it, and at what it loads, before 'chmod +x';
-    root's 'cron' names it at the top until then); every runtime's gate
-    (/sys/bin/lua, 'man group') is put back to root:root and its default
+    refuses until root has fixed or removed them); every runtime's gate
+    (/sys/bin/native, 'man group') is put back to root:root and its default
     mode, since a gate names its group by a number that may be a new group's
     after 'config reset'; /var/bin and /var/lib, each if anything is in it,
     are closed to all but root (0700), since everybody may start the programs
@@ -375,7 +371,7 @@ DESCRIPTION
 
     The format runs on core 1 like 'sd scan': SSH and the console keep
     going, 'sd' shows its progress (an estimate of what it writes), and a
-    Lua script can't run meanwhile. A format can't be stopped part way:
+    program can't run meanwhile. A format can't be stopped part way:
     Ctrl-C gives the prompt back, the format goes on, and when it ends the
     card is mounted and gets its directories (the log says how it went).
 

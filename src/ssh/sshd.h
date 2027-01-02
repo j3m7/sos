@@ -70,7 +70,7 @@ void sshd_who_detached(shell_t *sh);
 // The number it gives a detached shell (1 for "d1"); 0: it is none.
 unsigned sshd_detached_number(const shell_t *sh);
 
-// What `ssh` shows, as values (for Lua's sos.ssh.status()). False if the server isn't running.
+// What `ssh` shows, as values. False if the server isn't running.
 typedef struct {
     const char *fingerprint;    // "SHA256:..."
     const char *key_type;       // "ssh-ed25519"

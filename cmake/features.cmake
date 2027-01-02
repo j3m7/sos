@@ -30,9 +30,6 @@ if (SOS_HAVE_FILES)
 else()
     set(sos_files_default OFF)
 endif()
-# Lua is off by default on both boards: it is to become a program (on the Plus 2 W, which alone runs programs), and the
-# Pico 2 W's image doesn't keep it. A build directory configured while the default was ON keeps that.
-sos_feature(LUA      "Lua scripts on core 1: lua" OFF)
 sos_feature(HTTPD    "The web server: httpd" ${sos_files_default})
 sos_feature(WIREGUARD "The WireGuard tunnel: wg" ON)
 # Programs compiled from C (docs/design/native.md): on by default where they can run, on the board whose
@@ -46,15 +43,6 @@ endif()
 sos_feature(NATIVE   "Native programs on core 1: native (Plus 2 W only)" ${sos_native_default})
 if (SOS_FEATURE_NATIVE AND NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
     message(FATAL_ERROR "SOS_FEATURE_NATIVE=ON is for the Pico Plus 2 W only (docs/design/native.md §12)")
-endif()
-# Python scripts (docs/design/micropython.md): in no preset yet, for the same board, and beside Lua, whose
-# files hold what every script needs.
-sos_feature(PYTHON   "Python scripts on core 1: python (Plus 2 W only)" OFF)
-if (SOS_FEATURE_PYTHON AND NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
-    message(FATAL_ERROR "SOS_FEATURE_PYTHON=ON is for the Pico Plus 2 W only (docs/design/micropython.md §4)")
-endif()
-if (SOS_FEATURE_PYTHON AND NOT SOS_FEATURE_LUA)
-    message(FATAL_ERROR "SOS_FEATURE_PYTHON=ON needs SOS_FEATURE_LUA=ON (docs/design/micropython.md §4)")
 endif()
 # Built-in commands on trial, which are programs on the card too (ported_commands in src/shell/byname.h, with `trial`), left
 # out of the firmware, so that their names start the programs: to try those before the built-in ones go. In no preset.
@@ -71,7 +59,7 @@ sos_feature(FORWARD  "Forwarding between the board's own Wi-Fi network and the j
 if (SOS_FEATURE_FORWARD AND NOT SOS_FEATURE_AP)
     message(FATAL_ERROR "SOS_FEATURE_FORWARD=ON needs SOS_FEATURE_AP=ON (docs/design/forwarding.md §8)")
 endif()
-foreach(f HTTPD NATIVE PYTHON)
+foreach(f HTTPD NATIVE)
     if (SOS_FEATURE_${f} AND NOT SOS_HAVE_FILES)
         message(FATAL_ERROR "SOS_FEATURE_${f}=ON needs a card, and SOS_CARRIER=${SOS_CARRIER} has "
             "none: configure with -DSOS_FEATURE_${f}=OFF (docs/design/build-targets.md §4)")

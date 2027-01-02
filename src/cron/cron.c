@@ -26,13 +26,12 @@
 #define CRON_RETRY_US 10000000u     // a table that couldn't be read is read again after this,
 #define CRON_RETRY_TIMES 50u        // or this many times what the try took: a failing card may hold
                                     // the main loop for some seconds at each
-#define CRON_LOG_PER_SEC 10         // output lines a second, as sos.log's (script_host.c)
+#define CRON_LOG_PER_SEC 10         // output lines a second
 #define CRON_OUT_MAX 120            // a log line of output, after "cron 16: "
 #define MARKER_MAGIC 0xC7A50000u    // scratch 5 while a task runs: this | line hash << 8 | number
 #define MARKER_MASK 0xFFFF0000u
 #define MOUNT_RETRY_US 60000000u    // a card that is in and can't be mounted
 #define CORE1_RETRY_US 100000u      // a program that was stopped is gone after about this
-#define CRON_LUA_GRACE_S 30        // a Lua task asked to stop has this long, then is let go
 #define WHAT_SHOWN 60               // the longest part of a task's line in a log message
 #define TAB_PATH "/var/conf/cron.tab"
 #define TAB_PART TAB_PATH ".part"
@@ -53,7 +52,6 @@ typedef enum {
     NOTE_CRON_OFF,                  // came due while cron was off: skipped
     NOTE_NO_CRED,                   // refused: the user has no credential record
     NOTE_NO_MEMORY,                 // refused: not enough memory
-    NOTE_NO_START,                  // refused: its Lua script didn't start
     NOTE_OTHERS,                    // refused: root's, and someone else can change what it runs
     NOTE_CORE1,                     // its program had no core 1 to run on: skipped
     NOTE_PROGRAM,                   // refused: a command in it is a program now
@@ -68,7 +66,6 @@ static const char *const note_texts[] = {
     "skipped: cron was off ('cron on' is root's)",
     "refused: no credential record for the user: the board needs a restart",
     "refused: not enough memory",
-    "refused: its Lua script didn't start (the log says why)",
     "refused: someone other than root could change what it runs (the log says which file)",
     "skipped: another program or script was running on core 1 ('ps')",
     "refused: a command in it is a program now: once that is installed, add the entry again",
@@ -99,9 +96,6 @@ typedef struct {
     const fs_cred_t *cred;          // a user's: what writes their cron.log (NULL for root's)
     char home[SHELL_PATH_MAX];      //   and where it is
     bool log_failed;                //   a line of it didn't get there (said once a run)
-    bool lua;                       // a Lua task (`lua <file>`): no shell, a script on core 1
-    uint32_t lua_handle;            // cron_port_lua_start()'s
-    uint64_t stop_us;               // when a Lua task was asked to stop
     bool others;                    // cron_refuses() refused a file of this run
     unsigned num;
     unsigned limit;                 // minutes, the entry's when it started
@@ -189,7 +183,13 @@ static const char *user_log(const fs_cred_t *cred, const char *home, const char 
 #define GONE_NAME 16
 #define GONE_SAID 128
 static __attribute__((noinline)) bool gone_command(const char *what, char name[GONE_NAME], char said[GONE_SAID]) {
-    const char *package = shell_line_unknown_words(what, name, GONE_NAME) ? byname_ported(name) : NULL;
+    if (!shell_line_unknown_words(what, name, GONE_NAME))
+        return false;
+    if (!strcmp(name, "lua")) {                 // the firmware's own, once: the program's place is given, as for any script's name
+        snprintf(said, GONE_SAID, "%s", SOS_HAVE_NATIVE ? "lua is a program now: give its path, " BYNAME_SYSTEM_DIR "/lua <file>" : NO_LUA);
+        return true;
+    }
+    const char *package = byname_ported(name);
     if (!package)
         return false;
     if (SOS_HAVE_NATIVE)
@@ -715,11 +715,9 @@ bool cron_task_running(void) {
 static void runner_free(void) {
     runner_t *r = run;
     run = NULL;
-    if (!r->lua) {
-        shell_end(&r->sh);
-        shell_forget(&r->sh);
-        cron_port_shell_gone(&r->sh);
-    }
+    shell_end(&r->sh);
+    shell_forget(&r->sh);
+    cron_port_shell_gone(&r->sh);
     heap_release(HEAP_SHELL, r);
     cron_port_set_marker(0);
 }
@@ -786,35 +784,6 @@ static const char *task_path(const char *cwd, const words_t *w, int at, char *pa
     return path_resolve(cwd, file, path, size) ? NULL : "path too long";
 }
 
-#define LUA_TASK_USE "a Lua task is 'lua " SCRIPT_OPTS_USE " <file>', nothing else"
-
-// `lua [-p | -s] [-m <size>] [-f] <file>` (the options as the lua command takes them, script_opts.h): NULL with
-// the options in *o and the file's path, resolved from cwd, in path, and the file as typed in
-// file[] (for messages; may be NULL). `cwd` is where a relative path starts (the entry's user's
-// home, §8.1). Otherwise why it isn't a Lua task: LUA_TASK_USE, or what is
-// wrong with an option ("-m: the size must be from 16K to 8M").
-static const char *lua_line(const char *what, const char *cwd, char *path, size_t size,
-                            script_opts_t *o, char *file, size_t file_cap) {
-    char text[SHELL_LINE_MAX + 1];
-    snprintf(text, sizeof(text), "%s", what);
-    words_t w;
-    if (words_split(text, &w) || w.n < 2 || !w.v[0] || strcmp(w.v[0], "lua"))
-        return LUA_TASK_USE;
-    for (int i = 0; i < w.n; i++)               // words only: an operator (|, >) is a NULL word
-        if (!w.v[i])
-            return LUA_TASK_USE;
-    int at = 1;
-    const char *bad = script_opts_take(w.n, w.v, &at, o);
-    if (bad)
-        return bad;
-    if (at != w.n - 1 || w.v[at][0] == '-')     // one file, after the options, and nothing else
-        return LUA_TASK_USE;
-    if (file)
-        snprintf(file, file_cap, "%s", w.v[at]);
-    bad = task_path(cwd, &w, at, path, size);
-    return bad && strcmp(bad, NO_HOME) ? LUA_TASK_USE : bad;
-}
-
 // The crash marker as this boot found it, read once and cleared at once, card or not: a marker
 // left by a reset that wasn't a crash (`reboot` during a task) or a boot without a card can't wait
 // for a later crash and disable an entry that had nothing to do with it (#772). At the boot's
@@ -827,7 +796,7 @@ static void latch_marker(void) {
     }
 }
 
-// Starts entry n now; a refusal (no memory, a Lua script that can't start) is logged.
+// Starts entry n now; a refusal (no memory, a command that is a program now) is logged.
 static void task_start(unsigned n) {
     // Nothing runs from a card that isn't adopted (docs/design/permissions.md §6), root's
     // entries or anyone's, `cron run` too: said once a card.
@@ -874,8 +843,7 @@ static void task_start(unsigned n) {
     // one is never typed into (cron_io reads nothing, console false), its line is the table's from
     // the card, and its output goes to the log through out[], so nothing secret enters it:
     // shell_end()'s wipe is every shell's teardown, here of buffers nothing typed into. No member
-    // is a file's buffer (§3.2), and it is used on the main loop only, a Lua task's script on
-    // core 1 being reached through lua_handle, never through the block. Unlike heap_zalloc(), a
+    // is a file's buffer (§3.2), and it is used on the main loop only. Unlike heap_zalloc(), a
     // fallback keeps SRAM's reserve (§4.3): a task refused there is logged and shown as refused,
     // as one refused for memory always was.
     runner_t *r = heap_zalloc_in(HEAP_SHELL, HEAP_BULK, sizeof(*r));
@@ -908,33 +876,6 @@ static void task_start(unsigned n) {
     char of[SHELL_USER_MAX + 8] = "";
     if (e->uid)
         snprintf(of, sizeof(of), " of %s", user);
-    char path[SHELL_PATH_MAX];
-    script_opts_t o;
-    if (!lua_line(r->what, home, path, sizeof(path), &o, NULL, 0)) {
-        r->lua = true;
-        char tag[16];
-        snprintf(tag, sizeof(tag), "cron %u", n);
-        if (!e->uid && refused_for_others(path)) {      // and core 0 asks again at each open (held.alone)
-            task_finish(LAST_REFUSED, "");
-            return;
-        }
-        const char *why = cron_port_lua_start(path, tag, &o, e->uid, user, &r->lua_handle);
-        if (why) {
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u%s '%s' refused: %s", n, of,
-                    shown, why);
-            e->last = LAST_REFUSED;
-            e->last_at = r->start_at;
-            e->last_secs = 0;
-            note_set(e, NOTE_NO_START);
-            if (e->uid)
-                user_log(cred, home, "cron %u: refused: %s", n, why);
-            runner_free();
-            return;
-        }
-        cron_port_set_marker(marker_of(n));
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_INFO, "cron: entry %u%s '%s' started", n, of, shown);
-        return;
-    }
     char name[GONE_NAME], said[GONE_SAID];
     if (gone_command(r->what, name, said)) {
         log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u%s '%s' refused: %s", n, of, shown, said);
@@ -960,17 +901,11 @@ static void task_start(unsigned n) {
         task_end(res);
 }
 
-// Ends the running task, saying why. A shell task ends now; a Lua task is asked to stop and ends
-// at a later task_step(), once its script has.
+// Ends the running task, saying why.
 static void task_stop(const char *why) {
     if (!run || run->stop[0])
         return;
     snprintf(run->stop, sizeof(run->stop), "%s", why);
-    if (run->lua) {
-        run->stop_us = shell_now_us();
-        cron_port_lua_stop(run->lua_handle);
-        return;
-    }
     run->sh.stop_why = run->stop;
     shell_sub_step(&run->sh, &run->sub, true);
     run->sh.stop_why = NULL;
@@ -983,26 +918,6 @@ static void task_step(void) {
         char why[40];
         snprintf(why, sizeof(why), "the time limit (%u min)", limit);
         task_stop(why);
-        if (!run || !run->lua)
-            return;
-    }
-    if (run->lua) {
-        // Only this task's handle, read every pass: the end is taken at the pass after the
-        // script's, before another script could start and end (an old handle then reads FAILED).
-        int state = cron_port_lua_state(run->lua_handle);
-        if (state != CRON_LUA_RUNNING) {
-            task_finish(state == CRON_LUA_OK ? LAST_OK : LAST_FAILED, "");
-            return;
-        }
-        // A script stuck where the stop can't reach (a long C call) doesn't hold the schedule:
-        // after a grace period cron lets it go, and the script runs on as Lua's (later Lua
-        // entries are refused while it does; core 1 isn't reset from here).
-        if (run->stop[0] && shell_now_us() - run->stop_us >= CRON_LUA_GRACE_S * 1000000ull) {
-            log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING,
-                    "cron: entry %u didn't stop within %d s: Lua is still running it ('ps', 'kill')", run->num, CRON_LUA_GRACE_S);
-            run->stop[0] = 0;       // failed, not stopped: it never did
-            task_finish(LAST_FAILED, " (it didn't stop)");
-        }
         return;
     }
     run->sh.job.wait = (shell_wait_t){0};
@@ -1117,7 +1032,7 @@ static __attribute__((noinline)) bool line_of_program(const char *what) {
     return false;
 }
 
-// A program stopped a moment ago (an entry's, at its limit) still has core 1. Any line may need it, a Lua task or a
+// A program stopped a moment ago (an entry's, at its limit) still has core 1. Any line may need it, a
 // script's line as well: whoever is next waits for that, and isn't refused for it.
 static bool core1_ending(void) {
     if (cron_port_core1() != CRON_CORE1_ENDING)
@@ -1154,7 +1069,6 @@ static void table_reload(uint32_t card) {
         else
             st.asked = (uint8_t)asked;
     }
-    cron_port_boot_note();
 }
 
 // Before anything starts: the table is that of the card in the socket. With no card mounted (it failed, or was
@@ -1242,17 +1156,13 @@ static void check_marker(void) {
 }
 
 // The loop's next pass by cron's next time but the minute (wake-on-event.md §2.1): the table's
-// retry, the task's limit, a Lua task's stop grace. A Lua task's end wakes the loop (core 1).
+// retry, the task's limit.
 static void poll_due(void) {
     if (st.unread && cron_port_card())      // without a card there is nothing to read again
         loop_due(st.unread_us + st.retry_us);
     if (st.mount_us && !run && !cron_port_card() && (st.queued || st.asked))
         loop_due(st.mount_us);
-    if (!run)
-        return;
-    if (run->lua && run->stop[0])           // asked to stop already: the limit may be past
-        loop_due(run->stop_us + CRON_LUA_GRACE_S * 1000000ull);
-    else
+    if (run)
         loop_due(run->start_us + (uint64_t)run->limit * 60u * 1000000u);
 }
 
@@ -1322,10 +1232,7 @@ void cron_poll(void) {
 
 void cron_reset(void) {
     if (run) {
-        if (run->lua)
-            cron_port_lua_stop(run->lua_handle);
-        else
-            shell_sub_step(&run->sh, &run->sub, true);
+        shell_sub_step(&run->sh, &run->sub, true);
         runner_free();
     }
     for (int i = 0; i < CRON_MAX; i++)
@@ -1460,18 +1367,8 @@ static void secs_shown(uint32_t s, char *buf, size_t size) {
                  (unsigned long)(s / 60 % 60));
 }
 
-// The boot script isn't an entry, but root looks here for what the board runs by itself, and wouldn't look in the log.
-static __attribute__((noinline)) void list_boot(shell_t *sh) {
-    char todo[CRON_BOOT_TODO];
-    const char *why = cron_port_boot_refused(todo, sizeof(todo));
-    if (why)
-        shell_printf(sh, "the boot script doesn't start: %s %s. First %s\n", CARD_AUTORUN, why, todo);
-}
-
 static void list(shell_t *sh) {
     bool any = false;
-    if (shell_is_root(sh))
-        list_boot(sh);
     for (unsigned n = 1; n <= CRON_MAX; n++) {
         const entry_t *e = &tab[n - 1];
         if (!e->used || !mine(sh, e))
@@ -1636,7 +1533,7 @@ static const char *what_join(shell_t *sh, char **argv, int argc, char *buf, size
 }
 
 // The scripts the last add_check() found that someone but the entry's user and root may change
-// (each `sh <file>` of the line, or its `lua <file>`), resolved, and why: for `cron add`'s warning
+// (each `sh <file>` of the line), resolved, and why: for `cron add`'s warning
 // (§8.1). A line with more than CHK_WARNS of them names the first.
 #define CHK_WARNS 4
 typedef struct {
@@ -1686,7 +1583,7 @@ static bool names_script(const char *what) {
     return shell_line_unknown_words(what, word, sizeof(word)) != 0;
 }
 
-static const char GIVE_PATH[] = "give the path (lua <file>, sh <file>, native <file>, or /var/bin/<program>)";
+static const char GIVE_PATH[] = "give the path (sh <file>, native <file>, or /var/bin/<program>)";
 
 // Each name of an installed program in `what`, where a command stands, becomes its whole path: the line means the same file for as
 // long as it is in the table, whatever is added to a `bin` or to the commands. What isn't one stays, for add_check() to refuse.
@@ -1696,7 +1593,7 @@ static __attribute__((noinline)) void put_paths(char *what, size_t size, const f
     const size_t dir = sizeof(BYNAME_SYSTEM_DIR "/") - 1;
     for (;;) {
         const unsigned left = shell_line_unknown_words(what, word, sizeof(word));
-        if (!left || !byname_name_ok(word) || !cron_port_installed(who, uid, word))
+        if (!left || !strcmp(word, "lua") || !byname_name_ok(word) || !cron_port_installed(who, uid, word))
             return;
         const size_t len = strlen(what), n = strlen(word);
         const char *at = what;
@@ -1725,7 +1622,6 @@ static __attribute__((noinline)) void put_paths(char *what, size_t size, const f
 // no reason to set an entry aside, and the test that counts is the run's.
 static const char *add_check(const char *what, char *why, size_t size, bool probe, uint16_t uid,
                              const char *cwd) {
-    char text[SHELL_LINE_MAX + 1];
     chk_clear();
     const fs_cred_t *who = probe ? cron_port_cred(uid) : NULL;
     if (probe && !who) {
@@ -1736,54 +1632,11 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
         snprintf(why, size, "line over %d bytes", SHELL_LINE_MAX);
         return why;
     }
-    words_t w;
-    size_t at_part = 0;
-    bool list = false;                          // several parts (`a && b`): each is a line of its own
-    while (words_next_part(what, &at_part, text, sizeof(text))) {
-        list |= what[at_part] != '\0';
-        if (words_split(text, &w))
-            break;                              // said below
-        // A Lua task is the whole line, `lua [-p | -s] [-m <size>] [-f] <file>` (#1137): not -e, and not lua
-        // after a pipe (it reads one: `... | lua <file>`), whatever runs before. -p on a board
-        // without PSRAM is refused when it starts (logged).
-        if (w.v[0] && !strcmp(w.v[0], "lua") && list) {
-            snprintf(why, size, "%s", LUA_TASK_USE);
-            return why;
-        }
-        if (w.v[0] && !strcmp(w.v[0], "lua")) {
-            char path[SHELL_PATH_MAX], file[65];
-            script_opts_t o;
-            const char *bad = lua_line(what, cwd, path, sizeof(path), &o, file, sizeof(file));
-            if (bad && !probe && !strcmp(bad, NO_HOME))
-                return NULL;                    // the run's to say: a load knows no home
-            if (bad) {
-                snprintf(why, size, "%s", bad);
-                return why;
-            }
-            if (probe && !cron_port_has_lua())  // one in the table stays there, and each run is refused
-                return NO_LUA;
-            const char *no = probe ? cron_port_may_run(who, path) : NULL;
-            if (no) {
-                snprintf(why, size, "%.64s: %s", file, no);
-                return why;
-            }
-            if (probe && uid)
-                chk_script_found(uid, path);
-            else if (probe && others_why(path, why, size))
-                return why;
-            return NULL;
-        }
-        for (int i = 1; i < w.n; i++)
-            if (w.v[i] && w.kind[i - 1] == WORD_PIPE && !strcmp(w.v[i], "lua")) {
-                snprintf(why, size, "%s", LUA_TASK_USE);
-                return why;
-            }
-    }
     char name[GONE_NAME], said[GONE_SAID];
     const bool gone = gone_command(what, name, said);
     if (gone && !probe)
-        return NULL;                            // one in the table stays there, as a Lua script's without Lua
-    if (gone && !SOS_HAVE_NATIVE) {
+        return NULL;                            // one in the table stays there, and each run is refused
+    if (gone && (!SOS_HAVE_NATIVE || !strcmp(name, "lua"))) {
         snprintf(why, size, "%s", said);
         return why;
     }
@@ -1800,7 +1653,9 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
     const char *bad = shell_sub_check_as(uid ? 0 : SHELL_ROOT, what, why, size);
     if (bad)
         return bad;
-    at_part = 0;
+    char text[SHELL_LINE_MAX + 1];
+    words_t w;
+    size_t at_part = 0;
     bool moved = false;                         // a part before it was a `cd`
     while (words_next_part(what, &at_part, text, sizeof(text))) {
         if (words_split(text, &w) || !w.v[0])

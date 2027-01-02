@@ -1,5 +1,9 @@
 # Stopping a script stuck in one C call: design note (#483)
 
+> **Since 2027-01-01** Lua and Python are out of the firmware: `src/lua`, `src/script` and `src/python` are gone
+> ([#2204](https://github.com/j3m7/sos/issues/2204)). Lua is a program now ([apps/lua](../../apps/lua/README.md)). Where this note speaks of
+> them it describes the time before; commit `4442babfd` is the last with that code.
+
 Status (2026-12-01): final, decided by the Reviewer (the user left this one to them): build A
 (§3A) with a copied, patched `lstrlib.c` (§5), built in PR #634 (the copy is now
 `src/lua/lstrlib_sos.c`, on Lua 5.5 since #1144); #483 is closed; B was parked, and since

@@ -121,7 +121,7 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
   with seconds, time, date) and padded to a 6-character column on request. The saved rule comes
   from a getter `main.c` registers (`tzshow_source()`), parsed again only when its text changes,
   so `timectl zone`, `config reset` and provisioning show at once; with no getter (the host tests)
-  or no zone it is UTC, named `UTC`. Core 0 only. Lua keeps the zone its script started with.
+  or no zone it is UTC, named `UTC`. Core 0 only.
 - **`tzzone.c`** is `timectl zone` (`tzzone_command()`) and the `local:` line of `timectl`
   (`tzzone_print_local()`):
   - `timectl zone <name>` (root) looks the name up in the card's bundle and saves its
@@ -146,8 +146,7 @@ changes with it. User-facing behaviour is in docs/time.md and `man time`.
     and the bundle's zone names (read whole each time, about 100 ms; nothing without a mounted
     card).
   - A saved rule that no longer parses makes `local:` say so instead of showing a wrong time.
-- **Other users:** Lua's `os.date` and `os.time` (`lua/lua_os.c`) and `sos.zone` (`lua/lua_core1.c`)
-  use the zone the script started with, through `tzrule_at()`. The provisioning file's `tz =`
+- **Other users:** the provisioning file's `tz =`
   is looked up in the bundle by `tools/host/mkconfig.c` with `tzbundle_find()`.
 
 ## Before the clock is set

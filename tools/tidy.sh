@@ -37,7 +37,7 @@
 # build; the firmware's (build/, the debug preset), read for the Cortex-M33 with the ARM
 # toolchain's headers, for every firmware source, those the host tests also build included (they
 # have firmware-only #if branches and 32-bit integers the host build doesn't see); and
-# build-tidy/, the debug preset with mail, the burn image, Lua, the test commands, the sampler and the TLS profile on,
+# build-tidy/, the debug preset with mail, the burn image, the test commands, the sampler and the TLS profile on,
 # for the sources only those options build. Each is configured here if it doesn't exist yet, and
 # configured again if a CMakeLists.txt or cmake/ file changed since (#1025: a worktree older than
 # a new configure-time header, sos_bundle_hashes.h, failed tidy with "file not found"); the
@@ -99,9 +99,6 @@ else
     # Ninja, as `just test` makes it: with another generator its next run starts over.
     cmake -G Ninja -S tests -B build-tests -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null
 fi
-# MicroPython's generated headers (cmake/micropython.cmake), which src/python includes.
-cmake --build build-tests --target micropython_headers >/dev/null ||
-    { echo "tidy: MicroPython's headers couldn't be made" >&2; exit 2; }
 if [[ -f build/compile_commands.json ]]; then
     reconfigure build
 else
@@ -109,15 +106,14 @@ else
 fi
 [[ -f build/generated/sos_version.c ]] || cmake --build build >/dev/null
 # The option-gated sources (CMakeLists.txt: SOS_BURN_IMAGE, SOS_PERMANENT_COMMANDS,
-# SOS_TEST_COMMANDS, SOS_TLS_PROFILE, SOS_FEATURE_LUA), all in one directory, which nobody flashes.
+# SOS_TEST_COMMANDS, SOS_TLS_PROFILE), all in one directory, which nobody flashes.
 if [[ -f build-tidy/compile_commands.json ]]; then
     reconfigure build-tidy
     # One configured before these options were there.
     grep -q '^SOS_SAMPLER:BOOL=ON' build-tidy/CMakeCache.txt || cmake -DSOS_SAMPLER=ON build-tidy >/dev/null
-    grep -q '^SOS_FEATURE_LUA:BOOL=ON' build-tidy/CMakeCache.txt || cmake -DSOS_FEATURE_LUA=ON build-tidy >/dev/null
 else
     cmake --preset debug -B build-tidy -DSOS_ALL_SOURCES=ON -DSOS_BURN_IMAGE=ON \
-        -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON -DSOS_FEATURE_LUA=ON \
+        -DSOS_PERMANENT_COMMANDS=ON -DSOS_TEST_COMMANDS=ON -DSOS_SAMPLER=ON \
         -DSOS_TLS_PROFILE=ON -DSOS_SIGN_KEY=none >/dev/null 2>&1
 fi
 [[ -f build-tidy/generated/sos_version.c ]] || cmake --build build-tidy >/dev/null
@@ -149,8 +145,7 @@ including = {h for h in os.environ["INCLUDING"].split("\n") if h}
 def ours(f):
     rel = os.path.relpath(f, root)
     return (rel.startswith(("src/", "tools/host/", "apps/irc/", "apps/mail/proto/")) and rel.endswith(".c")
-            and "pico-sshd" not in rel and rel != "src/ssh/sftp_wolf.c"
-            and rel != "src/lua/lstrlib_sos.c")     # Lua's own code, copied (#483)
+            and "pico-sshd" not in rel and rel != "src/ssh/sftp_wolf.c")
 def files(db):
     return {e["file"] for e in json.load(open(f"{root}/{db}/compile_commands.json")) if ours(e["file"])}
 host = files("build-tests")

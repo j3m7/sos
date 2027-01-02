@@ -36,7 +36,7 @@ DESCRIPTION
     owner, the directory's owner or root.
 
     A new file is 0644 (no execute flag: 'chmod +x' marks a script to run,
-    which 'sh <file>' and 'lua <file>' ask for) and a new directory 0755,
+    which 'sh <file>' asks for) and a new directory 0755,
     whoever makes them;
     nothing is made writable by group or others until chmod says so. A
     copy, an extracted file and an upload take their source's mode, less

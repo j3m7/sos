@@ -106,7 +106,7 @@ static volatile uint32_t c1_done;          // the writer's finished passes
 static volatile uint32_t c1_sink;          // keeps the loops' reads
 static c1_mode_t c1_mode = C1_STOP;        // what was started (core 0's view)
 static bool ring_made;
-static bool held;                          // core 1 runs the tool's task: `lua` refuses meanwhile
+static bool held;                          // core 1 runs the tool's task: programs are refused meanwhile
 static bool running;                       // a test runs (it holds core 1 throughout)
 
 static const char *mode_name(c1_mode_t m) {

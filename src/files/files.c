@@ -134,7 +134,7 @@ void files_note_change(shell_t *sh, const char *path) {
 //
 // A credential is a user's uid and, by the rule shell_user_is_root(), the flag. They are fixed
 // records: jobs keep the pointer files_cred() gave them (a download, a mail sync, a tree walk, a
-// Lua script) and can outlive the shell that started them, so a pointer must never dangle. Root's
+// program) and can outlive the shell that started them, so a pointer must never dangle. Root's
 // flagged one (FS_ROOT) and the unprivileged one (FS_USER, "nobody") are the layer's own. The
 // others, one per uid that has asked, are made when first asked and kept to the restart, in a
 // table that never shrinks. A removed user's record (files_cred_removed()) becomes "nobody"'s,
@@ -151,8 +151,8 @@ void files_note_change(shell_t *sh, const char *path) {
 // A record also carries its user's groups (groups.md §3.1); files_cred_groups_changed() refreshes
 // them all in place.
 //
-// Only core 0 asks and changes them (the shells, SFTP, cron, `user del`, and script_host.c for core
-// 1's script, whose file calls core 0 serves).
+// Only core 0 asks and changes them (the shells, SFTP, cron, `user del`, and native/ for core
+// 1's programs, whose file calls core 0 serves).
 #define CRED_TABLE_MAX 16
 
 static fs_cred_t cred_table[CRED_TABLE_MAX];
@@ -194,7 +194,7 @@ const fs_cred_t *files_cred_own(uint16_t uid) {
 
 // The groups changed (`group add`, `del`, `join`, `leave`, `user del`, groups.md §3.1): every
 // record is refreshed in place, so whatever holds a pointer to one (a shell, its jobs, an SFTP
-// session, a Lua script) tests the new groups at its next check. A removed user's record stays
+// session, a program) tests the new groups at its next check. A removed user's record stays
 // empty. A copy taken by value (a stage) keeps what it had for its one operation.
 void files_cred_groups_changed(void) {
     for (unsigned i = 0; i < cred_used; i++)

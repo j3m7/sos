@@ -25,14 +25,14 @@ root shell, 'alice@sos> ' in any other.
 Typing a line: Enter runs it, Backspace deletes, Up and Down recall the commands typed in this
 session (kept in RAM only, never answers such as passwords; Down past the newest gives back what
 you were typing). Ctrl-C discards the line, cancels a question (setup, wifi set, ...) or stops a
-running job (ls, cat, cp, a Lua script). Ctrl-D on an empty line logs out. Commands typed while a
-job runs are kept and run after it, up to 256 bytes of them. A line takes 256 bytes. Typed or
-pasted past that, the rest isn't taken (the terminal beeps once), and Enter refuses the line: 'line
-over 256 bytes; not run'. None of it runs, with or without a terminal. An answer to a question that
-long cancels the question: 'answer over 256 bytes; not used'. Input past the 256 bytes kept while a
-job runs is dropped: when the job ends, 'input over 256 bytes while a job ran; some lost' says so,
-and the line it cut is refused. If the loss came right at a line's end, the next line is refused
-too, even if it arrived whole. A line ending in '&' runs in the background instead, its output held
+running job (ls, cat, cp, a program). Ctrl-D on an empty line logs out. Commands typed while a job
+runs are kept and run after it, up to 256 bytes of them. A line takes 256 bytes. Typed or pasted
+past that, the rest isn't taken (the terminal beeps once), and Enter refuses the line: 'line over
+256 bytes; not run'. None of it runs, with or without a terminal. An answer to a question that long
+cancels the question: 'answer over 256 bytes; not used'. Input past the 256 bytes kept while a job
+runs is dropped: when the job ends, 'input over 256 bytes while a job ran; some lost' says so, and
+the line it cut is refused. If the loss came right at a line's end, the next line is refused too,
+even if it arrived whole. A line ending in '&' runs in the background instead, its output held
 until it ends ('jobs', 'kill'); Ctrl-Z stops a running job ('bg', 'fg').
 
 Editing the line (as in bash), on the console and over SSH with a terminal:
@@ -77,8 +77,8 @@ too: the sensitivity after 'glitch watch|on', the key numbers after 'key del', t
 numbers after 'wifi remove|prefer', the NTS servers after 'nts ke' and 'timectl server', those and
 the gateway after 'ping', and the pages on the card after 'man'.
 
-After a file command (ls, cd, cat, cp, mv, rm, mkdir, more, lua) and after a '>' or '>>' on any
-line, Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab goes on
+After a file command (ls, cd, cat, cp, mv, rm, mkdir, more) and after a '>' or '>>' on any line,
+Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab goes on
 inside it); cd and mkdir offer directories only. After a '|' it completes the stage names (grep,
 head, ...). Tab reads the line as the shell does (QUOTING): a '|' or '>' inside quotes is text, and
 quoted words count as what they spell. A name with a space, a quote or one of \ | > < & ; ( ) * ?,
@@ -93,9 +93,8 @@ At the question for a Wi-Fi network's name ('wifi set', 'wifi add', setup), Tab 
 of the networks around, strongest first, and a second Tab lists them with their signal. They come
 from a scan that starts when the question is asked and takes about half a second; until it ends Tab
 only lists what it has heard so far. Names with characters that can't be shown as they are aren't
-offered. At the chat prompt it completes /who, /quit and the names in the room. At the Lua prompt
-it completes names of globals and table fields ('string.fo'). Tab does nothing at a password or any
-other question.
+offered. At the chat prompt it completes /who, /quit and the names in the room. Tab does nothing at
+a password or any other question.
 
 A command that asks a question keeps one question open at a time (the commands that change the
 configuration, 'key add', 'user add', 'sd format', ...): a second asker is refused with 'busy:
@@ -324,15 +323,3 @@ pasted are left out.
 | Command | Where | What it does |
 |---|---|---|
 | `man`<br>`man <topic>` | any | the manual: list the pages, or read one ([page](../man/man.txt)) |
-
-## Lua
-
-| Command | Where | What it does |
-|---|---|---|
-| `lua [-p \| -s] [-m <size>] [-f] <file> [<arg>...]`<br>`lua [-p \| -s] [-m <size>] [-f] -e <code>`<br>`lua [-p \| -s] [-m <size>] [-f]`<br>`lua [-p \| -s] [-m <size>] [-f] -b <file> [<arg>...]`<br>`<command> \| lua <file>`<br>`<command> \| lua -e <code>` | any | run Lua scripts on the second core ([page](../man/lua.txt)) |
-
-## Python
-
-| Command | Where | What it does |
-|---|---|---|
-| `python [-p \| -s] [-m <size>] [-f]`<br>`python [-p \| -s] [-m <size>] [-f] <file> [<arg>...]`<br>`python [-p \| -s] [-m <size>] [-f] -e <code>`<br>`python [-p \| -s] [-m <size>] [-f] -b <file> [<arg>...]`<br>`<command> \| python <file> [<arg>...]`<br>`<command> \| python -e <code>` | any | run Python scripts on the second core (Pico Plus 2 W) ([page](../man/python.txt)) |

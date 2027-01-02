@@ -21,7 +21,7 @@ DESCRIPTION
         cron: entry 1 added: next run 2026-12-07 03:15 CET
         root@sos# cron add every 6h limit=20 -- fetch https://x.org/a.txt /tmp
         cron: entry 2 added: next run 2026-12-03 18:00 CET
-        root@sos# cron add every 15m -- lua /var/conf/sensors.lua
+        root@sos# cron add every 15m -- sh /var/conf/sensors.sh
         cron: entry 3 added: next run 2026-12-03 12:15 CET
 
     'cron' lists the entries with their next and last runs, 'cron status'
@@ -103,23 +103,20 @@ WHAT RUNS
     rights: a line that needs more refuses the whole script then.
 
     Whoever can change a script an entry runs gets the entry's user's
-    rights at every run. So root's schedule doesn't run a program, an 'sh'
-    script or a Lua script that someone else can change: one that isn't
-    root's, that group or others can write, or that has such a directory
-    anywhere above it. 'cron add' refuses it, a run refuses it too, also as
-    a line of another script. The log says which file and why, and 'cron'
-    shows it at the entry with what to do: for a file
+    rights at every run. So root's schedule doesn't run a program or an 'sh'
+    script that someone else can change: one that isn't root's, that group or
+    others can write, or that has such a directory anywhere above it. 'cron
+    add' refuses it, a run refuses it too, also as a line of another script.
+    The log says which file and why, and 'cron' shows it at the entry with
+    what to do: for a file
 
         chown root /srv/backup.sh
         chmod go-w /srv/backup.sh
 
     and if a directory above it is someone else's, move the script to one of
-    root's, such as /root. A Makefile is asked the same by 'make', and a
-    module by root's Lua script ('man lua'). The boot script,
-    /var/lua/autorun.lua, isn't started either when someone else can change
-    it: root's 'cron' says so at the top. For a user's entry 'cron add'
-    warns when others than the user and root can change the file. Keep a
-    scheduled script private to its owner.
+    root's, such as /root. A Makefile is asked the same by 'make'. For a
+    user's entry 'cron add' warns when others than the user and root can
+    change the file. Keep a scheduled script private to its owner.
 
     What a script opens itself isn't looked at. An app's launcher in
     /var/bin loads its main program from /var/apps that way: before root's
@@ -128,28 +125,18 @@ WHAT RUNS
 
     A command that asks a question stops the task ("it asks a question").
 
-    'lua [-p | -s] [-m <size>] [-f] <file>' runs a Lua script as 'lua -b'
-    does, with a file marked to run: its output goes to the log tagged 'cron
-    <n>:', it has an interactive script's memory (-p, -s, -m and -f as for
-    'lua', see man lua), and the task ends when the script does. It is
-    refused, and the log says why, when core 1 has no place for it ('man
-    ps': four for scripts and programs together on a Pico Plus 2 W, one
-    script at a time on a Pico 2 W), when a card job has the core, when the
-    memory isn't there (with -f: fast memory for its stack), or -p is given
-    on a board without PSRAM. An image without Lua ('man lua') refuses each
-    run, keeps the entry, and takes no new one. One entry runs at a time,
-    beside what others run. The line is that and nothing else: no 'lua -e',
-    no 'lua -b', no arguments after the file, and no lua after a '|'. A Lua
-    script can't run commands: a task that needs them is a shell script. A
-    script can't be run by its name in a schedule: write 'lua <file>', 'sh
-    <file>' or 'native <file>' ("give the path"), so that an entry doesn't
-    change meaning when a file is added to a bin directory. Nor can a pattern
-    or '$?' stand where a command does. 'native <file>'
-    needs root's permission ('man native'); an installed program by its name
-    doesn't. At the limit or 'cron stop' the script is asked to stop
-    ('cron stop' says "stopping"). One that hasn't stopped 30 s later is
-    left to Lua ('ps', 'kill'), the run is logged as failed, and cron goes
-    on with other entries.
+    A script can't be run by its name in a schedule: write 'sh <file>' or
+    'native <file>' ("give the path"), so that an entry doesn't change
+    meaning when a file is added to a bin directory. Nor can a pattern or
+    '$?' stand where a command does. 'native <file>' needs root's permission
+    ('man native'); an installed program by its name doesn't.
+
+    'lua' alone, at the start of an entry, is refused: give the program's
+    path, '/var/bin/lua <file>'. An entry with 'lua' from before doesn't run
+    any more: each run is refused, and says why.
+
+    At the limit or 'cron stop' the task is asked to stop ('cron stop' says
+    "stopping").
 
     A program that is installed in /var/bin is named as at the prompt, first
     in the line or after a '|'. 'cron add' writes its whole path into the
@@ -184,9 +171,8 @@ WHAT RUNS
     that are counted, not kept. A root entry's output goes to the log. A
     user's goes to 'cron.log' in their home, which is theirs and private
     to them: past 64 KB it becomes 'cron.log.1' (replacing an older one) and
-    a new one starts. A Lua script's prints and 'sos.log' go there too. The
-    board's log has the start and end of each run and none of its output,
-    with its user for a user's:
+    a new one starts. The board's log has the start and end of each run and
+    none of its output, with its user for a user's:
 
         cron: entry 1 'sh /var/conf/refresh.sh' ended: ok after 41 s
         cron: entry 4 of alice 'native bin/mail sync work' ended: ok after 12 s
@@ -214,7 +200,7 @@ RUNS THAT DID NOT HAPPEN
     lists them, for an entry that was switched off because it was running
     when the board crashed, one that was skipped (still running, still
     waiting, or cron off), one that was refused (no credential record, no
-    memory, a Lua script that wouldn't start) or whose output couldn't be
+    memory) or whose output couldn't be
     written to cron.log. A refusal is also written to cron.log. The note
     stays until the entry's next run starts, or until it is enabled.
 

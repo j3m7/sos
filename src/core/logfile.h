@@ -7,7 +7,7 @@
 //   kern     /sys/log/kern.log         boot, resets, faults, glitch detector, root secret
 //   auth     /sys/log/auth.log         logins, passwords, every configuration change
 //   daemon   /sys/log/daemon.log       Wi-Fi, SSH server, time, HTTPS, SD card, chat
-//   user     /sys/log/user.log         Lua scripts, `logger`
+//   user     /sys/log/user.log         `logger`
 //   none     /sys/log/kern.log         messages with no facility: SOS has none
 //
 // Each message goes to one file. Lines read "2026-11-26T14:03:12.345Z notice console: logged in"

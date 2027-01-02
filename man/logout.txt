@@ -17,7 +17,7 @@ DESCRIPTION
     minutes with nothing typed. The command history of the session is wiped.
 
     A command still running when the console locks itself goes on behind
-    the lock: a copy, tar, 'sd test', a Lua script, the chat, the editor, or
+    the lock: a copy, tar, 'sd test', a program, the chat, the editor, or
     a question left open. Nothing typed at the password prompt reaches it,
     Ctrl-C included. What it prints is held (4 KB) and shown after the next
     login; a command that waits for its output to be taken pauses once that

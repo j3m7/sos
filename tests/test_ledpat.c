@@ -5,20 +5,17 @@
 #include "core/ledpat.h"
 #include "test.h"
 
-#define FINE {.card_ok = true, .net_ok = true, .clock_ok = true, .lua_running = false}
+#define FINE {.card_ok = true, .net_ok = true, .clock_ok = true}
 
-// Every state, as 4 bits: the pattern is the highest-priority problem, else Lua, else the
-// heartbeat.
+// Every state, as 3 bits: the pattern is the highest-priority problem, else the heartbeat.
 TEST(the_pick_follows_the_priority_order) {
-    for (unsigned bits = 0; bits < 16; bits++) {
+    for (unsigned bits = 0; bits < 8; bits++) {
         ledpat_state_t s = {
             .card_ok = !(bits & 1), .net_ok = !(bits & 2), .clock_ok = !(bits & 4),
-            .lua_running = (bits & 8) != 0,
         };
         ledpat_t want = (bits & 1)   ? LEDPAT_CARD
                         : (bits & 2) ? LEDPAT_NET
                         : (bits & 4) ? LEDPAT_CLOCK
-                        : (bits & 8) ? LEDPAT_LUA
                                      : LEDPAT_HEARTBEAT;
         CHECK_EQ(ledpat_pick(&s), want);
     }
@@ -84,11 +81,10 @@ static ledpat_t play_period(ledpat_player_t *pl, const ledpat_state_t *s) {
 TEST(the_player_plays_whole_periods_and_returns_to_the_heartbeat) {
     ledpat_player_t pl;
     ledpat_start(&pl);
-    ledpat_state_t fine = FINE, no_card = FINE, no_net = FINE, no_clock = FINE, lua = FINE;
+    ledpat_state_t fine = FINE, no_card = FINE, no_net = FINE, no_clock = FINE;
     no_card.card_ok = false;
     no_net.net_ok = false;
     no_clock.clock_ok = false;
-    lua.lua_running = true;
     CHECK_EQ(play_period(&pl, &fine), LEDPAT_HEARTBEAT);
     CHECK_EQ(play_period(&pl, &no_card), LEDPAT_CARD);
     CHECK_EQ(play_period(&pl, &no_card), LEDPAT_CARD);
@@ -96,8 +92,6 @@ TEST(the_player_plays_whole_periods_and_returns_to_the_heartbeat) {
     CHECK_EQ(play_period(&pl, &no_net), LEDPAT_NET);
     CHECK_EQ(play_period(&pl, &fine), LEDPAT_HEARTBEAT);
     CHECK_EQ(play_period(&pl, &no_clock), LEDPAT_CLOCK);
-    CHECK_EQ(play_period(&pl, &fine), LEDPAT_HEARTBEAT);
-    CHECK_EQ(play_period(&pl, &lua), LEDPAT_LUA);
     CHECK_EQ(play_period(&pl, &fine), LEDPAT_HEARTBEAT);
 }
 

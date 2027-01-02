@@ -121,7 +121,7 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
   program closes the port) and after 10 minutes with nothing typed
   (the CMake setting `SOS_CONSOLE_IDLE_LOCK_MIN`; 0 turns the idle lock off).
   - **A command still running goes on behind either lock** (#701): a copy, `gzip`, `sd test`, a
-    Lua script, the chat, the editor with its unsaved text, or a question left open. Nothing
+    program, the chat, the editor with its unsaved text, or a question left open. Nothing
     typed at the password prompt reaches it, Ctrl-C included. What it prints is held (4 KB) and
     shown after the next login, after the greeting. A command that waits for its output to be
     taken (most do) pauses once the 4 KB are full, and goes on after the login; output that
@@ -162,7 +162,7 @@ typed the console shows nothing: no greeting, no log lines, no messages from oth
 
 - **Changes need root.** Any user can view the configuration; changing it needs a root shell:
   the console (behind its password) or `ssh root@<host>`, whose prompt is `root@sos# `. An ordinary
-  user's shell, a Lua script and a cron task are refused. A few changes are the serial console's
+  user's shell, a program and a cron task are refused. A few changes are the serial console's
   alone, root over SSH included, because they need someone at the device: `setup`, `config reset`,
   `passwd`, `rootsecret forget` and `burn`, `poweroff --halt`, `wifi ap on`, `off` and `key`.
   A root login that changes the network or the keys can lock itself out; the console can't.

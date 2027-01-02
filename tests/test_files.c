@@ -32,7 +32,6 @@
 #ifdef SOS_EXT4_TWIN_TEST
 #include "fs_mem_ext4.h"
 #endif
-#include "script/script_host.h"
 #include "shell/complete.h"
 #include "shell/fileform.h"
 #include "make/make.h"
@@ -353,13 +352,6 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
 const char *make_cwd_nth(unsigned i, const shell_t **s) {
     (void)i;
     (void)s;
-    return NULL;
-}
-
-// ... nor a Lua script's (script_host.c).
-const char *script_host_cwd(unsigned i, const shell_t **s) {
-    (void)i;
-    *s = NULL;
     return NULL;
 }
 

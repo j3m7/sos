@@ -1579,26 +1579,28 @@ static __attribute__((noinline)) byname_kind_t byname_look(shell_t *sh, int argc
 
 // shell_execute() found no command named argv[0]: run it as a script found by that name, if there
 // is one. False when there is none (the caller says "unknown command"); true when it ran, or when
-// it was refused after saying why. The line becomes `lua <options> <path> <words>`, with
-// the options of the script's first line (-p or -s, -m <size>, -f), `native <path> <words>` or `sh <path>`, and goes
+// it was refused after saying why. The line becomes `native <path> <words>` or `sh <path>`, and goes
 // through shell_execute() again, so every rule of those commands holds. Its own frame, entered
 // only for a word no table knows: the rewritten words are not on the stack of every command's
-// start (#918). The words the long form adds are one, and the options' four at most.
+// start (#918).
 static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **argv) {
     if (argc < 1 || !argv[0])
         return false;
     char path[BYNAME_PATH_MAX];
-    script_opts_t opts;
-    byname_kind_t kind = byname_look(sh, argc, argv, path, sizeof(path), &opts);
+    byname_kind_t kind = byname_look(sh, argc, argv, path, sizeof(path), NULL);
     if (kind == BYNAME_NOT)
         return false;
     if (kind == BYNAME_REFUSED)
         return true;
+    if (kind == BYNAME_LUA) {
+        shell_eprintf(sh, "%.32s: a Lua script, and " NO_LUA "\n", argv[0]);
+        shell_job_failed(sh);
+        return true;
+    }
     char runner[8];
     snprintf(runner, sizeof(runner), "%s", byname_runner(kind));
-    char dash_pool[] = "-p", dash_m[] = "-m", dash_f[] = "-f", limit[12];
     // The handlers keep none of the words: gone after the start.
-    char **v = (char **)heap_alloc(HEAP_SHELL, ((size_t)argc + 6) * sizeof(*v));
+    char **v = (char **)heap_alloc(HEAP_SHELL, ((size_t)argc + 2) * sizeof(*v));
     if (!v) {
         shell_eprintf(sh, "%.32s: out of memory\n", argv[0]);
         shell_job_failed(sh);
@@ -1606,17 +1608,6 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     }
     int n = 0;
     v[n++] = runner;
-    if (kind == BYNAME_LUA && (opts.psram || opts.sram)) {
-        dash_pool[1] = opts.psram ? 'p' : 's';
-        v[n++] = dash_pool;
-    }
-    if (kind == BYNAME_LUA && opts.limit) {
-        snprintf(limit, sizeof(limit), "%lu", (unsigned long)opts.limit);
-        v[n++] = dash_m;
-        v[n++] = limit;
-    }
-    if (kind == BYNAME_LUA && opts.fast)
-        v[n++] = dash_f;
     v[n++] = path;
     if (byname_is_app(kind)) {                  // a shell script has been told it takes no words
         for (int i = 1; i < argc; i++)
@@ -1626,11 +1617,8 @@ static __attribute__((noinline)) bool byname_run(shell_t *sh, int argc, char **a
     sh->by_name = kind == BYNAME_NATIVE;        // for native_command() in this one call: files/maystart.h
     bool known = shell_execute(sh, n, v);
     sh->by_name = false;                        // refused before it got there: not the next line's
-    if (!known) {                               // a build without Lua or native programs
-        if (kind == BYNAME_LUA)
-            shell_eprintf(sh, "%.32s: a Lua script, and " NO_LUA "\n", argv[0]);
-        else
-            shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
+    if (!known) {                               // a build without native programs
+        shell_eprintf(sh, "%.32s: %s isn't a command in this build\n", argv[0], runner);
         shell_job_failed(sh);
     }
     heap_release(HEAP_SHELL, (void *)v);

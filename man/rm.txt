@@ -57,7 +57,7 @@ DESCRIPTION
         your home directory and anything above it, and with 'sudo' root's: a
           file or directory called ~ is removed with 'rm -r ./~';
         a directory (with -r, a tree) holding another session's working
-          directory or a running script's (sh or Lua), or overlapping
+          directory or a running script's or program's, or overlapping
           another 'rm -r'.
     And anything while a format or a card job has the card.
 

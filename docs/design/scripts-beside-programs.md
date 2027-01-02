@@ -1,5 +1,9 @@
 # Lua and Python scripts beside programs, and several at once
 
+> **Since 2027-01-01** Lua and Python are out of the firmware: `src/lua`, `src/script` and `src/python` are gone
+> ([#2204](https://github.com/j3m7/sos/issues/2204)). Lua is a program now ([apps/lua](../../apps/lua/README.md)). Where this note speaks of
+> them it describes the time before; commit `4442babfd` is the last with that code.
+
 Status (2026-12-30): **approved by the user and built, all six PRs of §9:** up to four scripts and programs run at once, a script's stack in PSRAM when SRAM is short. §12 has their decisions. Pico Plus 2 W only: the Pico 2 W keeps one script at a time,
 with the same Lua from the same source. Read for it: main with four places for programs ([two-programs.md](two-programs.md) §11), at e79de80a6. One independent review is worked in.
 

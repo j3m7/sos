@@ -32,7 +32,6 @@
 #include "files/walk.h"
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
-#include "script/script_host.h"
 #include "shell/pipe.h"
 #include "make/make.h"
 #include "shell/script.h"
@@ -238,15 +237,6 @@ const char *list_cwd_nth(unsigned i, const shell_t **s) {
     return list_cwd;
 }
 
-// The running Lua script's (script_host.c's script_host_cwd()): its working directory, its shell.
-static const char *lua_cwd;     // NULL: none runs
-static const shell_t *lua_sh;
-
-const char *script_host_cwd(unsigned i, const shell_t **s) {      // the second of two
-    *s = i ? lua_sh : NULL;
-    return !lua_cwd ? NULL : i == 0 ? "/elsewhere" : i == 1 ? lua_cwd : NULL;
-}
-
 // ls asks for its columns: no terminal here, so a name a line.
 bool shell_has_terminal(shell_t *s) {
     (void)s;
@@ -357,8 +347,6 @@ static void card(void) {
     room = (longtree_room_t){0};
     others[0] = others[1] = NULL;
     script_cwd = NULL;
-    lua_cwd = NULL;
-    lua_sh = NULL;
 }
 
 // Nothing left open, however the case's commands ended: no file, no directory.
@@ -1036,29 +1024,6 @@ TEST(rm_r_refuses_a_running_scripts_working_directory) {
     run("rm -r /t/d0");
     CHECK_OUT("rm: /t/d0: a running script's working directory is in it (cron)\n");
     script_cwd = NULL;                  // the script ended
-    run("rm -r /t");
-    CHECK(!exists("/t"));
-    card_end();
-}
-
-// A Lua script resolves its relative paths against the directory it started in, for as long as
-// it runs (#881): `lua -b` (no shell) or a script sent to this shell's background, after a cd.
-TEST(rm_r_refuses_a_running_lua_scripts_working_directory) {
-    card();
-    deep(2);
-    strcpy(sh.cwd, "/");
-    lua_cwd = "/t/d0";
-    lua_sh = NULL;                      // lua -b
-    run("rm -r /t");
-    CHECK_OUT("rm: /t: a running Lua script's working directory is in it (lua -b)\n");
-    CHECK_EQ(failed_calls, 1);
-    CHECK(exists("/t/d0/before"));
-    lua_sh = &sh;                       // lua x.lua &, this shell now in /
-    run("rm -r /t/d0");
-    CHECK_OUT("rm: /t/d0: a running Lua script's working directory is in it (console)\n");
-    run("rm -r /t/d0/d1");              // below it: not in use
-    CHECK(!exists("/t/d0/d1") && exists("/t/d0/before"));
-    lua_cwd = NULL;                     // the script ended
     run("rm -r /t");
     CHECK(!exists("/t"));
     card_end();
@@ -1764,7 +1729,6 @@ TEST_MAIN(
     RUN(rm_r_refuses_a_working_directory_however_spelled);
     RUN(rm_r_refuses_a_running_makes_directory);
     RUN(rm_r_refuses_a_running_scripts_working_directory);
-    RUN(rm_r_refuses_a_running_lua_scripts_working_directory);
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
     RUN(rm_takes_several_paths);
     RUN(rm_a_path_gone_before_its_turn);

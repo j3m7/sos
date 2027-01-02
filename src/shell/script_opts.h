@@ -4,11 +4,9 @@
 #ifndef SOS_SCRIPT_OPTS_H
 #define SOS_SCRIPT_OPTS_H
 
-// The options before a script, shared by the `lua` command (script_host.c) and cron's Lua tasks
-// (cron.c): `-p` or `-s`, the script's state in the PSRAM pool or in SRAM (docs/design/lua-arena.md
+// The options before a script, as the first line of a Lua script may give them (byname.c): `-p` or `-s`, the script's state in the PSRAM pool or in SRAM (docs/design/lua-arena.md
 // §5.2; neither: PSRAM on a board that has it), `-m <size>`, the most it may allocate for this
-// run (#1137), and `-f`, no start with a stack in PSRAM (script_mem.h), in any order, each at most once. Pure C, in every build (cron reads its table
-// without Lua too): tests/test_script_opts.c.
+// run (#1137), and `-f`, no start with a stack in PSRAM, in any order, each at most once. Pure C: tests/test_script_opts.c.
 
 #include <stdbool.h>
 #include <stddef.h>

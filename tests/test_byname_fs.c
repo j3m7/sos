@@ -50,26 +50,18 @@ const fs_cred_t *files_cred(const shell_t *s) {
     return c ? c : &FS_USER;
 }
 
-// Lua's gate (files/stage.c, groups.md §5), stood in for: the one gate, and the answer for the
-// credential asked about, as stage_gate_allows() gives it. Whose credential was asked, to see that
-// it is the caller's.
-static const stage_gate_t LUA_GATE = {"lua", CARD_GATE_LUA, 0755};
+// The programs' gate (files/stage.c, groups.md §5), stood in for: the answer for the credential asked about, as
+// stage_gate_allows() gives it. Whose credential was asked, to see that it is the caller's.
 static const stage_gate_t NATIVE_GATE = {"native", CARD_GATE_NATIVE, 0700};
-static bool native_open = true;
 static bool gate_open = true;
 static fs_err_t gate_why = FS_OK;
 static int gate_uid = -1;
 const stage_gate_t *stage_gate_find(const char *name) {
-    return name && !strcmp(name, "lua") ? &LUA_GATE
-           : name && !strcmp(name, "native") ? &NATIVE_GATE : NULL;
+    return name && !strcmp(name, "native") ? &NATIVE_GATE : NULL;
 }
 bool stage_gate_allows(const fs_cred_t *starter, const stage_gate_t *g, fs_err_t *why) {
+    (void)g;
     gate_uid = starter->uid;
-    if (g == &NATIVE_GATE) {
-        if (why)
-            *why = FS_OK;
-        return native_open;
-    }
     if (why)
         *why = gate_open ? FS_OK : gate_why;
     return gate_open;
@@ -122,7 +114,7 @@ static void card(void) {
     fs_set_card_owners(FS_OWNERS_OURS);
     mounted = true;
     mount_asks = 0;
-    gate_open = native_open = true;
+    gate_open = true;
     gate_why = FS_OK;
     gate_uid = -1;
     said[0] = '\0';
@@ -148,6 +140,7 @@ static byname_kind_t look(const char *word, int nwords) {
     return shell_byname(&sh, word, nwords, path, sizeof(path), NULL, msg, sizeof(msg));
 }
 
+#define APP "\177ELF\x01"
 #define LUA "#!/sys/bin/lua\nprint(1)\n"
 
 // --- tests ------------------------------------------------------------------------------------
@@ -156,18 +149,18 @@ TEST(a_file_in_var_bin_is_found_and_read_by_its_first_line) {
     card();
     dir("/var", 0755, 0);
     dir("/var/bin", 0755, 0);
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/var/bin/plot", 0755, 0, APP);
     put("/var/bin/backup", 0755, 0, "echo hi\n");
-    CHECK_EQ(look("plot", 2), BYNAME_LUA);
+    CHECK_EQ(look("plot", 2), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/var/bin/plot"));
     CHECK_EQ(look("backup", 0), BYNAME_SH);
     CHECK_EQ(look("backup", 1), BYNAME_REFUSED);
     CHECK(!strcmp(msg, "backup: a shell script takes no words"));
     CHECK_EQ(look("nothing", 0), BYNAME_NOT);
     as(SHELL_UID_ROOT, "root");                         // root, too, by name
-    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    CHECK_EQ(look("plot", 0), BYNAME_NATIVE);
     as(SHELL_UID_NOBODY, "");
-    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    CHECK_EQ(look("plot", 0), BYNAME_NATIVE);
 }
 
 TEST(a_users_bin_comes_first_and_a_roots_home_is_never_looked_in) {
@@ -180,10 +173,10 @@ TEST(a_users_bin_comes_first_and_a_roots_home_is_never_looked_in) {
     dir("/home/root", 0755, 0);
     dir("/home/root/bin", 0755, 0);
     put("/var/bin/plot", 0755, 0, "echo system\n");
-    put("/home/alice/bin/plot", 0755, 1000, LUA);
-    put("/home/root/bin/plot", 0755, 0, LUA);
-    put("/home/alice/bin/mine", 0755, 1000, LUA);
-    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    put("/home/alice/bin/plot", 0755, 1000, APP);
+    put("/home/root/bin/plot", 0755, 0, APP);
+    put("/home/alice/bin/mine", 0755, 1000, APP);
+    CHECK_EQ(look("plot", 0), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/home/alice/bin/plot"));
     as(SHELL_UID_ROOT, "root");
     CHECK_EQ(look("plot", 0), BYNAME_SH);
@@ -202,8 +195,8 @@ TEST(only_a_regular_file_counts) {
     dir("/home/alice", 0755, 1000);
     dir("/home/alice/bin", 0755, 1000);
     dir("/home/alice/bin/plot", 0755, 1000);            // a directory of that name
-    put("/var/bin/plot", 0755, 0, LUA);
-    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    put("/var/bin/plot", 0755, 0, APP);
+    CHECK_EQ(look("plot", 0), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/var/bin/plot"));
     dir("/var/bin/only-dir", 0755, 0);
     CHECK_EQ(look("only-dir", 0), BYNAME_NOT);
@@ -217,8 +210,8 @@ TEST(a_directory_the_user_cannot_search_is_passed_over) {
     dir("/home/alice", 0755, 1000);
     dir("/home/alice/bin", 0700, 0);                    // root's: alice can't enter
     put("/home/alice/bin/plot", 0755, 0, "echo no\n");
-    put("/var/bin/plot", 0755, 0, LUA);
-    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    put("/var/bin/plot", 0755, 0, APP);
+    CHECK_EQ(look("plot", 0), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/var/bin/plot"));
 }
 
@@ -229,14 +222,14 @@ TEST(a_file_found_but_not_readable_stops_the_search_with_the_reason) {
     dir("/home", 0755, 0);
     dir("/home/alice", 0755, 1000);
     dir("/home/alice/bin", 0755, 1000);
-    put("/home/alice/bin/plot", 0300, 1000, LUA);       // no read for its owner
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/home/alice/bin/plot", 0300, 1000, APP);       // no read for its owner
+    put("/var/bin/plot", 0755, 0, APP);
     CHECK_EQ(look("plot", 0), BYNAME_REFUSED);
     CHECK(!strncmp(msg, "plot: ", 6));
     CHECK(!strcmp(msg + 6, fs_strerror(FS_ACCES)));
-    // Readable by others, not executable: found and read; `lua` or `sh` says it isn't marked.
-    put("/var/bin/flat", 0644, 0, LUA);
-    CHECK_EQ(look("flat", 0), BYNAME_LUA);
+    // Readable by others, not executable: found and read; `native` or `sh` says it isn't marked.
+    put("/var/bin/flat", 0644, 0, APP);
+    CHECK_EQ(look("flat", 0), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/var/bin/flat"));
 }
 
@@ -245,11 +238,11 @@ TEST(a_word_with_a_slash_is_relative_to_the_working_directory) {
     dir("/home", 0755, 0);
     dir("/home/alice", 0755, 1000);
     dir("/home/alice/sub", 0755, 1000);
-    put("/home/alice/sub/tool", 0755, 1000, LUA);
+    put("/home/alice/sub/tool", 0755, 1000, APP);
     put("/home/alice/tool", 0755, 1000, "echo\n");
     CHECK_EQ(look("./tool", 0), BYNAME_SH);
     CHECK(!strcmp(path, "/home/alice/tool"));
-    CHECK_EQ(look("sub/tool", 3), BYNAME_LUA);
+    CHECK_EQ(look("sub/tool", 3), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/home/alice/sub/tool"));
     CHECK_EQ(look("../alice/sub/../tool", 0), BYNAME_SH);
     CHECK(!strcmp(path, "/home/alice/tool"));
@@ -257,10 +250,10 @@ TEST(a_word_with_a_slash_is_relative_to_the_working_directory) {
     CHECK_EQ(look("sub/", 0), BYNAME_NOT);              // a directory
     CHECK_EQ(look("./none", 0), BYNAME_NOT);
     strcpy(sh.cwd, "/home/alice/sub");
-    CHECK_EQ(look("./tool", 3), BYNAME_LUA);
+    CHECK_EQ(look("./tool", 3), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/home/alice/sub/tool"));
     // One user's file named to another's shell: the layer's rule, not this one's.
-    put("/home/alice/secret", 0700, 1000, LUA);
+    put("/home/alice/secret", 0700, 1000, APP);
     as(1001, "bob");
     strcpy(sh.cwd, "/home/alice");
     CHECK_EQ(look("./secret", 0), BYNAME_REFUSED);
@@ -271,7 +264,7 @@ TEST(no_card_or_a_card_that_is_not_adopted_is_no_place_to_look) {
     card();
     dir("/var", 0755, 0);
     dir("/var/bin", 0755, 0);
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/var/bin/plot", 0755, 0, APP);
     mounted = false;
     CHECK_EQ(look("plot", 0), BYNAME_NOT);
     CHECK_EQ(look("/var/bin/plot", 0), BYNAME_NOT);
@@ -284,7 +277,7 @@ TEST(no_card_or_a_card_that_is_not_adopted_is_no_place_to_look) {
     fs_set_card_owners(FS_OWNERS_OTHER);
     CHECK_EQ(look("plot", 0), BYNAME_NOT);
     fs_set_card_owners(FS_OWNERS_OURS);
-    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    CHECK_EQ(look("plot", 0), BYNAME_NATIVE);
 }
 
 TEST(a_users_bin_is_searched_only_while_the_home_is_theirs) {
@@ -294,13 +287,13 @@ TEST(a_users_bin_is_searched_only_while_the_home_is_theirs) {
     dir("/home", 0755, 0);
     dir("/home/alice", 0755, 999);                      // the old alice's, traversable: not 1000's
     dir("/home/alice/bin", 0755, 999);
-    put("/home/alice/bin/plot", 0755, 999, LUA);
+    put("/home/alice/bin/plot", 0755, 999, APP);
     put("/var/bin/plot", 0755, 0, "echo system\n");
     CHECK_EQ(look("plot", 0), BYNAME_SH);               // /var/bin's, not the old home's
     CHECK(!strcmp(path, "/var/bin/plot"));
     CHECK_EQ(look("./plot", 0), BYNAME_NOT);            // a path still names a file: the cwd's
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, "/home/alice", 1000, 1000), FS_OK);   // root hands it over
-    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    CHECK_EQ(look("plot", 0), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/home/alice/bin/plot"));
     // A file where the home should be, and no home at all: /var/bin alone.
     fs_mem_reset();
@@ -310,11 +303,11 @@ TEST(a_users_bin_is_searched_only_while_the_home_is_theirs) {
     dir("/var/bin", 0755, 0);
     dir("/home", 0755, 0);
     put("/home/alice", 0755, 1000, "not a directory\n");
-    put("/var/bin/plot", 0755, 0, LUA);
-    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    put("/var/bin/plot", 0755, 0, APP);
+    CHECK_EQ(look("plot", 0), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/var/bin/plot"));
     as(1001, "bob");                                    // bob has no home yet
-    CHECK_EQ(look("plot", 0), BYNAME_LUA);
+    CHECK_EQ(look("plot", 0), BYNAME_NATIVE);
     CHECK(!strcmp(path, "/var/bin/plot"));
 }
 
@@ -355,12 +348,12 @@ static void which_(const char *w1, const char *w2) {
 
 TEST(which_answers_for_the_caller) {
     bins();
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/var/bin/plot", 0755, 0, APP);
     put("/home/alice/bin/x", 0755, 1000, "echo\n");
-    put("/home/alice/bin/nox", 0644, 1000, LUA);
+    put("/home/alice/bin/nox", 0644, 1000, APP);
     put("/var/bin/env", 0755, 0, "#!/usr/bin/env lua\n");
     which_("ls", "plot");
-    CHECK(!strcmp(said, "ls: built-in\nplot: /var/bin/plot (lua)\n"));
+    CHECK(!strcmp(said, "ls: built-in\nplot: /var/bin/plot (native)\n"));
     CHECK_EQ(failed, 0);
     which_("x", "nox");
     CHECK(!strcmp(said, "x: /home/alice/bin/x (sh)\nnox: /home/alice/bin/nox (not marked to run)\n"));
@@ -368,46 +361,44 @@ TEST(which_answers_for_the_caller) {
     which_("env", NULL);
     CHECK(!strcmp(said, "env: /var/bin/env (unknown interpreter '/usr/bin/env lua')\n"));
     which_("y", "plot");
-    CHECK(!strcmp(said, "y: not found\nplot: /var/bin/plot (lua)\n"));
+    CHECK(!strcmp(said, "y: not found\nplot: /var/bin/plot (native)\n"));
     CHECK_EQ(failed, 1);                                // a name not found: failed, once
     which_(NULL, NULL);
     CHECK(!strcmp(said, "usage: which <name>...\n"));
     CHECK_EQ(failed, 1);
 }
 
-TEST(which_says_when_lua_is_not_allowed_for_the_caller) {
+TEST(which_says_when_a_program_is_not_allowed_for_the_caller) {
     bins();
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/home/alice/bin/plot", 0755, 1000, APP);
     put("/var/bin/back", 0755, 0, "echo\n");
     gate_open = false;
     which_("plot", "back");
-    CHECK(!strcmp(said, "plot: /var/bin/plot (lua, not allowed: ls -l /sys/bin/lua)\n"
+    CHECK(!strcmp(said, "plot: /home/alice/bin/plot (native, not allowed: ls -l /sys/bin/native)\n"
                         "back: /var/bin/back (sh)\n"));
     CHECK_EQ(gate_uid, 1000);                           // asked of alice's credential
     CHECK_EQ(failed, 0);
     gate_why = FS_EXIST;
     which_("plot", NULL);
     CHECK(!strcmp(said,
-                  "plot: /var/bin/plot (lua, not allowed: /sys/bin/lua is not a regular file)\n"));
+                  "plot: /home/alice/bin/plot (native, not allowed: /sys/bin/native is not a regular file)\n"));
     gate_why = FS_IO;
     which_("plot", NULL);
-#define READ_FAIL "plot: /var/bin/plot (lua, not allowed: can't read /sys/bin/lua ("
+#define READ_FAIL "plot: /home/alice/bin/plot (native, not allowed: can't read /sys/bin/native ("
     CHECK(!strncmp(said, READ_FAIL, sizeof(READ_FAIL) - 1));
-    as(SHELL_UID_ROOT, "root");
     gate_open = true;
     which_("plot", NULL);
-    CHECK(!strcmp(said, "plot: /var/bin/plot (lua)\n"));
-    CHECK_EQ(gate_uid, 0);
+    CHECK(!strcmp(said, "plot: /home/alice/bin/plot (native)\n"));
 }
 
 TEST(which_searches_as_the_command_line_does) {
     bins();
     put("/var/bin/plot", 0755, 0, "echo system\n");
-    put("/home/alice/bin/plot", 0755, 1000, LUA);
-    put("/home/alice/bin/mine", 0755, 1000, LUA);
-    put("/home/alice/here", 0755, 1000, LUA);
+    put("/home/alice/bin/plot", 0755, 1000, APP);
+    put("/home/alice/bin/mine", 0755, 1000, APP);
+    put("/home/alice/here", 0755, 1000, APP);
     which_("plot", "mine");
-    CHECK(!strcmp(said, "plot: /home/alice/bin/plot (lua)\nmine: /home/alice/bin/mine (lua)\n"));
+    CHECK(!strcmp(said, "plot: /home/alice/bin/plot (native)\nmine: /home/alice/bin/mine (native)\n"));
     as(SHELL_UID_ROOT, "root");                         // root: /var/bin alone
     which_("plot", "mine");
     CHECK(!strcmp(said, "plot: /var/bin/plot (sh)\nmine: not found\n"));
@@ -416,17 +407,17 @@ TEST(which_searches_as_the_command_line_does) {
     CHECK(!strcmp(said, "mine: not found\n"));
     as(1000, "alice");
     which_("here", "./here");                           // never the working directory, by name
-    CHECK(!strcmp(said, "here: not found\n./here: /home/alice/here (lua)\n"));
+    CHECK(!strcmp(said, "here: not found\n./here: /home/alice/here (native)\n"));
     which_("/home/alice/here", "-x");
-    CHECK(!strcmp(said, "/home/alice/here: /home/alice/here (lua)\n-x: not found\n"));
-    put("/var/bin/plot-builtin", 0755, 0, LUA);         // a built-in hides the script of its name
+    CHECK(!strcmp(said, "/home/alice/here: /home/alice/here (native)\n-x: not found\n"));
+    put("/var/bin/plot-builtin", 0755, 0, APP);         // a built-in hides the script of its name
     which_("plot-builtin", NULL);
     CHECK(!strcmp(said, "plot-builtin: built-in\n"));
 }
 
 TEST(which_without_a_card_still_answers_for_built_ins) {
     bins();
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/var/bin/plot", 0755, 0, APP);
     mounted = false;
     which_("ls", "plot");
     CHECK(!strcmp(said, "ls: built-in\nplot: not found\n"));
@@ -472,14 +463,14 @@ TEST(names_are_what_the_caller_may_run_and_see) {
     bins();
     dir("/home/bob", 0755, 1001);
     dir("/home/bob/bin", 0755, 1001);
-    put("/home/alice/bin/mine", 0755, 1000, LUA);
-    put("/home/alice/bin/flat", 0644, 1000, LUA);       // not marked to run: not offered
-    put("/home/alice/bin/plot", 0644, 1000, LUA);       // hides /var/bin's, runnable or not
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/home/alice/bin/mine", 0755, 1000, APP);
+    put("/home/alice/bin/flat", 0644, 1000, APP);       // not marked to run: not offered
+    put("/home/alice/bin/plot", 0644, 1000, APP);       // hides /var/bin's, runnable or not
+    put("/var/bin/plot", 0755, 0, APP);
     put("/var/bin/back", 0755, 0, "echo\n");
     put("/var/bin/sec", 0750, 0, "echo\n");             // root's group only: alice can't run it
     put("/var/bin/env", 0755, 0, "#!/usr/bin/env lua\n");
-    put("/home/bob/bin/bobs", 0755, 1001, LUA);
+    put("/home/bob/bin/bobs", 0755, 1001, APP);
     dir("/var/bin/sub", 0755, 0);
     put("/var/bin/a b", 0755, 0, "echo\n");             // can't be a name
     put("/var/bin/.hid", 0755, 0, "echo\n");
@@ -495,14 +486,14 @@ TEST(names_are_what_the_caller_may_run_and_see) {
     as(1001, "bob");
     CHECK_EQ(names(""), 3);                             // bob's own, then /var/bin's open ones
     CHECK(!strcmp(found.name[0], "bobs") && has("plot") && has("back") && !has("mine"));
-    gate_open = false;                                  // Lua's gate refuses bob: no Lua apps
-    CHECK_EQ(names(""), 1);
-    CHECK(has("back"));
+    gate_open = false;                                  // the gate refuses bob: none of his own, what root installed stays
+    CHECK_EQ(names(""), 2);
+    CHECK(has("plot") && has("back"));
 }
 
 TEST(names_never_mount_a_card_and_need_one_adopted) {
     bins();
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/var/bin/plot", 0755, 0, APP);
     mounted = false;
     CHECK_EQ(names(""), 0);
     CHECK(!more);
@@ -538,18 +529,18 @@ TEST(only_the_entries_with_the_prefix_cost_a_read) {
         snprintf(p, sizeof(p), "/var/bin/other%03d", i);
         put(p, 0755, 0, "echo\n");
     }
-    put("/var/bin/plot", 0755, 0, LUA);
-    put("/var/bin/plum", 0755, 0, LUA);
+    put("/var/bin/plot", 0755, 0, "echo\n");
+    put("/var/bin/plum", 0755, 0, "echo\n");
     CHECK_EQ(names("pl"), 2);
     CHECK(!more);                                       // 102 entries: read to the end
     CHECK_EQ(names("p"), 2);
 }
 
-TEST(a_lua_app_is_told_by_its_first_line_for_the_words_after_it) {
+TEST(a_program_is_told_by_its_first_bytes_for_the_words_after_it) {
     bins();
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/var/bin/plot", 0755, 0, APP);
     put("/var/bin/back", 0755, 0, "echo\n");
-    put("/home/alice/tool", 0755, 1000, LUA);
+    put("/home/alice/tool", 0755, 1000, APP);
     CHECK(shell_byname_app(&sh, "plot"));
     CHECK(!shell_byname_app(&sh, "back"));          // a shell script takes no words
     CHECK(!shell_byname_app(&sh, "none"));
@@ -563,10 +554,10 @@ TEST(a_lua_app_is_told_by_its_first_line_for_the_words_after_it) {
 
 TEST(help_lists_the_apps_sorted_without_built_ins) {
     bins();
-    put("/home/alice/bin/zed", 0755, 1000, LUA);
+    put("/home/alice/bin/zed", 0755, 1000, APP);
     put("/home/alice/bin/alpha", 0755, 1000, "echo\n");
-    put("/var/bin/plot", 0755, 0, LUA);
-    put("/var/bin/ls", 0755, 0, LUA);                   // a built-in's name: hidden
+    put("/var/bin/plot", 0755, 0, APP);
+    put("/var/bin/ls", 0755, 0, APP);                   // a built-in's name: hidden
     put("/var/bin/mid", 0755, 0, "echo\n");
     put("/var/bin/alpha", 0755, 0, "echo\n");           // hidden by alice's
     said[0] = '\0';
@@ -605,26 +596,26 @@ TEST(help_wraps_its_rows_and_marks_a_cut_list) {
 
 TEST(help_says_nothing_with_no_card_or_no_apps) {
     bins();
-    put("/var/bin/ls", 0755, 0, LUA);                   // only a built-in's name
-    put("/var/bin/nox", 0644, 0, LUA);                  // and one that isn't marked
+    put("/var/bin/ls", 0755, 0, APP);                   // only a built-in's name
+    put("/var/bin/nox", 0644, 0, APP);                  // and one that isn't marked
     said[0] = '\0';
     shell_apps_help(&sh);
     CHECK(!strcmp(said, ""));
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/var/bin/plot", 0755, 0, APP);
     mounted = false;
     shell_apps_help(&sh);
     CHECK(!strcmp(said, ""));
 }
 
-TEST(a_lua_app_runs_as_root_for_root_so_which_and_tab_ask_for_root) {
+TEST(a_program_runs_as_root_for_root_so_which_and_tab_ask_for_root) {
     bins();
-    put("/var/bin/closed", 0644, 0, LUA);               // no mark to run: root can't either
-    put("/var/bin/roots", 0750, 0, LUA);                // root's group only
-    put("/var/bin/open", 0755, 0, LUA);
+    put("/var/bin/closed", 0644, 0, APP);               // no mark to run: root can't either
+    put("/var/bin/roots", 0750, 0, APP);                // root's group only
+    put("/var/bin/open", 0755, 0, APP);
     put("/var/bin/shell", 0750, 0, "echo\n");           // `sh` runs as root's shell does
     as(SHELL_UID_ROOT, "root");
     which_("closed", "open");
-    CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\nopen: /var/bin/open (lua)\n"));
+    CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\nopen: /var/bin/open (native)\n"));
     which_("shell", NULL);
     CHECK(!strcmp(said, "shell: /var/bin/shell (sh)\n"));
     CHECK_EQ(names(""), 3);
@@ -684,11 +675,11 @@ TEST(a_program_in_the_old_format_is_no_script) {
     CHECK(!strcmp(path, "/var/bin/old"));
 }
 
-TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
+TEST(a_program_that_root_installed_passes_the_gate) {
     bins();
     put("/var/bin/cc", 0755, 0, "\177ELF\x01");
     put("/var/bin/closed", 0750, 0, "\177ELF\x01");
-    put("/var/bin/plot", 0755, 0, LUA);
+    put("/var/bin/plot", 0755, 0, "echo\n");
     CHECK_EQ(look("cc", 3), BYNAME_NATIVE);             // in every build: never a shell script
     CHECK(!strcmp(path, "/var/bin/cc"));
     CHECK(shell_byname_app(&sh, "cc"));
@@ -706,9 +697,9 @@ TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     CHECK(!strcmp(said, "closed: /var/bin/closed (not marked to run)\n"));
     CHECK_EQ(names(""), 2);
     as(1000, "alice");
-    native_open = false;                                // closed: what root installed starts all the same
+    gate_open = false;                                // closed: what root installed starts all the same
     which_("cc", "plot");
-    CHECK(!strcmp(said, "cc: /var/bin/cc (native)\nplot: /var/bin/plot (lua)\n"));
+    CHECK(!strcmp(said, "cc: /var/bin/cc (native)\nplot: /var/bin/plot (sh)\n"));
     CHECK_EQ(names(""), 2);
     CHECK(has("cc") && has("plot"));
     put("/var/bin/closed", 0750, 0, "\177ELF\x01");       // root took it from her: that is what she hears of, not the gate
@@ -725,7 +716,7 @@ TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/cc", 0775), FS_OK);      // others can change it: not installed by root
     which_("cc", "plot");
     CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: ls -l /sys/bin/native)\n"
-                        "plot: /var/bin/plot (lua)\n"));
+                        "plot: /var/bin/plot (sh)\n"));
     CHECK_EQ(gate_uid, 1000);
     CHECK_EQ(names(""), 1);
     CHECK(has("plot"));
@@ -736,7 +727,7 @@ TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
 #else
     which_("cc", "plot");
     CHECK(!strcmp(said, "cc: /var/bin/cc (native, not allowed: not in this firmware)\n"
-                        "plot: /var/bin/plot (lua)\n"));
+                        "plot: /var/bin/plot (sh)\n"));
     CHECK_EQ(names(""), 1);                             // not offered: it can't run
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/var/bin/cc", 0644), FS_OK);      // no mark would help it
     which_("cc", NULL);
@@ -745,15 +736,13 @@ TEST(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate) {
 #endif
 }
 
-TEST(which_gives_the_gate_before_the_mark_as_a_run_does) {
+// As a run does: the gate asks about a file that could be opened to run.
+TEST(which_gives_the_mark_before_the_gate) {
     bins();
-    put("/var/bin/nox", 0644, 0, LUA);
+    put("/home/alice/bin/nox", 0644, 1000, APP);
     gate_open = false;
     which_("nox", NULL);
-    CHECK(!strcmp(said, "nox: /var/bin/nox (lua, not allowed: ls -l /sys/bin/lua)\n"));
-    gate_open = true;
-    which_("nox", NULL);
-    CHECK(!strcmp(said, "nox: /var/bin/nox (not marked to run)\n"));
+    CHECK(!strcmp(said, "nox: /home/alice/bin/nox (not marked to run)\n"));
 }
 
 TEST(which_shows_a_long_path_whole) {
@@ -762,7 +751,7 @@ TEST(which_shows_a_long_path_whole) {
     memset(name, 'n', sizeof(name) - 1);
     name[sizeof(name) - 1] = '\0';
     snprintf(full, sizeof(full), "/home/alice/%s", name);
-    put(full, 0644, 1000, LUA);
+    put(full, 0644, 1000, APP);
     which_(full, NULL);
     char want[BYNAME_WHICH_MAX + 320];
     snprintf(want, sizeof(want), "%s: %s (not marked to run)\n", full, full);
@@ -818,21 +807,33 @@ TEST(a_sudo_line_takes_a_ported_command_from_var_bin) {
     }
 }
 
-#if !SOS_HAVE_LUA
-// A build without Lua: a script is found, and told from others, but nothing offers it.
+// A Lua script by its name: found, and told from others, but nothing offers it (`lua <file>` starts it).
 TEST(which_says_that_there_is_no_lua) {
     bins();
     put("/var/bin/plot", 0755, 0, LUA);
     which_("plot", NULL);
     CHECK(!strcmp(said, "plot: /var/bin/plot (lua, not allowed: this image has no Lua)\n"));
+    CHECK_EQ(names(""), 0);
     as(SHELL_UID_ROOT, "root");
     which_("plot", NULL);
     CHECK(!strcmp(said, "plot: /var/bin/plot (lua, not allowed: this image has no Lua)\n"));
 }
 
-TEST_MAIN(RUN(which_says_that_there_is_no_lua);)
+#if !SOS_HAVE_NATIVE
+TEST_MAIN(
+    RUN(which_says_that_there_is_no_lua);
+    RUN(which_names_the_package_of_a_ported_command);
+    RUN(a_big_directory_gives_64_names_and_says_more);
+    RUN(only_the_entries_with_the_prefix_cost_a_read);
+    RUN(an_installed_program_is_one_in_var_bin_that_comes_first);
+    RUN(a_program_in_the_old_format_is_no_script);
+    RUN(a_program_that_root_installed_passes_the_gate);
+    RUN(help_wraps_its_rows_and_marks_a_cut_list);
+    RUN(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing);
+)
 #else
 TEST_MAIN(
+    RUN(which_says_that_there_is_no_lua);
     RUN(which_names_the_package_of_a_ported_command);
     RUN(a_sudo_line_takes_a_ported_command_from_var_bin);
     RUN(a_file_in_var_bin_is_found_and_read_by_its_first_line);
@@ -845,21 +846,21 @@ TEST_MAIN(
     RUN(a_users_bin_is_searched_only_while_the_home_is_theirs);
     RUN(a_word_that_cannot_be_a_name_does_not_touch_the_card);
     RUN(which_answers_for_the_caller);
-    RUN(which_says_when_lua_is_not_allowed_for_the_caller);
+    RUN(which_says_when_a_program_is_not_allowed_for_the_caller);
     RUN(which_searches_as_the_command_line_does);
     RUN(which_without_a_card_still_answers_for_built_ins);
     RUN(names_are_what_the_caller_may_run_and_see);
     RUN(names_never_mount_a_card_and_need_one_adopted);
     RUN(a_big_directory_gives_64_names_and_says_more);
     RUN(only_the_entries_with_the_prefix_cost_a_read);
-    RUN(a_lua_app_runs_as_root_for_root_so_which_and_tab_ask_for_root);
+    RUN(a_program_runs_as_root_for_root_so_which_and_tab_ask_for_root);
     RUN(an_installed_program_is_one_in_var_bin_that_comes_first);
     RUN(a_program_in_the_old_format_is_no_script);
-    RUN(sudo_looks_where_root_does); RUN(a_native_program_follows_the_rules_of_a_lua_app_with_its_own_gate);
-    RUN(which_gives_the_gate_before_the_mark_as_a_run_does);
+    RUN(sudo_looks_where_root_does); RUN(a_program_that_root_installed_passes_the_gate);
+    RUN(which_gives_the_mark_before_the_gate);
     RUN(which_shows_a_long_path_whole);
     RUN(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing);
-    RUN(a_lua_app_is_told_by_its_first_line_for_the_words_after_it);
+    RUN(a_program_is_told_by_its_first_bytes_for_the_words_after_it);
     RUN(help_lists_the_apps_sorted_without_built_ins);
     RUN(help_wraps_its_rows_and_marks_a_cut_list);
     RUN(help_says_nothing_with_no_card_or_no_apps);

@@ -11,7 +11,7 @@ DESCRIPTION
     heap lies above the top: free memory can lie in holes below the top, so
     one big request (a TLS handshake's largest buffer) may not fit even when
     the total free would. Then what each
-    feature holds and its peak (ssh/tls, lua, editor, files, http, time,
+    feature holds and its peak (ssh/tls, editor, files, http, time,
     ping, wifi, health, zlib, shell, chat, certs, and
     'other' for the rest), lwIP's own pool, and core 0's peak stack use.
     'certs' is the extra TLS roots' file and 'tls roots add'; the rest of
@@ -27,26 +27,20 @@ DESCRIPTION
     the heap's alone. 'shell' is the
     SSH sessions' shells, about 3.5 KB for each login, and every shell's
     background jobs, about 0.4 KB each. 'chat' is the wall
-    and chat messages, about 6 KB, held only while chat is in use. A build
-    without Lua leaves its tag out ('version' shows the features
-    line).
+    and chat messages, about 6 KB, held only while chat is in use.
     'native' is what compiled programs hold, with the code that they share
     ('man progmem').
-    After a task has run on core 1 (a Lua script, say), also how deep the
+    After a task has run on core 1 (a card job, say), also how deep the
     last task went into core 1's 32 KB stack, and which kind it was. That
     stack is heap, counted under 'core1' while a task runs and for 30 s
     after; then core 1 is parked and the 32 KB come back. On a Pico Plus
-    2 W it is 12 KB: 4 KB, and 2 KB for the place of each program or script.
-    The line then says how deep both went, the deepest place for all. A
-    script's own stack there, 32 KB, is taken and given back with it, in
-    PSRAM when the heap is short; how deep the last script went into that is
-    shown too.
+    2 W it is 12 KB: 4 KB, and 2 KB for the place of each program.
+    The line then says how deep both went, the deepest place for all.
 
     The heap is about 370 KB and is shared: a shell's SSH session takes
     about 27 KB, an SFTP session about 73 KB while transferring (23 KB on a
     Pico Plus 2 W, with 48 KB in PSRAM), a TLS handshake needs about 64 KB
-    free, a Lua script may take 128 KB (on a Pico Plus 2 W 64 KB with
-    'lua -s', else its memory is in PSRAM).
+    free.
 
 SEE ALSO
-    ssh, lua
+    ssh, native

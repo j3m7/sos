@@ -21,12 +21,10 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | `tetris/`, `cc/` | Tetris; the C compiler's command. In C, built with [`sdk/`](../sdk/README.md), for a Pico Plus 2 W |
 | [`tui/`](tui/README.md), `files/` | modules the others use: full-screen widgets, files |
 
-**The apps in Lua need an image with Lua.** Neither board's has it by default
-([docs/building.md](../docs/building.md#build-features)): they run only on a board whose image was built with
-`-DSOS_FEATURE_LUA=ON`, and `web`, `geom`, `foil` and `vlm` only on a Pico Plus 2 W, whose PSRAM they need. `pkg` can't
-tell which image a board has: it says so and installs them. The programs in C run as before.
+**The apps in Lua don't run on a board for now.** They use SOS's own library for Lua, `sos`, which went with the firmware's Lua. The program
+[`lua`](lua/README.md) is to get it ([#2204](https://github.com/j3m7/sos/issues/2204)). `pkg` says so and installs them. The programs in C run as before.
 
-The apps in Lua run on the board, and their logic also under plain Lua 5.5 on a workstation, so it can be tested
+Their logic runs under plain Lua 5.5 on a workstation, so it can be tested
 without a board: `just test-apps`. Commands below are typed in this directory. `just test-sdk` tests those in C.
 
 ## Installing on a board

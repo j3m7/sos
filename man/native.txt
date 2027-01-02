@@ -52,10 +52,9 @@ DESCRIPTION
 
     FOUR AT ONCE. Up to four programs can run: from several sessions, or
     started with '&'. While one waits for a key, a file, the network or a
-    time, the others work; those that compute share the core evenly. Each
-    Lua script that runs takes one of the four places. A fifth is refused,
-    and so is one the memory has no room for. A card job such as 'sd check'
-    needs the core alone.
+    time, the others work; those that compute share the core evenly. A fifth
+    is refused, and so is one the memory has no room for. A card job such as
+    'sd check' needs the core alone.
 
     A program may take the whole terminal and read single keys, as a script
     does with sos.screen: an editor or a game. It says what each row shows;
@@ -82,7 +81,7 @@ DESCRIPTION
     program gets what its file asks for: the heap it was linked with (the
     compiler's option -heap-size=<bytes>) and its code, data and stack, 8 MB
     at most. If the file doesn't say, the heap is 1 MB. The whole is taken
-    from PSRAM in one piece. Beside other programs or Lua scripts there may
+    from PSRAM in one piece. Beside other programs there may
     be no free piece of that size, though more is free in all: the message
     says what there is, and a smaller -m helps. A program started by its name
     gets what it has without -m.

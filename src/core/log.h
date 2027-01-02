@@ -36,7 +36,7 @@
 #define SOS_LOG_KERN    (1 << 3)    // boot, resets, faults, glitch detector, root secret, memory
 #define SOS_LOG_AUTH    (2 << 3)    // logins (console and SSH), passwords, configuration changes
 #define SOS_LOG_DAEMON  (3 << 3)    // Wi-Fi, SSH server, time, HTTP/TLS, SD card, chat
-#define SOS_LOG_USER    (4 << 3)    // Lua scripts, `logger`
+#define SOS_LOG_USER    (4 << 3)    // `logger`
 #define SOS_LOG_FACILITY_MASK 0x78
 #define SOS_LOG_FACILITIES 5        // facility numbers 0 .. SOS_LOG_FACILITIES - 1
 
