@@ -33,6 +33,7 @@ typedef struct {
     // Write faults: the writes numbered fail_write_from to fail_write_from + fail_write_count - 1
     // (counted as `writes`, from 1) fail with EIO and change nothing. 0: none.
     uint64_t fail_write_from, fail_write_count;
+    uint64_t fail_read_from, fail_read_count;       // the same of the reads
     // After ramdisk_keep(): the image as it was then, the 4 KB pieces written since (a bit each),
     // and the file e2fsck reads (the kept image, with the written pieces as of its last run).
     uint8_t *kept, *written;

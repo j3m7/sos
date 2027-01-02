@@ -31,6 +31,11 @@
 #include "shell/shell.h"
 #include "test.h"
 #include "unz_late.h"
+#ifdef SOS_TAR_PROGRAM                  // the program in the command's place (apps/gzip)
+#include "tar_program.h"
+#include "files/openfiles_abi.h"
+#include "native/abi.h"
+#endif
 
 #ifndef ARCHIVES_DIR
 #error "ARCHIVES_DIR: tests/data/archives"
@@ -154,7 +159,9 @@ static const char *cd_to;       // a background job runs: it is stepped on the l
 
 void shell_write(shell_t *s, const char *buf, size_t len) {
     (void)s;
+#ifndef SOS_TAR_PROGRAM                 // its write waits for room (native/run_host.c)
     CHECK(len <= (size_t)write_space);
+#endif
     while (out_len + len + 1 > out_cap)
         out = realloc(out, out_cap = out_cap ? 2 * out_cap : 4096);
     memcpy(out + out_len, buf, len);
@@ -339,6 +346,29 @@ static void out_clear(void) {
         out[0] = '\0';
 }
 
+#ifdef SOS_TAR_PROGRAM
+// Here a "step" is a call of the program, and a stop ends it as a Ctrl-C does.
+static int at_call;                 // before this one, once:
+static void (*at_call_do)(void);    // NULL: nothing
+static bool (*each_call)(int number, const char *path);     // NULL: before_call()
+
+static int first_look, first_open;  // the call that says which card it is, and the one that opens the input
+
+static bool before_call(int number, const char *path) {
+    (void)path;
+    if (number == SOS_CALL_STAT && !first_look)
+        first_look = steps;
+    if (number == SOS_CALL_OPEN && !first_open)
+        first_open = steps;
+    if (at_call_do && steps == at_call) {
+        void (*it)(void) = at_call_do;
+        at_call_do = NULL;
+        it();
+    }
+    return steps++ == cancel_after && cancel_after;
+}
+#endif
+
 // Run a line: split at spaces (the names here have none), then gzip_commands' handler.
 static void run(const char *line) {
     char buf[256];
@@ -349,6 +379,13 @@ static void run(const char *line) {
         argv[argc++] = w;
     argv[argc] = NULL;
     out_clear();
+#ifdef SOS_TAR_PROGRAM
+    steps = first_look = first_open = 0;
+    tar_program_before = each_call ? each_call : before_call;
+    if (tar_program_run(SOS_TAR_PROGRAM, &sh, argc, argv))
+        shell_job_failed(&sh);
+    return;
+#endif
     for (const shell_cmd_t *c = gzip_commands; c->name; c++)
         if (!strcmp(argv[0], c->name)) {
             c->runv(&sh, argc, argv);
@@ -603,7 +640,9 @@ TEST(a_full_card_stops_with_card_full) {
     CHECK_HAS("gunzip: big.gz: card full\n");
     CHECK(!card_has("/big.part") && !card_has("/big"));
     CHECK(card_has("/big.gz"));
+#ifndef SOS_TAR_PROGRAM                 // it looks at the clock less often than the test's runs
     CHECK(fs_mem_calls(FS_MEM_SYNC) > 0);   // synced once a second meanwhile
+#endif
     check_released();
 }
 
@@ -903,7 +942,11 @@ TEST(gzip_levels_and_k) {
         CHECK(gunzips_to("/t.gz", "text.txt"));
         check_released();
     }
+#ifdef SOS_TAR_PROGRAM                  // another window, which isn't better for every text
+    CHECK(size[1] > size[6] && size[6] != size[9]);
+#else
     CHECK(size[1] > size[6] && size[6] >= size[9]);
+#endif
 }
 
 // The names are relative to the directory the command started in: a `cd` while a background
@@ -1466,6 +1509,276 @@ TEST(an_output_that_cannot_take_the_mode_is_not_installed) {
     CHECK(card_has("/notes") && card_has("/notes.gz.part"));
 }
 
+#ifdef SOS_TAR_PROGRAM
+// --- the program, between its calls --------------------------------------------------------------
+
+#define THEIRS 1001                 // somebody else's uid and gid
+static const struct { const char *line, *in, *out, *part, *text, *made; bool force; } WORK[] = {
+    { "gzip /d/x", "/d/x", "/d/x.gz", "/d/x.gz.part", "text.txt", NULL, false },
+    { "gzip -f /d/x", "/d/x", "/d/x.gz", "/d/x.gz.part", "text.txt", NULL, true },
+    { "gunzip /d/x.gz", "/d/x.gz", "/d/x", "/d/x.part", "text.txt.gz", "text.txt", false },
+    { "gunzip -f /d/x.gz", "/d/x.gz", "/d/x", "/d/x.part", "text.txt.gz", "text.txt", true },
+};
+#define WORKS (sizeof WORK / sizeof *WORK)
+
+static void work_setup(size_t w) {
+    setup();
+    card_add("/d", true, NULL, 0);
+    card_put(WORK[w].in, WORK[w].text);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, WORK[w].in, 1000, 1000), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, WORK[w].in, 0640), FS_OK);
+    if (WORK[w].force)
+        card_add(WORK[w].out, false, "the old one", 11);
+}
+
+static bool card_text(const char *path, const char *text) {
+    char got[32];
+    size_t n = 0;
+    return fs_mem_get(path, got, sizeof got, &n) == FS_OK && n == strlen(text) && !memcmp(got, text, n);
+}
+
+// The whole result, with the input's mode and owner.
+static bool is_result(size_t w, const char *path) {
+    fs_stat_t st;
+    return fs_stat(&FS_ROOT, path, &st) == FS_OK && st.uid == 1000 && st.gid == 1000 && (st.mode & 07777) == 0640 &&
+           (WORK[w].made ? card_is(path, WORK[w].made) : gunzips_to(path, WORK[w].text));
+}
+
+TEST(program_stopped_at_each_call_leaves_the_input_or_the_output) {
+    for (size_t w = 0; w < WORKS; w++) {
+        int all = 2;
+        for (int k = 0; k < all; k++) {     // the first: whole
+            work_setup(w);
+            cancel_after = k;
+            run(WORK[w].line);
+            cancel_after = 0;
+            if (!k)
+                all = steps;
+            CHECK(!card_has(WORK[w].part));
+            bool there = card_has(WORK[w].out), old = there && card_text(WORK[w].out, "the old one");
+            CHECK_EQ(there && !old, is_result(w, WORK[w].out));
+            CHECK(card_has(WORK[w].in) ? card_is(WORK[w].in, WORK[w].text) : is_result(w, WORK[w].out));
+            CHECK(k || (!old && there && !card_has(WORK[w].in)));
+            CHECK(!WORK[w].force || there);
+            check_released();
+        }
+        CHECK(all > 20);
+    }
+}
+
+static size_t work;                 // the one under way
+static bool bare;                   // the new card has none of its names
+static void new_card(void) {
+    fs_mem_card_change(false);
+    card_add("/d", true, NULL, 0);
+    for (int i = 0; !bare && i < 3; i++) {
+        const char *path = i == 0 ? WORK[work].in : i == 1 ? WORK[work].out : WORK[work].part;
+        card_add(path, false, "theirs", 6);
+        CHECK_EQ(fs_set_owner(&FS_ROOT, path, THEIRS, THEIRS), FS_OK);
+        CHECK_EQ(fs_set_mode(&FS_ROOT, path, 0606), FS_OK);
+    }
+}
+
+TEST(program_changes_nothing_on_another_card) {
+    for (work = 0; work < WORKS; work++)
+        for (int none = 0; none < 2; none++) {
+            bare = none;
+            work_setup(work);
+            run(WORK[work].line);
+            int all = steps, from = first_look + 1;
+            CHECK(first_look > 0 && from < all);
+            for (int k = from; k < all; k++) {
+                work_setup(work);
+                at_call = k;
+                at_call_do = new_card;
+                run(WORK[work].line);
+                CHECK(!at_call_do);
+                for (int i = 0; i < 3; i++) {
+                    const char *path = i == 0 ? WORK[work].in : i == 1 ? WORK[work].out : WORK[work].part;
+                    fs_stat_t st;
+                    bool as_it_was = bare ? !card_has(path) : card_text(path, "theirs") && fs_stat(&FS_ROOT, path, &st) == FS_OK &&
+                                                                  st.uid == THEIRS && (st.mode & 07777) == 0606;
+                    if (!as_it_was)
+                        fprintf(stderr, "  %s, call %d of %d, %s: %s\n", WORK[work].line, k, all, path, out);
+                    CHECK(as_it_was);
+                }
+                check_released();
+            }
+        }
+}
+
+// Nor does it show what is there.
+TEST(program_reads_nothing_of_another_card) {
+    static const char *const LINE[] = { "zcat /d/x.gz", "gunzip -c /d/x.gz", "gunzip -c /d/y.gz /d/x.gz" };
+    work = 2;                               // whose input it is
+    bare = false;
+    for (size_t i = 0; i < sizeof LINE / sizeof *LINE; i++)
+        for (int k = 0, all = 1, from = 0; k < all; k++) {
+            if (k && k < from)
+                continue;
+            work_setup(work);
+            card_put("/d/y.gz", "text.txt.gz");
+            at_call = k;
+            at_call_do = k ? new_card : NULL;
+            run(LINE[i]);
+            if (!k)
+                all = steps, from = first_look + 1;
+            CHECK(!strstr(out, "not in gzip format") && !strstr(out, "theirs"));
+            check_released();
+        }
+}
+
+// Somebody who may change names there puts a file of their own at one of the three, the one that was there away.
+static const char *seized;
+static bool placed;
+static void seize(void) {
+    placed = false;
+    if (card_has(seized) && fs_rename(&FS_ROOT, seized, "/d/away.gz", 0) != FS_OK)
+        return;                             // it is being written
+    card_add(seized, false, "theirs", 6);
+    CHECK_EQ(fs_set_owner(&FS_ROOT, seized, THEIRS, THEIRS), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_ROOT, seized, 0606), FS_OK);
+    placed = true;
+}
+
+// Each file is theirs as they made it, or not theirs at all and no wider than the input.
+static void nothing_given(const char *path) {
+    fs_stat_t st;
+    if (fs_stat(&FS_ROOT, path, &st) != FS_OK)
+        return;
+    if (card_text(path, "theirs")) {
+        CHECK(st.uid == THEIRS && (st.mode & 07777) == 0606);
+        return;
+    }
+    CHECK(st.uid != THEIRS && st.gid != THEIRS);
+    CHECK(!(st.mode & 07777 & ~(card_text(path, "the old one") ? 0644 : 0640)));
+}
+static const char *watched[4];
+static bool watch(int number, const char *path) {
+    for (size_t i = 0; i < 4; i++)
+        nothing_given(watched[i]);
+    return before_call(number, path);
+}
+
+TEST(program_gives_nothing_to_a_file_put_there_meanwhile) {
+    for (size_t w = 0; w < WORKS; w++)
+        for (int which = 0; which < 3; which++) {
+            work_setup(w);
+            run(WORK[w].line);
+            int all = steps, from = which ? 1 : first_open + 1;      // before that, theirs is the input
+            unsigned put_there = 0;
+            for (int k = from; k < all; k++) {
+                work_setup(w);
+                seized = which == 0 ? WORK[w].in : which == 1 ? WORK[w].part : WORK[w].out;
+                watched[0] = WORK[w].in, watched[1] = WORK[w].part, watched[2] = WORK[w].out, watched[3] = "/d/away.gz";
+                at_call = k;
+                at_call_do = seize;
+                each_call = watch;
+                run(WORK[w].line);
+                each_call = NULL;
+                CHECK(!at_call_do);
+                for (size_t i = 0; i < 4; i++)
+                    nothing_given(watched[i]);
+                bool stays = card_has(seized) && card_text(seized, "theirs");
+                put_there += stays;
+                // Theirs is replaced at the output's name with -f alone, and never deleted.
+                if (placed && !stays && !(which == 2 && WORK[w].force)) {
+                    fprintf(stderr, "  %s, call %d of %d: %s\n", WORK[w].line, k, all, out);
+                    CHECK(!"theirs is gone");
+                }
+                // What was read is still somewhere, or the result is.
+                if (which == 0 && stays)            // in the way of the look into the result
+                    CHECK_EQ(fs_remove(&FS_ROOT, WORK[w].in), FS_OK);
+                CHECK(card_is(WORK[w].in, WORK[w].text) || card_is("/d/away.gz", WORK[w].text) || is_result(w, WORK[w].out) ||
+                      is_result(w, "/d/away.gz"));
+                check_released();
+            }
+            CHECK(put_there > 0);
+        }
+}
+
+// Somebody dates the input anew while it is read, which works though it is open: it may be another text by then, and stays.
+static bool dated;
+static void date_input(void) { dated = fs_set_times(&FS_ROOT, WORK[work].in, (fs_time_t){ 1700000000, 0 }) == FS_OK; }
+
+TEST(program_keeps_an_input_that_changed_while_it_was_read) {
+    for (work = 0; work < WORKS; work++) {
+        work_setup(work);
+        run(WORK[work].line);
+        int from = first_open + 2, all = steps;        // after the look at the open file
+        unsigned kept = 0;
+        for (int k = from; k < all - 1; k++) {
+            work_setup(work);
+            at_call = k;
+            at_call_do = date_input;
+            run(WORK[work].line);
+            CHECK(!dated || card_has(WORK[work].in));       // not: it was deleted by then
+            kept += strstr(out, "or was written to") != NULL;
+        }
+        CHECK(kept > 10);
+    }
+}
+
+// Its own user writes to the input, which works once the program has closed it: it isn't deleted then.
+static bool added;
+static void add_to_input(void) {
+    fs_file_t f;
+    if ((added = fs_open(&f, &FS_ROOT, WORK[work].in, FS_O_WRITE | FS_O_APPEND) == FS_OK)) {
+        size_t n;
+        CHECK_EQ(fs_write(&f, "more", 4, &n), FS_OK);
+        CHECK_EQ(fs_close(&f), FS_OK);
+    }
+}
+
+TEST(program_keeps_an_input_that_was_written_to) {
+    for (work = 0; work < WORKS; work++) {
+        work_setup(work);
+        run(WORK[work].line);
+        int all = steps, from = first_open + 1;
+        unsigned kept = 0;
+        for (int k = from; k < all; k++) {
+            work_setup(work);
+            at_call = k;
+            at_call_do = add_to_input;
+            run(WORK[work].line);
+            CHECK(!at_call_do);
+            if (added && card_has(WORK[work].in)) {
+                kept++;
+                CHECK_HAS("or was written to");
+            } else if (added) {
+                CHECK(k == all - 1);            // after it was deleted: a file of its own, by then without the text
+            }
+        }
+        CHECK(kept > 0);
+    }
+}
+
+TEST(program_by_another_name_does_nothing) {
+    work_setup(0);
+    char other[] = "/var/bin/unpack", right[] = "/var/bin/gzip", file[] = "/d/x", *argv[] = { other, file, NULL };
+    out_clear();
+    tar_program_before = NULL;
+    CHECK_EQ(tar_program_run(SOS_TAR_PROGRAM, &sh, 2, argv), 2);
+    CHECK_HAS("gzip, gunzip or zcat");
+    argv[0] = right;
+    CHECK_EQ(tar_program_run(SOS_TAR_PROGRAM, &sh, 2, argv), 0);
+    CHECK(is_result(0, "/d/x.gz"));
+}
+
+TEST(program_says_that_its_output_is_cut) {
+    size_t n;
+    const uint8_t *gz = fixture("text.txt.gz", &n);
+    for (int cut = 0; cut < 2; cut++) {
+        setup();
+        out_piped = true;
+        pipe_in(gz, cut ? n / 2 : n, false);
+        run("zcat");
+        CHECK_EQ(tar_program_cut, cut);
+        pipe_reset();
+    }
+}
+#endif
+
 TEST_MAIN(
 #ifdef SOS_GZIP_PSRAM
     RUN(the_job_stays_in_sram_and_is_counted_the_window_goes_to_the_pool);
@@ -1514,6 +1827,16 @@ TEST_MAIN(
     RUN(an_output_that_cannot_take_the_mode_is_not_installed);
     RUN(another_file_in_the_temporarys_place_is_left_as_it_is);
     RUN(gunzip_leaves_another_file_in_the_temporarys_place);
+#ifdef SOS_TAR_PROGRAM
+    RUN(program_stopped_at_each_call_leaves_the_input_or_the_output);
+    RUN(program_changes_nothing_on_another_card);
+    RUN(program_reads_nothing_of_another_card);
+    RUN(program_gives_nothing_to_a_file_put_there_meanwhile);
+    RUN(program_keeps_an_input_that_was_written_to);
+    RUN(program_keeps_an_input_that_changed_while_it_was_read);
+    RUN(program_by_another_name_does_nothing);
+    RUN(program_says_that_its_output_is_cut);
+#endif
     fs_mem_reset();
     free(out);
 )

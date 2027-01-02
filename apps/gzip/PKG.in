@@ -1,0 +1,9 @@
+name: gzip
+version: 1.0.0
+about: gzip, gunzip and zcat: compressed files
+needs: libc >= 1.0, libcompress >= 1.0
+board: psram
+bin: gzip sdk/out/gzip gunzip sdk/out/gunzip zcat sdk/out/zcat
+tree: sdk/out/card/licences-compress
+source: apps/gzip apps/gzip/README.md=README.md LICENSE apps/tar/card.c apps/tar/host.c apps/tar/host.h apps/tar/pico/rand.h apps/tar/pico/stdlib.h src/core/cardpaths.h src/core/core1_box.h src/core/core1.h src/core/core1_mem.h src/core/core1_mpu.h src/core/core1_places.h src/core/core1_regions.h src/core/core1_stoprule.h src/core/core1_user.h src/core/fault.h src/core/fault_rule.h src/core/heap.h src/core/heaptag.h src/core/log.h src/core/loopwake.h src/core/memlimit.h src/core/meter.h src/core/siphash.h src/core/wdog.h src/edit/taskscreen_abi.h src/files/asdir.h src/files/bigjob.h src/files/extract_card.h src/files/files.h src/files/gz.c src/files/gz.h src/files/gzip.c src/files/gzip.h src/files/gzw.c src/files/gzw.h src/files/holds.h src/files/openfiles_abi.h src/files/partname.h src/files/path.c src/files/path.h src/files/samepath.h src/files/sdcard.h src/files/sdfail.h src/files/sdstat.h src/files/unz_apart.h src/files/unz.c src/files/unz.h src/files/vendor_read.h src/fs/fs_backend.h src/fs/fs.h src/fs/fs_types.h src/fs/fs_vol.h src/native/abi.h src/net/progconn_abi.h src/script/script_opts.h src/shell/byname.h src/shell/holdbuf.h src/shell/keys.h src/shell/lineedit.h src/shell/pipe.h src/shell/progline.h src/shell/shell.h src/shell/termtext.h src/shell/words.h src/ssh/ssh_limits.h src/time/timeconv.c src/time/timeconv.h src/time/tzrule.c src/time/tzrule.h src/time/tzshow.c src/time/tzshow.h
+source-with: cc

@@ -16,6 +16,8 @@
 int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d);      // a call as it is
 void say_all(shell_t *sh, ...) __attribute__((sentinel));       // the words in one message, and a line's end
 
+void clock_fresh(void);                 // the next look at the clock is none of a moment ago
 void card_begin(void);                  // card.c: which card it is
+bool card_serves(void);                 // gzip's: SOS has the calls that it can't do without
 
 #endif

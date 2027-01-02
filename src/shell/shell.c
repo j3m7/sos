@@ -503,8 +503,8 @@ static void cmd_help(shell_t *sh) {
 #if SOS_HAVE_FILES
     shell_printf(sh, "sd [info]         SD card status ('clocks sd': its clock)\n");
     files_help(sh);
-    gzip_help(sh);
 #if !SOS_HAVE_PROGRAMS_ONLY
+    gzip_help(sh);
     tar_help(sh);
     unzip_help(sh);
 #endif
@@ -3627,9 +3627,9 @@ static const shell_cmd_t *const command_tables[] = {commands, info_commands, con
                                                       du_commands, find_commands, cmp_commands, modes_commands, tail_commands,
                                                       sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
-                                                      gzip_commands, pkg_commands,
+                                                      pkg_commands,
 #if !SOS_HAVE_PROGRAMS_ONLY
-                                                      tar_commands, unzip_commands,
+                                                      gzip_commands, tar_commands, unzip_commands,
 #endif
 #endif
 #if SOS_HAVE_HTTPD

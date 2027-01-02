@@ -92,8 +92,9 @@ test-sdk cc="build-cc":
     apps/tests/make.sh {{ quote(cc) }} irc irc "usage: irc" --help
     apps/tar/tests/test.sh {{ quote(cc) }}
     apps/http/tests/test.sh {{ quote(cc) }}
+    apps/gzip/tests/test.sh {{ quote(cc) }}
 
-# Every app's package, Tetris, mail, irc, cc, tar and http built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
+# Every app's package, Tetris, mail, irc, cc, tar, gzip and http built first: in apps/out, not signed; or signed with <key> in <directory>, to publish
 packages key="" directory="":
     apps/packages.sh {{ if key + directory == "" { "" } else { quote(key) + " " + quote(directory) } }}
 

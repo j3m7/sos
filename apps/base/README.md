@@ -30,6 +30,8 @@ It has the keys of the built-in `edit` (`man edit`), as its editor is the same s
 named `<file>.~edit` once it is whole and on the card, and then replaces the file. So whenever the power goes, the last text saved is whole under one name or another,
 and the next start opens it or, if it is in a `.~save`, names it. What differs from the built-in:
 
+- **It needs an SOS whose `SOS_CALL_UNLINK_IF` takes size and date** (2 January 2027 or newer). On an older one it says `this SOS is too old for it` before the screen
+  opens, and no text is written that can't be saved.
 - **The text may grow to 128 KB,** whatever its size was when it was opened.
 - **It opens every file that its user may read,** also those under `/sys` and `/var/conf`. The text is then in the PSRAM while it is edited, where the built-in keeps those in the chip's own memory.
 - **A program that is ended in the middle of a save** leaves no half `.~save`: SOS removes it. After a power cut it stays, as with the built-in.

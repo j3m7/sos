@@ -120,7 +120,7 @@ The C library is musl, without threads, wide-character streams, networks, proces
 
 - A file opened by `sos_call(SOS_CALL_OPEN, ...)` with `SOS_O_UNFINISHED` goes when the program ends, however that is, unless it was renamed or kept first (`src/files/openfiles_abi.h`).
 - A program that fails with half its output written says so by `sos_call(SOS_CALL_OUTPUT_CUT, 0, 0, 0, 0)` before it ends with a status other than 0: the next command of the line then gets a read error in place of an end, and a file is said to be incomplete. Without it a status such as `grep`'s 1 tells them nothing.
-- `SOS_CALL_UNLINK_IF` removes a file only if it is still the one that a `stat()` or `fstat()` gave.
+- `SOS_CALL_UNLINK_IF` removes a file only if it is still the one that a `stat()` or `fstat()` gave, and with `sos_file_same_t` only if nobody has written to it since.
 - A directory that a shell or a script works in can't be removed or moved: `EBUSY`.
 - `tmpfile()` and `tmpnam()` use `/var/tmp/<uid>`, as there is no `/tmp`. What a program stopped by Ctrl-C leaves there goes when the card is mounted, 16 files each time. Without `$HOME` both fail.
 - SOS opens no file twice while it is being written: the second `open()` fails with `EBUSY`. `freopen()` of a stream's own file works, as the stream closes it first; when it then can't be opened, the file is closed all the same.
