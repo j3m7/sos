@@ -289,8 +289,7 @@ its own working directory (`shell_t.cwd`).
   `files_card_changed(hold)` first and stops with "the card changed", touching nothing: the
   `.part` deletes of `cp`, `tar x`, `tar c`, `gunzip`/`gzip` and `fetch` (and gzip's input
   delete), `tar c`'s directories opened again by path, tee's and `>`'s late open (the card is
-  taken at the line's parse, `pipe_file_check()`), `stage.c`'s close, commit and abort, and
-  `man install`. The editor refuses the first save onto another card and saves on a second Ctrl-S.
+  taken at the line's parse, `pipe_file_check()`), `stage.c`'s close, commit and abort. The editor refuses the first save onto another card and saves on a second Ctrl-S.
   Lua's writes: below and `src/lua/README.md`. Work done within one call needs no check.
 - **The test of owner and mode** (docs/design/permissions.md §3, §4): every call on the card, from
   the file commands, SFTP (`ssh/sftp_fs.c`) and Lua, is tested inside the file layer (`src/fs`)
@@ -298,7 +297,7 @@ its own working directory (`shell_t.cwd`).
   data: the log files, the manual pages, the time zone bundle), `/var/conf` (settings: TLS
   roots, saved secrets) and `/var` itself are root's by owner and mode, not by path. The path rule is gone:
   a root shell's `sh`, cron's scripts and the `--from` installs take a file from anywhere, as the file's
-  mode lets them. The log writer, `man install` and `timectl zone install` write `/sys` as
+  mode lets them. The log writer and `timectl zone install` write `/sys` as
   `FS_SYSTEM`, from any shell, since their sources are fixed (docs/design/fs-layout.md §3.1). The
   card paths are in `core/cardpaths.h`. **`files_note_change(sh, path)`** only records a change
   by root's shell in the auth log (once per command line); it allows and refuses nothing.
@@ -320,8 +319,8 @@ its own working directory (`shell_t.cwd`).
 - **`files_make_dirs(who, path, self)`** makes each missing directory on the way to `path` (and
   `path` itself when `self`) through the layer as `who`, as the installs and `tls roots add`
   need on a card that lacks `/sys` or `/var`. A directory already there passes, even one `who`
-  may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `man install` and
-  `timectl zone install` pass `FS_SYSTEM` (fixed sources), `tls roots add`, `sd test` and
+  may not change (`/var` for a user); one `who` may not make is `FS_ACCES`. `timectl
+  zone install` passes `FS_SYSTEM` (a fixed source), `tls roots add`, `sd test` and
   `psram` (root commands) their shell's cred.
 - **`files_install_part()`** puts a finished `.part` in place by one rename through the layer,
   as the shell (`files_cred(sh)`): with `FS_RENAME_REPLACE` when the caller replaces (`cp`, `-f`),
@@ -455,8 +454,8 @@ includes, no SOS warnings).
   `tests/test_gz.c` decodes the files GNU gzip made in `tests/data/archives/`
   (`tools/make-archive-fixtures.sh`) in pieces of many sizes; `tests/fuzz/fuzz_gz.c` checks that
   any input decodes the same in one piece and in pieces.
-- **`unz.c`:** what stands in front of `gz.c` for its callers (`gunzip`, `tar`, `pkg`, `unzip`,
-  `http_read()` and `man install`; the time zones still call `gz.c`), so that decoding can move to core 1
+- **`unz.c`:** what stands in front of `gz.c` for its callers (`gunzip`, `tar`, `pkg`, `unzip`
+  and `http_read()`; the time zones still call `gz.c`), so that decoding can move to core 1
   ([service-places.md](../../docs/design/service-places.md) §2). The same functions, with one more
   answer, `UNZ_WAIT`: not yet. A caller then ends its step and waits for `WAKE_CORE1`; and it takes the
   input's end for the data's only once `unz_pending()` is false. Today `unz.c` decodes in the call and
@@ -611,8 +610,8 @@ stage (docs/design/fs-layout.md §4):
   system's `/var/tmp/0`: permissions.md §5). `<n>` is 8 hex digits, a
   counter; `.new` is created only if new. The caller writes with `fs_write(&st.f, ...)`.
 - **Who:** `stage_open()` takes the caller's cred (`src/fs/fs.h`), kept in the `stage_t`, and
-  every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for `man
-  install` and `timectl zone install` (fixed sources), `files_cred(sh)` for `tls roots add`. The sweep and `sd format`'s layout take `FS_SYSTEM`.
+  every name the stage changes goes through the layer as that cred: `FS_SYSTEM` for
+  `timectl zone install` (a fixed source), `files_cred(sh)` for `tls roots add`. The sweep and `sd format`'s layout take `FS_SYSTEM`.
 - **State:** the stage's own is in the caller's `stage_t` (ext4.md §4.6, rule 7), the layout
   check's failing path in a buffer the caller passes; only the name counter is shared, as a hint
   (`.new` is created only if new).
@@ -632,7 +631,7 @@ stage (docs/design/fs-layout.md §4):
   removes and never acts on. It logs only a directory it can't read, or no memory to sweep
   (`sd: staging: ...`).
 
-Callers: `man install` (each page), `timectl zone install` (download and `--from`), and `tls roots add`.
+Callers: `timectl zone install` (download and `--from`) and `tls roots add`.
 `tests/test_stage.c` runs on the layer's card in memory and, as `test_stage_ext4`, on an ext4 RAM
 disk, where it cuts power after every write of a commit, and of a sweep. It checks the target is
 the old file or the new one, whole, that the old file a replace displaced doesn't stay in the

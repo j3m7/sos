@@ -338,8 +338,8 @@ static void list(shell_t *sh, const char *prefix) {
 // in one pass (at most TZZONE_SIZE_MAX bytes: far under the watchdog), as before.
 // A failure, or Ctrl-C before COMMIT, removes the staged copy: the card's bundle is as it was,
 // as it is after a power cut at any point. From COMMIT on the new bundle is in place.
-// place_t lives here while the zone install is its only user; the man install's check, stage and
-// commit (#1024) would be the second, the point to move it to files/.
+// place_t lives here while the zone install is its only user; a second would be the point to move
+// it to files/.
 #define TZZONE_SCAN_LINES 16
 
 typedef enum { PLACE_SCAN, PLACE_COMMIT, PLACE_REPORT } place_phase_t;
@@ -459,7 +459,7 @@ static place_result_t place_step(shell_t *sh, place_t *p) {
       }
     }
     if (p->phase == PLACE_COMMIT) {
-        // From the fixed source, as man install (fs-layout.md §3.1): the system writing.
+        // From the fixed source (fs-layout.md §3.1): the system writing.
         fs_err_t err = files_make_dirs(&FS_SYSTEM, TZZONE_DIR, true);
         if (err != FS_OK) {
             shell_eprintf(sh, "timectl zone install: " TZZONE_BUNDLE ": %s\n", fs_strerror(err));
@@ -491,7 +491,7 @@ static void place_cancel(place_t *p) {
 
 // A gzipped bundle, whole in memory (gz, len bytes; a download, or a file given with --from):
 // inflate it into the stage `st` (open), at most TZZONE_SIZE_MAX bytes, in one go (about 17 KB
-// today). zlib's decoder is taken only if it leaves HEAP_RESERVE free, as tar and man install do
+// today). zlib's decoder is taken only if it leaves HEAP_RESERVE free, as tar does
 // (the total free, not the largest block). False (said; the caller aborts the stage) if there
 // isn't the memory, `what` isn't gzip or is damaged, it inflates past the cap, or a write fails.
 static bool inflate_into(shell_t *sh, const char *what, const uint8_t *gz, size_t len,

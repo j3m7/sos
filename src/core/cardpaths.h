@@ -20,8 +20,7 @@
 // --- /sys -------------------------------------------------------------------------------------
 #define CARD_SYS            "/sys"
 #define CARD_LOG_DIR        CARD_SYS "/log"         // kern.log, auth.log, ... (core/logfile.h)
-#define CARD_MAN_DIR        CARD_SYS "/man"         // <topic>.txt (man/man.c)
-#define CARD_MAN_ARCHIVE    CARD_SYS "/man.tgz"     // the last complete install's archive (#979)
+#define CARD_MAN_DIR        CARD_SYS "/man"         // manual pages installed by `pkg`
 #define CARD_TZ_DIR         CARD_SYS "/tz"          // zones.bundle (time/tzzone.h)
 #define CARD_SYS_TMP        CARD_SYS "/tmp"         // staging for /sys
 #define CARD_OWNERS         CARD_SYS "/owners"      // the configuration's id (files/owners.h)
@@ -68,7 +67,7 @@
 #define CARD_PYTHON_LIB     CARD_PYTHON "/lib"      // Python's modules (python/py_core1.c)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (script/script_host.c)
 #define CARD_INBOX          CARD_VAR "/inbox"       // uploads: every user may write here
-#define CARD_USER_MAN       CARD_VAR "/man"         // the user's own pages (man/man.c, #979)
+#define CARD_USER_MAN       CARD_VAR "/man"         // packages' manual pages (pkg/pkgarea.h)
 #define CARD_VAR_TMP        CARD_VAR "/tmp"         // staging for /var/mail and /var/lua: <this>/<uid>
 
 #endif

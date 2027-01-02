@@ -260,7 +260,7 @@ PY
 )
 [[ $out == ok ]] || fail "trng-dump.py: $out"
 
-# tools/board/rootrun.py (what tools/man-install.sh and tz-install.sh run as root over `ssh -T`):
+# tools/board/rootrun.py (what tools/tz-install.sh runs as root over `ssh -T`):
 # every line is typed, in order, even after one that failed; the status says whether each printed
 # what was expected; a login that isn't root's is refused before any connection; and both prompts
 # end a command (boardio.PROMPT_RE: "alice@sos> " for a user, "root@sos# " for root).
@@ -294,17 +294,16 @@ def run(args):
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
         rc = rr.main(["rootrun.py"] + args)
     return rc, err.getvalue()
-Fake.answers = {"man install --from /var/conf/man.tgz": "man install: 74 pages installed in /sys/man"}
-rc, _ = run(["root@sos", "man install --from /var/conf/man.tgz", r"pages? installed in /sys/man$",
-             "rm /var/conf/man.tgz", ""])
+Z = "timectl zone install --from /var/conf/zones.bundle"
+Fake.answers = {Z: "timectl zone install: tzdata 2026f, 598 zones, in /sys/tz/zones.bundle"}
+rc, _ = run(["root@sos", Z, r"zones, in /sys/tz/zones.bundle$", "rm /var/conf/zones.bundle", ""])
 want("all as expected", rc, 0)
-want("the lines, in order", Fake.typed, ["man install --from /var/conf/man.tgz",
-                                          "rm /var/conf/man.tgz", "(closed)"])
+want("the lines, in order", Fake.typed, [Z, "rm /var/conf/zones.bundle", "(closed)"])
 want("as root on the host", (Fake.host, Fake.user), ("sos", "root"))
-Fake.answers = {"man install --from /var/conf/man.tgz": "man install --from: needs root: log in as root"}
-rc, err = run(["root@sos", "man install --from /var/conf/man.tgz", r"pages? installed", "rm /x", ""])
+Fake.answers = {Z: "timectl zone install --from: needs root: log in as root"}
+rc, err = run(["root@sos", Z, r"zones, in", "rm /x", ""])
 want("a wrong answer: status 1", rc, 1)
-want("the cleanup line still ran", Fake.typed, ["man install --from /var/conf/man.tgz", "rm /x", "(closed)"])
+want("the cleanup line still ran", Fake.typed, [Z, "rm /x", "(closed)"])
 Fake.answers = {"rm /x": "rm: /x: no such file"}
 rc, err = run(["root@sos", "rm /x", ""])
 want("an empty expectation refuses an error's words", rc, 1)
@@ -335,24 +334,18 @@ PY
 )
 [[ $out == ok ]] || fail "rootrun.py: $out"
 
-# man-install.sh and tz-install.sh say that root is needed, and touch nothing, for any other login
+# tz-install.sh says that root is needed, and touches nothing, for any other login
 # (the name is read from `ssh -G`: no connection is made).
-for tool in man-install tz-install; do
-    out=$("$root/tools/$tool.sh" nobody@board.invalid 2>&1); rc=$?
-    [[ $rc -eq 2 && $out == *"only root may install"* && $out == *"$tool.sh root@board.invalid"* ]] ||
-        fail "$tool.sh with another login: rc $rc: $out"
-done
+out=$("$root/tools/tz-install.sh" nobody@board.invalid 2>&1); rc=$?
+[[ $rc -eq 2 && $out == *"only root may install"* && $out == *"tz-install.sh root@board.invalid"* ]] ||
+    fail "tz-install.sh with another login: rc $rc: $out"
 
-# man-install.sh and tz-install.sh, with a fake ssh, sftp and rootrun in a copy of the tree: a
+# tz-install.sh, with a fake ssh, sftp and rootrun in a copy of the tree: a
 # failing `ssh -G` says so; a put that fails leaves no `.part`; a second login that fails leaves no
-# archive (man) or bundle (tz) in /var/conf; and a good run touches nothing more.
+# bundle in /var/conf; and a good run touches nothing more.
 fake=$(mktemp -d)
-mkdir -p "$fake/tree/tools/board" "$fake/tree/man" "$fake/tree/tz" "$fake/bin"
-cp "$root/tools/man-install.sh" "$root/tools/tz-install.sh" "$fake/tree/tools/"
-cat >"$fake/tree/tools/man-bundle.sh" <<'FAKE'
-#!/bin/sh
-[ "$1" = --out ] && echo data >"$2"
-FAKE
+mkdir -p "$fake/tree/tools/board" "$fake/tree/tz" "$fake/bin"
+cp "$root/tools/tz-install.sh" "$fake/tree/tools/"
 printf '#!/bin/sh\nexit 0\n' >"$fake/tree/tools/tz-bundle.sh"
 cat >"$fake/tree/tools/board/rootrun.py" <<'FAKE'
 #!/bin/sh
@@ -377,35 +370,27 @@ esac
 exit 0
 FAKE
 chmod +x "$fake/bin/ssh" "$fake/bin/sftp"
-fakerun() {     # tool, env settings...: the status, the sftp batches in $fake/log
-    local tool=$1; shift
+fakerun() {     # env settings...: the status, the sftp batches in $fake/log
     : >"$fake/log"
-    env "$@" FAKE_LOG="$fake/log" PATH="$fake/bin:$PATH" "$fake/tree/tools/$tool.sh" root@board.invalid \
+    env "$@" FAKE_LOG="$fake/log" PATH="$fake/bin:$PATH" "$fake/tree/tools/tz-install.sh" root@board.invalid \
         >"$fake/out" 2>&1
     echo $?
 }
-for tool in man-install tz-install; do
-    file=man.tgz; [[ $tool == tz-install ]] && file=zones.bundle
-    rc=$(fakerun $tool FAKE_SSH_FAIL=1)
-    if [[ $rc -ne 2 ]] || ! grep -q 'ssh -G root@board.invalid failed' "$fake/out"; then
-        fail "$tool with a failing ssh -G: rc $rc: $(cat "$fake/out")"
-    fi
-    rc=$(fakerun $tool FAKE_PUT_FAIL=1)
-    if [[ $rc -ne 1 ]] || ! grep -q -- "-rm /var/conf/$file.part" "$fake/log"; then
-        fail "$tool with a put that fails: rc $rc, no .part removed: $(cat "$fake/log")"
-    fi
-    rc=$(fakerun $tool FAKE_ROOTRUN=2)
-    if [[ $rc -ne 2 || $(grep -c -- "-rm /var/conf/$file\$" "$fake/log") -lt 2 ]]; then
-        fail "$tool with a second login that fails: rc $rc, $file left: $(cat "$fake/log")"
-    fi
-    rc=$(fakerun $tool FAKE_ROOTRUN=0)
-    if [[ $rc -ne 0 || $(grep -c -- '^--$' "$fake/log") -ne 1 ]]; then
-        fail "$tool as it should go: rc $rc, more than the put: $(cat "$fake/log")"
-    fi
-done
-rc=$(fakerun man-install FAKE_ROOTRUN=1)
-if [[ $rc -ne 1 || $(grep -c -- '^--$' "$fake/log") -ne 2 ]]; then
-    fail "man-install with a failed install: rc $rc, the archive not removed after: $(cat "$fake/log")"
+rc=$(fakerun FAKE_SSH_FAIL=1)
+if [[ $rc -ne 2 ]] || ! grep -q 'ssh -G root@board.invalid failed' "$fake/out"; then
+    fail "tz-install with a failing ssh -G: rc $rc: $(cat "$fake/out")"
+fi
+rc=$(fakerun FAKE_PUT_FAIL=1)
+if [[ $rc -ne 1 ]] || ! grep -q -- "-rm /var/conf/zones.bundle.part" "$fake/log"; then
+    fail "tz-install with a put that fails: rc $rc, no .part removed: $(cat "$fake/log")"
+fi
+rc=$(fakerun FAKE_ROOTRUN=2)
+if [[ $rc -ne 2 || $(grep -c -- "-rm /var/conf/zones.bundle\$" "$fake/log") -lt 2 ]]; then
+    fail "tz-install with a second login that fails: rc $rc, zones.bundle left: $(cat "$fake/log")"
+fi
+rc=$(fakerun FAKE_ROOTRUN=0)
+if [[ $rc -ne 0 || $(grep -c -- '^--$' "$fake/log") -ne 1 ]]; then
+    fail "tz-install as it should go: rc $rc, more than the put: $(cat "$fake/log")"
 fi
 rm -rf "$fake"
 

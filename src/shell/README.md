@@ -398,7 +398,7 @@ root's (`cron_restart_allowed()`: a root entry's runner is root; a user's entry'
 the handler and its Tab words: `wifi_command()` and `net_command()` (`net/wifi_cmd.c`),
 `ping_command()`, `timectl_command()` and `nts_command()` (`time/time_cmd.c`), `tls_command()`
 (`tls/tls_cmd.c`), `user_command()`, `key_command()` and `ssh_command()` (`ssh/ssh_cmd.c`), `sdcard_command()`
-(`sd`), `lua_command()`, `edit_command()`, `view_command()` (`more`), `man_command()`,
+(`sd`), `lua_command()`, `edit_command()`, `view_command()` (`more`),
 `http_command()`, `fetch_command()`, `pin_command()` (`pin_cmd.c`, over the hardware in
 `pin_board.c`), `clocks_command()` (`core/clocks_board.c`), and the chat commands. `config` shows the Wi-Fi settings
 with `wifi_show()`, and `setup` asks for the network with `wifi_ask_ssid()` and adds a key for

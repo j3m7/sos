@@ -1845,15 +1845,14 @@ if (EXISTS ${WOLFSSL_ROOT}/wolfcrypt/src/aes.c)
         ${WOLFSSL_ROOT})
     target_compile_options(wolfcrypt_host PRIVATE -w)     # third-party code: its warnings aren't ours
 
-    # cmake/bundle_hashes.cmake: the SHA-256s the firmware embeds for the downloads of
-    # `man install` and `timectl zone install` are man/pages.tar.gz's and tz/zones.bundle.gz's as
-    # committed (#991, #994). The same header serves the install tests' builds.
+    # cmake/bundle_hashes.cmake: the SHA-256 the firmware embeds for the download of
+    # `timectl zone install` is tz/zones.bundle.gz's as committed (#994). The same header serves
+    # the install test's build.
     include(${SOS_ROOT}/cmake/bundle_hashes.cmake)
     sos_bundle_hashes(${SOS_ROOT} ${CMAKE_CURRENT_BINARY_DIR}/generated)
     add_executable(test_bundle_hashes test_bundle_hashes.c)
     target_include_directories(test_bundle_hashes PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
-    target_compile_definitions(test_bundle_hashes PRIVATE MAN_ARCHIVE="${SOS_ROOT}/man/pages.tar.gz"
-        TZ_BUNDLE_GZ="${SOS_ROOT}/tz/zones.bundle.gz")
+    target_compile_definitions(test_bundle_hashes PRIVATE TZ_BUNDLE_GZ="${SOS_ROOT}/tz/zones.bundle.gz")
     target_link_libraries(test_bundle_hashes PRIVATE wolfcrypt_host)
     add_test(NAME bundle_hashes COMMAND test_bundle_hashes)
 
@@ -2898,29 +2897,6 @@ add_executable(test_logreaders_cmds ${SOS_ROOT}/src/core/loopwake.c test_logread
 target_include_directories(test_logreaders_cmds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp ${SOS_ROOT}/src)
 add_test(NAME logreaders_cmds COMMAND test_logreaders_cmds)
-# src/man/man.c's install through the file layer over its card in memory (FS_MEM_SRC, room for
-# 256 entries: /sys/man's 70 old pages; over ext4 as its twin), with a scripted HTTP client: the
-# firmware's commit
-# only (no main fallback), the archive cap, a --from file that isn't an archive kept (#498);
-# the gzipped tar checked whole before any page is written, and the download's SHA-256
-if (TARGET wolfcrypt_host)
-    # against the firmware's (#991). wolfCrypt hashes the download.
-    add_executable(test_man_install ${SOS_ROOT}/src/core/loopwake.c test_man_install.c
-        ${SOS_ROOT}/src/files/untrusted.c
-        ${SOS_ROOT}/src/files/untrusted_warn.c
-        ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c
-        ${SOS_ROOT}/src/man/man.c ${SOS_ROOT}/src/man/man_topic.c
-        ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/path.c
-        ${SOS_ROOT}/src/core/repo_url.c ${SOS_ROOT}/src/core/heaptag.c
-        ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
-        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/bigjob.c
-        ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC})
-    target_compile_definitions(test_man_install PRIVATE FS_MEM_ENTRIES=256)
-    target_include_directories(test_man_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${CMAKE_CURRENT_BINARY_DIR}/generated)
-    target_link_libraries(test_man_install PRIVATE zlib_host wolfcrypt_host)
-    add_test(NAME man_install COMMAND test_man_install)
-endif()
 # src/time/tzzone.c's install through the file layer over its card in memory (FS_MEM_SRC; over
 # ext4 as its twin), with a scripted HTTP client (#994): the commit's tz/zones.bundle.gz
 # downloaded whole, checked against the embedded SHA-256, inflated onto the card; caps, heap
@@ -3336,7 +3312,7 @@ set(UNZIP_BUILT_IN_ONLY                 # as TAR_BUILT_IN_ONLY
     takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity)
 add_test(NAME unzip_program COMMAND test_unzip_program --except ${UNZIP_BUILT_IN_ONLY})
 
-# src/man/man_topic.c: manual page topics, and the topic a file in /sys/man holds (Tab after `man`).
+# src/man/man_topic.c: manual page topics, and the topic a file holds.
 add_executable(test_man_topic test_man_topic.c ${SOS_ROOT}/src/man/man_topic.c)
 target_include_directories(test_man_topic PRIVATE ${SOS_ROOT}/src)
 add_test(NAME man_topic COMMAND test_man_topic)
@@ -4159,7 +4135,6 @@ target_sources(test_files PRIVATE stub_shell_waits.c)
 target_sources(test_gzip PRIVATE stub_shell_waits.c)
 target_sources(test_gzip_psram PRIVATE stub_shell_waits.c)
 target_sources(test_logreaders_cmds PRIVATE stub_shell_waits.c)
-target_sources(test_man_install PRIVATE stub_shell_waits.c)
 target_sources(test_rm PRIVATE stub_shell_waits.c)
 target_sources(test_samepath PRIVATE stub_shell_waits.c)
 target_sources(test_sftp_fs PRIVATE stub_shell_waits.c)
@@ -4220,9 +4195,6 @@ sos_late_twin(test_tar)
 sos_late_twin(test_unzip)
 sos_late_twin(test_http_gzip)
 target_compile_definitions(test_http_gzip_late PRIVATE UNZ_LATE_NO_WAIT)    # its callers wait
-if (TARGET test_man_install)
-    sos_late_twin(test_man_install)
-endif()
 if (TARGET test_pkg_cmd)
     # Without the sweeps over every error and every stop: they take half a minute, and are about the card.
     sos_late_twin(test_pkg_cmd --except an_update_with_an_io_error an_update_short_of_memory
@@ -4396,7 +4368,6 @@ if (TARGET lwip_host)
 endif()
 if (TARGET test_tz_install)
     sos_ext4_twin(test_tz_install)
-    sos_ext4_twin(test_man_install)
 endif()
 sos_ext4_twin(test_script_held)
 if (TARGET test_script_requests)

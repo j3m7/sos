@@ -9,8 +9,8 @@
                                          [--replace-roots] <host>
 
 `files` (`just provision-files <host>`) brings a running board's card up to date over SSH, as root:
-the trusted roots (the provisioning file's roots_file, to /var/conf/tls/roots.pem), the manual
-pages (tools/man-install.sh) and the time zones (tools/tz-install.sh). It compares SHA-256s first
+the trusted roots (the provisioning file's roots_file, to /var/conf/tls/roots.pem) and the time
+zones (tools/tz-install.sh). It compares SHA-256s first
 and sends only what differs, so running it again changes nothing. --check only compares. When the
 board approves another roots file than the one named (one `tls roots add` made there, say), its
 roots are left as they are unless --replace-roots is given.
@@ -49,7 +49,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import boardio  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-ROOTS, PAGES, ZONES = "/var/conf/tls/roots.pem", "/sys/man.tgz", "/sys/tz/zones.bundle"
+ROOTS, ZONES = "/var/conf/tls/roots.pem", "/sys/tz/zones.bundle"
 FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 CONSOLE_S = 60                      # the board is back on USB after the load
 NETWORK_S = 120                     # and on the network
@@ -118,14 +118,6 @@ def sha256(path):
             return hashlib.sha256(f.read()).hexdigest()
     except OSError as e:
         raise Stop(f"{path}: {e.strerror}", 2)
-
-
-def pages_date():
-    """When a page last changed, for tools/man-bundle.sh's archive. Its own choice is the checked
-    out commit's date, which would make every commit's archive another file."""
-    p = subprocess.run(["git", "log", "-1", "--format=%ct", "HEAD", "--", "man/*.txt"], cwd=ROOT,
-                       capture_output=True, text=True)
-    return p.stdout.strip()
 
 
 def ask_board(host, lines, connect=boardio.Ssh):
@@ -209,14 +201,7 @@ def files(host, roots, check=False, connect=boardio.Ssh, conf="", replace_roots=
                         *(["--conf", conf] if conf else ["--roots", roots] if roots else []),
                         *(["--replace-roots"] if replace_roots else []), host])
     kept = ""
-    env = dict(os.environ)
-    if not env.get("SOURCE_DATE_EPOCH") and (date := pages_date()):
-        env["SOURCE_DATE_EPOCH"] = date
-    with tempfile.TemporaryDirectory() as tmp:
-        pages = os.path.join(tmp, "man.tgz")
-        if run(["tools/man-bundle.sh", "--out", pages], env=env):
-            raise Stop("couldn't build the manual pages' archive (above)")
-        wanted = {PAGES: sha256(pages), ZONES: sha256(os.path.join(ROOT, "tz/zones.bundle"))}
+    wanted = {ZONES: sha256(os.path.join(ROOT, "tz/zones.bundle"))}
     if roots and not replace_roots and approves_another(host, sha256(roots), connect):
         say(f"roots: the board approves another file than {roots} (roots added there?), so they are\n"
             "       left as they are; --replace-roots puts this file in their place")
@@ -231,8 +216,6 @@ def files(host, roots, check=False, connect=boardio.Ssh, conf="", replace_roots=
     if not check:
         if ROOTS in differ:
             send_roots(host, roots)
-        if PAGES in differ and run(["tools/man-install.sh", f"root@{host}"], env=env):
-            raise Stop("the manual pages weren't installed (above)")
         if ZONES in differ and run(["tools/tz-install.sh", f"root@{host}"]):
             raise Stop("the time zones weren't installed (above)")
         if differ:

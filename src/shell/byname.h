@@ -55,13 +55,13 @@ typedef enum {
 // The package with the program `name`, if this firmware has no command of that name because it is a program on the card. Else NULL.
 // A command on trial still has its built-in, which comes first, but for a build with SOS_FEATURE_PROGRAMS_ONLY. One more on trial: a
 // line here with true, and `#if !SOS_HAVE_PROGRAMS_ONLY` around its entry in the command table and its lines in `help`. When the
-// built-in goes, true becomes false and the #if goes. `man install` stays in the firmware: it writes /sys/man for any user.
+// built-in goes, true becomes false and the #if goes.
 static inline const char *byname_ported(const char *name) {
     static const struct {
         const char *name, *package;
         bool trial;
     } ported_commands[] = {
-        {"tar", "tar", false}, {"unzip", "tar", false}, {"less", "base", false}, {"edit", "base", false}, {"man", "base", false},
+        {"tar", "tar", false}, {"unzip", "tar", false}, {"less", "base", false}, {"edit", "base", false},
         {"http", "http", false},
     };
     for (size_t i = 0; i < sizeof(ported_commands) / sizeof(ported_commands[0]); i++)
@@ -87,11 +87,6 @@ static inline const char *byname_left_out(const char *name) {
     if (!SOS_HAVE_NATIVE && byname_ported(name))
         return "only on a Pico Plus 2 W, as a program";
     return NULL;
-}
-
-// Are these words the program's, though the table has a command of that name: `man`, but for `man install`?
-static inline bool byname_passed_on(int argc, char *const *argv) {
-    return SOS_HAVE_NATIVE && argc > 0 && !strcmp(argv[0], "man") && (argc < 2 || strcmp(argv[1], "install"));
 }
 
 // What a native program's file starts with (native/load.c reads the rest). In a build without them too: such a file is

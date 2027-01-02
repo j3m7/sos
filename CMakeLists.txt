@@ -582,7 +582,6 @@ set(SOS_SOURCES_FILES
     src/ssh/sftpc_cmd.c
     src/ssh/sshc_files.c
     src/ssh/sshc_keybase.c
-    src/man/man.c
     src/man/man_topic.c
     src/pkg/pkgcmd.c
     src/pkg/pkgarea.c
@@ -604,7 +603,7 @@ set(SOS_SOURCES_FILES
     src/files/tarread.c
     src/files/tar_parse.c
     src/files/tar_write.c
-    # Used only by the card code above (man install, glob, the zone and root bundles, the
+    # Used only by the card code above (glob, the zone and root bundles, the
     # editor); utc_libc.c is SFTP's localtime_r/mktime (the wraps below).
     src/core/repo_url.c
     src/shell/glob.c
@@ -781,7 +780,7 @@ add_custom_target(sos_version
     BYPRODUCTS ${SOS_VERSION_C}
     COMMENT "Recording the commit hash"
 )
-# The SHA-256 of the archive `man install` downloads, from this commit (#991): generated/
+# The SHA-256 of the time zones `timectl zone install` downloads, from this commit (#994): generated/
 # sos_bundle_hashes.h.
 include(cmake/bundle_hashes.cmake)
 sos_bundle_hashes(${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/generated)

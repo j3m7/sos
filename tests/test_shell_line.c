@@ -1288,7 +1288,7 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
         return false;                       // a script by its name: no table knows it
     if (!SOS_HAVE_LUA && !strcmp(argv[0], "lua"))
         return false;
-    if (byname_ported(argv[0]) && (strcmp(argv[0], "man") || byname_passed_on(argc, argv)))     // as shell.c
+    if (byname_ported(argv[0]))
         return false;
     if (strcmp(argv[0], "nosuch") && !shell_redirect_open(sh))     // as shell_dispatch()
         return true;
@@ -1711,7 +1711,6 @@ static const shell_cmd_t t_files[] = {
     {"head", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"grep", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
     {"wc", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
-    {"man", NULL, NULL, NULL, SHELL_HIDDEN},
     {"cp", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
     {"mv", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_GLOB_DEST | SHELL_HIDDEN},
     {"rm", NULL, NULL, NULL, SHELL_PATH | SHELL_GLOB | SHELL_HIDDEN},
@@ -16815,31 +16814,15 @@ TEST(ported_commands_start_their_programs) {
     bn_ran_n = 0;
     start(&io_plain);
     type("less a.txt\r");                               // not `more`
-    type("man ls\r");
-    type("man\r");
     type("echo a | less\r");
     idle(20);
     CHECK(!sh.job.chain);
-    CHECK_EQ(bn_ran_n, 4);
+    CHECK_EQ(bn_ran_n, 2);
     CHECK(!strcmp(bn_ran[0], "native|/var/bin/less|a.txt"));
-    CHECK(!strcmp(bn_ran[1], "native|/var/bin/man|ls"));
-    CHECK(!strcmp(bn_ran[2], "native|/var/bin/man"));
-    CHECK(!strcmp(bn_ran[3], "native|/var/bin/less"));
-    // `man install` is the firmware's, however it is spaced; the other words of `man` are the program's.
-    static const struct { const char *line; int programs; } m[] = {
-        {"man install", 0}, {"man   install --clean", 0}, {"man 'install'", 0}, {"man installs", 1}, {"man ls install", 1},
-    };
-    for (unsigned i = 0; i < sizeof(m) / sizeof(m[0]); i++) {
-        start(&io_plain);
-        bn_ran_n = 0;
-        feed(m[i].line);
-        type("\r");
-        idle(6);
-        CHECK_EQ(bn_ran_n, m[i].programs);
-    }
+    CHECK(!strcmp(bn_ran[1], "native|/var/bin/less"));
     CHECK(!strstr(fake.out, "unknown") && !strstr(fake.out, "is a program now"));
     CHECK(shell_is_builtin("ls"));
-    CHECK(!shell_is_builtin("man") && !shell_is_builtin("less") && !shell_is_builtin("tar"));
+    CHECK(!shell_is_builtin("less") && !shell_is_builtin("tar"));
     bn_card = false;
 }
 TEST(a_ported_command_that_is_not_installed_names_its_package) {
@@ -16856,14 +16839,12 @@ TEST(a_ported_command_that_is_not_installed_names_its_package) {
     CHECK(!strcmp(checked("edit a"), "edit is a program now: sudo pkg install base"));
     CHECK(!strcmp(checked("http get https://a/"), "http is a program now: sudo pkg install http"));
     CHECK(!strcmp(checked("less a"), ""));              // a script may start it, as any program
-    CHECK(!strcmp(checked("man ls"), "") && !strcmp(checked("man install"), ""));   // and so `man`, the firmware's too
     bn_card = false;
-    CHECK(!strcmp(checked("man ls"), "man is a program now: sudo pkg install base"));
-    CHECK(!strcmp(checked("man install"), ""));
+    CHECK(!strcmp(checked("less a"), "less is a program now: sudo pkg install base"));
     bn_card = true;
     char unknown[16];
-    CHECK_EQ(shell_line_unknown_words("man ls; man install; echo a | man x", unknown, sizeof(unknown)), 2);
-    CHECK(!strcmp(unknown, "man"));
+    CHECK_EQ(shell_line_unknown_words("edit a; echo a | edit x", unknown, sizeof(unknown)), 2);
+    CHECK(!strcmp(unknown, "edit"));
     CHECK(!strcmp(checked("more a"), "more needs the screen: not in a script"));
     type("nosuch\r");
     CHECK_HAS("nosuch: unknown command (try 'help')\n");
@@ -16873,7 +16854,7 @@ TEST(a_ported_command_that_is_not_installed_names_its_package) {
     CHECK_HAS("less is a program now: sudo pkg install base\n");
 }
 #if !SOS_HAVE_NATIVE
-// A board that runs no programs: they are missing there, and no package is named. `man install` is there.
+// A board that runs no programs: they are missing there, and no package is named.
 TEST(a_board_without_programs_says_where_they_are) {
     bn_card = true;
     start(&io_plain);
@@ -16884,11 +16865,7 @@ TEST(a_board_without_programs_says_where_they_are) {
     CHECK_HAS("tar: unknown command (only on a Pico Plus 2 W, as a program)\n");
     CHECK(!strcmp(checked("edit a"), "edit: unknown command (only on a Pico Plus 2 W, as a program)"));
     CHECK(!strcmp(checked("http get https://a/"), "http: unknown command (only on a Pico Plus 2 W, as a program)"));
-    CHECK(shell_is_builtin("man") && !shell_is_builtin("less"));
-    clear_out();
-    type("man install\r");
-    type("man ls\r");                                  // the firmware's `man` answers (test_man_install)
-    CHECK_LACKS("unknown");
+    CHECK(!shell_is_builtin("less"));
     bn_card = false;
 }
 TEST_MAIN(RUN(a_board_without_programs_says_where_they_are);)

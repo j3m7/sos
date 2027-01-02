@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Where the installs that write /sys from any shell fetch their content (`man install`,
-// `timectl zone install`): the SOS repository on GitHub at the commit this firmware was built from,
+// Where an install that writes /sys from any shell fetches its content
+// (`timectl zone install`): the SOS repository on GitHub at the commit this firmware was built from,
 // nothing else (#498, docs/design/fs-layout.md §3.1). A fixed source in content as well as in
 // place: a push to main changes nothing a board installs. A build that isn't a pushed commit
 // installs from a file on the console (`--from`).

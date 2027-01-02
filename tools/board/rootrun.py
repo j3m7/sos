@@ -15,7 +15,7 @@ keep up with. Every line is run, even after one that failed, so a
 cleanup line at the end still cleans up; the exit status says whether they all did what they were
 expected to.
 
-Used by tools/man-install.sh and tools/tz-install.sh, which put a file in /var/conf and have root
+Used by tools/tz-install.sh, which puts a file in /var/conf and has root
 install it (docs/design/users.md §8.1). The login must be root's: `root@<host>`.
 
 Exit status: 0 every line did what was expected, 1 one did not, 2 the login or usage failed.

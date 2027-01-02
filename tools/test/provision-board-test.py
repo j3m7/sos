@@ -42,7 +42,6 @@ class Board:
 
     def __init__(self, card=ADOPTED, pinned=None):
         self.card, self.files, self.pinned, self.ran = card, {}, pinned, []
-        self.pages = b"pages"
         self.broken = ()                    # tools that say they worked and change nothing
 
     def connect(self, host, user):
@@ -66,16 +65,10 @@ class Board:
 
     def run(self, cmd, **kw):
         tool = os.path.basename(cmd[0])
-        if tool == "man-bundle.sh":
-            with open(cmd[2], "wb") as f:
-                f.write(self.pages)
-            return 0
         self.ran.append(tool)
         if tool in self.broken:
             return 0
-        if tool == "man-install.sh":
-            self.files[pb.PAGES] = self.pages
-        elif tool == "tz-install.sh":
+        if tool == "tz-install.sh":
             with open(os.path.join(ROOT, "tz/zones.bundle"), "rb") as f:
                 self.files[pb.ZONES] = f.read()
         elif tool == "sftp":
@@ -118,22 +111,22 @@ class Files(Case):
     def test_an_empty_card_gets_everything_and_a_second_run_nothing(self):
         b = Board(pinned=digest(b"certificates"))
         self.go(b, self.roots)
-        self.assertEqual(b.ran, ["sftp", "man-install.sh", "tz-install.sh"])
+        self.assertEqual(b.ran, ["sftp", "tz-install.sh"])
         b.ran.clear()
         self.go(b, self.roots)
         self.assertEqual(b.ran, [])
 
     def test_only_what_differs_is_sent(self):
-        b = Board()
-        self.go(b)
+        b = Board(pinned=digest(b"certificates"))
+        self.go(b, self.roots)
         b.ran.clear()
-        b.pages = b"newer pages"
-        self.go(b)
-        self.assertEqual(b.ran, ["man-install.sh"])
+        b.files[pb.ZONES] = b"older zones"
+        self.go(b, self.roots)
+        self.assertEqual(b.ran, ["tz-install.sh"])
 
     def test_check_sends_nothing(self):
         b = Board()
-        self.stops(1, pb.PAGES, self.go, b, None, True)
+        self.stops(1, pb.ZONES, self.go, b, None, True)
         self.assertEqual(b.ran, [])
 
     def test_a_card_that_isnt_ready_is_left_alone(self):
@@ -176,20 +169,6 @@ class Files(Case):
             b.card = OTHER
             self.stops(3, "--replace-roots h", pb.files, "h", self.roots, False, b.connect,
                        replace_roots=True)
-
-    def test_the_archive_is_dated_by_the_pages_not_the_commit(self):
-        seen = []
-        b = Board()
-
-        def run(cmd, **kw):
-            if "man-" in cmd[0]:
-                seen.append(kw["env"]["SOURCE_DATE_EPOCH"])
-            return b.run(cmd, **kw)
-        with mock.patch.object(pb, "run", run), mock.patch.object(pb, "pages_date", lambda: "77"), \
-                mock.patch.dict(os.environ):
-            os.environ.pop("SOURCE_DATE_EPOCH", None)
-            pb.files("h", None, False, b.connect)
-        self.assertEqual(seen, ["77", "77"])
 
     def test_an_install_that_changed_nothing_is_a_failure(self):
         b = Board()

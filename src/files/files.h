@@ -168,7 +168,7 @@ files_install_t files_install_part_as(shell_t *sh, const char *cmd, const char *
                                       const char *part, const fs_id_t *made, const char *dest,
                                       bool replace, const files_perm_t *from, const char **why);
 
-// Make every directory above `path` (absolute; "/sys/man/ls.txt" makes /sys and /sys/man), and
+// Make every directory above `path` (absolute; "/sys/tz/zones.bundle" makes /sys and /sys/tz), and
 // with `self` true, `path` itself too, through the file layer as `who`. A directory that exists
 // already is fine, even where `who` may not change it. Returns FS_OK, or why one couldn't be
 // made (FS_EXIST if a file is in the way, FS_ACCES if `who` may not make it).

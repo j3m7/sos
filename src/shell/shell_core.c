@@ -1646,8 +1646,6 @@ __attribute__((weak)) size_t shell_byname_names(shell_t *sh, const char *prefix,
 }
 
 bool shell_is_builtin(const char *name) {
-    if (byname_package(name))           // `man` has an entry, for `man install`
-        return false;
     for (const shell_cmd_t *const *t = shell_all_tables(); t && *t; t++)
         for (const shell_cmd_t *c = *t; c->name; c++)
             if (!strcmp(c->name, name))
@@ -4911,14 +4909,6 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
     return why;
 }
 
-// The table entry of the command at w->v[i]. NULL: none, or its words are a program's (`man ls`: byname_passed_on()).
-static const shell_cmd_t *command_at(const words_t *w, int i) {
-    int argc = 0;
-    while (i + argc < w->n && w->v[i + argc])
-        argc++;
-    return byname_passed_on(argc, w->v + i) ? NULL : cmd_find(w->v[i]);
-}
-
 // The command at w->v[i] and the words after it, against its table entry. `sh` is the shell the
 // line will run in, or NULL for a check of rights alone (sub_check_name()).
 static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w, int i,
@@ -4928,7 +4918,7 @@ static const char *sub_check_cmd(shell_t *sh, unsigned granted, const words_t *w
         snprintf(why, size, "more needs the screen: not in a script");
         return why;
     }
-    const shell_cmd_t *c = command_at(w, i);
+    const shell_cmd_t *c = cmd_find(name);
     if (!c)
         return sub_check_name(sh, w, i, first, cwd_unsure, why, size);
     if (prompt_only(c->flags, w->v + i)) {
@@ -5062,7 +5052,7 @@ unsigned shell_line_unknown_words(const char *line, char *word, size_t size) {
             return 0;
         for (int i = 0; i < w.n; i++) {
             const char *name = w.v[i];
-            if (!name || (i && w.kind[i - 1] != WORD_PIPE) || command_at(&w, i) ||
+            if (!name || (i && w.kind[i - 1] != WORD_PIPE) || cmd_find(name) ||
                 (i && pipe_is_stage(name)) || byname_is_system_path(name))
                 continue;
             if (!n++)

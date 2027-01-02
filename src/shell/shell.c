@@ -133,7 +133,6 @@
 #include "files/verify.h"
 #include "files/tail.h"
 #include "pkg/pkgcmd.h"
-#include "man/man.h"
 #endif
 #include "native/native.h"
 #include "python/py_lang.h"
@@ -527,11 +526,6 @@ static void cmd_help(shell_t *sh) {
     shell_printf(sh, "                  stages chain: help | grep file | tail 5 | more\n");
 #if SOS_HAVE_FILES
     shell_printf(sh, "* and ? in a path   the names that match: cat /sys/log/*.log (man intro)\n");
-#if SOS_HAVE_NATIVE
-    shell_printf(sh, "man install       fetch the manual's pages ('man', a program, shows them)\n");
-#else
-    shell_printf(sh, "man install       fetch the manual's pages (more /sys/man/<topic>.txt shows one)\n");
-#endif
 #endif
 #if SOS_HAVE_LUA && SOS_HAVE_FILES
     shell_printf(sh, "lua <file> [<arg>...] | lua -e <code>  run a Lua script (on core 1; Ctrl-C stops)\n");
@@ -3275,10 +3269,6 @@ static void cmd_health(shell_t *sh, char *args) {
 
 // --- values Tab asks for (shell.h: SHELL_VALUES_OF) ---
 
-#if SOS_HAVE_FILES
-static const shell_values_t man_topics = SHELL_VALUES_INIT(man_tab_topics);
-#endif
-
 // `health run <name>`: the checks' names, with their latest status.
 static void tab_health_names(shell_t *sh, shell_value_fn fn, void *arg) {
     if (!shell_is_root(sh))
@@ -3558,9 +3548,6 @@ static const shell_cmd_t commands[] = {
 #if defined(SOS_TEST_COMMANDS) && SOS_HAVE_FILES
     {"k1time", NULL, k1time_command, NULL, SHELL_ROOT | SHELL_HIDDEN},  // core/k1time.c
 #endif
-#if SOS_HAVE_FILES
-    {"man", man_command, NULL, SHELL_VALUES_OF(man_topics), 0},      // `man install`; the rest is a program's (byname.h)
-#endif
     {"fetch", NULL, fetch_command, NULL, SHELL_PATH},
     {"passwd", run_passwd, NULL, NULL, SHELL_CONSOLE | SHELL_SAVES},
     {"pin", pin_command, NULL, NULL, SHELL_ROOT},
@@ -3642,7 +3629,5 @@ bool shell_page_growing(shell_t *sh, const char *name, char *text, size_t len) {
 bool shell_execute(shell_t *sh, int argc, char **argv) {
     // The console's lock was checked on the raw line (run_line(), login_gate()); the rights of
     // the words are checked by shell_dispatch(), which looks the command up in the tables.
-    if (byname_passed_on(argc, argv))           // false: then it is looked for as a program
-        return false;
     return shell_dispatch(sh, command_tables, argc, argv);   // false: run_line() says so
 }

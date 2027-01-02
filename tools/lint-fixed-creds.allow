@@ -72,14 +72,6 @@ src/files/owners.c:drop_old_state | /var/mail/_state, the old shape's, removed w
 src/files/owners.c:home_kept | a user's home, looked at as the system by `sd adopt` (root's): the card is not adopted yet
 src/files/owners.c:adopt_mail | every entry of /var/mail, given to root: the firmware's own path, after owners_adopt() checked the caller is root
 
-# The manual's install: MAN_DIR and its kept archive, from the firmware's own commit (checked by
-# its SHA-256); a --from file is read as its shell (files_cred()).
-src/man/man.c:start_page | MAN_DIR/<topic>.txt, a page of the checked archive
-src/man/man.c:keep_open | MAN_KEPT, the install's kept archive
-src/man/man.c:scan_start | MAN_DIR, the install's own directory
-src/man/man.c:install_end | MAN_OLD_KEPT, the install's own
-src/man/man.c:download_done | the install's own staged download (keep_open())
-
 # The zones: TZZONE_BUNDLE, the firmware's fixed path; a --from file is read as its shell.
 src/time/tzzone.c:look_up | TZZONE_BUNDLE (its callers' only path)
 src/time/tzzone.c:list | TZZONE_BUNDLE
