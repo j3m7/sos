@@ -174,7 +174,7 @@ static const count_t expected[] = {
     {"shell/rights.c", 1, 1, 1, 1, 0},
     {"shell/question.c", 0, 0, 1, 0, 1},           // names the console in "who has the question"; takes
                                                    // an idle question only between root shells
-    {"shell/record.c", 0, 0, 3, 1, 0},             // "on the console" in the record of a change, "as root" when
+    {"shell/record.c", 0, 0, 3, 0, 1},             // "on the console" in the record of a change, "as root" when
                                                    // the login isn't; root's are never left out
     // shell.c: root gates (config, log, load, health, temp, mem test, crash...) and the
     // console's own (§8.2: setup, config reset, passwd, rootsecret forget and burn, poweroff
@@ -214,6 +214,7 @@ static const count_t expected[] = {
                                                    // root (a root entry's runner is root's); its channel is not the console
     {"script/script_host.c", 0, 0, 5, 0, 0},             // whose a start without a shell is; `user del`
                                                    // never stops root's; root's schedule. Root's rights by the credential
+    {"native/progrun.c", 0, 0, 1, 0, 0},               // what root's program runs is logged
     {"native/run_host.c", 0, 0, 2, 0, 0},              // `user del` never stops root's; whose connection
     // Whose connection it is (TLS_ROOT, tls/tls_admit.h): root's may be the one ordinary users leave. No command
     // is allowed or refused by it. Also in pkgcmd.c, tzzone.c, script_host.c, run_host.c, man.c and sshc_run.c.
@@ -240,7 +241,7 @@ static const count_t expected[] = {
     {"cron/cron_board.c", 0, 0, 1, 0, 1},          // the session name; whose a Lua task is
     {"edit/fsterm.c", 0, 0, 0, 0, 3},              // the log hold
     {"ssh/detach.c", 0, 0, 0, 0, 1},               // a detached shell's channel is no console
-    {"ssh/sshc_run.c", 0, 0, 5, 0, 5},             // without a card only root on the console may connect out, and is asked each time; vt100; root may end another user's connection (ssh -O exit), whose shell is named by where it is; whose connection
+    {"ssh/sshc_run.c", 0, 0, 4, 1, 3},             // without a card only root on the console may connect out, and is asked each time; vt100; root may end another user's connection (ssh -O exit), whose shell is named by where it is; whose connection
     {"ssh/sshc_shell.c", 0, 0, 0, 0, 4},           // the terminal is asked its size (again after the lock), and put
                                                    // back when stopped
     {"ssh/sshd.c", 1, 0, 2, 0, 1},                 // logout <n>; a session's channel; detached commands; root's seat
@@ -313,6 +314,62 @@ TEST(every_flagged_word_is_accounted_for) {
             seen |= !strcmp(flag_found[i].path, expected_flags[k].path);
         CHECK(seen);                            // every row is still a file with flagged words
     }
+}
+
+// Everybody who asks whether this is the serial console, by name, and what a "no" does to a line that root's program runs
+// there (docs/design/program-lines.md rule 4): shell_is_console() says no in it. REFUSES: the line can't do that.
+// TELLS: nothing is allowed by it. Whoever adds one looks which it is: a right must go through this question, and the
+// channel's own business mustn't (io->console, counted above).
+TEST(who_asks_for_the_console) {
+    typedef enum { REFUSES, TELLS } kind_t;
+    static const struct {
+        const char *file, *function;
+        unsigned times;
+        kind_t is;
+    } want[] = {
+        {"shell/shell.c", "into_key_mode", 1, REFUSES},          // bootkey add and revoke, secure
+        {"shell/shell.c", "cmd_help", 3, TELLS},                 // what is offered
+        {"shell/shell.c", "cmd_rootsecret_burn", 1, REFUSES},
+        {"shell/shell.c", "cmd_rootsecret", 1, REFUSES},         // forget
+        {"shell/shell.c", "cmd_config", 1, REFUSES},             // reset
+        {"shell/shell.c", "cmd_passwd", 1, REFUSES},
+        {"shell/shell.c", "cmd_setup", 1, REFUSES},
+        {"shell/shell.c", "run_crash", 1, REFUSES},              // keymode, in test builds
+        {"shell/shell.c", "run_poweroff", 1, REFUSES},           // --halt
+        {"shell/shred_cmd.c", "on_password", 1, REFUSES},        // (a question: no such line comes here)
+        {"shell/shred_cmd.c", "shred_command", 1, REFUSES},      // the limit of tries over SSH holds for it too
+        {"shell/pin_cmd.c", "pin_command", 1, TELLS},            // who gives the pin back: not the console's then
+        {"net/net_change.c", "net_change_who", 1, REFUSES},      // (and nothing whose output is kept changes the filter or the routes)
+        {"net/wifi_ap_cmd.c", "wifi_ap_command", 1, REFUSES},    // on, off, key
+        {"shell/rights.c", "shell_require_console", 1, REFUSES},
+        {"ssh/sshc_run.c", "may_go_without_files", 1, REFUSES},  // without a card
+    };
+    unsigned named = 0, all = 0;
+    for (unsigned i = 0; i < n_found; i++)
+        all += found[i].is_console + found[i].require_console;
+    for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+        char path[300], head[80];
+        snprintf(path, sizeof(path), "%s/%s", SRC_DIR, want[i].file);
+        char *code = code_of(path);
+        CHECK(code != NULL);
+        if (!code)
+            return;
+        // The function's text: from the line that begins with something and has its name, up to the next "}" alone.
+        snprintf(head, sizeof(head), "%s(", want[i].function);
+        unsigned times = 0;
+        for (char *line = strtok(code, "\n"), *in = NULL; line; line = strtok(NULL, "\n")) {
+            if (line[0] > ' ' && line[0] != '#' && strstr(line, head) && line[strlen(line) - 1] == '{')
+                in = line;
+            else if (in && line[0] == '}')
+                in = NULL;
+            else if (in)
+                times += count_in(line, "shell_is_console(") + count_in(line, "shell_require_console(");
+        }
+        CHECK_EQ(times, want[i].times);
+        named += times;
+        free(code);
+    }
+    CHECK_EQ(named + 1, all);                   // the helper's own definition counts itself once
 }
 
 // The words marked SHELL_CONSOLE in the tables are exactly §8.2's list: setup, config reset,
@@ -936,6 +993,7 @@ int main(void) {
     RUN(every_rights_gate_is_accounted_for);
     RUN(every_flagged_word_is_accounted_for);       // after the walk above
     RUN(the_console_only_words_are_the_ones_the_design_lists);
+    RUN(who_asks_for_the_console);
     RUN(every_gate_is_in_the_function_that_should_hold_it);
           RUN(every_saving_command_is_flagged_or_says_why_not);
     RUN(only_the_settings_write_their_sectors);

@@ -454,6 +454,11 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     shell_run_job(sh, step, r);
 }
 
+// Without known hosts: who sits there is asked each time.
+static bool may_go_without_files(const shell_t *sh) {
+    return shell_is_console(sh) && shell_is_root(sh);
+}
+
 #if SOS_HAVE_FILES
 static const char *seed(void *arg, uint8_t out[SSHC_KEY_LEN]) {
     const run_t *r = arg;
@@ -465,7 +470,7 @@ static const char *user_files(shell_t *sh, run_t *r, sshc_opts_t *o, char algos[
                               bool *said) {
     const char *why = sshc_place(sh, &r->place, said);
     if (why) {
-        if (!sh->io->console || !shell_is_root(sh))
+        if (!may_go_without_files(sh))
             return why;
         r->no_file = true;              // it asks each time
         *said = false;                  // about the card, not about what comes next
@@ -548,7 +553,7 @@ bool sshc_run(shell_t *sh, const sshc_start_t *s) {
     why = user_files(sh, r, &o, algos, &said);
 #else
     r->no_file = true;
-    if (!sh->io->console || !shell_is_root(sh))
+    if (!may_go_without_files(sh))
         why = "this build has no files to keep known hosts in: only root on the serial console can "
               "connect";
 #endif

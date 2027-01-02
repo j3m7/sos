@@ -103,6 +103,7 @@ typedef struct {
                                         // (SOS_CALL_SCREEN_KEY). Without a screen -SOS_EBADF
 #define SOS_POLL_INPUT  0               // the same, for the pipe that comes into the program: a read of file 0 has bytes, the end or
                                         // an error to give, and doesn't wait. Without a pipe -SOS_EBADF. Once it has ended, always
+#define SOS_POLL_LINE   96              // the same, for the command line that the program runs (SOS_CALL_RUN): it is over. Without one -SOS_EBADF
 
 typedef struct {
     int32_t handle;

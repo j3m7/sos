@@ -24,6 +24,10 @@
 // the board could read it (docs/design/program-file.md §3). Each file's mark is for its own code only.
 #define SOS_NOTE_PRIVATE 0x40000000u
 
+// In the same word, of a program's note alone: it may run command lines (SOS_CALL_RUN). For a program whose work that is; never for one
+// that reads files or the network as its work, which hostile bytes could take over.
+#define SOS_NOTE_RUNS_LINES 0x20000000u
+
 #define SOS_HAS_DOUBLES 1u              // the double-precision coprocessor, number 4
 
 // `svc 0` with the number in r12 and the words in r0 to r3; the answer in r0, below 0 an error's
@@ -63,9 +67,46 @@ enum {
     // Without this such a status says only that it failed (`grep` that finds nothing). One that is stopped or crashes counts as
     // cut by itself. No words; 0. An older SOS: -SOS_ENOSYS, and nobody is told.
     SOS_CALL_OUTPUT_CUT = 49,
+    // A command line, run by the shell that the program's screen is on, with its output kept for the program.
+    // from, bytes (sos_run_t): SOS_RUN_HANDLE, at once; the line goes on, or was refused (SOS_CALL_RUN_INFO says why).
+    // -SOS_EACCES: the program's file isn't marked (SOS_NOTE_RUNS_LINES). -SOS_ENOTTY: its full screen isn't open.
+    // -SOS_EBUSY: the last line's handle isn't closed, or a pipe comes into the program. -SOS_EINVAL: a structure, flag or text
+    // that isn't one. -SOS_ENOMEM.
+    // It runs with the rights of who started the program, never the serial console's. `sudo`, a question and a full screen end
+    // it or are refused. SOS_CALL_READ of the handle gives -SOS_EAGAIN while it runs, then its output, then 0;
+    // SOS_CALL_POLL waits for that; SOS_CALL_CLOSE ends it if it still runs. So does the end of the screen or the program.
+    SOS_CALL_RUN = 50,
+    SOS_CALL_RUN_INFO = 51,             // handle, to, bytes (sos_run_info_t): how many
 };
 #define SOS_HEAP_ASKS 0xc1ea20adu       // no address in any memory, so that nobody says it by chance
 #define SOS_PROGRESS_MAX 160u
+
+#define SOS_RUN_HANDLE   96             // the one there is; never a file's number or a connection's
+#define SOS_RUN_KEEP_MAX 16384u
+#define SOS_RUN_LINE     260u
+typedef struct {
+    uint32_t bytes;                     // of this structure. More than the firmware knows must be zero
+    uint32_t flags;                     // 0: others are for later
+    uint32_t keep;                      // bytes of output: 1 to SOS_RUN_KEEP_MAX. A line that gives more is ended there, without an error
+    char line[SOS_RUN_LINE];            // with its zero, 256 bytes before it at most; no control characters
+} sos_run_t;
+
+enum {                                  // sos_run_info_t.state
+    SOS_RUN_GOES_ON = 1,
+    SOS_RUN_OVER,
+    SOS_RUN_REFUSED,                    // it didn't start, or was ended because it asked something or wanted the screen: `why`. In a part of
+                                        // `a; b` or a script only that part is: the line is over and failed, and its output says why
+    SOS_RUN_NO_MEMORY,                  // none for its output now: another try may have some
+};
+#define SOS_RUN_FAILED 1u               // sos_run_info_t.flags: the command failed
+#define SOS_RUN_FULL   2u               // all of `keep` is used: there may have been more
+
+typedef struct {
+    uint32_t bytes;                     // of this structure that the firmware filled
+    uint16_t state, flags;
+    uint32_t len;                       // of its output, once it is over
+    char why[128];                      // with its zero
+} sos_run_info_t;
 
 // What the program uses of that memory, for `ps` and `time` to show. SOS looks at it during a call and at the end, and believes
 // it only so far. Without one, or with one that isn't all in memory the program may write, they show what it was given.

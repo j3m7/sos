@@ -49,6 +49,7 @@ typedef struct {
     progconn_one_t one[SOS_CONN_MAX];
     enum { PROGCONN_NO_SCREEN, PROGCONN_NO_KEYS, PROGCONN_KEYS } keys;      // the caller's to keep before a serve
     enum { PROGCONN_NO_PIPE, PROGCONN_NO_INPUT, PROGCONN_INPUT } input;     // ... and this
+    enum { PROGCONN_NO_LINE, PROGCONN_LINE_RUNS, PROGCONN_LINE_OVER } line;             // ... and this (native/progrun.h)
     bool waiting;                       // SOS_CALL_POLL, until `until`
     uint64_t until;
 } progconn_t;

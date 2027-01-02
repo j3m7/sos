@@ -44,6 +44,7 @@ const char *load_layout(load_t *l, const uint8_t head[LOAD_HEAD], const uint8_t 
 }
 
 bool load_private(const uint8_t more[LOAD_MORE]) { return elf_private(more); }
+bool load_runs_lines(const uint8_t more[LOAD_MORE]) { return elf_runs_lines(more); }
 
 uint32_t load_code(const uint8_t head[LOAD_HEAD], const uint8_t more[LOAD_MORE], uint64_t file, uint32_t *align) {
     return elf_is(head) ? elf_code(head, more, file, align) : 0;
