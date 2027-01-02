@@ -10,7 +10,8 @@ compare-kit.sh makes the kit: a directory for each build, whose names are the tw
 mail/. Each build must give what the PC gives, and both the same (`maths` is only compared between the two). The user must be allowed to run native programs.
 Steps, all but the last two if none is named: hello library hostile shell asks stops four mail screens irc cc make times login chat.
   cc, make, times   the board's `cc`; each --cc-run "<command>" is one more, as typed in ~/compare/w, and --cc <directory> is copied to
-                    ~/compare/cc before: `--cc sdk/out/card/var/cc --cc-run ../cc/cc`. `times` prints figures, without limits
+                    ~/compare/cc before: `--cc sdk/out/card/var/cc --cc-run ../cc/cc`. `times` prints figures, without limits.
+                    Its headers are the board's, from the package libc
   login             with --login <file> alone: `mail check`, and a sync of the folder --login-folder, with the account in that file
                     (MAIL_TEST_HOST=, MAIL_TEST_USER=, MAIL_TEST_APP_PASSWORD=; mode 600). It is an account for tests. The password is typed at
                     SOS's question, never shown, and removed with its secret. Nothing is changed on the server or sent

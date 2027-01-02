@@ -9,7 +9,7 @@
 #include "shell/glob.h"
 
 static const char *const keys[RECIPE_KEYS] = {"name", "version", "about", "needs", "board", "files", "not", "bin",
-                                              "tree", "source", "source-with"};
+                                              "build-needs", "tree", "source", "source-with"};
 #define LICENCES "sdk/out/card/licences"
 
 // The next word of `key`'s value, copied: *at is 0 at first. False at the end. pkgrecipe_read() saw that they fit.
@@ -47,6 +47,8 @@ static const char *read_line(pkgrecipe_t *r, const char *s, size_t n) {
         key++;
     if (k == 3 && !memcmp(s, "lib", 3))
         return "a shared library is made by a build on a computer: pack it there";
+    if (k == 7 && !memcmp(s, "include", 7))
+        return "only a build on a computer has this line: headers in the directory include/ are taken without it";
     if (key == RECIPE_KEYS || n < k + 2 || s[k + 1] != ' ')
         return "unknown line";
     if (r->value[key])
@@ -134,6 +136,9 @@ const char *pkgrecipe_read(const char *text, size_t len, pkgrecipe_t *r, unsigne
         why = check_words(r, RECIPE_NOT, &words);
     if (!why)
         why = read_program(r);
+    if (!why && r->value[RECIPE_BUILD_NEEDS] &&
+        pkg_needs_read(r->value[RECIPE_BUILD_NEEDS], r->len[RECIPE_BUILD_NEEDS], r->pkg.name, r->build, &r->build_n))
+        why = "bad build-needs";
     if (why)
         return why;
     memcpy(r->version, r->value[RECIPE_VERSION], r->len[RECIPE_VERSION]);
@@ -170,6 +175,10 @@ static bool below(const char *rel, const char *dir) {       // right in it
     return !strncmp(rel, dir, n) && rel[n] && rel[n] != '.' && !strchr(rel + n, '/');
 }
 
+static bool a_header(const char *rel) {      // at any depth, and nothing hidden
+    return !strncmp(rel, "include/", 8) && rel[8] && rel[8] != '.' && !strstr(rel, "/.");
+}
+
 pkgrecipe_take_t pkgrecipe_takes(pkgrecipe_t *r, const char *rel) {
     char word[PKG_PATH_MAX + 1];
     bool listed = false, not = false;
@@ -186,7 +195,7 @@ pkgrecipe_take_t pkgrecipe_takes(pkgrecipe_t *r, const char *rel) {
         }
     if (listed)
         return not ? RECIPE_LEFT : RECIPE_APP;
-    return below(rel, "bin/") || below(rel, "man/") ? RECIPE_PLACE : RECIPE_LEFT;
+    return below(rel, "bin/") || below(rel, "man/") || a_header(rel) ? RECIPE_PLACE : RECIPE_LEFT;
 }
 
 bool pkgrecipe_unmet(const pkgrecipe_t *r, char *out) {

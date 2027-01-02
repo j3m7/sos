@@ -6,7 +6,7 @@ SYNOPSIS
     pkg install [-f] [--unsigned] <archive>...
     pkg update [<name>...]
     pkg available [<text>]
-    pkg remove <name>...
+    pkg remove [-f] <name>...
     pkg list
     pkg info <name>|<archive>
     pkg key [add <file> | remove <name> | new <file> [<name>]]
@@ -73,6 +73,9 @@ WHERE
     while a package of the system needs it; programs in homes that need it
     won't start any more.
 
+    Headers for programs in C go to /var/include, where cc looks. Any package
+    may bring some, and then only root installs it, for everybody.
+
     Everybody may start the programs of the system's packages ('man native').
     Root closes one with 'chmod 700 /var/bin/<name>', and an update leaves it
     so: a program gets the group of the one it replaces, and mode 0755 without
@@ -86,7 +89,9 @@ WHERE
 OPTIONS
     -f    install the same version again, or an older one; and replace a
           program, page or app that is in the way and that no package has.
-          Another package's is never replaced.
+          Another package's is never replaced. With 'remove': base, which has
+          pkg itself. Without it nothing can be installed until a computer
+          brings it back ('/var/bin/pkg').
     --unsigned
           take an archive that isn't signed, or is by a key that isn't
           trusted. For your own apps while you write them; never for
@@ -138,10 +143,11 @@ MAKING ONE
         not: test.lua
 
     'files' go to apps/hello/; '*' and '?' don't pass a '/'. 'not' leaves
-    some of them out, by name. What is in the directory's bin/ and man/ is
-    taken too, as the programs and pages. 'needs', 'files', 'not' and 'about'
-    may be left out. A file whose name starts with a '.' is taken only by a
-    pattern that does too. Whatever matches is taken: look at the list.
+    some of them out, by name. What is in the directory's bin/, man/ and
+    include/ is taken too, as the programs, pages and headers. 'needs',
+    'files', 'not' and 'about' may be left out. A file whose name starts with
+    a '.' is taken only by a pattern that does too. Whatever matches is taken:
+    look at the list.
 
     For a program in C, 'bin: <name> <file>' takes the program <name> beside
     PKG.in. <file> is where a computer's build has it. 'pkg pack' takes the
@@ -149,9 +155,17 @@ MAKING ONE
     there. Two to five programs are one line, 'bin: <name> <file> <name>
     <file>'.
 
+    A program that uses a shared library needs the library's package, and
+    'pkg pack' refuses one whose 'needs' doesn't say so: libfoo for
+    libfoo.so.1, libfoo2 for libfoo.so.2.
+
+    'build-needs: cc >= 1.4, libcompress' says what has to be installed to
+    build it, and only then: who installs the package doesn't need it.
+
     'pkg build' packs an app that has nothing to compile, as 'pkg pack' does.
     For a program in C it can't start 'make' yet: it packs nothing, and says
-    what to type instead:
+    what to type instead. If a package is missing that 'build-needs' names,
+    or a library that 'needs' names, it says that, and nothing else:
 
       alice@sos> pkg build hello
       pkg: build can't start 'make' yet. Run these instead:

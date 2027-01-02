@@ -6,11 +6,14 @@
     apps/pack.py [--key <file>] [--out <directory>] [<app>...]
 
 Each app's PKG.in says what its package is. The first lines are PKG's own (name, version, about, needs, board); then
-    files: <pattern>...       of the app's directory, into apps/<name>/; its bin/ and man/ go to bin/ and man/
+    files: <pattern>...       of the app's directory, into apps/<name>/; its bin/, man/ and include/ go to bin/, man/ and include/
     not: <pattern>...         left out: what is for a workstation only
     bin: <name> <file>        a program built before (sdk/README.md), from the repository's top; or up to five: bin: <name> <file> <name> <file> ...
-    lib: <name> <file>        a shared library built before, for /var/lib (shared-code.md §11). A package has one exactly when its
+    lib: <name> <file>        a shared library built before, for /var/lib (shared-code.md §11), and with a second pair what -l reads for
+                              it, as libz.so. A package has one exactly when its
                               name begins with "lib": so a need says that root has to install it
+    include: <directory>      all of it, built too, for /var/include. What git has in the app's own include/ goes there without this line
+    build-needs: <needs>      what has to be installed to build it on a board, as `needs` has it: 'pkg build' reads it, PKG hasn't it
     tree: <directory>         all of it, built too, into apps/<name>/
     source: <path>...         packed beside the package as <name>-<version>-source.tgz, to build the program from;
                               <path>=<place>: at another place there (. is its top); a path that ends in / is made
@@ -41,7 +44,7 @@ import tempfile
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWN = ("name", "version", "about", "needs", "board")
-ALL = OWN + ("files", "not", "bin", "lib", "tree", "source", "source-with")
+ALL = OWN + ("files", "not", "bin", "lib", "include", "build-needs", "tree", "source", "source-with")
 NAMESPACE = "sos-package"
 DATE = 1766620800           # every entry's: the same contents give the same archive
 
@@ -78,14 +81,15 @@ def recipe(app):
     # What apps/base/pkg/pkgfile.c refuses: one such block in the index and boards refuse all of it.
     if len(r.get("about", "").encode()) > 80 or re.search(r"[\x00-\x1f\x7f]", "".join(r[k] for k in OWN if k in r)):
         raise Bad(f"{path}: about has over 80 bytes, or a line a control character")
-    needs = r["needs"].split(", ") if "needs" in r else []
-    if len(needs) > 8 or len({n.split(" ")[0] for n in needs}) < len(needs) or any(
-            not re.fullmatch(r"[a-z][a-z0-9-]{0,31}( >= .+)?", n) or n.split(" ")[0] == app
-            or " >= " in n and not version_ok(n.split(" >= ")[1]) for n in needs):
-        raise Bad(f"{path}: bad needs")
+    for kind in ("needs", "build-needs"):
+        needs = r[kind].split(", ") if kind in r else []
+        if len(needs) > 8 or len({n.split(" ")[0] for n in needs}) < len(needs) or any(
+                not re.fullmatch(r"[a-z][a-z0-9-]{0,31}( >= .+)?", n) or n.split(" ")[0] == app
+                or " >= " in n and not version_ok(n.split(" >= ")[1]) for n in needs):
+            raise Bad(f"{path}: bad {kind}")
     if "source-with" in r and ("source" not in r or r["source-with"] == app):
         raise Bad(f"{path}: bad source-with")
-    for kind, most in (("bin", 5), ("lib", 1)):
+    for kind, most in (("bin", 5), ("lib", 2)):
         words = r.get(kind, "").split()
         names = words[::2]
         if len(words) % 2 or len(names) > most or len(set(names)) < len(names):
@@ -207,7 +211,7 @@ def own_files(app, r):
         if any(fnmatch.fnmatchcase(rel, p) and p.count("/") == rel.count("/") for p in r.get("files", "").split()):
             if rel not in left_out:
                 got[f"apps/{app}/{rel}"] = read(full)
-        elif len(parts) == 2 and parts[0] in ("bin", "man"):
+        elif len(parts) == 2 and parts[0] in ("bin", "man") or len(parts) > 1 and parts[0] == "include" and not any(x.startswith(".") for x in parts):
             got[rel] = read(full)
     return got
 
@@ -255,6 +259,11 @@ def contents(app, r):
                     raise Bad(f"{app}: {path} uses {lib.decode()}.so.{number.decode()}: the package needs {package}")
                 if package in OFFERS and package != app and (least := offered_since(package, got[f"{kind}/{name}"])) > needs[package]:
                     raise Bad(f"{app}: {path} uses a function that came with {package} {'.'.join(map(str, least))}: the package needs {package} >= that")
+    if "include" in r:
+        made = os.path.join(TOP, r["include"])
+        if not os.path.isdir(made):
+            raise NotBuilt(f"{r['include']} isn't made")
+        got.update((f"include/{rel}", read(full)) for rel, full in under(made))
     if "tree" in r:
         tree = os.path.join(TOP, r["tree"])
         if not os.path.isdir(tree):
@@ -265,7 +274,9 @@ def contents(app, r):
     for path in got:
         if len(path.encode()) > 200 or path.startswith("bin/") and not re.fullmatch(r"bin/[A-Za-z0-9_][\w.-]{0,31}", path, re.A):
             raise Bad(f"{app}: {path}: too long, or not a name that can be typed")
-        if path.startswith("lib/") and not (re.fullmatch(r"lib/[a-z][a-z0-9_-]*\.so\.[1-9][0-9]*", path, re.A) and len(path) <= 4 + 31):
+        if path.startswith("include/") and not re.fullmatch(r"include(/[A-Za-z0-9_][A-Za-z0-9_.+-]*)+", path, re.A):
+            raise Bad(f"{app}: {path}: not a header's name")
+        if path.startswith("lib/") and not (re.fullmatch(r"lib/[a-z][a-z0-9_-]*\.so(\.[1-9][0-9]*)?", path, re.A) and len(path) <= 4 + 31):
             raise Bad(f"{app}: {path}: not a shared library's name")
     return got
 

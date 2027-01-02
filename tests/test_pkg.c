@@ -130,7 +130,19 @@ TEST(files_refused) {
     WHY(L("libc", "lib/x86-64_2.so.10"), "");
     WHY(L("libc", "lib/abcdefghijklmnopqrstuvwxyz.so.1"), "");
     WHY(L("libc", "lib/abcdefghijklmnopqrstuvwxyza.so.1"), "not a shared library's name");
-    WHY(L("libc", "lib/libc.so"), "not a shared library's name");
+    WHY(L("libc", "lib/libc.so"), "");
+    WHY(L("libc", "lib/abcdefghijklmnopqrstuvwxyzab.so"), "");
+    WHY(L("libc", "lib/abcdefghijklmnopqrstuvwxyzabc.so"), "not a shared library's name");
+    WHY(L("libc", "lib/.so"), "not a shared library's name");
+    WHY(F("include/foil.h"), "");
+    WHY(F("include/sys/a+b-c_1.H"), "");
+    WHY(F("include/"), "unsafe path");
+    WHY(F("include/../x"), "unsafe path");
+    WHY(F("include/.x"), "not a header's name");
+    WHY(F("include/sys/.x"), "not a header's name");
+    WHY(F("include/-x"), "not a header's name");
+    WHY(F("include/a b.h"), "not a header's name");
+    WHY(F("include/a~"), "not a header's name");
     WHY(L("libc", "lib/libc.so."), "not a shared library's name");
     WHY(L("libc", "lib/libc.so.0"), "not a shared library's name");
     WHY(L("libc", "lib/libc.so.01"), "not a shared library's name");
@@ -422,6 +434,10 @@ TEST(a_recipe) {
     CHECK_EQ(pkgrecipe_takes(&recipe, "bin/.swp"), RECIPE_LEFT);
     CHECK_EQ(pkgrecipe_takes(&recipe, "bin/sub/foil"), RECIPE_LEFT);
     CHECK_EQ(pkgrecipe_takes(&recipe, "man/foil.txt"), RECIPE_PLACE);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "include/foil.h"), RECIPE_PLACE);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "include/foil/more.h"), RECIPE_PLACE);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "include/foil/.swp"), RECIPE_LEFT);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "src/include/foil.h"), RECIPE_LEFT);
     CHECK_EQ(pkgrecipe_takes(&recipe, "PKG.in"), RECIPE_LEFT);
     CHECK(pkgrecipe_unmet(&recipe, word) && !strcmp(word, "old/?.txt"));
     CHECK_EQ(pkgrecipe_takes(&recipe, "old/x.txt"), RECIPE_APP);
@@ -431,7 +447,12 @@ TEST(a_recipe) {
     CHECK(!pkgrecipe_unmet(&recipe, word));
     RECIPE("name: tetris\nversion: 1.0.0\nbin: tetris sdk/out/tetris\ntree: sdk/out/card/licences\n"
            "source: apps/tetris=. LICENSE\nsource-with: cc", "");
-    CHECK(recipe.programs == 1 && !strcmp(recipe.program[0], "tetris") && recipe.licences);
+    CHECK(recipe.programs == 1 && !strcmp(recipe.program[0], "tetris") && recipe.licences && !recipe.build_n);
+    RECIPE("name: foil\nversion: 1\nbuild-needs: cc >= 1.4, libscreen\nneeds: libc\n", "");
+    CHECK(recipe.build_n == 2 && !strcmp(recipe.build[0].name, "cc") && recipe.build[0].least.part[1] == 4);
+    CHECK(!strcmp(recipe.build[1].name, "libscreen") && recipe.pkg.needs_n == 1);
+    n = pkgrecipe_head(&recipe, head);
+    CHECK(!memmem(head, n, "build", 5));        // PKG doesn't say it: who installs the package needs none of that
 }
 
 TEST(recipes_refused) {
@@ -441,6 +462,11 @@ TEST(recipes_refused) {
     RECIPE("name: foil\nversion: 01\n", "bad version");
     RECIPE("name: foil\nversion: 1\nneeds: foil\n", "needs itself");
     RECIPE("name: foil\nversion: 1\nboard: big\n", "unknown board");
+    RECIPE("name: foil\nversion: 1\nbuild-needs: cc > 1\n", "bad build-needs");
+    RECIPE("name: foil\nversion: 1\nbuild-needs: foil\n", "bad build-needs");
+    RECIPE("name: foil\nversion: 1\nbuild-needs: cc, cc\n", "bad build-needs");
+    RECIPE("name: foil\nversion: 1\ninclude: sdk/x\n",
+           "only a build on a computer has this line: headers in the directory include/ are taken without it");
     RECIPE("name: foil\nversion: 1\n\n", "unknown line");
     RECIPE("name: foil\nversion: 1\nfile: a\n", "unknown line");
     RECIPE("name: foil\nversion: 1\nfiles:a\n", "unknown line");

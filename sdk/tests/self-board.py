@@ -119,7 +119,7 @@ def main():
     check(ex(f"mkdir {TOP}")[0] == 0, f"~/{TOP} made")
     try:
         var = os.path.join(out, "card/var/cc")
-        if not put([(f"{out}/cc", "cc/cc"), (f"{var}/lib", "cc/lib"), (f"{var}/include", "cc/include"), (f"{out}/card/board", "board")]):
+        if not put([(f"{out}/cc", "cc/cc"), (f"{var}/lib", "cc/lib"), (f"{out}/card/var/include", "cc/include"), (f"{out}/card/board", "board")]):
             return
         start = time.monotonic()
         status = watched(f"cd {TOP}/board; make CC=\"native -m 4M {HOME}/{TOP}/cc/cc\" cc")

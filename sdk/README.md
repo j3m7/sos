@@ -81,8 +81,8 @@ for byte. The program is 0.41 MB in memory, and needs besides, in heap:
 
 ### On a board
 
-Install its package (../apps/README.md), or copy `out/card/var` of `tools/build-self.sh` to the card: `cc` to `/var/cc`, `bin/cc` to `/var/bin/cc`
-(`chmod +x`). The firmware needs native programs. What you build yourself only runs if root has opened `/sys/bin/native` for you (`man native`).
+Install its package (../apps/README.md), or copy `out/card/var` of `tools/build-self.sh` to the card: `cc` to `/var/cc`, `include` to `/var/include`,
+`lib` to `/var/lib`, `bin/cc` to `/var/bin/cc` (`chmod +x`). The firmware needs native programs. What you build yourself only runs if root has opened `/sys/bin/native` for you (`man native`).
 
     cp /var/cc/examples/hello.c .          # from its package: ~/apps/cc/examples, or /var/apps/cc/examples
     cc hello.c -o hello

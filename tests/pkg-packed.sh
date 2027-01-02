@@ -143,7 +143,23 @@ git -C "$top" add apps
 small libbase > /dev/null
 [[ $(tar tzf "$d/small/libbase-1.0.0.tgz" | xargs) == 'apps/libbase/PKG lib/libbase.so.1' ]]
 refused "begins with 'lib' exactly when" libnone
-sed -i 's/^lib: libbase.so.1/lib: libbase.so/' "$top/apps/libbase/PKG.in"
+# What -lbase reads, beside it, and its headers: a directory that a build made, and the app's own include/, which git has.
+mkdir -p "$top/made/headers/base" "$top/apps/libbase/include"
+echo 'GROUP ( /var/lib/libbase.so.1 )' > "$top/made/libbase.so"
+echo 'int base;' | tee "$top/made/headers/base/more.h" "$top/apps/libbase/include/own.h" > "$top/made/headers/base.h"
+printf '%s\n' 'name: libbase' 'version: 1.1.0' 'lib: libbase.so.1 made/libbase.so.1 libbase.so made/libbase.so' 'include: made/headers' \
+    'build-needs: cc >= 1.4' > "$top/apps/libbase/PKG.in"
+git -C "$top" add apps
+small libbase > /dev/null
+[[ $(tar tzf "$d/small/libbase-1.1.0.tgz" | xargs) == \
+   'apps/libbase/PKG include/base.h include/base/more.h include/own.h lib/libbase.so lib/libbase.so.1' ]]
+if grep -q build-needs < <(tar xzOf "$d/small/libbase-1.1.0.tgz" apps/libbase/PKG); then echo "PKG says what only a build needs"; exit 1; fi
+echo x > "$top/made/headers/a b.h"
+refused "not a header's name" libbase
+rm "$top/made/headers/a b.h"
+sed -i 's/^build-needs: .*/build-needs: libbase/' "$top/apps/libbase/PKG.in"
+refused 'bad build-needs' libbase
+sed -i 's/^build-needs: .*/build-needs: cc/; s/^lib: libbase.so.1/lib: Libbase.so/' "$top/apps/libbase/PKG.in"
 refused "not a shared library's name" libbase
 
 # A program that uses libscreen: its package needs that, as new as the newest name in it, and the program shares the C library too.

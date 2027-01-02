@@ -39,6 +39,7 @@
 #include "pkg/pkgkeys.h"
 #include "pkg/pkgrecipe.h"
 #include "pkg/pkgsign.h"
+#include "native/load_lib.h"
 #include "shell/termtext.h"
 
 #define STEP_US   20000             // work per job step before letting the main loop run
@@ -196,27 +197,35 @@ static const char *add_app(job_t *j, const char *rel, bool of_cc) {
     return add(j, before, rel, of_cc);
 }
 
+// The PKG of the package `name`, of this user's own or else the system's, on the heap: *p is what it says, *area where it is. NULL with
+// *why, which stays NULL if there is none.
+static char *find_installed(shell_t *sh, const job_t *j, const char *name, pkgarea_t *area, pkg_t *p, size_t *len, const char **why) {
+    char home[PKGAREA_PATH], *text = NULL;
+    bool may_pass;
+    *why = NULL;
+    if (!shell_is_root(sh)) {
+        files_home_dir(j->who->uid, shell_user(sh), home, sizeof(home));
+        if (strcmp(home, "/") != 0 && pkgarea_home(area, j->who, home))
+            text = pkgarea_pkg(area, name, len, p, why, &may_pass);
+    }
+    if (!text && !*why) {
+        pkgarea_system(area, j->who);
+        text = pkgarea_pkg(area, name, len, p, why, &may_pass);
+    }
+    return text;
+}
+
 // The licences that go with a program in C: the files right in the directory of the package cc, as its PKG lists
 // them (sdk/tools/build-self.sh); the rest of it is in directories. NULL, or why not.
 static const char *add_licences(shell_t *sh, job_t *j) {
     static const char in[] = "apps/cc/", none[] = "they are in the package cc, which isn't installed";
     pkgarea_t area;
     pkg_t *p = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*p));
-    const char *why = NULL;
-    bool may_pass;
+    const char *why;
     size_t len;
-    char *text = NULL;
     if (!p)
         return "out of memory";
-    if (!shell_is_root(sh)) {                   // this user's own first
-        files_home_dir(j->who->uid, shell_user(sh), j->cc, sizeof(j->cc));
-        if (strcmp(j->cc, "/") != 0 && pkgarea_home(&area, j->who, j->cc))
-            text = pkgarea_pkg(&area, "cc", &len, p, &why, &may_pass);
-    }
-    if (!text && !why) {
-        pkgarea_system(&area, j->who);
-        text = pkgarea_pkg(&area, "cc", &len, p, &why, &may_pass);
-    }
+    char *text = find_installed(sh, j, "cc", &area, p, &len, &why);
     heap_release(HEAP_FILES, p);
     if (!text)
         return why ? why : none;
@@ -231,6 +240,84 @@ static const char *add_licences(shell_t *sh, job_t *j) {
     return why;
 }
 
+// Whether `needs` has the package of every shared library that the program at j->from names: libfoo.so.1 is in libfoo, libfoo.so.2 in
+// libfoo2 (docs/design/packages.md §4). Without it, it would be installed and not start. pack.py asks the same.
+static const char *libraries_needed(shell_t *sh, job_t *j) {
+    uint8_t *head = j->buf, *dynamic = j->buf + LOAD_HEAD;
+    char name[LOAD_LIB_NAME + 1], package[LOAD_LIB_NAME + 1];
+    load_names_t names = {0};
+    const char *why;
+    uint32_t len;
+    size_t n;
+    fs_err_t err = fs_open(&j->in, j->who, j->from, FS_O_READ);
+    if (err != FS_OK)
+        return err == FS_BUSY ? "being written" : fs_strerror(err);
+    j->in_open = true;
+    const uint64_t size = fs_size(&j->in);
+    memset(head, 0, LOAD_HEAD);
+    err = fs_read(&j->in, head, LOAD_HEAD, &n);
+    const uint32_t at = err == FS_OK ? load_dynamic_at(head, size, false, &len, &why) : 0;
+    if (!at) {
+        close_in(j);
+        return err != FS_OK ? fs_strerror(err) : why;
+    }
+    err = fs_seek(&j->in, at);
+    if (err == FS_OK)
+        err = fs_read(&j->in, dynamic, len, &n);
+    why = err != FS_OK ? fs_strerror(err) : n != len ? "cut short" : load_names(&names, head, size, false, dynamic, len);
+    bool all = true;
+    for (unsigned i = 0; !why && i < names.needs; i++) {
+        memset(name, 0, sizeof(name));
+        err = fs_seek(&j->in, names.need[i]);
+        if (err == FS_OK)
+            err = fs_read(&j->in, name, LOAD_LIB_NAME, &n);
+        char *so = err == FS_OK && load_name_ok(name, LOAD_LIB_NAME) ? strstr(name, ".so.") : NULL;
+        if (!so) {
+            why = err != FS_OK ? fs_strerror(err) : "it names a library in a way that no package has one";
+            break;
+        }
+        snprintf(package, sizeof(package), "%.*s%s", (int)(so - name), name, !strcmp(so, ".so.1") ? "" : so + 4);
+        bool there = false;
+        for (unsigned k = 0; k < j->recipe.pkg.needs_n; k++)
+            there |= !strcmp(j->recipe.pkg.needs[k].name, package);
+        if (!there)
+            SAY(j->from, " uses ", name, ": PKG.in has to say that it needs ", package);
+        all &= there;
+    }
+    close_in(j);
+    return why ? why : all ? NULL : "'needs' is incomplete";
+}
+
+// What has to be installed to build it, and isn't or is too old, each said: `build-needs`, and the libraries in `needs`, which bring the
+// headers. True if there is nothing to say.
+static bool can_be_built(shell_t *sh, const job_t *j) {
+    pkg_t *p = heap_alloc_in(HEAP_FILES, HEAP_BULK, sizeof(*p));
+    bool all = p != NULL;
+    if (!p)
+        SAY("out of memory");
+    for (unsigned i = 0; p && i < (unsigned)j->recipe.build_n + j->recipe.pkg.needs_n; i++) {
+        const bool build = i < j->recipe.build_n;
+        const pkg_need_t *need = build ? &j->recipe.build[i] : &j->recipe.pkg.needs[i - j->recipe.build_n];
+        if (!build && !pkg_name_library(need->name))
+            continue;
+        char least[PKG_VERSION_TEXT], have[PKG_VERSION_TEXT];
+        pkgarea_t area;
+        const char *why;
+        size_t len;
+        char *text = find_installed(sh, j, need->name, &area, p, &len, &why);
+        const bool old = text && pkg_version_cmp(&p->version, &need->least) < 0;
+        pkg_version_text(&need->least, least);
+        const bool any = !strcmp(least, "0.0.0");
+        if (!text || old)
+            SAY("to build ", j->recipe.pkg.name, ", ", need->name, any ? "" : " >= ", any ? "" : least, " is needed: ",
+                old ? "installed is " : why ? why : "it isn't installed", old ? pkg_version_text(&p->version, have) : "");
+        all &= text && !old;
+        heap_release(HEAP_FILES, text);
+    }
+    heap_release(HEAP_FILES, p);
+    return all;
+}
+
 static bool looked(shell_t *sh, job_t *j) {
     walk_stop(&j->walk);
     j->walking = false;
@@ -243,6 +330,8 @@ static bool looked(shell_t *sh, job_t *j) {
             return give_up(sh, j, j->from, "not built yet ('make' in that directory)");
         const char *why = err != FS_OK ? fs_strerror(err) : j->st.kind != FS_KIND_FILE ? "not a file"
                                                           : add(j, "bin/", j->recipe.program[i], false);
+        if (!why)
+            why = libraries_needed(sh, j);
         if (why)
             return give_up(sh, j, j->from, why);
         if (j->newest_name[0] && fs_time_after(j->newest, j->st.mtime)) {
@@ -689,8 +778,12 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
         give_up(sh, j, what, why);
         return true;
     }
-    if (build && j->recipe.programs) {
-        say_lines(sh, j, dir, key);
+    const bool can = !build || can_be_built(sh, j);
+    if (!can || (build && j->recipe.programs)) {
+        if (can)
+            say_lines(sh, j, dir, key);
+        else
+            SAY("nothing built");
         shell_job_failed(sh);
         job_end(sh, j);
         return true;

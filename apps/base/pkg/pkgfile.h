@@ -71,6 +71,8 @@ bool pkg_name_ok(const char *name);
 // Whether a package of this name has a shared library (docs/design/packages.md §4): its name begins with "lib", and no other's
 // does. So a need says it too, and the index, and root alone installs it.
 bool pkg_name_library(const char *name);
+// "airfoils >= 1.0.0, tui" into need[0..PKG_NEEDS_MAX): NULL, or why not. `self`: the package's own name, which can't be there.
+const char *pkg_needs_read(const char *s, size_t n, const char *self, pkg_need_t *needs, uint8_t *count);
 bool pkg_version_read(const char *s, size_t n, pkg_version_t *v);
 int pkg_version_cmp(const pkg_version_t *a, const pkg_version_t *b);     // < 0, 0, > 0
 const char *pkg_version_text(const pkg_version_t *v, char buf[PKG_VERSION_TEXT]);

@@ -56,7 +56,7 @@ def wrong_with(library):
     wrong += [f"{n}: in the list or in {library}.so.1, and not in both" for n in sorted(shown ^ set(names))]
     version = re.search(r"^version: (\d+)\.(\d+)\.", (sdk.parent / f"apps/{library}/PKG.in").read_text(), re.M)
     newest = max(tuple(map(int, o[1].split("."))) for o in offered if len(o) == 2)
-    if tuple(map(int, version.groups())) != newest:
+    if tuple(map(int, version.groups())) < newest:       # it may be newer: a header is new too
         wrong.append(f"the newest name is from {newest[0]}.{newest[1]}, and apps/{library}/PKG.in has version {version[1]}.{version[2]}")
     print("\n".join(f"{listed}: {w}" for w in wrong) or f"{library}.so.1 offers {len(names)} names, all declared")
     return bool(wrong)
