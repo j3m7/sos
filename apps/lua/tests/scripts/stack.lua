@@ -21,6 +21,10 @@ end
 local cases = {}
 function cases.gsub() leaf() return (("a"):gsub("a", cases.gsub)) end
 function cases.gsub_captures() leaf() return (("a"):rep(32):gsub(("(a)"):rep(32), cases.gsub_captures)) end
+function cases.gsub_index()         -- the same, and what to put there comes from a table's __index
+    leaf()
+    return (("a"):rep(32):gsub(("(a)"):rep(32), setmetatable({}, {__index = cases.gsub_index})))
+end
 function cases.pcall() leaf() local ok, e = pcall(cases.pcall) if not ok then error(e, 0) end end
 function cases.xpcall() leaf() local ok, e = xpcall(cases.xpcall, debug.traceback) if not ok then error("again", 0) end end
 function cases.sort() leaf() table.sort({1, 2, 3}, function() cases.sort() end) end
@@ -71,11 +75,15 @@ function cases.dofile()
     dofile("stack.lua.tmp")
 end
 function cases.gc() leaf() setmetatable({}, {__gc = function() leaf() end}) collectgarbage() cases.index() end
-function cases.overflow_handler()   -- the handler of the overflow itself goes on, into the tenth that Lua adds
-    leaf()
-    local _, e = xpcall(cases.gsub, function() depth = 0 return cases.gsub() end)
-    error(e, 0)
+local function in_handler(name)     -- the handler of the overflow itself goes on, into the tenth that Lua adds
+    return function()
+        leaf()
+        local _, e = xpcall(cases[name], function() depth = 0 return cases[name]() end)
+        error(e, 0)
+    end
 end
+cases.overflow_handler = in_handler("gsub")
+cases.overflow_handler_index = in_handler("gsub_index")     -- takes most of all
 function cases.handler() leaf() xpcall(error, function() cases.handler() end) end
 local function parse(a, b) return function() leaf() local f, e = load(a:rep(500) .. b) if not f then error(e, 0) end end end
 cases.parse_brackets = parse("(", "")

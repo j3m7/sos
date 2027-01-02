@@ -66,7 +66,7 @@ places() {                      # <name>: its directory, with the modules that l
     echo 'return "here"' > "$d/one.lua"
 }
 path='print((package.path:gsub("/var/lua/lib.*", "...")))'
-for name in user path_e path_stdin path_odd root_ok root_sticky root_file root_dir root_above root_owner root_card root_loads user_file script_file script_order script_dir script_owner script_card script_module; do places "$name"; done
+for name in user path_e path_stdin path_odd root_ok root_sticky root_file root_dir root_above root_owner root_card root_loads user_file script_file script_order script_dir script_owner script_card script_module script_dash dash_file root_dir_owner root_empty; do places "$name"; done
 mkdir "$work/path_odd/a;b"
 echo "$path" > "$work/path_odd/a;b/p.lua"
 export RUN_HOME=/home/ann
@@ -74,6 +74,8 @@ run user 0 app/main.lua
 run path_e 0 -e "$path"
 input=$path run path_stdin 0 -
 run path_odd 0 'a;b/p.lua'
+echo "$path" > "$work/dash_file/-"            # a script of that name, which only `--` says
+run dash_file 0 -- -
 chmod 666 "$work/user_file/app/one.lua" "$work/user_file/app/main.lua"
 run user_file 0 app/main.lua
 RUN_HOME='' run no_home 0 -e "$path"
@@ -88,6 +90,9 @@ run root_dir 1 -l one
 chmod 777 "$work/root_above/root"
 run root_above 1 -l one
 OWNER=1001 run root_owner 1 -l one
+THEIRS=root/lib run root_dir_owner 1 -l one        # root's own file, in another user's directory
+chmod 666 "$work/root_empty/root/lib/one.lua"
+RUN_USER='' run root_empty 1 -l one
 echo 'return 1' > "$work/root_loads/mine.lua"
 chmod 666 "$work/root_loads/mine.lua"        # the working directory, and a module on the command line
 run root_loads 1 -l mine -e 'print(1)'
@@ -104,6 +109,9 @@ run script_none 1 -e 'print("-e ran")' none.lua
 input='print("piped")' run root_stdin 0 -
 chmod 666 "$work/script_module/app/one.lua"
 run script_module 1 -l app/one app/main.lua
+echo 'print("ran")' > "$work/script_dash/-"
+chmod 666 "$work/script_dash/-"
+run script_dash 1 -- -
 RUN_HOME='' RUN_USER=nobody run root_nobody 1 -l there
 run root_none 0 -e 'print(select(2, pcall(require, "no.such")))  package.path = nil print(select(2, pcall(require, "x")))'
 unset RUN_HOME RUN_USER OWNER
@@ -133,6 +141,7 @@ has job_words 'true'; has job_whole 'true	LINE 1 HAS'; has job_records 'true	100
 out user 'app\tapp\thome/ann/lib\t/app/one.lua\n'
 out user_file 'app\tapp\thome/ann/lib\t/app/one.lua\n'
 for name in path_e path_stdin path_odd; do out "$name" '/home/ann/lib/?.lua;/home/ann/lib/?/init.lua;...\n'; done
+out dash_file '/?.lua;/?/init.lua;/home/ann/lib/?.lua;/home/ann/lib/?/init.lua;...\n'
 out no_home '...\n'
 for name in root_ok root_sticky; do out "$name" 'app\tapp\troot/lib\t/app/one.lua\n'; done
 refused() { has "$1" "cannot read '$2': it $3: root's scripts don't load it"; }
@@ -140,11 +149,14 @@ not_run() { printf '%s\n' "lua: cannot read 'app/main.lua': it $2: root's lua do
 refused root_file /app/one.lua "isn't root's, or group or others can write it"
 refused root_owner /root/lib/one.lua "isn't root's, or group or others can write it"
 refused root_dir /root/lib/one.lua "is in a directory that isn't root's alone"
+refused root_dir_owner /root/lib/one.lua "is in a directory that isn't root's alone"
+refused root_empty /root/lib/one.lua "isn't root's, or group or others can write it"
 refused root_above /root/lib/one.lua "is below a directory that isn't root's alone"
 refused root_loads ./mine.lua "isn't root's, or group or others can write it"
 for name in script_file script_order script_owner; do not_run "$name" "isn't root's, or group or others can write it" ". First 'chown root' and 'chmod go-w' it"; done
 not_run script_dir "is in a directory that isn't root's alone" ". First copy it to /root"
 not_run script_card "is on a card that isn't adopted, or root has no /root" ""
+has script_dash "cannot read '-': it isn't root's, or group or others can write it: root's lua doesn't run it"; out script_dash ''
 has script_none 'lua: cannot open none.lua: No such file'; out script_none ''
 out root_stdin 'piped\n'
 refused script_module ./app/one.lua "isn't root's, or group or others can write it"; out script_module ''
