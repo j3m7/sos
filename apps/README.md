@@ -251,5 +251,5 @@ On the board, with the state in PSRAM: `lua -p -m 4M /apps/foil/bench/lu.lua 100
 built, on the board and on a PC. `just packages` builds them; `pack.py` alone leaves them out until they are built.
 
 **Their source packages**, `<name>-<version>-source.tgz`, are made beside them, to be published with them: the licences ask
-for it. `tetris`'s has Tetris alone; `mail`'s and `irc`'s have all of their program, to build it on the board with `make`; `cc`'s has the compiler, the C library and the scripts, and builds without a download; its directory `board` is for `pkg build` on a board.
+for it. `tetris`'s has Tetris alone; `mail`'s and `irc`'s have all of their program, to build it on the board with `make`; `cc`'s has the compiler, the C library and the scripts, and builds without a download; its directory `board` is for `make` and `pkg pack` on a board.
 `pkg` doesn't install them. A change in `sdk/` needs a new version of `cc` before a new Tetris, mail or irc can be packed.

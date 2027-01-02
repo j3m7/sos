@@ -99,7 +99,7 @@ place of the line that runs.
 What is typed while the line runs is kept for after it. When a later part asks a question, what was typed
 before the question is dropped, as `sudo` does today: a `y` typed during `a` never answers the question of `b`.
 
-**Elsewhere** the list is one job, built in three places: scripts, cron, `make` and `pkg build` share the code
+**Elsewhere** the list is one job, built in three places: scripts, cron and `make` share the code
 that runs a script's line, and the background and `watch` run the list as one job on top of it (`list_job_step()`). In a script, cron,
 `watch` and `make` a question or a full-screen program ends the line, as today. Each part starts with no failure noted, so
 `false || true &` ends as done and not as failed.

@@ -27,7 +27,7 @@
 #define PASS_MIN 8                  // a copied file can be tried against as many guesses as somebody has time for
 #define ROOM     600                // the longest answer
 
-// Three pieces, each only while it is needed: `pkg build -s` compiles with the key open.
+// Three pieces, each only while it is needed.
 struct pkgsign {
     opensshkey_t *key;              // the file; NULL once it was opened
     bcryptkdf_t *kdf;               // of the passphrase; NULL before it is typed, and once the key is open
