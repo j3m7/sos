@@ -1639,8 +1639,8 @@ __attribute__((weak)) bool shell_byname_which(shell_t *sh, const char *word, cha
     return false;
 }
 
-__attribute__((weak)) bool shell_byname_app(shell_t *sh, const char *word) {
-    (void)sh, (void)word;
+__attribute__((weak)) bool shell_byname_app(shell_t *sh, const char *word, bool root, shell_tab_fn use, void *arg) {
+    (void)sh, (void)word, (void)root, (void)use, (void)arg;
     return false;
 }
 
@@ -6042,6 +6042,7 @@ typedef struct {
     char first_end;             // what follows it: ' ', '/' or nothing ('\0')
     size_t common;              // bytes all matches have in common
     size_t widest;              // columns of the widest, with its '/'
+    bool differ;                // they aren't all the same: two folders of a program's file may have one name
     bool notes;                 // some match has a note: list one a line, the note beside it
 } tab_matches_t;
 
@@ -6059,6 +6060,7 @@ static void tab_collect(const char *word, char end, const char *note, void *arg)
         size_t i = 0;
         while (i < m->common && word[i] == m->first[i])
             i++;
+        m->differ = m->differ || word[i] || m->first[i] || end != m->first_end;
         m->common = i;
     }
     size_t cols = text_columns(word, n) + (end == '/');
@@ -6207,7 +6209,7 @@ static void line_tab(shell_t *sh, bool again) {
     // A directory cut short may hold more matches, which needn't share what these do (dev-1:
     // "f29" in 300 files read 256 of them and would have become "f29.txt", with f290.txt to
     // f299.txt unread): then don't add to the line at all, only list.
-    bool whole = n == 1 && !partial;
+    bool whole = !m.differ && !partial;
     if ((m.common > typed && !partial) || whole) {
         // A single match ends with ' ' or '/'; not with ' ' inside an open quote (it would be
         // part of the name: the person closes the quote) nor right after a backslash.

@@ -1,0 +1,6 @@
+0app key 
+: get key
+key: new! https://+ {file}
+get: {/a/*.txt} {/%uid/*}
+x.txt
+y

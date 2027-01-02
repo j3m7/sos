@@ -1,0 +1,2 @@
+
+: {/sys/man/*.txt} {/var/mail/%uid/_accounts/*} {/a/**} {new} x

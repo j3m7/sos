@@ -1,0 +1,6 @@
+2app -f get x
+: get key
+get: {/a/*.txt} {/%uid/*}
+x.txt
+xy
+.x.txt

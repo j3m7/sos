@@ -21,6 +21,7 @@
 #include "fs/fs_mem.h"
 #include "fs/fs_vol.h"
 #include "shell/shell.h"
+#include "shell/tabfile.h"
 #include "test.h"
 
 // --- what byname_fs.c needs around it ---------------------------------------------------------
@@ -133,6 +134,17 @@ static void dir(const char *path, unsigned mode, uint16_t uid) {
     CHECK_EQ(fs_set_owner(&FS_SYSTEM, path, uid, uid), FS_OK);
     CHECK_EQ(fs_set_mode(&FS_SYSTEM, path, (uint16_t)mode), FS_OK);
 }
+
+// The app's file, as Tab is given it: a copy of its text, "(none)" for NULL.
+static char tab_text[TABFILE_MAX + 1];
+static unsigned tab_uid, tab_uses;
+static void tab_use(const char *text, size_t len, unsigned uid, void *arg) {
+    CHECK(arg == &sh && len <= TABFILE_MAX);
+    snprintf(tab_text, sizeof(tab_text), "%.*s", text ? (int)len : 6, text ? text : "(none)");
+    tab_uid = uid;
+    tab_uses++;
+}
+static bool app(shell_t *s, const char *word) { return shell_byname_app(s, word, false, tab_use, &sh); }
 
 static char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
 
@@ -541,14 +553,53 @@ TEST(a_program_is_told_by_its_first_bytes_for_the_words_after_it) {
     put("/var/bin/plot", 0755, 0, APP);
     put("/var/bin/back", 0755, 0, "echo\n");
     put("/home/alice/tool", 0755, 1000, APP);
-    CHECK(shell_byname_app(&sh, "plot"));
-    CHECK(!shell_byname_app(&sh, "back"));          // a shell script takes no words
-    CHECK(!shell_byname_app(&sh, "none"));
-    CHECK(shell_byname_app(&sh, "./tool"));
-    CHECK(!shell_byname_app(&sh, "-x"));
-    CHECK(!shell_byname_app(NULL, "plot"));
+    CHECK(app(&sh, "plot"));
+    CHECK(!app(&sh, "back"));          // a shell script takes no words
+    CHECK(!app(&sh, "none"));
+    CHECK(app(&sh, "./tool"));
+    CHECK(!app(&sh, "-x"));
+    CHECK(!app(NULL, "plot"));
     mounted = false;
-    CHECK(!shell_byname_app(&sh, "plot"));
+    CHECK(!app(&sh, "plot"));
+    CHECK_EQ(mount_asks, 0);
+}
+
+static bool tab_is(const char *word, const char *text) {
+    tab_uses = 0;
+    return app(&sh, word) && tab_uses == 1 && tab_uid == sh.login_uid && !strcmp(tab_text, text);
+}
+
+TEST(the_file_beside_an_app_says_what_tab_offers) {
+    bins();
+    dir("/var/tab", 0755, 0);
+    dir("/home/alice/tab", 0755, 1000);
+    put("/var/bin/plot", 0755, 0, APP);
+    CHECK(tab_is("plot", "(none)"));
+    put("/var/tab/plot", 0644, 0, ": a b\n");
+    CHECK(tab_is("plot", ": a b\n"));
+    CHECK(tab_is("/var/bin/plot", "(none)"));            // a path: nothing is read beside it
+    put("/home/alice/bin/plot", 0755, 1000, APP);       // her own program hides the system's, and its file
+    CHECK(tab_is("plot", "(none)"));
+    put("/home/alice/tab/plot", 0644, 1000, ": hers\n");
+    CHECK(tab_is("plot", ": hers\n"));
+    put("/home/alice/bin/own", 0755, 1000, APP);
+    CHECK(shell_byname_app(&sh, "plot", true, tab_use, &sh));       // `sudo plot` is the system's
+    CHECK(!strcmp(tab_text, ": a b\n") && tab_uid == SHELL_UID_ROOT);
+    CHECK(!shell_byname_app(&sh, "own", true, tab_use, &sh) && app(&sh, "own"));
+    as(SHELL_UID_ROOT, "root");
+    CHECK(tab_is("plot", ": a b\n"));
+    as(1001, "bob");
+    put("/var/tab/plot", 0600, 0, ": a b\n");           // read as whoever pressed Tab
+    CHECK(tab_is("plot", "(none)"));
+    put("/var/tab/plot", 0644, 0, "");
+    CHECK(tab_is("plot", ""));
+    static char big[TABFILE_MAX + 2];
+    memset(big, 'x', TABFILE_MAX);
+    put("/var/tab/plot", 0644, 0, big);
+    CHECK(tab_is("plot", big));
+    big[TABFILE_MAX] = 'x';
+    put("/var/tab/plot", 0644, 0, big);                 // one byte too many
+    CHECK(tab_is("plot", "(none)"));
     CHECK_EQ(mount_asks, 0);
 }
 
@@ -682,7 +733,7 @@ TEST(a_program_that_root_installed_passes_the_gate) {
     put("/var/bin/plot", 0755, 0, "echo\n");
     CHECK_EQ(look("cc", 3), BYNAME_NATIVE);             // in every build: never a shell script
     CHECK(!strcmp(path, "/var/bin/cc"));
-    CHECK(shell_byname_app(&sh, "cc"));
+    CHECK(app(&sh, "cc"));
 #if SOS_HAVE_NATIVE
     which_("cc", NULL);
     CHECK(!strcmp(said, "cc: /var/bin/cc (native)\n"));
@@ -857,6 +908,7 @@ TEST_MAIN(
     RUN(which_shows_a_long_path_whole);
     RUN(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing);
     RUN(a_program_is_told_by_its_first_bytes_for_the_words_after_it);
+    RUN(the_file_beside_an_app_says_what_tab_offers);
     RUN(help_lists_the_apps_sorted_without_built_ins);
     RUN(help_wraps_its_rows_and_marks_a_cut_list);
     RUN(help_says_nothing_with_no_card_or_no_apps);

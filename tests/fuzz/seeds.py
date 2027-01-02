@@ -244,10 +244,20 @@ def globexp():
     write("globexp", "tar", b'0tar cf *.tgz -C d* a*\nx.tgz\nd1/\na1\na2')
 
 
+# --- tabfile: the words typed, and a program's file for Tab ------------------------------------------
+
+def tabfile():
+    write("tabfile", "folders", b'\n: {/sys/man/*.txt} {/var/mail/%uid/_accounts/*} {/a/**} {new} x')
+    write("tabfile", "options", b'key -f add\n# pkg\n: install key\nkey: add! new\nkey add: {file}\n')
+    write("tabfile", "spaces", b'a b c\n\t a  b :\t{file}  https://+ \r\n:\n')
+
+
 # --- complete: a digit (bits: see the target), the line up to Tab, and names ----------------------
 
 def complete():
     write("complete", "app", b'0~/app f; app ~\nfile')
+    write("complete", "app-file", b'0app key \n: get key\nkey: new! https://+ {file}\nget: {/a/*.txt} {/%uid/*}\nx.txt\ny')
+    write("complete", "app-folder", b'2app -f get x\n: get key\nget: {/a/*.txt} {/%uid/*}\nx.txt\nxy\n.x.txt')
     write("complete", "backslash", b'0cat x\\\nx y\nx\nx|y')
     write("complete", "directory", b'0cd d/\ndocs/\nfile\nd e/')
     write("complete", "double-quote", b'0cat "a\na"b\\c\na  b\n')
@@ -1092,7 +1102,7 @@ def sftpc():
     write("sftpc", "refused", bytes([0, 255]) + status(0, 3))
 
 
-for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, globexp, complete, shell, tzrule,
+for f in (http, nts_ke, nts_ntp, certbundle, setrec, settab, ping, terminal, words, globexp, tabfile, complete, shell, tzrule,
           sums, gz, tar, unzip, sftp_fs, sshd_auth, sftp, certchain, path, sshd_tcp,
           mail_pick, mime_message, mime_roundtrip, taskscreen,
           sshc, sshc_known, sftpc, sshc_term):

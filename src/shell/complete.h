@@ -41,10 +41,11 @@ complete_dir_t shell_list_dir(shell_t *sh, const char *dir, complete_entry_fn fn
 
 // The scripts a first word can name (docs/design/run-by-name.md §8), for the caller `sh`: the
 // names that start with `prefix` that it may run (shell_byname_names(), byname.h), and whether a
-// word names an app (Lua's, a native program), whose words complete as file names as `lua`'s do (shell_byname_app()).
+// word names an app (Lua's, a native program), whose words complete as the file beside it says (shell/tabfile.h), or as file
+// names (shell_byname_app()).
 typedef size_t (*complete_apps_fn)(shell_t *sh, const char *prefix, size_t limit,
                                    byname_name_fn fn, void *arg, bool *more);
-typedef bool (*complete_is_app_fn)(shell_t *sh, const char *word);
+typedef bool (*complete_app_fn)(shell_t *sh, const char *word, bool root, shell_tab_fn use, void *arg);
 // The home a bare ~ on the line means, in out; false for none.
 typedef bool (*complete_home_fn)(shell_t *sh, char *out, size_t cap);
 
@@ -52,9 +53,9 @@ typedef struct {
     const shell_cmd_t *const *tables;   // NULL-terminated (shell_command_tables())
     unsigned granted;           // the SHELL_ROOT and SHELL_CONSOLE words to offer (shell_rights())
     complete_dir_fn list_dir;   // file names; NULL for none
-    shell_t *sh;                // passed to list_dir, list_apps and is_app
+    shell_t *sh;                // passed to list_dir, list_apps and app
     complete_apps_fn list_apps; // names of scripts to offer with the commands; NULL for none
-    complete_is_app_fn is_app;      // NULL: no first word but a command's has words to complete
+    complete_app_fn app;        // NULL: no first word but a command's has words to complete
     complete_home_fn home;      // NULL: ~ is an ordinary character
 } complete_src_t;
 
@@ -85,8 +86,8 @@ typedef struct {
 // alone, where a path goes, gets its '/'.
 //
 // The first word is also a script: the names of list_apps (only apps after a '|'), except those
-// of a command, which comes first (docs/design/run-by-name.md §3). One that is_app says is an app
-// takes paths after it, as `lua` does.
+// of a command, which comes first (docs/design/run-by-name.md §3). One that `app` says is an app
+// takes what its file offers (docs/design/program-tab.md); paths, as `lua` does, without a file or a line for the words typed.
 //
 // Calls `fn` with each match that starts with the de-quoted text (byte for byte: a file name is
 // its bytes on the card, case included), and returns how many. The matches are given as

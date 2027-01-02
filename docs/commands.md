@@ -75,7 +75,8 @@ server'; 'wifi st' Tab gives 'wifi stats '). When the matches agree no further t
 and a second Tab lists them; words this shell may not run are not offered. Some values are offered
 too: the sensitivity after 'glitch watch|on', the key numbers after 'key del', the saved networks'
 numbers after 'wifi remove|prefer', the NTS servers after 'nts ke' and 'timectl server', those and
-the gateway after 'ping', and the pages on the card after 'man'.
+the gateway after 'ping'. After a program's name it offers what the file /var/tab/<program> says,
+or ~/tab/<program> for a program in your own bin, and file names if there is none.
 
 After a file command (ls, cd, cat, cp, mv, rm, mkdir, more) and after a '>' or '>>' on any line,
 Tab completes file names on the SD card ('cat do' Tab gives 'cat docs/', the next Tab goes on

@@ -175,6 +175,7 @@ SOS keeps its own data in two trees, and each user has a home of their own
 | `/var/mail/<uid>/` | the mail program's ([`mail`](../apps/mail/README.md)): accounts, mail (Maildir++), drafts, in the user's own directory |
 | `/var/lua/lib/` | Lua modules, root's ([the program `lua`](../apps/lua/README.md)) |
 | `/var/bin/` | scripts run by their name, for every user (root's to put there; a user's own are in `/home/<name>/bin`) (`man intro`) |
+| `/var/tab/` | what Tab offers after the name of a program in `/var/bin`, a text file each, root's; for a user's own programs it is `/home/<name>/tab` ([design](design/program-tab.md)) |
 | `/var/lib/` | shared libraries for native programs, root's ([design](design/shared-code.md#11-shared-libraries)); empty until there is a package of one |
 | `/var/include/` | headers for programs in C, root's, from packages; `cc` looks here |
 | `/var/apps/` | apps of several files, one directory each, with a launcher in a `bin` (root's; a user's own go in `~/apps`): [packages](design/packages.md) |
