@@ -3,7 +3,7 @@
 //
 // Manual page topics (see man_topic.h).
 
-#include "man/man_topic.h"
+#include "man_topic.h"
 
 #include <ctype.h>
 #include <string.h>

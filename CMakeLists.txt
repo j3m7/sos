@@ -582,7 +582,6 @@ set(SOS_SOURCES_FILES
     src/ssh/sftpc_cmd.c
     src/ssh/sshc_files.c
     src/ssh/sshc_keybase.c
-    src/man/man_topic.c
     src/pkg/pkgcmd.c
     src/pkg/pkgarea.c
     src/pkg/pkgfile.c

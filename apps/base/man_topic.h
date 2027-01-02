@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// What a manual page's topic may be, and the topic a file in /man holds. Pure C, host tested.
+// What a manual page's topic may be, and the topic a file in /man holds.
 
 #ifndef SOS_MAN_TOPIC_H
 #define SOS_MAN_TOPIC_H

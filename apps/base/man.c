@@ -16,7 +16,7 @@
 #include <unistd.h>
 
 #include "libscreen.h"
-#include "man/man_topic.h"
+#include "man_topic.h"
 #include "shell/termtext.h"
 
 #define HEAD 256        // the start of a page: NAME and the line that describes it

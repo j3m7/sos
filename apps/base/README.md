@@ -66,7 +66,7 @@ On a board with the package `cc`, from the source package's `apps/base`:
 ```
 cc -O2 -I../../src -I../../sdk/view -heap-size=327680 less.c /var/lib/libscreen.so.1 -o less
 cc -O2 -I../../src -I../../sdk/view -heap-size=262144 edit.c /var/lib/libscreen.so.1 -o edit
-cc -O2 -I../../src -I../../sdk/view -heap-size=65536 man.c ../../src/man/man_topic.c ../../src/shell/termtext.c /var/lib/libscreen.so.1 -o man
+cc -O2 -I../../src -I../../sdk/view -heap-size=65536 man.c man_topic.c ../../src/shell/termtext.c /var/lib/libscreen.so.1 -o man
 ```
 
 The tests are `tests/less.sh`, `tests/edit.sh` and `tests/man.sh`, part of `just test-sdk`.

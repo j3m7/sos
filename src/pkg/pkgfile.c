@@ -6,7 +6,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "man/man_topic.h"
 #include "shell/byname.h"
 
 // --- names and versions ------------------------------------------------------------------------
@@ -165,6 +164,20 @@ static bool library_ok(const char *s) {
     return digits && number[0] != '0' && !number[digits] && n + 4 + digits <= 31;
 }
 
+// A manual page's topic, the `n` characters at `s`: lower-case letters, digits, '-' and '_', starting with a letter or
+// digit. A page in capitals would never be found.
+// A copy of the `man` program's rule (apps/base/man_topic.c). When `pkg` moves to the package base, use that function
+// and remove this one.
+#define TOPIC_MAX 32
+static bool topic_ok(const char *s, size_t n) {
+    if (n == 0 || n > TOPIC_MAX || s[0] == '-' || s[0] == '_')
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9') || s[i] == '-' || s[i] == '_'))
+            return false;
+    return true;
+}
+
 static const char *path_why(const char *path, const char *name) {
     if (!plain_path(path))
         return "unsafe path";
@@ -175,12 +188,7 @@ static const char *path_why(const char *path, const char *name) {
     if (!strncmp(path, "man/", 4)) {
         const char *topic = path + 4;
         size_t n = strlen(topic);
-        char low[MAN_TOPIC_MAX + 1];
-        if (n <= 4 || n - 4 > MAN_TOPIC_MAX || strcmp(topic + n - 4, ".txt") != 0)
-            return "not a manual page's name";
-        copy(low, (span_t){topic, n - 4});
-        // man_topic_ok() makes it lower case: a page in capitals would never be found.
-        if (!man_topic_ok(low) || memcmp(low, topic, n - 4) != 0)
+        if (n <= 4 || strcmp(topic + n - 4, ".txt") != 0 || !topic_ok(topic, n - 4))
             return "not a manual page's name";
         return NULL;
     }

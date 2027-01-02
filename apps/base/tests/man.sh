@@ -38,6 +38,7 @@ page var/man zoo $'a \e[31mred\x07 \xc2\x9bone\x9b\xff\x7f\u202e\u200b'
 printf 'NAME\r\n\r\n    lines - ends as on Windows\r\n' > "$r/var/man/lines.txt"
 # No pages: another name, a capital, a directory.
 echo x > "$r/sys/man/notes"; echo x > "$r/sys/man/Big.txt"; mkdir "$r/sys/man/dir.txt"; : > "$r/sys/man/empty.txt"
+for f in log.TXT wifi.~new .txt notes.md "a b.txt" _x.txt $'\e[2J.txt' "$(printf 'y%.0s' {1..33}).txt"; do echo x > "$r/sys/man/$f"; done
 says 0
 cat > "$work/want" <<'L'
 manual pages ('man <topic>' shows one; in it, q quits, h lists the keys):
@@ -57,7 +58,7 @@ says 0 zoo; cmp "$work/out" "$r/var/man/zoo.txt"
 KEYS="show G show q" says 0 wifi
 has " man wifi "; has "the network"; has "line 100 of wifi"
 for t in nosuch notes dir empty; do says 1 "$t"; done
-for t in "$(printf 'y%.0s' {1..33})" ../man/wifi "" -x; do says 2 "$t"; has "usage: man"; done
+for t in "$(printf 'y%.0s' {1..33})" ../man/wifi "" -x _x "a b" wifi.txt; do says 2 "$t"; has "usage: man"; done
 says 1 empty; has "/sys/man/empty.txt: not a page"
 says 1 nosuch; has "man: no page for 'nosuch'"
 says 1 dir; has "/sys/man/dir.txt: Is a directory"

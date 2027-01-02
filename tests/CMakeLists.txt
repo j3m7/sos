@@ -3312,11 +3312,6 @@ set(UNZIP_BUILT_IN_ONLY                 # as TAR_BUILT_IN_ONLY
     takes_an_entry_for_a_directory_made_on_the_way_only_with_its_identity)
 add_test(NAME unzip_program COMMAND test_unzip_program --except ${UNZIP_BUILT_IN_ONLY})
 
-# src/man/man_topic.c: manual page topics, and the topic a file holds.
-add_executable(test_man_topic test_man_topic.c ${SOS_ROOT}/src/man/man_topic.c)
-target_include_directories(test_man_topic PRIVATE ${SOS_ROOT}/src)
-add_test(NAME man_topic COMMAND test_man_topic)
-
 # man/: the pages are well formed and docs/commands.md is what tools/man-docs.py builds from them.
 add_test(NAME man-docs COMMAND python3 ${SOS_ROOT}/tools/man-docs.py --check)
 
@@ -3415,7 +3410,6 @@ if (TARGET wolfcrypt_host)
         ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/pkg/opensshkey.c ${SOS_ROOT}/src/pkg/bcryptkdf.c
         ${SOS_ROOT}/src/shell/glob.c
         ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c
-        ${SOS_ROOT}/src/man/man_topic.c
         ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
     # Slow by design, and the sanitizers make it ten times slower.
     set_source_files_properties(${SOS_ROOT}/src/pkg/bcryptkdf.c PROPERTIES COMPILE_OPTIONS -O2)

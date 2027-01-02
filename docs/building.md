@@ -483,8 +483,7 @@ They cover (one `tests/test_<name>.c` per suite, about 85 of them):
 - **Shell:** the line and its output (`shell_line`, with the commands faked), line editing and
   its renderer (`lineedit`, `lineedit_render`), words and quoting (`words`), pipes and
   pipe readers (`pipe`), terminal keys (`keys`), character widths (`charwidth`), the terminal
-  filter (`termtext`), the console login (`login`), the pager (`pager`) and `man` topics
-  (`man_topic`).
+  filter (`termtext`), the console login (`login`), and the pager (`pager`).
 - **Editor and messages:** `editor`; `wall`, `chat` and `who` (`chat`).
 - **SSH:** the session ring buffer (`ringbuffer`, against a reference model), detached sessions
   (`ssh_detach`), SFTP (`sftp_fs`), the host key (`hostkey`), and wolfSSH
