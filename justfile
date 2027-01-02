@@ -88,6 +88,7 @@ test-sdk cc="build-cc":
     apps/base/tests/less.sh {{ quote(cc) }}
     apps/base/tests/edit.sh {{ quote(cc) }}
     apps/base/tests/man.sh {{ quote(cc) }}
+    apps/base/tests/watch.sh {{ quote(cc) }}
     apps/tests/make.sh {{ quote(cc) }} irc irc "usage: irc" --help
     apps/tar/tests/test.sh {{ quote(cc) }}
     apps/http/tests/test.sh {{ quote(cc) }}

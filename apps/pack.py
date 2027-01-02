@@ -85,7 +85,7 @@ def recipe(app):
         raise Bad(f"{path}: bad needs")
     if "source-with" in r and ("source" not in r or r["source-with"] == app):
         raise Bad(f"{path}: bad source-with")
-    for kind, most in (("bin", 3), ("lib", 1)):
+    for kind, most in (("bin", 4), ("lib", 1)):
         words = r.get(kind, "").split()
         names = words[::2]
         if len(words) % 2 or len(names) > most or len(set(names)) < len(names):

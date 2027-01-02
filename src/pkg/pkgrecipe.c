@@ -70,7 +70,7 @@ static const char *read_program(pkgrecipe_t *r) {
     size_t at = 0;
     while (next_word(r, RECIPE_BIN, &at, word)) {
         if (r->programs == PKGRECIPE_PROGRAMS)
-            return "bin: more than three programs";
+            return "bin: more than four programs";
         if (strlen(word) >= sizeof(r->program[0]) || !byname_name_ok(word))
             return "bin: not a name that can be typed";
         bool twice = false;
