@@ -1,0 +1,9 @@
+name: make
+version: 1.0.0
+about: make: runs a Makefile's commands for what is out of date
+needs: libc >= 1.0
+board: psram
+bin: make sdk/out/make
+tree: sdk/out/card/licences
+source: apps/make apps/make/README.md=README.md LICENSE src/core/cardpaths.h src/core/log.h src/core/meter.h src/edit/taskscreen_abi.h src/files/files.h src/files/holds.h src/files/openfiles_abi.h src/files/path.c src/files/path.h src/files/samepath.h src/files/untrusted.c src/fs/fs.h src/fs/fs_types.h src/native/abi.h src/net/progconn_abi.h src/shell/byname.h src/shell/holdbuf.h src/shell/keys.h src/shell/lineedit.h src/shell/pipe.h src/shell/script_opts.h src/shell/shell.h src/shell/termtext.h src/shell/words.c src/shell/words.h src/ssh/ssh_limits.h
+source-with: cc

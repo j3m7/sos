@@ -81,7 +81,6 @@
 #if SOS_HAVE_WIREGUARD
 #include "net/wg.h"
 #endif
-#include "make/make.h"
 #include "native/native.h"
 #include "net/netrand.h"
 #include "net/wifi.h"
@@ -656,7 +655,6 @@ int main(void) {
 #if SOS_HAVE_NATIVE
         POLL_MARK(NATIVE);
         native_poll();                  // a native program: loads its file, collects it
-        make_poll();                    // what a stopped `make` left half-written (make/make.h)
 #endif
 #if SOS_HAVE_FILES
         POLL_MARK(CARD_JOB);

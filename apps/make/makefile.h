@@ -16,7 +16,7 @@
 // - `-include file...`: the files `cc -MD` writes, read where the line stands; one that isn't there is passed over.
 //   They may hold only rules without a recipe. A rule that makes one is refused: GNU make would run it and begin anew.
 //
-// Pure C over an arena of its own (HEAP_SHELL, bulk): host tested.
+// Pure C over an arena of its own.
 
 #ifndef SOS_MAKEFILE_H
 #define SOS_MAKEFILE_H
@@ -97,7 +97,7 @@ void mk_free(mk_t *mk);
 bool mk_set(mk_t *mk, const char *assignment);
 // The Makefile's text, with a byte of room after it: cut up in place, and needed until mk_read() is done.
 bool mk_text(mk_t *mk, char *text, size_t len);
-// Reads on for a few lines; *done when all of it is read. After each call the caller looks at mk_wants().
+// Reads on to the next file it wants (mk_wants()), to the end of an included one, or to its own end: *done.
 bool mk_read(mk_t *mk, bool *done);
 // The file an `-include` wants next, or NULL. mk_include() gives its text, as mk_text() has it (NULL: it isn't there);
 // that is needed until mk_from() is NULL again.
@@ -105,12 +105,9 @@ const char *mk_wants(const mk_t *mk);
 bool mk_include(mk_t *mk, char *text, size_t len);
 const char *mk_from(const mk_t *mk);    // the included file being read, or NULL
 const mk_name_t *mk_included(const mk_t *mk);   // all that were named, there or not
-// What has been done so far, in bytes read or written, with a variable or a step through a list as some bytes more:
-// a caller's measure of how much to do in one pass. It wraps.
-unsigned mk_work(const mk_t *mk);
-void mk_worked(mk_t *mk, size_t n);     // the caller's own steps
-#define MK_WORK_NODE 16u                // a step through a list
-#define MK_WORK_STEP (256u * 1024)      // a pass does about this much
+// What one line may make of itself, in bytes read or written, with a step through a list as MK_WORK_NODE more: an error beyond that,
+// and not minutes of work.
+#define MK_WORK_NODE 16u
 #define MK_WORK_LINE (4u * 1024 * 1024) // one line is expanded with at most this
 #define MK_WORK_RULE (12u * 1024 * 1024)    // ... and a rule recorded: each target with each file
 // `text`, a recipe's line at `line`, for `f`, with the variables as they are at the Makefile's end. The

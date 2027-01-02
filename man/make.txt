@@ -95,15 +95,20 @@ RECIPES
     when any command of the pipe does, and a command given a wrong option
     ends the line: nothing after it runs.
 
-    A recipe can't run 'make', ask a question or take the screen.
+    A recipe can't run 'make' or 'sudo', ask a question or take the screen.
 
 WHEN IT STOPS
     At the first line that fails, make stops, says which, and removes the
     target if the recipe had written to it: half a file would look finished
-    the next time. A .PHONY name is left alone. Ctrl-C does the same. A
-    program may take a moment to end then; its file goes when it has, a 'make'
-    started meanwhile waits for that, and the log has a line on it. When the
-    card is changed, make stops and removes nothing.
+    the next time. A .PHONY name is left alone. When the card is changed, make
+    stops and removes nothing.
+
+    Ctrl-C, and the end of your session, stop the line that runs. The prompt is
+    there at once, and make has 5 seconds to remove the target in the
+    background. What it removed is in the log. A 'make' started meanwhile says
+    that it has to wait a second. 'kill' with make's number in 'ps' ends it at
+    once, as a reset does: then half a file may be left, so remove the target
+    yourself.
 
 ROOT
     The lines run with your rights. Root's make, also with sudo, in a

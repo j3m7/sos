@@ -444,6 +444,8 @@ struct shell {
     // A line that a program runs is being started, stepped or ended (shell_program_line_start()), and everything that it
     // does on this shell happens meanwhile, whatever context it has made for itself: it hasn't the console's rights.
     bool program_line;
+    bool program_screen;        // ... and the screen is that program's, or one's around it: nothing is said on it
+    bool program_through;       // ... or its output goes through (shell_through_start()): no such line in such a line
     char *program_says;         // ... and there goes what would be said on the terminal: `program_room` bytes, the first line
     size_t program_room;
     const char *end_why;        // and why, if not the session's end (shell_end_because())
@@ -776,6 +778,7 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
 // terminal: the first line of what the shell says beside its output goes to `says` (`room` bytes, "" when there was nothing).
 const char *shell_program_line_start(shell_t *sh, char *line, size_t size, size_t cap, char *says, size_t room);
 shell_capture_t shell_program_line_feed(shell_t *sh, bool cancel, char **text, size_t *len, bool *failed, const char **why);
+// A program's line whose output isn't kept is shell_through_start()'s, below.
 // What shell_capture_start() answers, this very text, when there was no memory: another try may have some.
 extern const char shell_capture_no_memory[];
 
@@ -1330,6 +1333,22 @@ static inline bool shell_part_asks(const shell_t *sh) {
 static inline unsigned shell_sub_depth(const shell_t *sh) {
     return sh->job.route ? sh->job.route->depth : 0;
 }
+
+// A native program's line whose output isn't kept (native/progrun.h, docs/design/program-lines.md): an inner line of the program's job,
+// with a working directory of its own, where `rm -r` leaves it alone while the line runs (list_cwd_nth()). Under program_line's rule.
+// `line` is refused before any of it runs if a part can't run (shell_sub_check()), in such a line itself, or too deep in scripts: false
+// and *why, which is good until the next one. Else what shell_sub_start() says. Started, stepped and ended only in a step of that job.
+typedef struct shell_through {
+    shell_sub_t sub;
+    struct shell_through *next;         // those that run now
+    const shell_t *owner;
+    char cwd[SHELL_PATH_MAX];           // the line's; while it is stepped the shell's own
+} shell_through_t;
+
+bool shell_through_start(shell_t *sh, shell_through_t *t, const char *line, const char *cwd, shell_sub_result_t *r, const char **why);
+shell_sub_result_t shell_through_step(shell_t *sh, shell_through_t *t, bool cancel);
+// Its shell has gone, and the job with it: no step, only out of the list.
+void shell_through_forget(shell_through_t *t);
 
 // Is this shell the console, locked (shell/login.h)? Nothing of it is shown then, background
 // jobs' notices included. login.c's; a weak default returning false in shell_core.c for builds

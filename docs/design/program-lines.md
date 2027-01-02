@@ -1,7 +1,7 @@
 # A program that runs command lines: design note
 
-Status (2027-01-01): **the call is built** (`src/native/progrun.c`, `shell_program_line_start()` in `src/shell/shell_core.c`). Its first user
-is `watch` as a program. `make` comes later, with what §5 says.
+Status (2027-01-02): **the call is built** (`src/native/progrun.c`, `shell_program_line_start()` and `shell_through_start()` in
+`src/shell/shell_core.c`). Its users are `watch` and, with what §5 says, `make`.
 
 ## 1. What it is
 
@@ -42,7 +42,7 @@ Rules 2 to 5 protect. The screen (6) limits where such a line can come from at a
    (`shell_t.program_line`). Everything that a line does on its shell happens inside two functions, which set that and take it
    back, so no context that a script or a part of `a; b` makes for itself can miss it.
 5. **No question and no full screen.** The line ends and the program hears why. So nothing permanent can be confirmed.
-6. **Only while the program's own full screen is open,** asked anew for each line. That leaves out cron, `ssh <board> <command>`, scripts,
+6. **A line whose output is kept, only while the program's own full screen is open,** asked anew for each line. That leaves out cron, `ssh <board> <command>`, scripts,
    the background, and a program inside such a line: a second level can't be reached. A program that reads a pipe may have a screen, but its
    shell's line is taken: `-EBUSY`.
 7. **One line at a time,** 256 bytes at most, without control characters, its output 16 KB at most. A line that gives more is ended there.
@@ -65,7 +65,28 @@ the line is ended with it.
 **Memory:** the kept output and about 1.8 KB for the line are in PSRAM. SRAM is used when that is full, never the heap's reserve. A program in the
 line needs a place and about 10 KB of SRAM of its own.
 
-## 5. For `make`
+## 5. Lines whose output goes through
 
-It needs the line's output where its own goes, without a screen: a flag in `sos_run_t`, with `shell_sub_start()` behind it, and a counted
-depth in place of rule 6. Until then any flag is refused.
+For `make`. With `SOS_RUN_THROUGH` in `sos_run_t.flags` nothing is kept: the line's output goes where the program's own goes, and its messages where
+the program's go. The line is an inner line of the program's job, as a script's are (`shell_sub_start()`).
+
+- **Without a screen, and anywhere:** at the prompt, in a script, a pipe, the background, cron and `ssh <board> <command>`. With a full screen open the
+  answer is `-EBUSY`.
+- **Rules 1 to 5, 7 and 8 hold as they are.** In place of rule 6: such a line can't be in such a line (`-EPERM`), so a recipe can't run `make`. It can
+  be in one that is kept (`watch make`), and counts as one more script that runs scripts, of which there are four at most.
+- **What the program printed is out before the line starts,** so both come in order.
+- **Its directory is the one the program was started in,** for each line anew. `rm -r` and `mv` leave it alone while the line runs.
+- **It is started, stepped and ended only in the step of the program's job.** `CLOSE` of one that runs is `-EBUSY`, and so are a question and a
+  screen of the program's meanwhile. Should the program be gone while the job has no step (Ctrl-Z, then `kill`), the job ends the line in its next one.
+- **The job looks at it every second at least,** also while the line waits longer, as `sleep 3600` does: `kill` and the program's own end are noticed.
+
+**Ctrl-C and the end of the session** end the line, and the program hears `SOS_RUN_STOPPED`. It isn't ended with it, as others are: it has 5 seconds to
+clean up, without its shell. It can use its files and the log; what it prints is dropped, its input is at its end, and another line is `-ENOTTY`. The prompt is there at once.
+Until the program has gone its user can't start another one that runs lines: a second `make` would take the half-written file for a finished one. A program
+that has run no such line yet has nothing to clean up and is ended at once. So is any by `kill` with its own number; `kill %<n>` ends the job, as Ctrl-C does.
+
+## 6. The log
+
+`SOS_CALL_LOG` (53) is for every program, marked or not. An entry is `<user>'s <program>: <text>`. The user is SOS's word and comes
+first, a long text goes on in a line that begins the same, and a control character is a `?`, so an entry can't pass for another's. Root's programs write where root's changes are, in their form (`<program>: <text>, by <who>`), each program about 100 entries
+and then one every four minutes. All other users' programs together have as many, so starting one again is no way around it.

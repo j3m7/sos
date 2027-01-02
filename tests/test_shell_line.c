@@ -35,7 +35,6 @@
 #include "test.h"
 #include "core/loopwake.h"
 #include "vt_model.h"
-#include "make/make.h"
 #include "script_fake_fs.h"
 #include "stub_glob_fs.h"
 #include "files/glob_fs.h"
@@ -1177,60 +1176,71 @@ static void bn_reset(void) {
     memset(bn_ran, 0, sizeof(bn_ran));
 }
 
-// ff_fs's files, as `make` asks for them.
-static bool mk_mount(shell_t *s) {
-    (void)s;
-    return true;
-}
-static const void *mk_who(const shell_t *s) {
-    return s;
-}
-static bool mk_resolve(const char *cwd, const char *name, char *path, size_t size) {
-    snprintf(path, size, "%s%s%s", *name == '/' ? "" : cwd, *name == '/' || cwd[1] == '\0' ? "" : "/", name);
-    if (*name != '/' && cwd[1] == '\0')
-        snprintf(path, size, "/%s", name);
-    return true;
-}
-static const char *mk_look(const void *who, const char *path, make_stat_t *st) {
-    (void)who;
-    const ffile_t *f = ff_find(path);
-    *st = (make_stat_t){0};
-    if (f)
-        *st = (make_stat_t){.exists = true, .is_file = true, .ino = f->id.ino, .size = f->len, .mtime = {f->id.mtime, f->id.mtime_nsec}};
-    return NULL;
-}
-static const char *mk_load(const void *who, const char *path, size_t max, char **text, size_t *len) {
-    (void)who, (void)max;
-    const ffile_t *f = ff_find(path);
-    if (!f)
-        return "no such file";
-    *text = heap_alloc(HEAP_SHELL, f->len + 1);
-    if (!*text)
-        return "not enough memory";
-    memcpy(*text, f->text, f->len);
-    *len = f->len;
-    return NULL;
-}
-static make_rm_t mk_remove(const void *who, const char *path, const char **why) {
-    (void)who, (void)path;
-    *why = "no";
-    return MAKE_KEPT;
-}
-static bool mk_now(fs_time_t *t) {
-    *t = fs_time_s(1000000);
-    return true;
-}
-static bool mk_stopping(void) {
+// `through [-k] <line>`: a program whose line goes through (native/run_host.c), and with -k a second one after it, "say second". It says how it ended.
+typedef struct {
+    shell_through_t line;
+    bool runs, second, last;
+    char text[SHELL_LINE_MAX + 1], cwd[SHELL_PATH_MAX];
+} through_t;
+
+static bool through_over(shell_t *sh, through_t *t, shell_sub_result_t r) {
+    static const char *const how[] = {[SHELL_SUB_FAILED] = "failed", [SHELL_SUB_ASKED] = "asks", [SHELL_SUB_SCREEN] = "screen"};
+    CHECK(r != SHELL_SUB_WAITS);
+    t->runs = r == SHELL_SUB_RUNS;
+    if (t->runs)
+        return true;
+    if (r != SHELL_SUB_DONE) {
+        shell_eprintf(sh, "through: %s\n", how[r]);
+        shell_job_failed(sh);
+    } else if (t->second && !t->last) {
+        t->last = true;
+        snprintf(t->text, sizeof(t->text), "say second");
+        return true;
+    }
+    heap_release(HEAP_SHELL, t);
     return false;
 }
-static void mk_note(const char *path, const char *why) {
-    (void)path, (void)why;
+
+static bool through_step(shell_t *sh, void *arg, bool cancel) {
+    through_t *t = arg;
+    const bool line = sh->program_line, screen = sh->program_screen, inside = sh->program_through;
+    if (cancel) {
+        if (t->runs)
+            shell_through_step(sh, &t->line, true);
+        CHECK(sh->program_line == line && sh->program_screen == screen && sh->program_through == inside);
+        heap_release(HEAP_SHELL, t);
+        return false;
+    }
+    shell_sub_result_t r;
+    const char *why;
+    if (t->runs) {
+        r = shell_through_step(sh, &t->line, false);
+        CHECK(sh->program_line == line && sh->program_screen == screen && sh->program_through == inside);
+        return through_over(sh, t, r);
+    }
+    if (!shell_through_start(sh, &t->line, t->text, t->cwd, &r, &why)) {
+        shell_eprintf(sh, "through: %s\n", why);
+        r = SHELL_SUB_FAILED;
+    }
+    CHECK(sh->program_line == line && sh->program_screen == screen && sh->program_through == inside);
+    return through_over(sh, t, r);
 }
-static uint32_t mk_card(void) {
-    return 1;
+
+static void through_command(shell_t *sh, int argc, char **argv) {
+    through_t *t = heap_zalloc(HEAP_SHELL, sizeof(*t));
+    if (!t)
+        return;
+    int i = 1;
+    if (i < argc && !strcmp(argv[i], "-k")) {
+        t->second = true;
+        i++;
+    }
+    size_t n = 0;
+    for (; i < argc && n < sizeof(t->text); i++)
+        n += (size_t)snprintf(t->text + n, sizeof(t->text) - n, "%s%s", n ? " " : "", argv[i]);
+    snprintf(t->cwd, sizeof(t->cwd), "%s", sh->cwd);
+    shell_run_job(sh, through_step, t);
 }
-static const make_fs_t mk_fs = {mk_card, mk_mount, mk_who, mk_resolve, mk_look, mk_load, mk_remove, mk_now,
-                                mk_stopping, shell_now_us, mk_note};
 
 static int fake_held = -1;             // heldq: shell_output_held() when it ran
 static int fake_attaches;              // attach went on (shell_jobs_warn() let it)
@@ -1362,8 +1372,8 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
             fake_attaches++;
         return true;
     }
-    if (!strcmp(argv[0], "make")) {         // the real command (src/make/make.c), on ff_fs's files
-        make_command(sh, argc, argv, &mk_fs);
+    if (!strcmp(argv[0], "through")) {
+        through_command(sh, argc, argv);
         return true;
     }
     if (!strcmp(argv[0], "sh")) {           // the real command (src/shell/script.c), on ff_fs
@@ -1743,7 +1753,7 @@ static const shell_cmd_t t_readers[] = {      // commands that read a pipe (SHEL
 static void flat_run(shell_t *s, char *args) { (void)s, (void)args; }     // shell_execute() runs it
 static const shell_cmd_t t_script[] = {
     {"sudo", NULL, sudo_command, NULL, SHELL_PREFIX | SHELL_SCREEN | SHELL_HIDDEN},
-    H("sh"), H("make"), H("say"), H("who"), H("fails"), H("wrong"), H("both"), H("bothjob"), H("bothask"), H("ask"), H("askdeny"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
+    H("sh"), H("through"), H("say"), H("who"), H("fails"), H("wrong"), H("both"), H("bothjob"), H("bothask"), H("ask"), H("askdeny"), H("askhere"), H("asksecret"), H("job"), H("jobnow"), H("raw"),
     H("quiet"), H("chdir"), H("pwdx"), H("msgroom"), H("needadmin"), H("needconsole"), H("probe"), H("ctl"), H("src"),
     {"flat", flat_run, NULL, NULL, SHELL_HIDDEN},
     {"jobg", NULL, NULL, NULL, SHELL_HIDDEN | SHELL_GLOB},
@@ -14985,73 +14995,172 @@ TEST(a_script_output_goes_where_sh_output_goes) {
     shell_end(&sh);
 }
 
-// `make` (src/make/make.c) in the real shell: its recipes' lines are the shell's.
-TEST(make_runs_its_recipes_lines) {
+// A program's line whose output goes through: to where the program's goes, in a directory of its own, once for each line.
+TEST(a_programs_line_goes_through) {
+    const shell_t *owner;
     start(&io_plain);
     ff_reset();
-    ff_put("/Makefile", "all: one two\n\tsay all\none:\n\t@job\ntwo:\n\tsay a b | grep a\n\tchdir /docs\n\tpwdx\n"
-                        ".PHONY: all one two bad slow in\nbad:\n\t-fails\n\tfails\n\tsay no\nslow:\n\tjob\n"
-                        "in:\n\tsh y.sh\n");
-    job_steps = 2;
-    type("make\r");
-    idle(40);
-    CHECK_HAS("make\nstep 1\nstep 2\nsay a b | grep a\n<say a b>\nchdir /docs\npwdx\ncwd /\nsay all\n<say all>\nsos> ");
-    CHECK(!strcmp(sh.cwd, "/"));
+    type("through say hello\r");
+    idle(3);
+    CHECK_HAS("through say hello\n<say hello>\nsos> ");
     clear_out();
-    type("make bad\r");
+    type("through -k 'chdir /docs; pwdx'\r");
+    idle(5);
+    CHECK_HAS("cwd /docs\n<say second>\n");
+    CHECK(!strcmp(sh.cwd, "/"));                    // the shell hasn't moved
+    clear_out();
+    type("through -k 'chdir /docs'\r");            // ... nor the next line
+    idle(5);
+    CHECK_HAS("<say second>\n");
+    // Steps, a pipe in the line, and one around it; a file.
+    clear_out();
+    job_steps = 2;
+    type("through 'job; say a b | grep a'\r");
     idle(20);
-    CHECK_HAS("bad: failed, ignored\n");
-    CHECK_HAS("bad: failed; stopped\n");
-    CHECK_LACKS("<say no>");
-    // Its output, and its recipes', into a file; not what it has to say.
+    CHECK_HAS("step 1\nstep 2\n<say a b>\n");
+    clear_out();
+    type("through 'say a; say b' | grep b\r");
+    idle(20);
+    CHECK_HAS("<say b>\n");
+    CHECK_LACKS("<say a>");
     clear_out();
     tee_card[0] = '\0';
-    type("make bad > out.txt\r");
+    type("through 'say a; fails' > out.txt\r");       // its messages are the terminal's
     idle(20);
-    CHECK(!strcmp(tee_card, "fails\nfails\n"));
-    CHECK_HAS("bad: failed; stopped\n");
-    // A recipe whose file can't be written stops make.
-    ff_put("/w.mk", "all:\n\tsrc 900 > /f\n\tsay second\n");
-    for (tee_fail_t how = 0; how < TEE_OK; how++) {
-        clear_out();
-        tee_fails(how);
-        type("make -f w.mk\r");
-        idle(20);
-        CHECK_HAS(tee_says[how]);
-        CHECK_HAS("failed; stopped\n");
-        CHECK_LACKS("<say second>");
-    }
-    tee_fails(TEE_OK);
-    // From a script; and a recipe's script that comes back to make.
+    CHECK(!strcmp(tee_card, "<say a>\n"));
+    CHECK_HAS("fails: no\n");
+    CHECK_HAS("through: failed\n");
+    // A line goes by its last part; what can't run is refused before any of it does.
     clear_out();
-    ff_put("/x.sh", "make one\nmake in\nsay no\n");
-    ff_put("/y.sh", "make one\n");
+    type("through 'fails; say on'\r");
+    idle(5);
+    CHECK_HAS("fails: no\n<say on>\nsos> ");
+    static const struct { const char *line, *says; } bad[] = {
+        {"say no; nosuch", "nosuch"}, {"say no; job &", "only at the prompt"}, {"say no; fg", "only at the prompt"}, {"say no; sudo who", "sudo"},
+        {"ask", "through: asks"}, {"raw", "through: screen"}, {"through say no", "can't have a program run another"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
+        char line[96];
+        snprintf(line, sizeof(line), "through '%s'\r", bad[i].line);
+        clear_out();
+        type_n(line, strlen(line));
+        idle(10);
+        CHECK_HAS(bad[i].says);
+        CHECK_LACKS("<say no>");
+        CHECK(!sh.ask.fn && !shell_raw_mode(&sh) && !shell_busy(&sh));
+    }
+    // From a script, and with a script that comes back to one.
+    clear_out();
+    ff_put("/x.sh", "through job\nthrough sh y.sh\nsay no\n");
+    ff_put("/y.sh", "through say deep\n");
     type("sh x.sh\r");
     idle(40);
-    CHECK_HAS("step 1\nstep 2\nsh y.sh\nmake: a recipe can't run make\n");
-    CHECK_HAS("sh: x.sh:2: make failed; stopped\n");
+    CHECK_HAS("step 1\nstep 2\n");
+    CHECK_HAS("can't have a program run another");
     CHECK_LACKS("<say no>");
-    // Ctrl-C ends the line, then make.
+    CHECK_LACKS("<say deep>");
+    // Too deep: as scripts that run scripts.
+    clear_out();
+    ff_put("/d1.sh", "sh d2.sh\n");
+    ff_put("/d2.sh", "sh d3.sh\n");
+    ff_put("/d3.sh", "sh d4.sh\n");
+    ff_put("/d4.sh", "through say deep\n");
+    type("sh d1.sh\r");
+    idle(40);
+    CHECK_HAS("too many scripts running scripts");
+    CHECK_LACKS("<say deep>");
+    // Ctrl-C.
     clear_out();
     job_steps = 1000;
-    type("make slow\r");
+    type("through 'chdir /docs; job'\r");
     idle(10);
+    CHECK(list_cwd_nth(0, &owner) && owner == &sh);
     type("\x03");
     idle(3);
-    CHECK_HAS("slow: stopped (Ctrl-C)\n");
-    const shell_t *owner;
-    CHECK(make_cwd_nth(0, &owner) == NULL);
-    CHECK(!shell_busy(&sh));
-    // In the background, while the prompt goes on.
+    CHECK(list_cwd_nth(0, &owner) == NULL && !shell_busy(&sh) && !strcmp(sh.cwd, "/"));
+    // In the background, while the prompt goes on; rm knows its directory, which is its own.
     clear_out();
-    job_steps = 4;
-    type("make one &\r");
-    idle(2);
-    CHECK(make_cwd_nth(0, &owner) && owner == &sh);
-    type("say here\r");
-    CHECK_HAS("<say here>");
+    job_steps = 8;
+    type("through 'chdir /docs; job' &\r");
+    idle(3);
+    const char *at = list_cwd_nth(0, &owner);
+    CHECK(at && !strcmp(at, "/docs") && owner == &sh);
+    type("pwdx\r");
+    CHECK_HAS("cwd /\n");
     idle(40);
-    CHECK(make_cwd_nth(0, &owner) == NULL);
+    CHECK(list_cwd_nth(0, &owner) == NULL);
+    shell_end(&sh);
+}
+
+// Root at the serial console: a program's line has root's rights, and never that console's, in whatever shape.
+TEST(a_line_that_goes_through_hasnt_the_consoles_rights) {
+    start(&io_admin);
+    ff_reset();
+    ff_put("/s", "needconsole\n");
+    static const char *const lines[] = {"needconsole", "quiet; needconsole", "fails || needconsole", "quiet; consolecmd", "sh /s",
+                                        "needconsole | head 3"};
+    for (size_t i = 0; i < sizeof(lines) / sizeof(*lines); i++) {
+        char line[96];
+        snprintf(line, sizeof(line), "through '%s'\r", lines[i]);
+        clear_out();
+        type_n(line, strlen(line));
+        idle(10);
+        CHECK_HAS("only on the serial console");
+        CHECK_LACKS("<consolecmd>");
+        CHECK(shell_is_console(&sh) && shell_rights(&sh) == (SHELL_ROOT | SHELL_CONSOLE));
+    }
+    clear_out();
+    type("through 'needadmin; say root'\r");
+    idle(5);
+    CHECK_HAS("<say root>");
+    CHECK_LACKS("needs root");
+    shell_end(&sh);
+}
+
+// Within the minute that the password is remembered: no such line runs as root, asks, or begins the minute again. Under sudo it is root's.
+TEST(a_line_that_goes_through_cant_sudo) {
+    static const char *const card[] = {"/sudo", NULL};
+    static const char *const lines[] = {"sudo who", "\\\"sudo\\\" who", "who; sudo who", "fails || sudo who", "who | sudo who", "sud* who", "sh /s"};
+    start_remembered();
+    ff_reset();
+    ff_write("/s", "sudo who\n", 9, false);
+    stub_glob_fs_set(card);
+    const uint64_t until = sh.sudo_until_us;
+    const int begun = sc_begun;
+    CHECK(until);
+    for (size_t i = 0; i < sizeof(lines) / sizeof(*lines); i++) {
+        char line[96];
+        snprintf(line, sizeof(line), "through \"%s\"\r", lines[i]);
+        memset(acted, 0, sizeof(acted));
+        fake_now_us += 1000;
+        clear_out();
+        type_n(line, strlen(line));
+        idle(10);
+        CHECK(!strchr(acted, 'r'));
+        CHECK_LACKS("who: root");
+        CHECK(!sh.root_line && !sh.ask.fn && !shell_any_elevated(&sh));
+        CHECK(sh.sudo_until_us == until && sc_begun == begun);
+    }
+    stub_glob_fs_set(NULL);
+    clear_out();
+    type("sudo through who\r");
+    idle(10);
+    CHECK_HAS("who: root 0");
+    CHECK_ALICES();
+    shell_end(&sh);
+}
+
+// `watch 'through ...'`: what its line gives, and what is said of it, is the watching program's, and the screen hears nothing.
+TEST(a_line_goes_through_inside_a_captured_one) {
+    start(&io_plain);
+    type("raw\r");
+    clear_out();
+    CHECK_EQ(program_line("through 'say in; fails'"), SHELL_CAPTURE_DONE);
+    CHECK(strstr(pl_text, "<say in>\n") && strstr(pl_text, "fails: no\n") && strstr(pl_text, "through: failed\n"));
+    CHECK_EQ(program_line("through 'say in | nofilter'"), SHELL_CAPTURE_DONE);
+    CHECK(strstr(pl_text, "nofilter") && !strstr(pl_text, "<say in>"));
+    CHECK_OUT("");
+    type("\x11");
     shell_end(&sh);
 }
 
@@ -17689,7 +17798,10 @@ TEST_MAIN(
     RUN(ctrl_c_and_kill_stop_a_script_at_its_line);
     RUN(a_question_or_the_screen_stops_a_script);
     RUN(a_script_output_goes_where_sh_output_goes);
-    RUN(make_runs_its_recipes_lines);
+    RUN(a_programs_line_goes_through);
+    RUN(a_line_that_goes_through_hasnt_the_consoles_rights);
+    RUN(a_line_that_goes_through_cant_sudo);
+    RUN(a_line_goes_through_inside_a_captured_one);
     RUN(a_script_has_its_own_working_directory);
     RUN(a_message_during_a_script_line_is_the_terminal_s);
     RUN(a_failed_line_does_not_fail_the_next_job);

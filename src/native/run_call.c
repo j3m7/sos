@@ -186,6 +186,15 @@ native_look_t native_look(const box_mem_t *mem, uint32_t number, const uint32_t 
         l.in[0] = (native_part_t){ a[0], a[1] };
         l.req.len = a[1];
         return l;
+    case SOS_CALL_LOG:
+        if (!a[1] || a[1] > SOS_LOG_TEXT)
+            return answer(-SOS_EINVAL);
+        if (!box_may(mem, a[0], a[1], false))
+            return answer(-SOS_EFAULT);
+        l = by_number(number, 0, 0);
+        l.in[0] = (native_part_t){ a[0], a[1] };
+        l.req.len = a[1];
+        return l;
     case SOS_CALL_START_TLS:            // the other words are kept for a later version: 0 until then
         return a[1] || a[2] ? answer(-SOS_EINVAL) : by_number(number, a[0], 0);
     case SOS_CALL_RUN_INFO:

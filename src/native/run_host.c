@@ -49,6 +49,7 @@
 #include "shell/script_opts.h"
 #include "shell/script_rights.h"
 #include "shell/progline.h"
+#include "shell/record.h"
 #include "shell/termtext.h"
 #include "time/timesync.h"
 
@@ -58,6 +59,8 @@
 #define LOAD_ROOM (8 * 1024u)           // read at once, if the SRAM has it to spare: a start is about a sixth shorter than with 4 KB
 #define LOAD_LEAVES HEAP_RESERVE        // ... so much then stays free beyond what is kept for SSH and TLS
 #define CLEAR_STEP (16 * 1024u)         // of the code region between two looks at the clock
+#define CLEAN_US 5000000u               // a program that runs lines has this long to clean up after Ctrl-C
+#define THROUGH_LOOK_US 1000000u        // while its line waits, its job still looks at it so often
 #define STOP_OUTPUT_US 1000000u         // what it printed has this long to go out after `kill`
 
 // All core 0 knows of one program.
@@ -116,6 +119,8 @@ typedef struct {
     bool serving;
     uint64_t served_us, served_from;    // core 0's work on its calls until now; since when on this one (0: on none)
     progrun_t *run;                     // the command line it runs; NULL until its first
+    uint64_t cleans_until;              // Ctrl-C came while it ran lines that go through: it may clean up so long. 0: not so
+    log_spare_t log_spare;              // what it may still say in the log
     bool runs_lines;                    // it may: its own file's mark (SOS_NOTE_RUNS_LINES)
     progconn_t *conns;                  // the program's connections; NULL until its first (docs/design/program-net.md §2)
     uint32_t noted_path;                // a hash of the protected path that was recorded (notes_change())
@@ -212,13 +217,41 @@ static void input_answer(shell_t *sh, char *answer, void *arg);
 
 static void note_memory(const prog_t *p);
 
-// Before its record goes, or its shell.
+static bool line_goes_through(const prog_t *p) {
+    return p->run && p->run->sh && p->run->through;
+}
+
+// Before its record goes, or its shell. Of a line that goes through only in its job's step, or when that has ended.
 static void line_ends(prog_t *p) {
     progrun_end(p->run);
 }
 
+// Lines that go through and whose program has gone, while their job has no step: it is stopped (Ctrl-Z), or its output has no room.
+// The job ends them in its next one, or as it is cancelled.
+static progrun_t *left_lines;
+
+static void line_left(prog_t *p) {
+    p->run->job = job_of(p);
+    p->run->next = left_lines;
+    left_lines = p->run;
+}
+
+static void end_left_line(const void *job) {
+    for (progrun_t **at = &left_lines; *at; at = &(*at)->next)
+        if ((*at)->job == job) {
+            progrun_t *r = *at;
+            *at = r->next;
+            r->in_step = true;
+            progrun_free(r);
+            return;
+        }
+}
+
 static void finish(prog_t *p) {
-    progrun_free(p->run);
+    if (line_goes_through(p) && !p->run->in_step)
+        line_left(p);
+    else
+        progrun_free(p->run);
     p->run = NULL;
     file_done(p);
     if (p->asking && p->owner)          // every way here ends the question first: a guard
@@ -234,7 +267,7 @@ static void finish(prog_t *p) {
     p->task = NULL;
     p->aside = NULL;
     p->stop_elsewhere = false;
-    p->stop_free_at = 0;
+    p->stop_free_at = p->cleans_until = 0;
     core1_place_give(p->place);         // its memory, and core 1 when it was the last
     p->place = NULL;
 }
@@ -293,6 +326,20 @@ static void leaves_line(prog_t *p) {
     if (p->owner)
         progline_clear(&p->progress, p->owner);
     p->owner = NULL;
+}
+
+// The same by its person: Ctrl-C, or the end of the session. Has it run lines that go through, it may clean up first.
+static void leaves_stopped(prog_t *p) {
+    const bool cleans = p->run && p->run->ran_through && runs(p) && !stopping(p);
+    if (cleans) {
+        shell_by_as(p->owner, p->starter_uid, p->run->by, sizeof p->run->by);
+        progrun_stopped(p->run);
+        p->cleans_until = time_us_64() + CLEAN_US;
+        loop_due(p->cleans_until);
+    }
+    leaves_line(p);
+    if (!cleans)
+        stop(p);
 }
 
 static void native_row(void *of, core1_row_t *r) {
@@ -559,8 +606,7 @@ static const char *no_memory(size_t arena, bool apart) {
 }
 
 // A program of root's is about to change `path`: recorded as a command's change is (files_note_change()), the first protected
-// path and then once that there are more. What SOS removes at its end (an unfinished file) was recorded as it was made: so this
-// writes nothing when the line has gone and there is no owner to name.
+// path and then once that there are more. What SOS removes at its end (an unfinished file) was recorded as it was made.
 static void notes_change(void *of, const char *path) {
     prog_t *p = of;
     if (p->noted > 1 || !path_is_protected(path))
@@ -573,7 +619,10 @@ static void notes_change(void *of, const char *path) {
     const char *more = p->noted++ ? "more protected paths: " : "";
     p->noted_path = h;
     // As root: this is no step of its line's job, whose rights shell_log_change() would go by.
-    shell_log_change_as(p->owner, SHELL_UID_ROOT, "native: %.60s: asks to change %s%.100s", p->desc, more, path);
+    if (p->owner || !p->run)
+        shell_log_change_as(p->owner, SHELL_UID_ROOT, "native: %.60s: asks to change %s%.100s", p->desc, more, path);
+    else                                // it cleans up
+        record_change(p->run->by, "native: %.60s: asks to change %s%.60s", p->desc, more, path);
 }
 
 // The calls say only EBUSY of it: whose directory it is isn't every program's to know. A program of root's isn't held up by what
@@ -614,6 +663,9 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     uint32_t align, code = why ? 0 : load_code(is.head, is.more, fs_size(&p->file), &align), libs = 0;
     const uint32_t size = why ? 0 : own_size(p, &is, code);
     const bool runs_lines = !why && load_runs_lines(is.more);
+    for (const prog_t *o = progs; runs_lines && !why && o < progs + PROGS; o++)
+        if (o->task && o->cleans_until && o->starter_uid == shell_uid(sh))     // what it is about to remove would look finished
+            why = "the one that was stopped is still cleaning up: try again in a second";
     if (code) {                         // first: what is left is the arena's
         codecopy_counts();
         why = codeload_begin(&p->load, &p->has[0], &p->file, path, &is, code, align, false, cred);
@@ -662,6 +714,8 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
         p->piece = p->piece_done = p->cleared = 0;
         p->load_error[0] = p->cut_why[0] = p->close_error[0] = '\0';
         p->runs_lines = runs_lines;
+        p->cleans_until = 0;
+        memset(&p->log_spare, 0, sizeof p->log_spare);
         p->left = 0;
         p->progress = (progline_t){ 0 };
         p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = p->input = false;
@@ -849,6 +903,7 @@ static const char *call_name(prog_t *p) {
         [SOS_CALL_SCREEN_CLOSE] = "screen close", [SOS_CALL_CONNECT] = "connect", [SOS_CALL_START_TLS] = "start tls",
         [SOS_CALL_CONN_INFO] = "conn info", [SOS_CALL_POLL] = "poll", [SOS_CALL_SECRET_SEND] = "secret send",
         [SOS_CALL_RANDOM] = "random", [SOS_CALL_RANDOM_KEY] = "random key",
+        [SOS_CALL_RUN] = "run", [SOS_CALL_RUN_INFO] = "run info", [SOS_CALL_LOG] = "log",
     };
     if (p->req.number == SOS_CALL_READ && p->req.arg[0] == 0)
         return "input";
@@ -948,6 +1003,8 @@ static void serve_screen(prog_t *p) {
         answered(p, -SOS_EINVAL, 0);
     else if (!p->owner)
         answered(p, -SOS_ENOTTY, 0);
+    else if (line_goes_through(p))      // its output would be under the screen
+        answered(p, -SOS_EBUSY, 0);
 }
 
 static int32_t open_secret(void *of, const char *name, const char *host, uint16_t port, char out[PROGCONN_SECRET]) {
@@ -996,14 +1053,21 @@ static bool serve_conns(prog_t *p) {
     return true;
 }
 
-// A command line (progrun.h). It starts in the step of the shell's job that the program's screen is: run_beside().
+// A command line (progrun.h). It starts in the step of the shell's job that the program's screen is: run_beside(); one that goes through
+// in the step of its own: through_step().
 static bool asks_run(const prog_t *p) {
     return p->serving && p->req.number == SOS_CALL_RUN;
+}
+
+static bool asks_through(const prog_t *p) {
+    return asks_run(p) && progrun_wants_through(p->aside->data, p->req.len);
 }
 
 static void serve_run(prog_t *p) {
     if (!p->runs_lines)
         answered(p, -SOS_EACCES, 0);
+    else if (p->owner && asks_through(p))
+        taskscreen_is_open(job_of(p)) ? answered(p, -SOS_EBUSY, 0) : loop_due_now();
     else if (!p->owner || !taskscreen_is_open(job_of(p)))
         answered(p, -SOS_ENOTTY, 0);
     else if (p->piped)                  // the shell's line has the commands before it
@@ -1029,6 +1093,8 @@ static bool serve_line(prog_t *p) {
         is = progrun_read(p->run, p->req.arg[1], p->aside->data, &len);
     } else if (!p->run || !p->run->open) {
         is = -SOS_EBADF;
+    } else if (line_goes_through(p)) {
+        is = -SOS_EBUSY;                // it ends by itself, or with the program
     } else {
         line_ends(p);
         p->run->open = false;
@@ -1036,6 +1102,36 @@ static bool serve_line(prog_t *p) {
     }
     answered(p, is, len);
     return true;
+}
+
+#define LEFT_PIECE 80                   // what LOG_LINE_MAX leaves beside the time and the words
+
+// Its entry in the log (SOS_CALL_LOG). Root's programs speak where root's changes are; what another user's says can't look like one.
+static void serve_log(prog_t *p) {
+    static log_spare_t users;           // one limit for all users: a program that is started again and again is no way around it
+    const bool root = shell_user_is_root(p->starter_uid);
+    const char *name = short_name(p);
+    char raw[SOS_LOG_TEXT + 1], text[SOS_LOG_TEXT + 1];
+    unsigned left_out;
+    memcpy(raw, p->aside->data, p->req.len);       // at most SOS_LOG_TEXT (run_call.c)
+    raw[p->req.len] = '\0';
+    termtext_line(text, sizeof text, raw);
+    const bool may = log_spare_take(root ? &p->log_spare : &users, time_us_64(), &left_out);
+    if (left_out && may)
+        log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "programs: %u entries were left out before this", left_out);
+    else if (left_out)
+        log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "%s's %.24s: many entries: most are left out here from now on", p->starter_name, name);
+    if (may && root && p->owner)
+        shell_log_change_as(p->owner, p->starter_uid, "%.24s: %s", name, text);
+    else if (may && root)
+        record_change(p->run ? p->run->by : p->starter_name, "%.24s: %s", name, text);
+    // Whose it is comes first, where a long text can't push it out of the line; and that goes on in the next.
+    for (const char *s = text; may && !root && (*s || s == text); s += strnlen(s, LEFT_PIECE)) {
+        log_msg(SOS_LOG_USER | SOS_LOG_NOTICE, "%s's %.24s: %s%.*s", p->starter_name, name, s == text ? "" : "...", LEFT_PIECE, s);
+        if (!*s)
+            break;
+    }
+    answered(p, may ? 0 : -SOS_EAGAIN, 0);
 }
 
 static void conns_end(prog_t *p) {
@@ -1053,8 +1149,10 @@ static bool serve_own(prog_t *p) {
     case SOS_CALL_READ:
         if (!reads_input(p))
             return false;
-        if (!p->piped && taskscreen_is_open(job_of(p)))
-            answered(p, -SOS_EBUSY, 0);    // its question would be under the screen
+        if (!p->owner)
+            answered(p, 0, 0);             // it cleans up: nobody is there
+        else if (line_goes_through(p) || (!p->piped && taskscreen_is_open(job_of(p))))
+            answered(p, -SOS_EBUSY, 0);    // its question would be between the line's words, or under the screen
         else if (!p->req.arg[1])
             answered(p, 0, 0);
         else if (!from_line(p))
@@ -1080,6 +1178,9 @@ static bool serve_own(prog_t *p) {
         return true;
     case SOS_CALL_RUN:
         serve_run(p);
+        return true;
+    case SOS_CALL_LOG:
+        serve_log(p);
         return true;
     case SOS_CALL_GETCWD: {
         uint32_t n = (uint32_t)strlen(p->calls->paths->cwd) + 1;
@@ -1119,8 +1220,11 @@ static void serve_now(prog_t *p) {
         if (serve_own(p))
             return;
     }
-    if (reads_input(p))
+    if (reads_input(p)) {
+        if (!p->owner)
+            answered(p, 0, 0);          // (it waited when its person left)
         return;
+    }
     if (asks_screen(p)) {
         serve_screen(p);
         return;
@@ -1129,8 +1233,11 @@ static void serve_now(prog_t *p) {
         serve_run(p);
         return;
     }
-    if (shows_progress(p))              // job_step()'s, which may not come for a while: the terminal has no room
+    if (shows_progress(p)) {            // job_step()'s, which may not come for a while: the terminal has no room
+        if (!p->owner)
+            answered(p, -SOS_ENOTTY, 0);
         return;
+    }
     if (serve_conns(p))
         return;
     openfiles_ans_t ans;
@@ -1188,7 +1295,6 @@ static void say_files(prog_t *p, shell_t *sh) {
     }
 }
 
-#define LEFT_PIECE 80                   // what LOG_LINE_MAX leaves beside the time and the words
 
 // The end without the shell's job: what report() would have said of its files goes to the log.
 static void finish_unseen(prog_t *p) {
@@ -1212,8 +1318,7 @@ static void poll_task(prog_t *p) {
     // Its question went away with the shell's line or session: nobody will answer.
     if (p->asking && p->owner && !shell_question_pending_by(p->owner, input_answer, job_of(p))) {
         p->asking = false;
-        leaves_line(p);
-        stop(p);
+        leaves_stopped(p);
     }
     if (runs(p)) {
         if (p->file_open && !stopping(p)) {
@@ -1231,6 +1336,12 @@ static void poll_task(prog_t *p) {
 #endif
         }
         serve_if_asked(p);
+        if (p->cleans_until && !stopping(p)) {
+            if (time_us_64() >= p->cleans_until)
+                stop(p);
+            else
+                loop_due(p->cleans_until);
+        }
         if (!p->owner) {
             p->task->tail = p->task->head;    // nobody to show it to
             core1_place_news(p->place);
@@ -1559,7 +1670,7 @@ static void read_pipe(prog_t *p, shell_t *sh) {
 static uint64_t run_beside(prog_t *p) {
     shell_t *sh = p->owner;
     const bool under_way = p->run && p->run->sh;
-    if (asks_run(p) && !p->piped) {
+    if (asks_run(p) && !p->piped && !asks_through(p)) {
         look_begins(p);
         if (!p->run)                    // the shell's words lie in it: read and written by core 0 alone
             p->run = heap_zalloc_in(HEAP_NATIVE, HEAP_BULK, sizeof *p->run);
@@ -1568,7 +1679,7 @@ static uint64_t run_beside(prog_t *p) {
         else if (shell_uid(sh) != p->starter_uid)
             answered(p, -SOS_EACCES, 0);
         else
-            answered(p, p->run ? progrun_start(p->run, sh, short_name(p), p->aside->data, p->req.len) : -SOS_ENOMEM, 0);
+            answered(p, p->run ? progrun_start(p->run, sh, short_name(p), p->calls->paths->cwd, p->aside->data, p->req.len) : -SOS_ENOMEM, 0);
         look_ends(p, false);
     }
     if (under_way && progrun_step(p->run)) {    // also beside a second request, which is refused
@@ -1687,8 +1798,7 @@ static void input_answer(shell_t *sh, char *answer, void *arg) {
         p->over_told = true;
     }
     if (!answer) {
-        leaves_line(p);                 // native_poll() finishes up
-        stop(p);
+        leaves_stopped(p);              // native_poll() finishes up
         return;
     }
     p->tail_len = 0;                    // the person's Enter ended the line
@@ -1783,9 +1893,48 @@ static void hint(shell_t *sh, const prog_t *p, const refused_t *r) {
         shell_eprintf(sh, " (root can give it more: native -m %luK)\n", give);
 }
 
+// A line that goes through is started, stepped and ended here alone: only in its job's step does the shell say whose line it is.
+// False: the program's record has gone meanwhile.
+static bool through_step(prog_t *p, shell_t *sh, void *job) {
+    const bool under_way = line_goes_through(p);
+    if (!under_way && (!asks_through(p) || !runs(p) || stopping(p) || out_waiting(p) || taskscreen_is_open(job)))
+        return true;
+    if (!p->run)
+        p->run = heap_zalloc_in(HEAP_NATIVE, HEAP_BULK, sizeof *p->run);
+    progrun_t *r = p->run;
+    if (!r) {
+        answered(p, -SOS_ENOMEM, 0);
+        return true;
+    }
+    r->in_step = true;
+    if (under_way) {
+        if (asks_through(p) && runs(p) && !stopping(p))
+            answered(p, -SOS_EBUSY, 0); // one at a time
+        if (!runs(p) || stopping(p))
+            progrun_end(r);
+        else if (progrun_step(r))
+            loop_due_now();             // for its wait
+    } else {
+        progline_clear(&p->progress, sh);
+        const int32_t is = shell_uid(sh) != p->starter_uid ? -SOS_EACCES
+                         : progrun_start(r, sh, short_name(p), p->calls->paths->cwd, p->aside->data, p->req.len);
+        if (prog_of(job) == p)
+            answered(p, is, 0);
+    }
+    if (prog_of(job) != p)
+        return false;
+    r->in_step = false;
+    // Not for as long as the line's wait, an hour's `sleep`: `kill` and the program's own end are noticed here.
+    const uint64_t soon = time_us_64() + THROUGH_LOOK_US;
+    if (line_goes_through(p) && sh->job.wait.at > soon)
+        sh->job.wait.at = soon;
+    return true;
+}
+
 static bool job_step(shell_t *sh, void *arg, bool cancel) {
     prog_t *p = prog_of(arg);
     if (!p) {
+        end_left_line(arg);
         if (!cancel) {
             shell_eprintf(sh, "native: the program was stopped ('kill')\n");
             shell_job_failed(sh);
@@ -1793,12 +1942,17 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
         return false;
     }
     if (cancel) {                       // Ctrl-C, or the session ended: native_poll() finishes up
-        leaves_line(p);
-        stop(p);
+        if (p->run)
+            p->run->in_step = true;
+        leaves_stopped(p);
+        if (p->run)
+            p->run->in_step = false;
         return false;
     }
     drain(p, sh);
     look_at_pipe(p, sh);
+    if (!through_step(p, sh, arg))
+        return false;
     if (screen_step(p, sh))
         return true;
     if (shows_progress(p) && runs(p) && !stopping(p) && !out_waiting(p))
@@ -1810,6 +1964,8 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
     note_end(p);
     report(p, sh);
     const refused_t r = look_refused(p);
+    if (p->run)
+        p->run->in_step = true;         // the program may have ended since through_step(): its line ends here
     finish(p);
     if (r.needs)
         hint(sh, p, &r);
@@ -1817,6 +1973,15 @@ static bool job_step(shell_t *sh, void *arg, bool cancel) {
 }
 
 void native_forget(shell_t *sh) {
+    for (progrun_t **at = &left_lines; *at;) {      // (its jobs were cancelled before, and ended them: a guard)
+        progrun_t *r = *at;
+        if (r->sh != sh) {
+            at = &r->next;
+            continue;
+        }
+        *at = r->next;
+        progrun_free(r);
+    }
     for (prog_t *p = progs; p < progs + PROGS; p++) {
         if (!p->task || !sh || p->owner != sh)
             continue;
