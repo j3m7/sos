@@ -2359,6 +2359,12 @@ TEST(a_program_in_c_is_packed) {
     for (unsigned i = 0; i < 3; i++)
         HAS(files[i]);
     HAS(" 3 files, not signed");
+    // With its file for Tab: its program comes from a `bin:` line.
+    app_file("tab/foil", ": polar\n");
+    run("pkg pack -f foil");
+    CHECK_EQ(failed_calls, 0);
+    HAS("  tab/foil\n");
+    HAS(" 4 files, not signed");
     CHECK(released());
 }
 

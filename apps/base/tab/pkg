@@ -1,7 +1,6 @@
 # pkg: what Tab offers (docs/design/program-tab.md)
 : install update available remove list info key pack build
 install: -f --unsigned {file}
-remove: -f
 info: {file}
 key: add! remove! new
 key add: {file}
