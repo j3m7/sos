@@ -25,7 +25,7 @@ static bool answers(native_look_t l, int32_t value) {
 }
 
 TEST(numbers) {
-    static const uint32_t UNKNOWN[] = { 0, 26, 29, 50, 100, 0x7fffffff, 0xffffffff };
+    static const uint32_t UNKNOWN[] = { 0, 26, 29, 52, 100, 0x7fffffff, 0xffffffff };
     for (size_t i = 0; i < sizeof UNKNOWN / sizeof *UNKNOWN; i++)
         CHECK(answers(look(UNKNOWN[i], 1, 0x11202000, 4), -SOS_ENOSYS));
 }

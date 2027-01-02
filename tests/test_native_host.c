@@ -36,6 +36,7 @@
 #include "native/codecopy.h"
 #include "native/codeload.h"
 #include "native/native.h"
+#include "native/progrun.h"
 #include "native/run.h"
 #include "pico/time.h"
 #include "script/script_rights.h"
@@ -260,6 +261,7 @@ static char said[4096], out[8192];
 static bool has_line(void) { return strstr(said, "was refused memory") != NULL; }
 static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
 static void in_part(shell_sub_t *s) { sh.job.route = s; }
+static void as_root(bool on) { sh.job.elevated = on; }
 static shell_job_fn jobs[CORE1_PLACES];
 static void *job_args[CORE1_PLACES];
 #define job     jobs[cur]
@@ -483,6 +485,67 @@ static bool step(bool cancel) {
 
 // --- the rest ----------------------------------------------------------------------------------------
 
+// A program's line: what the shell does with one is tests/test_shell_line.c's. Here it runs for `line_passes` steps and gives
+// `line_gives`, and core 0's side may never step one of a shell that isn't in its screen's step, nor leave one.
+const char shell_capture_no_memory[] = "not enough free memory for its output";
+static shell_t *line_of;                // whose line runs
+static unsigned line_passes, lines_begun, lines_cut;
+static const char *line_gives, *line_no, *line_gone, *line_says;
+static bool line_fails, line_kills, line_forgets;
+static progrun_t *line_frees;           // freed inside the shell's step for it
+static const char *line_is;             // the program's line as the shell got it: where it lies
+static char line_was[SHELL_LINE_MAX + 1];
+static size_t line_cap;
+static uint32_t kills;
+const char *shell_program_line_start(shell_t *s, char *line, size_t size, size_t cap, char *says, size_t room) {
+    CHECK(!line_of && size == SHELL_LINE_MAX + 1);
+    snprintf(says, room, "%s", line_says ? line_says : "");
+    if (line_no)
+        return line_no;
+    lines_begun++;
+    line_of = s;
+    line_is = line;
+    snprintf(line_was, sizeof line_was, "%s", line);
+    line_cap = cap;
+    return NULL;
+}
+shell_capture_t shell_program_line_feed(shell_t *s, bool cancel, char **text, size_t *len, bool *f, const char **why) {
+    CHECK(line_of == s && !strcmp(line_is, line_was));      // SOS's own copy, still there
+    *text = NULL;
+    *len = 0;
+    *why = NULL;
+    *f = line_fails;
+    if (line_frees) {
+        progrun_free(line_frees);
+        line_frees = NULL;
+        CHECK(line_of == s && !strcmp(line_is, line_was));
+    }
+    if (cancel) {
+        line_of = NULL;
+        lines_cut++;
+        return SHELL_CAPTURE_GONE;
+    }
+    if (line_kills)
+        kill_it(kills);
+    if (line_forgets) {                 // its program's record goes under this step
+        line_forgets = false;
+        native_forget(s);
+        CHECK(line_of == s && !strcmp(line_is, line_was));
+    }
+    if (line_passes) {
+        line_passes--;
+        return SHELL_CAPTURE_MORE;
+    }
+    line_of = NULL;
+    *why = line_gone;
+    if (line_gone)
+        return SHELL_CAPTURE_GONE;
+    *len = strlen(line_gives) < line_cap ? strlen(line_gives) : line_cap;
+    *text = heap_alloc(HEAP_EDIT, *len + 1);
+    memcpy(*text, line_gives, *len);
+    return SHELL_CAPTURE_DONE;
+}
+
 static uint64_t now = 1000000;
 static meter_id_t metered;              // the meter entered now
 static unsigned entered;                // how often the line's was
@@ -548,10 +611,11 @@ static unsigned records;
 static int recorded_as = -1;
 void shell_log_change_as(const shell_t *s, uint16_t uid, const char *fmt, ...) {
     recorded_as = uid;
-    CHECK(s == &sh && records < 4);
+    CHECK(s == &sh);
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(recorded[records++], sizeof recorded[0], fmt, ap);
+    vsnprintf(recorded[records < 4 ? records : 3], sizeof recorded[0], fmt, ap);
+    records++;
     va_end(ap);
 }
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
@@ -2613,6 +2677,488 @@ TEST(a_screen) {
     step(false);
     CHECK(!failed && !out[0] && strstr(said, "5 bytes printed"));
     nothing_held();
+}
+
+// --- the command line it runs (progrun.h) -------------------------------------------------------------
+
+// /prog, marked as one that may run lines.
+static void fresh_marked(bool marked) {
+    fresh();
+    line_of = NULL;
+    line_no = line_gone = line_says = NULL;
+    line_gives = "";
+    line_passes = lines_begun = lines_cut = 0;
+    line_fails = line_kills = line_forgets = false;
+    log_all[0] = '\0';
+    records = 0;
+    if (!marked)
+        return;
+    const char *why = NULL;
+    uint32_t n, at = load_more_at(file, (uint32_t)file_len, &n, &why), bits = SOS_NOTE_RUNS_LINES;
+    CHECK(at);
+    memcpy(file + at + 24, &bits, 4);
+    CHECK_EQ(fs_mem_put("/prog", file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/prog", 0755), FS_OK);
+}
+
+static void asks_line(const char *line, uint32_t keep) {
+    sos_run_t q = { .bytes = sizeof q, .keep = keep };
+    snprintf(q.line, sizeof q.line, "%s", line);
+    screen_asks(SOS_CALL_RUN, 0, 0, &q, sizeof q);
+}
+
+// It runs, and the program has the handle.
+static void runs_line(const char *line) {
+    asks_line(line, 1000);
+    CHECK(waits());                     // not in the poll: in the step of its screen
+    CHECK(view());
+    CHECK_EQ(answer(), SOS_RUN_HANDLE);
+}
+
+static sos_run_info_t info(void) {
+    sos_run_info_t i = { 0 };
+    CHECK_EQ(call(SOS_CALL_RUN_INFO, SOS_RUN_HANDLE, 4096, NULL).value, (int32_t)sizeof i);
+    memcpy(&i, t->aside->data, sizeof i);
+    CHECK(i.bytes == sizeof i && memchr(i.why, 0, sizeof i.why));
+    return i;
+}
+
+static void asks_poll(int32_t handle, uint16_t want, uint32_t ms) {
+    const sos_poll_t l = { handle, want, 0 };
+    screen_asks(SOS_CALL_POLL, ms, 0, &l, sizeof l);
+}
+
+static void program_ends(void) {
+    core1_ends(NATIVE_EXITED, 0);
+    for (int i = 0; i < 10 && fs.ops; i++)
+        view();
+    while (step(false)) {}
+    polls(3);
+    CHECK(!line_of);
+    CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+    nothing_held();
+}
+
+TEST(a_line) {
+    fresh_marked(true);
+    screen_open();
+    line_gives = "up 3 days\n";
+    line_passes = 3;
+    runs_line("uptime");
+    CHECK(line_of == &sh && !strcmp(line_was, "uptime") && line_cap == 1000);
+    CHECK((uintptr_t)line_is < BASE || (uintptr_t)line_is >= BASE + CORE1_PLACES * (uintptr_t)MOST);   // not the program's memory
+    CHECK_EQ(info().state, SOS_RUN_GOES_ON);
+    CHECK_EQ(call(SOS_CALL_READ, SOS_RUN_HANDLE, 100, NULL).value, -SOS_EAGAIN);
+    asks_line("uptime", 1000);          // one at a time
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_EBUSY);
+    asks_poll(SOS_POLL_LINE, SOS_POLL_READ, SOS_POLL_FOREVER);
+    CHECK(waits());
+    for (int i = 0; i < 5 && waits(); i++) {
+        CHECK(view());
+        native_poll();
+    }
+    CHECK_EQ(answer(), 1);
+    sos_run_info_t i = info();
+    CHECK(i.state == SOS_RUN_OVER && !i.flags && i.len == 10 && !i.why[0]);
+    openfiles_ans_t r = call(SOS_CALL_READ, SOS_RUN_HANDLE, 4, NULL);
+    CHECK(r.value == 4 && r.len == 4 && !memcmp(t->aside->data, "up 3", 4));
+    r = call(SOS_CALL_READ, SOS_RUN_HANDLE, 4096, NULL);
+    CHECK(r.value == 6 && !memcmp(t->aside->data, " days\n", 6));
+    CHECK_EQ(call(SOS_CALL_READ, SOS_RUN_HANDLE, 4096, NULL).value, 0);
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, -SOS_EBADF);
+    CHECK_EQ(call(SOS_CALL_READ, SOS_RUN_HANDLE, 10, NULL).value, -SOS_EBADF);
+    CHECK_EQ(call(SOS_CALL_RUN_INFO, SOS_RUN_HANDLE, 4096, NULL).value, -SOS_EBADF);
+    CHECK_EQ(call(SOS_CALL_RUN_INFO, 3, 4096, NULL).value, -SOS_EBADF);
+    asks_poll(SOS_POLL_LINE, SOS_POLL_READ, 0);
+    CHECK_EQ(answer(), -SOS_EBADF);
+    // Over at once; it failed, and gave more than was to be kept.
+    line_gives = "0123456789abcdef";
+    line_fails = true;
+    asks_line("x", 8);
+    CHECK(view());
+    CHECK_EQ(answer(), SOS_RUN_HANDLE);
+    i = info();
+    CHECK(i.state == SOS_RUN_OVER && i.flags == (SOS_RUN_FAILED | SOS_RUN_FULL) && i.len == 8);
+    CHECK_EQ(call(SOS_CALL_RUN_INFO, SOS_RUN_HANDLE, sizeof(sos_run_info_t) - 1, NULL).value, -SOS_EINVAL);
+    asks_poll(SOS_POLL_LINE, SOS_POLL_WRITE, 0);
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    CHECK(!records);                    // ann's: not root's
+    program_ends();                     // with the handle open
+}
+
+TEST(a_line_that_cant_run) {
+    fresh_marked(true);
+    screen_open();
+    line_no = "its stages don't parse";
+    line_says = "foo: not a filter";
+    runs_line("mem | foo");
+    CHECK(info().state == SOS_RUN_REFUSED && !strcmp(info().why, "foo: not a filter"));
+    CHECK_EQ(call(SOS_CALL_READ, SOS_RUN_HANDLE, 10, NULL).value, 0);
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    line_says = NULL;
+    runs_line("mem | foo");
+    CHECK(!strcmp(info().why, "its stages don't parse"));
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    line_no = shell_capture_no_memory;
+    runs_line("mem");
+    CHECK_EQ(info().state, SOS_RUN_NO_MEMORY);
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    line_no = NULL;
+    line_gone = "it asks a question";
+    line_passes = 1;
+    runs_line("passwd");
+    CHECK(view());
+    CHECK(info().state == SOS_RUN_REFUSED && !strcmp(info().why, "it asks a question"));
+    program_ends();
+}
+
+TEST(who_may_run_a_line) {
+    fresh_marked(false);                // not marked
+    screen_open();
+    asks_line("mem", 100);
+    CHECK_EQ(answer(), -SOS_EACCES);
+    program_ends();
+    fresh_marked(true);                 // no screen: whatever the reason is that it has none
+    native("native /prog");
+    loaded();
+    asks_line("mem", 100);
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    nothing_held();
+    fresh_marked(true);                 // its screen has gone
+    screen_open();
+    screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0);
+    CHECK(!view());
+    CHECK_EQ(answer(), 0);
+    asks_line("mem", 100);
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    // What the shell says at that moment counts, not what it said when the screen opened.
+    static const shell_io_t nobody_there = { .unattended = true };
+    static shell_bg_t entry;
+    fresh_marked(true);
+    screen_open();
+    out_pipe = true;
+    asks_line("mem", 100);
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    out_pipe = false;
+    sh.jobs.cur = &entry;
+    asks_line("mem", 100);
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    sh.jobs.cur = NULL;
+    const shell_io_t *was = sh.io;
+    sh.io = &nobody_there;
+    asks_line("mem", 100);
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_ENOTTY);
+    sh.io = was;
+    sh.login_uid = 1001;                // another user's session by now
+    asks_line("mem", 100);
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_EACCES);
+    sh.login_uid = 1000;
+    as_root(true);  // root's rights, which it wasn't started with
+    asks_line("mem", 100);
+    CHECK(view());
+    CHECK_EQ(answer(), -SOS_EACCES);
+    as_root(false);
+    CHECK_EQ(lines_begun, 0);
+    program_ends();
+}
+
+// A marked program inside a line: it gets no screen, at once or later, and so no line.
+TEST(a_line_inside_a_line) {
+    fresh_marked(true);
+    out_pipe = true;                    // as in every captured line
+    native("native /prog");
+    loaded();
+    for (int i = 0; i < 2; i++) {
+        asks_line("mem", 100);
+        CHECK_EQ(answer(), -SOS_ENOTTY);
+        for (int k = 0; k < 3 * i; k++)
+            step(false);
+        screen_asks(SOS_CALL_SCREEN_OPEN, 4, 0, NULL, 0);
+        CHECK(step(false) && !fs.ops);
+        CHECK_EQ(answer(), -SOS_ENOTTY);
+    }
+    CHECK_EQ(lines_begun, 0);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    out_pipe = false;
+    nothing_held();
+}
+
+// The mark is the started file's: not another program's that runs beside it, nor the last one's in that place.
+TEST(the_mark_is_its_own_files) {
+    fresh_marked(true);
+    const uint32_t none = 0;
+    const char *why = NULL;
+    uint32_t n, at = load_more_at(file, (uint32_t)file_len, &n, &why);
+    memcpy(file + at + 24, &none, 4);
+    CHECK_EQ(fs_mem_put("/plain", file, file_len), FS_OK);
+    CHECK_EQ(fs_set_mode(&FS_SYSTEM, "/plain", 0755), FS_OK);
+    for (int i = 0; i < 2; i++) {
+        native("native /prog");
+        loaded();
+        asks_line("mem", 100);
+        CHECK_EQ(answer(), -SOS_ENOTTY);        // marked: only the screen is missing
+        if (i)
+            core1_ends(NATIVE_EXITED, 0);
+        while (i && step(false)) {}
+        const unsigned marked = cur;
+        native("native /plain");
+        loaded();
+        asks_line("mem", 100);
+        CHECK_EQ(answer(), -SOS_EACCES);
+        core1_ends(NATIVE_EXITED, 0);
+        while (step(false)) {}
+        cur = marked;
+        if (!i)
+            core1_ends(NATIVE_EXITED, 0);
+        while (!i && step(false)) {}
+    }
+    nothing_held();
+}
+
+// One that reads a pipe may have its screen, but the shell's line is taken.
+TEST(a_line_beside_a_pipe) {
+    fresh_marked(true);
+    in_pipe = true;
+    screen_open();
+    asks_line("mem", 100);
+    CHECK_EQ(answer(), -SOS_EBUSY);
+    CHECK_EQ(lines_begun, 0);
+    line_job = job ? job : line_job;
+    core1_ends(NATIVE_EXITED, 0);
+    line_screen = false;
+    for (int i = 0; i < 10 && fs.ops; i++)
+        view();
+    while (step(false)) {}
+    polls(3);
+    in_pipe = false;
+    nothing_held();
+}
+
+TEST(a_line_that_isnt_one) {
+    fresh_marked(true);
+    screen_open();
+    struct { sos_run_t q; uint32_t more; } r;
+    for (int i = 0; i < 9; i++) {
+        memset(&r, 0, sizeof r);
+        r.q = (sos_run_t){ .bytes = sizeof r.q, .keep = 100, .line = "mem" };
+        uint32_t n = sizeof r.q;
+        switch (i) {
+        case 0: n = sizeof r.q - 4; r.q.bytes = n; break;
+        case 1: r.q.bytes = 4; break;
+        case 2: r.q.flags = 1; break;
+        case 3: r.q.keep = 0; break;
+        case 4: r.q.keep = SOS_RUN_KEEP_MAX + 1; break;
+        case 5: memset(r.q.line, 'x', sizeof r.q.line); break;
+        case 6: memset(r.q.line, 'x', SHELL_LINE_MAX + 1); break;
+        case 7: strcpy(r.q.line, "mem\nreboot"); break;
+        default: n = r.q.bytes = sizeof r; r.more = 1; break;
+        }
+        screen_asks(SOS_CALL_RUN, 0, 0, &r, n);
+        CHECK(view());
+        CHECK_EQ(answer(), -SOS_EINVAL);
+    }
+    CHECK_EQ(lines_begun, 0);
+    // More that is zero is a later version's; and the longest line.
+    memset(&r, 0, sizeof r);
+    r.q = (sos_run_t){ .bytes = sizeof r, .keep = SOS_RUN_KEEP_MAX };
+    memset(r.q.line, 'x', SHELL_LINE_MAX);
+    screen_asks(SOS_CALL_RUN, 0, 0, &r, sizeof r);
+    CHECK(view());
+    CHECK_EQ(answer(), SOS_RUN_HANDLE);
+    CHECK_EQ(strlen(line_was), SHELL_LINE_MAX);
+    program_ends();
+}
+
+// However the program goes, or only its screen: the line goes first, once.
+TEST(the_line_ends_with_its_program) {
+    for (int how = 0; how < 12; how++) {
+        fresh_marked(true);
+        screen_open();
+        line_passes = 1000;
+        runs_line("slow");
+        CHECK(view() && line_of == &sh);
+        switch (how) {
+        case 0: core1_ends(NATIVE_EXITED, 0); break;
+        case 1: core1_ends(NATIVE_FAULTED, 0); break;
+        case 2: CHECK(!kill_it(last_id)); break;
+        case 3: key(0x1c); break;                       // Ctrl-Backslash
+        case 4: screen_ends(true); break;               // the session's end, `logout <n>`, a connection gone under sudo
+        case 5:
+            CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+            CHECK(!line_of);
+            break;
+        case 6: screen_asks(SOS_CALL_SCREEN_CLOSE, 0, 0, NULL, 0); break;
+        case 7:                                         // its shell forgets it
+            native_forget(&sh);
+            CHECK(!line_of);
+            break;
+        case 8:                                         // the line kills its own program, in its step
+            line_kills = true;
+            kills = last_id;
+            CHECK(view());
+            line_kills = false;
+            break;
+        case 9:                                         // `kill`, and its terminal takes nothing any more: freed under its screen
+            CHECK(!kill_it(last_id));
+            core1_ends(NATIVE_STOPPED, 0);
+            polls(3);
+            now += 60u * 1000000;
+            polls(3);
+            CHECK(!line_of && lines_cut == 1);
+            break;
+        case 10:                                        // its shell forgets it in the line's own step
+            line_forgets = true;
+            CHECK(view());
+            CHECK(!line_of);
+            break;
+        default:                                        // Ctrl-C, which it never takes
+            key(0x03);
+            CHECK(view());
+            now += 6 * 1000000;
+            break;
+        }
+        for (int i = 0; i < 10 && fs.ops && how != 5; i++)
+            view();
+        CHECK(!line_of);
+        CHECK_EQ(lines_cut, 1);
+        if (t && t->mail == NATIVE_ANSWERED)
+            t->mail = NATIVE_NO_MAIL;
+        if (how == 6) {                                 // the program goes on: its handle says so
+            CHECK(info().state == SOS_RUN_REFUSED && !strcmp(info().why, "it was ended"));
+            CHECK_EQ(call(SOS_CALL_READ, SOS_RUN_HANDLE, 100, NULL).value, 0);
+        }
+        if (t && place.state == CORE1_RUNNING)
+            core1_ends(how == 5 || how == 6 ? NATIVE_EXITED : NATIVE_STOPPED, 0);
+        for (int i = 0; i < 10 && fs.ops; i++)
+            view();
+        while (step(false)) {}
+        polls(3);
+        CHECK_EQ(lines_cut, 1);
+        CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+        nothing_held();
+    }
+}
+
+// The keys are the program's while its line runs, which another program's place doesn't change.
+TEST(keys_while_a_line_runs) {
+    fresh_marked(true);
+    screen_open();
+    line_passes = 1000;
+    runs_line("slow");
+    const sos_poll_t l[2] = { { SOS_POLL_KEYS, SOS_POLL_READ, 0 }, { SOS_POLL_LINE, SOS_POLL_READ, 0 } };
+    screen_asks(SOS_CALL_POLL, SOS_POLL_FOREVER, 0, l, sizeof l);
+    CHECK(view() && waits());
+    key('q');
+    native_poll();
+    CHECK_EQ(answer(), 1);
+    sos_poll_t is[2];
+    memcpy(is, t->aside->data, sizeof is);
+    CHECK(is[0].got == SOS_POLL_READ && !is[1].got);
+    program_ends();
+    CHECK_EQ(lines_cut, 1);
+}
+
+// Root's program: each different line is in the log once, two words of each command.
+TEST(roots_lines_are_logged) {
+    fresh_marked(true);
+    sh.login_uid = 0;
+    strcpy(sh.login_user, "root");
+    screen_open();
+    for (int i = 0; i < 3; i++) {
+        runs_line("user list");
+        CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    }
+    CHECK(records == 1 && recorded_as == 0 && !strcmp(recorded[0], "prog runs: user list"));
+    runs_line("mem; secret add word hidden");
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    CHECK(records == 3 && !strcmp(recorded[1], "prog runs: mem") && !strcmp(recorded[2], "prog runs: secret add ..."));
+    runs_line("user list");
+    CHECK_EQ(records, 3);
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    // Many: some are left out, and that is said once.
+    for (int i = 0; i < 300; i++) {
+        char line[32];
+        snprintf(line, sizeof line, "mem %d", i);
+        runs_line(line);
+        CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    }
+    CHECK(records > 90 && records < 110);
+    // Each part of a line counts, and later the number is said.
+    char many[SHELL_LINE_MAX + 1];
+    for (int i = 0; i < 20; i++) {
+        int n = snprintf(many, sizeof many, "x%d", i);
+        while (n + 3 < SHELL_LINE_MAX)
+            n += snprintf(many + n, sizeof many - (size_t)n, ";a");
+        runs_line(many);
+        CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    }
+    CHECK(records < 110);
+    const unsigned before = records;
+    now += LOG_SPARE_US;
+    runs_line("mem again");
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+    CHECK_EQ(records, before + 2);
+    // One that was left out isn't known: it is said as soon as there is room again, and then no more.
+    for (int i = 0; i < 4; i++) {
+        if (i == 2)
+            now += LOG_SPARE_US;
+        runs_line("user add mallory");
+        CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+        CHECK_EQ(records, before + (i < 2 ? 3 : 5));
+    }
+    program_ends();
+}
+
+// Its record is freed inside the shell's step: at its start, in a later step, in the step that ends it.
+TEST(a_line_freed_in_its_own_step) {
+    fresh_marked(true);
+    sos_run_t q = { .bytes = sizeof q, .keep = 100, .line = "slow" };
+    for (int how = 0; how < 4; how++) {
+        progrun_t *r = heap_zalloc_in(HEAP_NATIVE, HEAP_BULK, sizeof *r);
+        const size_t held = heap_tag_used(HEAP_NATIVE);
+        line_passes = how == 1 ? 0 : 100;
+        line_gives = "text";
+        line_frees = how < 2 ? r : NULL;
+        CHECK_EQ(progrun_start(r, &sh, "prog", (const uint8_t *)&q, sizeof q), SOS_RUN_HANDLE);
+        if (how >= 2) {
+            CHECK(!progrun_step(r));
+            line_frees = r;
+            if (how == 2)
+                CHECK(progrun_step(r));
+            else
+                progrun_end(r);
+        }
+        CHECK(!line_of && !line_frees);
+        CHECK_EQ(heap_tag_used(HEAP_EDIT), 0);
+        CHECK(heap_tag_used(HEAP_NATIVE) < held);
+    }
+    nothing_held();
+}
+
+// A program that asks for a second line again and again: the first one goes on meanwhile.
+TEST(a_second_line_doesnt_hold_the_first) {
+    fresh_marked(true);
+    screen_open();
+    line_passes = 5;
+    runs_line("slow");
+    for (int i = 0; i < 10 && line_of; i++) {
+        asks_line("mem", 100);
+        CHECK(view());
+        CHECK_EQ(answer(), -SOS_EBUSY);
+    }
+    CHECK(!line_of && lines_begun == 1);
+    program_ends();
 }
 
 // It opens where the program's progress line was, which goes first.
@@ -5438,6 +5984,25 @@ TEST(a_library_as_large_as_all_memory) {
             }
 }
 
+// The marks of a library: its own code may be private, but running lines is a program's (SOS_NOTE_RUNS_LINES).
+TEST(a_library_with_a_mark) {
+    libs_fresh();
+    const uint8_t *f = of_lib_file[L_ONE];
+    const char *why = NULL;
+    uint32_t at = load_lib_more_at(f, lib_len[L_ONE], &why);
+    CHECK(at);
+    for (int i = 0; i < 4; i++) {
+        const uint32_t finds = (uint32_t[]){ 0, SOS_NOTE_PRIVATE, SOS_NOTE_RUNS_LINES, SOS_NOTE_RUNS_LINES | SOS_NOTE_PRIVATE }[i];
+        uint8_t more[LOAD_LIB_MORE];
+        memcpy(more, f + at, sizeof more);
+        memcpy(more + 24, &finds, 4);
+        load_t l;
+        why = load_lib_layout(&l, f, more, lib_len[L_ONE], 4096, (core1_span_t){ BASE, BASE + 65536 });
+        CHECK(i < 2 ? !why : why && strstr(why, "another version of SOS"));
+    }
+    nothing_held();
+}
+
 // A program and a library of the same hash, length and code size: each has a part of its own, whichever starts first. The library's
 // note lies right before its dynamic section, so its hash is that section's first entries.
 TEST(a_library_and_a_program_of_the_same_bytes) {
@@ -5755,6 +6320,7 @@ static void with_libraries(void) {
     RUN(libraries_that_need_each_other);
     RUN(as_many_libraries_as_there_may_be);
     RUN(a_library_as_large_as_all_memory);
+    RUN(a_library_with_a_mark);
     RUN(a_library_and_a_program_of_the_same_bytes);
     RUN(killed_while_its_libraries_load);
     RUN(a_start_with_libraries_that_fails);
@@ -7371,6 +7937,18 @@ TEST_MAIN(
     RUN(aside_is_core_0s_own);
     RUN(time_and_directory);
     RUN(a_screen);
+    RUN(a_line);
+    RUN(a_line_that_cant_run);
+    RUN(who_may_run_a_line);
+    RUN(a_line_inside_a_line);
+    RUN(the_mark_is_its_own_files);
+    RUN(a_line_beside_a_pipe);
+    RUN(a_line_that_isnt_one);
+    RUN(the_line_ends_with_its_program);
+    RUN(keys_while_a_line_runs);
+    RUN(roots_lines_are_logged);
+    RUN(a_second_line_doesnt_hold_the_first);
+    RUN(a_line_freed_in_its_own_step);
     RUN(a_screen_over_a_progress_line);
     RUN(screen_refusals);
     RUN(last_words);

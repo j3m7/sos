@@ -6,6 +6,7 @@
 // per pass, into memory that core 1 has cleared and doesn't touch meanwhile.
 
 #include "native/native.h"
+#include "native/progrun.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -113,6 +114,8 @@ typedef struct {
     openfiles_req_t req;                // the call being served, core 0's own copy
     bool serving;
     uint64_t served_us, served_from;    // core 0's work on its calls until now; since when on this one (0: on none)
+    progrun_t *run;                     // the command line it runs; NULL until its first
+    bool runs_lines;                    // it may: its own file's mark (SOS_NOTE_RUNS_LINES)
     progconn_t *conns;                  // the program's connections; NULL until its first (docs/design/program-net.md §2)
     uint32_t noted_path;                // a hash of the protected path that was recorded (notes_change())
     uint8_t noted;                      // lines written of them, 2 at most
@@ -208,7 +211,14 @@ static void input_answer(shell_t *sh, char *answer, void *arg);
 
 static void note_memory(const prog_t *p);
 
+// Before its record goes, or its shell.
+static void line_ends(prog_t *p) {
+    progrun_end(p->run);
+}
+
 static void finish(prog_t *p) {
+    progrun_free(p->run);
+    p->run = NULL;
     file_done(p);
     if (p->asking && p->owner)          // every way here ends the question first: a guard
         shell_question_drop_by(p->owner, input_answer, job_of(p));
@@ -277,6 +287,7 @@ static void note_memory(const prog_t *p) {
 
 // Its line is over before it is (Ctrl-C, a pipe nobody reads any more): `time` says what it had used at its last call.
 static void leaves_line(prog_t *p) {
+    line_ends(p);
     note_memory(p);
     if (p->owner)
         progline_clear(&p->progress, p->owner);
@@ -603,6 +614,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     why = read_heads(&p->file, false, &is);
     uint32_t align, code = why ? 0 : load_code(is.head, is.more, fs_size(&p->file), &align), libs = 0;
     const uint32_t size = why ? 0 : own_size(p, &is, code);
+    const bool runs_lines = !why && load_runs_lines(is.more);
     if (code) {                         // first: what is left is the arena's
         codecopy_counts();
         why = codeload_begin(&p->load, &p->has[0], &p->file, path, &is, code, align, false, cred);
@@ -650,6 +662,7 @@ static const char *start(prog_t *p, shell_t *sh, const char *path, int argc, cha
     if (!why) {
         p->piece = p->piece_done = p->cleared = 0;
         p->load_error[0] = p->cut_why[0] = p->close_error[0] = '\0';
+        p->runs_lines = runs_lines;
         p->left = 0;
         p->progress = (progline_t){ 0 };
         p->serving = p->asking = p->over_told = p->end_noted = p->had_screen = p->input = false;
@@ -974,12 +987,55 @@ static bool serve_conns(prog_t *p) {
     }
     p->conns->input = !p->piped ? PROGCONN_NO_PIPE : p->input ? PROGCONN_INPUT : PROGCONN_NO_INPUT;
     p->conns->keys = !taskscreen_is_open(job_of(p)) ? PROGCONN_NO_SCREEN : taskscreen_has_keys(job_of(p)) ? PROGCONN_KEYS : PROGCONN_NO_KEYS;
+    p->conns->line = !p->run || !p->run->open ? PROGCONN_NO_LINE : p->run->sh ? PROGCONN_LINE_RUNS : PROGCONN_LINE_OVER;
     openfiles_ans_t ans;
     uint64_t due;
     if (progconn_serve(p->conns, &p->req, p->aside->data, time_us_64(), &ans, &due))
         answered(p, ans.value, ans.len);
     else if (due != UINT64_MAX)
         loop_due(due);                  // or the network wakes the loop
+    return true;
+}
+
+// A command line (progrun.h). It starts in the step of the shell's job that the program's screen is: run_beside().
+static bool asks_run(const prog_t *p) {
+    return p->serving && p->req.number == SOS_CALL_RUN;
+}
+
+static void serve_run(prog_t *p) {
+    if (!p->runs_lines)
+        answered(p, -SOS_EACCES, 0);
+    else if (!p->owner || !taskscreen_is_open(job_of(p)))
+        answered(p, -SOS_ENOTTY, 0);
+    else if (p->piped)                  // the shell's line has the commands before it
+        answered(p, -SOS_EBUSY, 0);
+    else
+        loop_due_now();
+}
+
+// The other calls on it; false: none of them.
+static bool serve_line(prog_t *p) {
+    uint32_t len = 0;
+    int32_t is;
+    if (p->req.number != SOS_CALL_RUN_INFO && p->req.number != SOS_CALL_READ && p->req.number != SOS_CALL_CLOSE)
+        return false;
+    if (p->req.arg[0] != SOS_RUN_HANDLE) {
+        if (p->req.number == SOS_CALL_RUN_INFO)
+            answered(p, -SOS_EBADF, 0);
+        return p->req.number == SOS_CALL_RUN_INFO;
+    }
+    if (p->req.number == SOS_CALL_RUN_INFO) {
+        is = progrun_info(p->run, p->req.arg[1], p->aside->data, &len);
+    } else if (p->req.number == SOS_CALL_READ) {
+        is = progrun_read(p->run, p->req.arg[1], p->aside->data, &len);
+    } else if (!p->run || !p->run->open) {
+        is = -SOS_EBADF;
+    } else {
+        line_ends(p);
+        p->run->open = false;
+        is = 0;
+    }
+    answered(p, is, len);
     return true;
 }
 
@@ -992,6 +1048,8 @@ static void conns_end(prog_t *p) {
 
 // The calls that aren't about files. A read of the input that has to wait is left to job_step().
 static bool serve_own(prog_t *p) {
+    if (serve_line(p))
+        return true;
     switch (p->req.number) {
     case SOS_CALL_READ:
         if (!reads_input(p))
@@ -1020,6 +1078,9 @@ static bool serve_own(prog_t *p) {
             answered(p, -SOS_ENOTTY, 0);
         else
             loop_due_now();
+        return true;
+    case SOS_CALL_RUN:
+        serve_run(p);
         return true;
     case SOS_CALL_GETCWD: {
         uint32_t n = (uint32_t)strlen(p->calls->paths->cwd) + 1;
@@ -1065,6 +1126,10 @@ static void serve_now(prog_t *p) {
         serve_screen(p);
         return;
     }
+    if (asks_run(p)) {
+        serve_run(p);
+        return;
+    }
     if (shows_progress(p))              // job_step()'s, which may not come for a while: the terminal has no room
         return;
     if (serve_conns(p))
@@ -1089,7 +1154,7 @@ static void serve(prog_t *p) {
         return;
     look_begins(p);
     serve_now(p);
-    if (asks_screen(p) || reads_input(p) || shows_progress(p))
+    if (asks_screen(p) || reads_input(p) || shows_progress(p) || asks_run(p))
         look_dropped(p);
     look_ends(p, false);
 }
@@ -1490,11 +1555,46 @@ static void read_pipe(prog_t *p, shell_t *sh) {
     look_at_pipe(p, sh);
 }
 
-// With its screen open its job is the screen's: the pipe's bytes, and a step of the commands before it.
+// The command line that it runs: started or stepped in the step of its screen, whose shell that is and whose rights the line has.
+// Whoever has the shell by then must be who started the program.
+static uint64_t run_beside(prog_t *p) {
+    shell_t *sh = p->owner;
+    const bool under_way = p->run && p->run->sh;
+    if (asks_run(p) && !p->piped) {
+        look_begins(p);
+        if (!p->run)                    // the shell's words lie in it: read and written by core 0 alone
+            p->run = heap_zalloc_in(HEAP_NATIVE, HEAP_BULK, sizeof *p->run);
+        if (shell_output_piped(sh) || shell_in_background(sh) || sh->io->unattended)    // (no screen opens there)
+            answered(p, -SOS_ENOTTY, 0);
+        else if (shell_uid(sh) != p->starter_uid)
+            answered(p, -SOS_EACCES, 0);
+        else
+            answered(p, p->run ? progrun_start(p->run, sh, short_name(p), p->aside->data, p->req.len) : -SOS_ENOMEM, 0);
+        look_ends(p, false);
+    }
+    if (under_way && progrun_step(p->run)) {    // also beside a second request, which is refused
+        loop_due_now();                 // for its wait
+    }
+    return p->run && p->run->sh ? FSHOST_NOW : FSHOST_NONE;
+}
+
+static void screen_ends(void *job) {
+    prog_t *p = prog_of(job);           // gone already: so is its line
+    if (p)
+        line_ends(p);
+}
+
+// With its screen open its job is the screen's: the line it runs, the pipe's bytes, and a step of the commands before it.
 static uint64_t screen_beside(void *job, uint32_t *wake_on) {
     prog_t *p = prog_of(job);
-    if (!p || !p->piped || !p->owner || !runs(p) || stopping(p))
+    if (!p || !p->owner)
         return FSHOST_NONE;
+    if (!runs(p) || stopping(p)) {
+        line_ends(p);                   // at once: the program may take a while yet
+        return FSHOST_NONE;
+    }
+    if (!p->piped)
+        return run_beside(p);
     if (reads_input(p)) {
         look_begins(p);
         read_pipe(p, p->owner);
@@ -1515,6 +1615,7 @@ static const taskscreen_ops_t screen_ops = {
     .waits = screen_waits,
     .served_us = screen_served_us,
     .beside = screen_beside,
+    .ends = screen_ends,
     .then = screen_then,
 };
 
@@ -1720,6 +1821,7 @@ void native_forget(shell_t *sh) {
     for (prog_t *p = progs; p < progs + PROGS; p++) {
         if (!p->task || !sh || p->owner != sh)
             continue;
+        line_ends(p);
         p->owner = NULL;
         p->asking = false;              // its question went with the shell
         stop(p);
