@@ -21,8 +21,7 @@ mkdir -p "$work/root/var" "$work/root/w"
 mkdir "$work/root/var/lib"
 [ ! -e "$card/var/lib" ] || cp "$card"/var/lib/* "$work/root/var/lib/"
 cp -R "$card/var/cc" "$work/root/var/"
-mkdir "$work/root/var/include"                # as the packages libc and libcompress put them there
-cp -R "$card"/include/{libc,libcompress}/* "$work/root/var/include/"
+cp -R "$card/var/include" "$work/root/var/"
 export LIBS=$work/root/var/lib              # where the emulator has the card's /var/lib
 cd "$work/root"
 # <heap wanted at most> <arguments>: the board's cc

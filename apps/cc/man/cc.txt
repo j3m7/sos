@@ -40,6 +40,7 @@ DESCRIPTION
 
     For lists, a pager and an editor on the whole screen there is libscreen:
     '#include <libscreen.h>' and -lscreen. The header says how it is used.
+    Not with -static.
 
         root# pkg install libscreen
         alice$ cc pick.c -o pick -lscreen

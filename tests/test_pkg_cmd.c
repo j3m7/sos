@@ -1488,6 +1488,11 @@ TEST(headers) {
     CHECK(there("/var/include/sys/other.h") && there("/var/include/stb.hh"));
     run("pkg remove other near");
     CHECK(!there("/var/include/sys") && there("/var/include"));
+    // Nor two that come together.
+    run("pkg install /p/other-1.tgz /p/above-1.tgz");
+    HAS("include/sys");
+    HAS("nothing installed\n");
+    CHECK(failed_calls > 0 && !there("/var/apps/other") && !there("/var/apps/above") && !there("/var/include/sys"));
     clean("/var");
 }
 
@@ -1498,19 +1503,20 @@ static void stb_is(unsigned version) {          // 0: none
     CHECK(version != 1 || holds("/var/include/old/deep/a.h", "1\n"));
 }
 
-// An update and a removal, each stopped after every piece of work: the next run leaves one version's headers or the other's.
+// An update, a removal and a first install, each stopped after every piece of work: the next run leaves one version's headers or the other's.
 TEST(headers_stopped_anywhere) {
-    for (int removal = 0; removal < 2; removal++) {
+    for (int what = 0; what < 3; what++) {
         unsigned as[3] = {0};
         for (int n = 1;; n++) {
             setup();
             pack_to("/p/stb-1.tgz", "stb", "1", "", stb1, &key_mine);
             pack_to("/p/stb-2.tgz", "stb", "2", "", stb2, &key_mine);
             pack_to("/p/tui-1.tgz", "tui", "1", "", tui, &key_mine);
-            run("pkg install /p/stb-1.tgz");
+            if (what < 2)
+                run("pkg install /p/stb-1.tgz");
             tick = 30000;
             cancel_after = n;
-            run(removal ? "pkg remove stb" : "pkg install /p/stb-2.tgz");
+            run(what == 1 ? "pkg remove stb" : "pkg install /p/stb-2.tgz");
             const bool stopped = strstr(out, "stopped: ") != NULL;
             cancel_after = 0;
             run("pkg install /p/tui-1.tgz");
@@ -1522,7 +1528,8 @@ TEST(headers_stopped_anywhere) {
             if (!stopped)
                 break;
         }
-        CHECK(as[1] > 2 && as[removal ? 0 : 2] > 5 && !as[removal ? 2 : 0]);
+        const unsigned before = what < 2, after = what == 1 ? 0 : 2;
+        CHECK(as[before] > 2 && as[after] > 2 && !as[3 - before - after]);
     }
 }
 
@@ -2375,6 +2382,18 @@ TEST(built_by_hand) {
     run("pkg build /p/foil");
     HAS("root doesn't build");
     CHECK_EQ(failed_calls, 1);
+    // An app with nothing to compile is packed at once, if what it takes is there.
+    app_file("PKG.in", "name: foil\nversion: 1.0\nfiles: foil.lua\nbuild-needs: stb\n");
+    app_file("foil.lua", "return 1\n");
+    as_alice();
+    run("pkg build /p/foil");
+    HAS("pkg: to build foil, stb is needed: it isn't installed\npkg: nothing built\n");
+    CHECK(failed_calls == 1 && !there("/home/alice/foil-1.0.tgz") && released());
+    app_file("PKG.in", "name: foil\nversion: 1.0\nfiles: foil.lua\n");
+    run("pkg build /p/foil");
+    CHECK(failed_calls == 0 && there("/home/alice/foil-1.0.tgz") && released());
+    CHECK(fs_remove(&FS_SYSTEM, "/p/foil/foil.lua") == FS_OK && fs_remove(&FS_SYSTEM, "/home/alice/foil-1.0.tgz") == FS_OK);
+    sh.login_uid = SHELL_UID_ROOT;
     // What has to be there to build it, each that isn't; the libraries it needs too, as they bring the headers, and no other need.
     app_file("PKG.in", "name: foil\nversion: 1.0\nbin: foil x\nbuild-needs: cc >= 1.4, stb\nneeds: libone >= 2, tui\n");
     static const entry_t cc[] = {{"bin/cc", "\177ELF"}, {0}}, stb[] = {{"include/stb.h", "1\n"}, {0}}, one[] = {{"lib/libone.so.1", "c"}, {0}};

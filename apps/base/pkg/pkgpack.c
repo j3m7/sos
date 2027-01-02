@@ -245,7 +245,7 @@ static const char *add_licences(shell_t *sh, job_t *j) {
 static const char *libraries_needed(shell_t *sh, job_t *j) {
     uint8_t *head = j->buf, *dynamic = j->buf + LOAD_HEAD;
     char name[LOAD_LIB_NAME + 1], package[LOAD_LIB_NAME + 1];
-    load_names_t names;
+    load_names_t names = {0};
     const char *why;
     uint32_t len;
     size_t n;
@@ -778,8 +778,9 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
         give_up(sh, j, what, why);
         return true;
     }
-    if (build && j->recipe.programs) {
-        if (can_be_built(sh, j))
+    const bool can = !build || can_be_built(sh, j);
+    if (!can || (build && j->recipe.programs)) {
+        if (can)
             say_lines(sh, j, dir, key);
         else
             SAY("nothing built");

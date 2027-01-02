@@ -8,6 +8,7 @@
 #   var/cc     what cc needs beside it on a card: libraries (lib), the compiler's own headers (lib/include), examples, licences
 #   include    the headers of the packages libc, libcompress and libscreen, a directory for each, and ld: what -lz and -lscreen read.
 #              On a card they are in /var/include and /var/lib, whichever packages are there
+#   var/include  all those headers together
 #   pc         var/cc with all of these in it, for pc-cc
 #   var/bin/cc, and out/cc: made in a copy of `board` with its Makefile, by GNU make and the PC's build of the compiler
 #   var/bin/cc.static, out/cc.static and var/lib, the shared libraries: only with SOS_SHARED (shared-default.sh)
@@ -36,6 +37,8 @@ cp -R "$tcc"/include/* "$c/lib/include/"
 cp out/libc.a out/libz.a "$tcc/thumb-libtcc1.a" "$tcc/thumb-plain-atomics.a" "$c/lib/"
 cp -R out/compress/include/* $i/libcompress/
 cp view/libscreen.h $i/libscreen/
+mkdir out/card/var/include
+cp -R $i/*/* out/card/var/include/
 start=out/start.o
 if [[ $SOS_SHARED ]]; then
     mkdir out/card/var/lib out/card/ld
@@ -70,8 +73,7 @@ cp "$l-compress"/* "$c/"
 
 files=out/card/pc                           # the same files for pc-cc, and all else beside them, as there is no /var/include and /var/lib here
 cp -R "$c" "$files"
-mkdir "$files/include"
-cp -R $i/*/* "$files/include/"
+cp -R out/card/var/include "$files/"
 if [[ $SOS_SHARED ]]; then
     cp out/libc.so.1 out/libcompress.so.1 "$files/lib/"
     echo 'GROUP ( libc.so.1 libc-local.a )' > "$files/lib/libc.so"

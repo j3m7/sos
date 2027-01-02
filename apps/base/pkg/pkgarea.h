@@ -83,7 +83,8 @@ typedef struct {
 } pkgput_t;
 
 // Finish or undo what the working directories say was begun, and throw them away: with `all`, .new and .get too.
-// `p` is zeroed at first, and may be used again once it is done. pkgput_step() makes at most one change.
+// `p` is zeroed at first, and may be used again once it is done. pkgput_step() makes at most one change,
+// but for a header: its directories too, and with the last one in them they go.
 void pkgput_start(pkgput_t *p, const pkgarea_t *a, bool all);
 pkgput_result_t pkgput_step(pkgput_t *p);
 pkgput_result_t pkgput_give_up(pkgput_t *p);    // after PKGPUT_BUSY: it has FAILED; the next run goes on

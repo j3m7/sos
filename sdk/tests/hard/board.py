@@ -255,11 +255,11 @@ def board(w, a, verdict, through):
             files = [(w.bin / f"{f}{k}", f"{HOME}/{f}{k}") for k, fs in enumerate(plan["forms"]) for f in fs if f in parts] + [(w.bin / "doubles", f"{HOME}/doubles")]
             lines, own = [f"mkdir {HOME}"], w.root / "var/cc"
             if "cc" in parts:
-                lines += [f"mkdir {HOME}/tests2", f"mkdir {HOME}/own"]
+                lines += [f"mkdir {HOME}/tests2", f"mkdir {HOME}/own", f"mkdir {HOME}/own/include"]
                 files += [(w.src / f"{n}.c", f"{HOME}/tests2/{n}.c") for n in plan["singles"]] + [(h, f"{HOME}/tests2/{h.name}") for h in w.src.glob("*.h")]
                 files += [(SOS / "sdk/out/cc", f"{HOME}/own/cc")]
-                for f in sorted(own.rglob("*")):
-                    r = f.relative_to(own)
+                for f in sorted(own.rglob("*")) + sorted((own.parent / "include").rglob("*")):
+                    r = f.relative_to(own if own in f.parents else own.parent)
                     if r.parts[0] in ("lib", "include"):
                         lines += [f"mkdir {HOME}/own/{r}"] if f.is_dir() else []
                         files += [] if f.is_dir() else [(f, f"{HOME}/own/{r}")]

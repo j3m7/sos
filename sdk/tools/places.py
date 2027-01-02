@@ -91,7 +91,7 @@ trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/var/lib" "$root/w"
 [ ! -e "$1/out/card/var/lib" ] || cp "$1"/out/card/var/lib/* "$root/var/lib/"
 export LIBS=$root/var/lib
-cp -R "$1/out/card/var/cc" "$root/var/"
+cp -R "$1/out/card/var/cc" "$1/out/card/var/include" "$root/var/"
 cp "$1"/../apps/tetris/*.[ch] "$root/w/"
 cd "$root"
 for c in rules tetris; do MEM=4194304 "$PYTHON" "$1/tools/run.py" "$1/.." . "$1/out/cc" -c "w/$c.c" -o "w/$c.o"; done

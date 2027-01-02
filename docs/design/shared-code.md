@@ -476,5 +476,6 @@ firmware has, unchanged.
 **Headers** are in the package of their library and go to `/var/include` (since 2027-01-01; before, `cc` brought those of the C library and zlib). So they are
 those of the library that is there, and a library can come without a new `cc`. `cc` looks in its own directory first, then there: on a PC all of them are in
 that directory (`sdk/out/card/pc`). The compiler's own (`stdarg.h` and the like) stay with `cc`.
+With `-static` the headers are `libc`'s and the library is `cc`'s: a `libc` with new names comes with a new `cc`, or a static program can't use them.
 
 **Nothing here takes core 1 for granted,** as §5 says for programs.

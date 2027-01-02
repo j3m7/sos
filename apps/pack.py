@@ -211,7 +211,7 @@ def own_files(app, r):
         if any(fnmatch.fnmatchcase(rel, p) and p.count("/") == rel.count("/") for p in r.get("files", "").split()):
             if rel not in left_out:
                 got[f"apps/{app}/{rel}"] = read(full)
-        elif len(parts) == 2 and parts[0] in ("bin", "man") or len(parts) > 1 and parts[0] == "include":
+        elif len(parts) == 2 and parts[0] in ("bin", "man") or len(parts) > 1 and parts[0] == "include" and not any(x.startswith(".") for x in parts):
             got[rel] = read(full)
     return got
 
