@@ -12,7 +12,7 @@ DESCRIPTION
         pass:    6.1 ms avg, 48 ms max, 9832 passes (last minute); now ...
 
     Core 0 runs everything but programs as one loop of passes, each ending in a
-    short sleep (skipped while a job such as rm -r or tar has its
+    short sleep (skipped while a job such as rm -r has its
     next item ready): its figures are the share of time spent outside that
     sleep, averaged over the last 1, 5 and 15 minutes (as Unix load averages
     are smoothed, but these are percentages of one core, not a count of

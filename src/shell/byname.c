@@ -121,9 +121,7 @@ static byname_kind_t classify(const char *word, int nwords, const byname_card_t 
         return BYNAME_REFUSED;
     }
     if (kind == BYNAME_REFUSED)
-        snprintf(msg, msize, "%.32s: unknown interpreter '%s' (#!" BYNAME_LUA_PATH " " SCRIPT_OPTS_USE
-                 " runs Lua)",
-                 word, shown);
+        snprintf(msg, msize, "%.32s: unknown interpreter '%s'", word, shown);
     else if (kind == BYNAME_SH && nwords > 0) {
         snprintf(msg, msize, "%.32s: a shell script takes no words", word);
         kind = BYNAME_REFUSED;

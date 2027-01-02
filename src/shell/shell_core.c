@@ -2532,11 +2532,7 @@ bool shell_line_goes_on(shell_t *sh, bool cancel) {
 static void bg_unask(shell_t *sh, shell_bg_t *e);
 
 static void say_unknown(shell_t *sh, const char *name, void (*say)(shell_t *, const char *, ...) __attribute__((format(printf, 2, 3)))) {
-    const char *left_out = byname_left_out(name), *package = byname_package(name);
-    if (package)
-        say(sh, BYNAME_NOW_PROGRAM "\n", BYNAME_NOW_ARGS(name, package));
-    else
-        say(sh, "%s: unknown command (%s)\n", name, left_out ? left_out : "try 'help'");
+    say(sh, "%s: unknown command (try 'help')\n", name);
 }
 
 static void no_command(shell_t *sh, const char *name) {
@@ -4953,12 +4949,7 @@ static __attribute__((noinline)) const char *sub_check_name(shell_t *sh, const w
         return NULL;
     if (!sh && byname_is_system_path(name))         // cron's, which looks at the file itself
         return NULL;
-    const char *left_out = byname_left_out(name), *package = byname_package(name);
-    if (package) {
-        snprintf(why, size, BYNAME_NOW_PROGRAM, BYNAME_NOW_ARGS(name, package));
-        return why;
-    }
-    snprintf(why, size, "%.32s%s%s%s%s", name, UNKNOWN, left_out ? " (" : "", left_out ? left_out : "", left_out ? ")" : "");
+    snprintf(why, size, "%.32s%s", name, UNKNOWN);
     return why;
 }
 

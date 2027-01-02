@@ -497,7 +497,7 @@ TEST(a_shell_script_takes_no_words) {
     reset();
     file("/var/bin/plot", "#!/usr/bin/env lua\nprint()\n");
     CHECK_EQ(find("plot", NULL, 2), BYNAME_REFUSED);        // the interpreter is the reason
-    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)"));
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua'"));
 }
 
 TEST(an_unknown_interpreter_is_refused_with_the_line) {
@@ -505,7 +505,7 @@ TEST(an_unknown_interpreter_is_refused_with_the_line) {
     file("/home/alice/bin/plot", "#!/usr/bin/env lua\n");
     file("/var/bin/plot", LUA_FILE);
     CHECK_EQ(find("plot", "alice", 0), BYNAME_REFUSED);     // not on to /var/bin
-    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)"));
+    CHECK(!strcmp(msg, "plot: unknown interpreter '/usr/bin/env lua'"));
     reset();
     file("/var/bin/plot", "#!/sys/bin/lua -m 512\n");
     CHECK_EQ(find("plot", NULL, 0), BYNAME_REFUSED);

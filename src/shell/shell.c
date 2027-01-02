@@ -499,7 +499,7 @@ static void cmd_help(shell_t *sh) {
     wg_help(sh);
 #endif
 #if SOS_HAVE_FILES
-    shell_printf(sh, "more <file>       read a file a screen at a time (q quits, h lists the keys)\n");
+    shell_printf(sh, "more <file>       read a file a screen at a time (q quits)\n");
 #endif
     shell_printf(sh, "<command> | more  read any command's output the same way (help | more)\n");
     shell_printf(sh, "<command> | grep [-vinq] <text>  only the lines with the text\n");
@@ -1530,12 +1530,12 @@ static void on_reset_confirm(shell_t *sh, char *answer, void *arg) {
         return;
     }
     int old_temp_offset = settings()->temp_offset;
-    // The users go and their uids start over: a script of theirs is stopped and their credential
+    // The users go and their uids start over: a program of theirs is stopped and their credential
     // records become "nobody"'s first (docs/design/permissions.md §8), so nothing keeps running as
     // a uid that a new user will be given.
-    unsigned scripts = user_reset_all();
-    if (scripts)
-        shell_printf(sh, "stopping a user's script\n");
+    unsigned programs = user_reset_all();
+    if (programs)
+        shell_printf(sh, "stopping a user's program\n");
     bool erased = settings_reset();
     // The live configuration is gone either way, the owner secret with it: an encrypted card
     // doesn't stay open under it, and the SSH host key was that owner's (the hooks the files and

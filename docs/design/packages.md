@@ -216,7 +216,7 @@ stays.
   in both areas unchanged.
 - `airfoils` uses a module of `foil` for its quality report if it is there. It must not list it: that
   would be a circle.
-- A native program is a package too: the program in `bin` (four at most), its other files in `apps/<name>`.
+- A native program is a package too: the program in `bin` (five at most), its other files in `apps/<name>`.
 
 ## 10. Cost
 

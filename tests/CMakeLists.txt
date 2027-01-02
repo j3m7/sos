@@ -65,7 +65,6 @@ endif()
 foreach(f HTTPD WIREGUARD NATIVE AP FORWARD)
     add_compile_definitions(SOS_HAVE_${f}=1)
 endforeach()
-add_compile_definitions(SOS_HAVE_PROGRAMS_ONLY=0)      # this one leaves the commands on trial out (src/shell/byname.h)
 # The board family (cmake/board.cmake, core/pins.h): the Pico 2 family, except for a target that
 # sets the property SOS_BOARD_PLUS2 (test_pin_cmd_plus2).
 add_compile_definitions(
@@ -2843,10 +2842,16 @@ add_test(NAME gzip_program COMMAND test_gzip_program --except ${GZIP_BUILT_IN_ON
 get_target_property(TAR_TEST_SRC test_tar SOURCES)
 add_executable(test_tar_program ${TAR_TEST_SRC} tar_program.c ${SOS_ROOT}/src/files/openfiles.c)
 target_include_directories(test_tar_program PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
-target_compile_definitions(test_tar_program PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=4200 SOS_TAR_PROGRAM="$<TARGET_FILE:tar_program>")
+target_compile_definitions(test_tar_program PRIVATE ARCHIVES_DIR="${SOS_ARCHIVES_DIR}" FS_MEM_ENTRIES=4200 SOS_TAR_PROGRAM="$<TARGET_FILE:tar_program>"
+    SOS_PUT_PROGRAM="$<TARGET_FILE:put_program>")
 target_link_libraries(test_tar_program PRIVATE zlib_host ${CMAKE_DL_LIBS})
 set_target_properties(test_tar_program PROPERTIES ENABLE_EXPORTS ON)
-add_dependencies(test_tar_program tar_program)
+add_dependencies(test_tar_program tar_program put_program)
+add_library(put_program MODULE put_program.c ${SOS_ROOT}/apps/tar/card.c)      # pkg's last step with a program
+target_include_directories(put_program PRIVATE ${SOS_ROOT}/apps/tar ${SOS_ROOT}/apps/base ${SOS_ROOT} ${SOS_ROOT}/src)
+target_compile_definitions(put_program PRIVATE SOS_PROGRAM PKG)
+set_target_properties(put_program PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
+target_link_options(put_program PRIVATE -Wl,-Bsymbolic)
 # Not of a program, which has no job steps, no log, no share of the board's heap and no say after a Ctrl-C: tests that count those,
 # or that put something between two steps at a fixed one. What they are for, test_tar.c's program_... tests ask at every call.
 set(TAR_BUILT_IN_ONLY

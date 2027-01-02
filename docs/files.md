@@ -370,24 +370,18 @@ archives in several files aren't supported (`man unzip`;
 ## Commands that are programs
 
 `tar` and `unzip` (package `tar`), `gzip`, `gunzip` and `zcat` (`gzip`), `less`, `edit`, `man`, `watch` and `pkg` (`base`) and `http` (`http`) are programs on
-the card of a Pico Plus 2 W. Without its package such a name says which one it is:
+the card of a Pico Plus 2 W. Without its package such a name is an unknown command.
 
-```
-alice@sos> edit notes.txt
-edit is a program now: sudo pkg install base
-```
-
-`pkg` itself is one file, `/var/bin/pkg`, that needs nothing else on the card. Without it, its name says to copy it there
+`pkg` itself is one file, `/var/bin/pkg`, that needs nothing else on the card. Copy it there
 ([building.md](building.md)), and it installs the rest.
 
-A Pico 2 W runs no programs and doesn't have these commands: `edit: unknown command (only on a Pico Plus 2 W, as a
-program)`. In both cases, and on a board whose packages are gone, an owner still has `cat`, `more`, `echo` with `>`,
+A Pico 2 W runs no programs and doesn't have these commands. There, and on a board whose packages are gone, an owner still has `cat`, `more`, `echo` with `>`,
 `cp` and `mv`, `fetch`, and SFTP and `scp` to change a file on a computer; on a Pico Plus 2 W `pkg`, copied there again if
 it is gone too, brings the programs back. Without a card there are no files, no `pkg` and no program, but the configuration, the network and the log
 (`dmesg | more`) need none.
 
-**Scheduled lines** from a firmware before 2027 that use one of these names stay in the table and don't run: `cron` shows each as
-refused, and the log says why. On a Pico Plus 2 W, install the package, remove the entry and add it again.
+**Scheduled lines** from a firmware before 2027 that use one of these names aren't loaded: they stay in the file, root's `cron`
+shows each as "not loaded", and the log says why. On a Pico Plus 2 W, install the package, remove the line (`cron del <n>`) and add it again.
 
 ## Packages
 

@@ -131,10 +131,6 @@ WHAT RUNS
     '$?' stand where a command does. 'native <file>' needs root's permission
     ('man native'); an installed program by its name doesn't.
 
-    'lua' alone, at the start of an entry, is refused: give the program's
-    path, '/var/bin/lua <file>'. An entry with 'lua' from before doesn't run
-    any more: each run is refused, and says why.
-
     At the limit or 'cron stop' the task is asked to stop ('cron stop' says
     "stopping").
 

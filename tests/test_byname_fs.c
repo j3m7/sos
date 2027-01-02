@@ -774,20 +774,16 @@ TEST(tab_looks_at_16_names_and_a_prefix_that_is_no_name_costs_nothing) {
     CHECK_EQ(names(".x"), 0);
 }
 
-TEST(which_names_the_package_of_a_ported_command) {
+TEST(which_looks_for_a_program) {
     bins();
     which_("tar", "nosuch");
-    CHECK(!strcmp(said, SOS_HAVE_NATIVE ? "tar: not found (tar is a program now: sudo pkg install tar)\nnosuch: not found\n"
-                                        : "tar: not found (only on a Pico Plus 2 W, as a program)\nnosuch: not found\n"));
-    which_("pkg", NULL);                        // it can't install itself
-    CHECK(!strcmp(said, SOS_HAVE_NATIVE ? "pkg: not found (pkg is a program now: copy it to /var/bin/pkg)\n"
-                                        : "pkg: not found (only on a Pico Plus 2 W, as a program)\n"));
+    CHECK(!strcmp(said, "tar: not found\nnosuch: not found\n"));
     put("/var/bin/tar", 0755, 0, "\177ELF\x01");
     which_("tar", NULL);
     CHECK(!strncmp(said, "tar: /var/bin/tar (native", 25));
 }
 // `sudo less`, `sudo pkg`: root's rights, and so /var/bin alone, whatever the user has in their own bin.
-TEST(a_sudo_line_takes_a_ported_command_from_var_bin) {
+TEST(a_sudo_line_takes_a_program_from_var_bin) {
     static const char *const names[] = {"less", "pkg"};
     for (unsigned i = 0; i < 2; i++) {
         char own[40], all[40];
@@ -822,7 +818,7 @@ TEST(which_says_that_there_is_no_lua) {
 #if !SOS_HAVE_NATIVE
 TEST_MAIN(
     RUN(which_says_that_there_is_no_lua);
-    RUN(which_names_the_package_of_a_ported_command);
+    RUN(which_looks_for_a_program);
     RUN(a_big_directory_gives_64_names_and_says_more);
     RUN(only_the_entries_with_the_prefix_cost_a_read);
     RUN(an_installed_program_is_one_in_var_bin_that_comes_first);
@@ -834,8 +830,8 @@ TEST_MAIN(
 #else
 TEST_MAIN(
     RUN(which_says_that_there_is_no_lua);
-    RUN(which_names_the_package_of_a_ported_command);
-    RUN(a_sudo_line_takes_a_ported_command_from_var_bin);
+    RUN(which_looks_for_a_program);
+    RUN(a_sudo_line_takes_a_program_from_var_bin);
     RUN(a_file_in_var_bin_is_found_and_read_by_its_first_line);
     RUN(a_users_bin_comes_first_and_a_roots_home_is_never_looked_in);
     RUN(only_a_regular_file_counts);

@@ -11,8 +11,8 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 | [`vpnconf/`](vpnconf/README.md) | a WireGuard file from what a VPN provider gives |
 | [`mail/`](mail/README.md) | mail as a program, `mail` ([design](../docs/design/mail-program.md)). In C, for a Pico Plus 2 W |
 | [`irc/`](irc/README.md) | a small IRC client, `irc`. In C, for a Pico Plus 2 W |
-| [`base/`](base/README.md) | `less`, `edit` and `man`. In C, for a Pico Plus 2 W |
-| [`gzip/`](gzip/README.md) | `gzip`, `gunzip` and `zcat` as programs. In C, for a Pico Plus 2 W. As long as the firmware has them, its own come first |
+| [`base/`](base/README.md) | `less`, `edit`, `man`, `watch` and `pkg`. In C, for a Pico Plus 2 W |
+| [`gzip/`](gzip/README.md) | `gzip`, `gunzip` and `zcat` as programs. In C, for a Pico Plus 2 W. |
 | [`http/`](http/README.md) | `http` as a program. In C, for a Pico Plus 2 W |
 | [`lua/`](lua/README.md) | Lua 5.5 from lua.org as a program, `lua`. For a Pico Plus 2 W |
 | [`libc/`](libc/README.md) | the C library that programs can share |

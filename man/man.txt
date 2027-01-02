@@ -16,8 +16,7 @@ DESCRIPTION
     ('man wifi | more' pages the text as any command's output.)
 
     The pages live on the SD card as /sys/man/<topic>.txt; the firmware holds
-    none. When there are none, 'man' says so. There is no package of them yet:
-    root copies them there over SFTP, from man/ in the SOS repository.
+    none. When there are none, 'man' says so.
 
 OTHER PAGES
     /var/man/<topic>.txt holds the pages that packages bring ('man pkg') and

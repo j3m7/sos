@@ -281,8 +281,7 @@ bidi characters).
   what the shell's buffers must leave free grows by 64 KB for it, on top of
   the usual 64 KB reserve (#763): a capture growing meanwhile can't take the room
   the connection was let in on, so a capture near the memory limit may be refused for
-  that moment. The same holds for starting things (#914): gzip, gunzip, zcat and
-  tar keep the raised reserve, and the RAM test (`health full`) keeps
+  that moment. The RAM test (`health full`) keeps
   64 KB more on top of their own margin for each connection opening. Free memory that is all there but in pieces can still make a connection fail halfway,
   with "out of memory" for that connection alone.
 - **Long response headers (#1146):** 4 KB of a response's headers are kept. A header line that

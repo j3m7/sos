@@ -77,7 +77,7 @@ build_and_run() {       # <the sources' directory> <name> <program_end, script_e
         more=("${elf%.elf}.S" "$native"/{run_core1,box_check,load_fix,link_fix}.c "$src"/native/{run_call,load,load_elf}.c ../stub_core1_clear.c "$src/core/core1_box_sau.c" "$src/core/core1_box_frame.c" -DPICO_ON_DEVICE=1 -DLOAD_APART=36864u -DSOS_SHARED_LIBS=1)
     fi
     arm-none-eabi-gcc -std=gnu11 -mcpu=cortex-m33 -mthumb -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -mcmse -O2 -g \
-        -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST -DSOS_HAVE_NATIVE=1 -DSOS_HAVE_PROGRAMS_ONLY=0 \
+        -Wall -Wextra -Werror -ffunction-sections -DPICO_RP2350=1 -DSOS_BOARD_PLUS2=1 -DSOS_BUILD_EPOCH=0 -DSOS_BOX_TEST -DSOS_HAVE_NATIVE=1 \
         -Istub -I. "-I$src" "-I$sdk/src/rp2350/hardware_structs/include" "-I$sdk/src/rp2350/hardware_regs/include" \
         "-I$sdk/src/rp2_common/hardware_base/include" "-I$sdk/src/common/pico_base_headers/include" \
         -nostartfiles --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -Wl,-T,link.ld \

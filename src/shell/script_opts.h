@@ -12,9 +12,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The options as the usage line shows them.
-#define SCRIPT_OPTS_USE "[-p | -s] [-m <size>] [-f]"
-
 typedef struct {
     bool psram;             // -p: PSRAM, or refused where there is none
     bool sram;              // -s: SRAM; accepted, and no change, on a board with no PSRAM

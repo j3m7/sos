@@ -412,11 +412,6 @@ const char *cron_port_session(const shell_t *s) {
     return s->io->console ? "console" : "ssh test";
 }
 #define GIVE_PATH "cron: give the path (sh <file>, native <file>, or /var/bin/<program>)"
-#if SOS_HAVE_NATIVE
-#define LUA_GONE "lua is a program now: give its path, /var/bin/lua <file>"
-#else
-#define LUA_GONE "this image has no Lua"
-#endif
 
 static cron_core1_t core1_is;
 static int native_runs;
@@ -859,11 +854,6 @@ TEST(add_checks) {
         {"cron add every 1m -- -x", GIVE_PATH},
         {"cron add every 1m -- .hidden", GIVE_PATH},
         {"cron add every 1m -- \"say 'open\"", "cron: "},
-        // Lua is a program: by its path, as any program.
-        {"cron add every 1m -- lua", "cron: " LUA_GONE},
-        {"cron add every 1m -- lua /var/conf/x.lua", "cron: " LUA_GONE},
-        {"cron add every 1m -- lua -m 1M /var/conf/x.lua 10", "cron: " LUA_GONE},
-        {"cron add every 1m -- 'say x | grep lua | lua'", "cron: " LUA_GONE},
         {"cron add every 1m -- sh", "cron: sh needs a file"},
         {"cron add weekly -- say a", "cron: unknown schedule 'weekly'"},
         {"cron add every 0m -- say a", "cron: every 0m: minutes 1-1440"},
@@ -2810,7 +2800,6 @@ TEST(an_entry_may_have_several_parts) {
     CHECK(in_log("cron 3: x\n") && !in_log("never\n") && in_log("ended: failed"));
     // Every part is checked: its command, its rights, its file.
     CHECK(as_says(0, "cron add every 1h -- 'say a; nosuch'", "cron: give the path"));
-    CHECK(as_says(0, "cron add every 1h -- 'say a; lua /x.lua'", "cron: " LUA_GONE));
     run_refused_why = "no such file";
     run_refused_path = "/gone.sh";
     CHECK(as_says(0, "cron add every 1h -- 'say a && sh /gone.sh'", "cron: /gone.sh: no such file"));
@@ -3455,88 +3444,48 @@ TEST(a_full_pool_sends_the_runner_to_sram) {
 #define POOL_CASES
 #endif
 
-// An entry from before, with a command that is a program now: kept, listed with what to do, never run, for its owner too.
-TEST(an_entry_with_a_ported_command_is_refused_and_says_so) {
+// An entry from before with a word that is no command any more, whatever it once was: not loaded, kept in the file, and shown to root.
+TEST(an_entry_with_a_command_that_is_gone_is_kept_and_not_loaded) {
     fresh();
-    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "cron: tar is a program now: sudo pkg install tar"));
-    snprintf(tab_file, sizeof(tab_file), "1 every 1m on say a; tar cf b c\n2 every 1m user=1000 on unzip x\n3 every 1m on say fine\n");
+    static const char TABLE[] = "1 every 1m on say a; tar cf b c\n2 every 1m user=1000 on lua x\n3 every 1m on say fine\n";
+    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", GIVE_PATH));
+    snprintf(tab_file, sizeof(tab_file), "%s", TABLE);
     tab_len = (int)strlen(tab_file);
-    for (int there = 0; there < 2; there++) {           // installed or not
+    for (int there = 0; there < 2; there++) {           // a program of that name or not: the table doesn't change its meaning
         tar_there = there;
         cron_reset();
         log_clear();
         cron_poll();
-        CHECK(in_log("cron: entry 1 won't run: tar is a program now: once its package, tar, is installed, add the entry again"));
-        CHECK(in_log("cron: entry 2 won't run: unzip is a program now"));
-        CHECK(!strstr(logged, "cron: entry 3 won't run"));
-        CHECK(in_log("cron: 3 entries loaded"));
-        CHECK(says(&con, &con_chan, "cron", "    refused: tar is a program now: once its package, tar, is installed, add the entry again\n"));
-        CHECK(as_says(1000, "cron", "    refused: unzip is a program now: once its package, tar, is installed"));
-        log_clear();
+        CHECK(in_log("cron.tab:1: give the path") && in_log("cron.tab:2: give the path") && !in_log("cron.tab:3:"));
+        CHECK(in_log("not loaded (the line is kept as it is)"));
+        CHECK(says(&con, &con_chan, "cron", "not loaded, kept in the file: 1 every 1m on say a; tar cf b c\n"));
+        CHECK(!as_says(1000, "cron", "lua"));
         pass(61);
         pass(5);
-        CHECK(in_log("refused: tar is a program now"));
         CHECK(in_log("cron 3: fine") && !strstr(logged, "cron 1: a"));
     }
-    CHECK(says(&con, &con_chan, "cron del 1", "entry 1 deleted"));
-    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "entry 1 added"));
-    CHECK(says(&con, &con_chan, "cron", "/var/bin/tar tf a"));
-    // Her own `tar` comes first for alice: the package is there, so it's the path that is asked for.
-    own_bin = "tar";
-    CHECK(as_says(1000, "cron add every 1h -- tar tf a", GIVE_PATH));
-    tar_there = false;
-    CHECK(as_says(1000, "cron add every 1h -- tar tf a", "cron: tar is a program now: sudo pkg install tar"));
-    own_bin = NULL;
-    // Behind another unknown word it is refused as that one is.
-    CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | %%; say b | tar x'", GIVE_PATH));
-}
-// `lua`, once the firmware's: an entry that a card's table has stays, and each run is refused with what to do.
-TEST(an_entry_with_lua_is_refused_and_says_so) {
-    fresh();
-    snprintf(tab_file, sizeof(tab_file), "1 every 1m on lua /var/conf/t.lua\n2 every 1m user=1000 on lua -m 1M ~/t.lua\n3 every 1m on say fine\n");
-    tab_len = (int)strlen(tab_file);
-    cron_reset();
-    log_clear();
-    cron_poll();
-    CHECK(in_log("cron: entry 1 won't run: " LUA_GONE) && in_log("cron: 3 entries loaded"));
-    CHECK(says(&con, &con_chan, "cron", "1 every 1m on lua /var/conf/t.lua\n"));
-    CHECK(as_says(1000, "cron", "    refused: " LUA_GONE));
-    log_clear();
-    pass(61);
-    pass(5);
-    CHECK(in_log("cron: entry 1 'lua /var/conf/t.lua' refused: " LUA_GONE) && in_log("cron 3: fine"));
-    CHECK(in_ulog("cron 2: refused: " LUA_GONE));
-    // Installed or not, its name isn't made a path: it is asked for.
-    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /x.lua", "cron: " LUA_GONE));
+    // A change of the table keeps the lines.
+    CHECK(says(&con, &con_chan, "cron add every 1h -- say more", "added"));
+    CHECK(strstr(tab_file, "on say a; tar cf b c\n") && strstr(tab_file, "user=1000 on lua x\n"));
 #if SOS_HAVE_NATIVE
-    CHECK(says(&con, &con_chan, "cron add every 1m -- /var/bin/lua /x.lua", "entry 4 added"));
+    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "added"));
+    CHECK(says(&con, &con_chan, "cron", "/var/bin/tar tf a"));
+    own_bin = "tar";                                    // her own comes first for alice: it's the path that is asked for
+    CHECK(as_says(1000, "cron add every 1h -- tar tf a", GIVE_PATH));
+    own_bin = NULL;
+    CHECK(says(&con, &con_chan, "cron add every 1m -- lua /x.lua", "added"));
+    CHECK(says(&con, &con_chan, "cron", "/var/bin/lua /x.lua"));
 #endif
+    tar_there = false;
+    CHECK(says(&con, &con_chan, "cron add every 1m -- 'say a | %; say b | tar x'", GIVE_PATH));
     cron_reset();
 }
 #if !SOS_HAVE_NATIVE
-// The same on a board that runs no programs: no package is named.
-TEST(an_entry_with_a_missing_command_says_that_it_is_missing) {
-    fresh();
-    CHECK(says(&con, &con_chan, "cron add every 1m -- tar tf a", "cron: tar: unknown command (only on a Pico Plus 2 W, as a program)"));
-    snprintf(tab_file, sizeof(tab_file), "1 every 1m user=1000 on say a; tar cf b c\n2 every 1m on say fine\n");
-    tab_len = (int)strlen(tab_file);
-    cron_reset();
-    log_clear();
-    cron_poll();
-    CHECK(in_log("cron: entry 1 won't run: tar: unknown command (only on a Pico Plus 2 W, as a program)"));
-    CHECK(in_log("cron: 2 entries loaded"));
-    CHECK(as_says(1000, "cron", "    refused: tar: unknown command (only on a Pico Plus 2 W, as a program)\n"));
-    log_clear();
-    pass(61);
-    pass(5);
-    CHECK(in_log("refused: tar: unknown command") && !strstr(logged, "is a program now"));
-    CHECK(in_log("cron 2: fine") && !strstr(logged, "cron 1: a"));
-}
-TEST_MAIN(RUN(an_entry_with_a_missing_command_says_that_it_is_missing); RUN(an_entry_with_lua_is_refused_and_says_so);)
+TEST_MAIN(RUN(an_entry_with_a_command_that_is_gone_is_kept_and_not_loaded);)
 #else
 TEST_MAIN(
     OVER_THE_POOL
-    RUN(add_list_and_file); RUN(an_entry_with_lua_is_refused_and_says_so);
+    RUN(add_list_and_file); 
     RUN(a_backslash_is_kept);
     RUN(add_checks);
     RUN(root_over_ssh_edits_the_table);
@@ -3606,7 +3555,7 @@ TEST_MAIN(
     RUN(a_users_output_goes_to_their_own_log);
     RUN(a_users_notices_show_in_their_own_list);
     RUN(a_card_not_adopted_hides_its_users_lines_from_users);
-    RUN(add_warns_of_each_script); RUN(an_entry_with_a_ported_command_is_refused_and_says_so);
+    RUN(add_warns_of_each_script); RUN(an_entry_with_a_command_that_is_gone_is_kept_and_not_loaded);
     POOL_CASES
 )
 #endif

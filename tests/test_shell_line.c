@@ -1286,10 +1286,10 @@ bool shell_execute(shell_t *sh, int argc, char **argv) {
     if (!strncmp(argv[0], "bn-", 3) || !strncmp(argv[0], "pn-", 3) || strchr(argv[0], '/') || strchr(argv[0], ':') ||
         argv[0][0] == '-' || argv[0][0] == '.')
         return false;                       // a script by its name: no table knows it
-    if (!strcmp(argv[0], "lua"))
-        return false;
-    if (byname_ported(argv[0]))
-        return false;
+    static const char *const programs[] = {"lua", "tar", "unzip", "less", "edit", "pkg", "http", "zcat"};
+    for (unsigned i = 0; i < sizeof(programs) / sizeof(programs[0]); i++)
+        if (!strcmp(argv[0], programs[i]))
+            return false;
     if (strcmp(argv[0], "nosuch") && !shell_redirect_open(sh))     // as shell_dispatch()
         return true;
     bool app = !strcmp(argv[0], "native");
@@ -15999,11 +15999,11 @@ TEST(a_full_line_of_words_reaches_a_program_by_its_name) {
 TEST(another_interpreter_is_refused_with_its_line) {
     bn_as("alice", 1000, "/home/alice");
     type("bn-env a\r");
-    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)\n");
+    CHECK_HAS("bn-env: unknown interpreter '/usr/bin/env lua'\n");
     CHECK_LACKS("unknown command");
     clear_out();
     type("bn-badopt\r");
-    CHECK_HAS("bn-badopt: unknown interpreter '/sys/bin/lua -x' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)\n");
+    CHECK_HAS("bn-badopt: unknown interpreter '/sys/bin/lua -x'\n");
     CHECK_EQ(bn_ran_n, 0);
     CHECK(!piped_now());
 }
@@ -16989,13 +16989,13 @@ TEST(tty_gives_programs_the_screen) {
     CHECK(!strstr(fake.out, "terminal"));
 }
 
-// The commands that are programs (src/shell/byname.h). In /var/bin here: less and man.
+// The commands that are programs. In /var/bin here: less and man.
 static const char *checked(const char *line) {
     static char why[120];
     const char *no = shell_sub_check(&sh, line, true, why, sizeof(why));
     return no ? no : "";
 }
-TEST(ported_commands_start_their_programs) {
+TEST(a_program_starts_by_its_name) {
     bn_card = true;
     bn_ran_n = 0;
     start(&io_plain);
@@ -17006,78 +17006,54 @@ TEST(ported_commands_start_their_programs) {
     CHECK_EQ(bn_ran_n, 2);
     CHECK(!strcmp(bn_ran[0], "native|/var/bin/less|a.txt"));
     CHECK(!strcmp(bn_ran[1], "native|/var/bin/less"));
-    CHECK(!strstr(fake.out, "unknown") && !strstr(fake.out, "is a program now"));
+    CHECK(!strstr(fake.out, "unknown"));
     CHECK(shell_is_builtin("ls"));
     CHECK(!shell_is_builtin("less") && !shell_is_builtin("tar"));
     bn_card = false;
 }
-TEST(a_ported_command_that_is_not_installed_names_its_package) {
+// One that isn't on the card is an unknown word like any other: nothing says what it once was, or where it comes from.
+TEST(a_program_that_is_not_there_is_an_unknown_command) {
     bn_card = true;
     start(&io_plain);
     type("tar tf a.tar\r");
-    CHECK_OUT("tar tf a.tar\ntar is a program now: sudo pkg install tar\nsos> ");
+    CHECK_OUT("tar tf a.tar\ntar: unknown command (try 'help')\nsos> ");
     clear_out();
     type("echo a | tar t\r");
-    CHECK_HAS("tar is a program now: sudo pkg install tar\n");
+    CHECK_HAS("tar: not a filter");
     CHECK(!sh.job.chain);
-    CHECK(!strstr(fake.out, "filter"));
-    CHECK(!strcmp(checked("unzip a.zip"), "unzip is a program now: sudo pkg install tar"));
-    CHECK(!strcmp(checked("pkg list"), "pkg is a program now: copy it to /var/bin/pkg"));     // it can't install itself
-    CHECK(!strcmp(checked("zcat a.gz"), "zcat is a program now: sudo pkg install gzip"));
-    CHECK(!strcmp(checked("edit a"), "edit is a program now: sudo pkg install base"));
-    CHECK(!strcmp(checked("http get https://a/"), "http is a program now: sudo pkg install http"));
+    CHECK(!strcmp(checked("unzip a.zip"), "unzip: unknown command"));
+    CHECK(!strcmp(checked("pkg list"), "pkg: unknown command"));
+#if SOS_HAVE_NATIVE
     CHECK(!strcmp(checked("less a"), ""));              // a script may start it, as any program
+#endif
     bn_card = false;
-    CHECK(!strcmp(checked("less a"), "less is a program now: sudo pkg install base"));
+    CHECK(!strcmp(checked("less a"), "less: unknown command"));
     bn_card = true;
     char unknown[16];
     CHECK_EQ(shell_line_unknown_words("edit a; echo a | edit x", unknown, sizeof(unknown)), 2);
     CHECK(!strcmp(unknown, "edit"));
     CHECK(!strcmp(checked("more a"), "more needs the screen: not in a script"));
-    type("nosuch\r");
-    CHECK_HAS("nosuch: unknown command (try 'help')\n");
     bn_card = false;                                    // and with no card
     clear_out();
     type("less a\r");
-    CHECK_HAS("less is a program now: sudo pkg install base\n");
+    CHECK_HAS("less: unknown command (try 'help')\n");
 }
-// A Lua script by its name and `lua` as a command: refused with words of their own, and any other unknown word with its.
+// A Lua script by its name is refused with words of its own; `lua` as a command is an unknown word.
 TEST(a_lua_script_is_refused_and_says_so) {
     bn_as("alice", 1000, "/home/alice");
     type("lua /x.lua\r");
-    CHECK_HAS("\nlua: unknown command (this image has no Lua)\n");
+    CHECK_HAS("\nlua: unknown command (try 'help')\n");
     type("tools/bn-opts a b\r");
     CHECK_HAS("tools/bn-opts: a Lua script, and this image has no Lua\n");
-    type("nosuch\r");
-    CHECK_HAS("nosuch: unknown command (try 'help')\n");
     clear_out();
     type("echo a | lua /x.lua\r");
-    CHECK_HAS("lua: unknown command (this image has no Lua)\n");
+    CHECK_HAS("lua: not a filter");
     type("echo a | tools/bn-opts\r");
     CHECK_HAS("tools/bn-opts: a Lua script, and this image has no Lua\n");
-    type("echo a | nosuch\r");
-    CHECK_HAS("nosuch: not a filter");
-    char why[120];
-    const char *no = shell_sub_check(&sh, "lua /x.lua", true, why, sizeof(why));
-    CHECK(no && !strcmp(no, "lua: unknown command (this image has no Lua)"));
     bn_card = false;
 }
 #if !SOS_HAVE_NATIVE
-// A board that runs no programs: they are missing there, and no package is named.
-TEST(a_board_without_programs_says_where_they_are) {
-    bn_card = true;
-    start(&io_plain);
-    type("tar tf a.tar\r");
-    CHECK_OUT("tar tf a.tar\ntar: unknown command (only on a Pico Plus 2 W, as a program)\nsos> ");
-    clear_out();
-    type("echo a | tar t\r");
-    CHECK_HAS("tar: unknown command (only on a Pico Plus 2 W, as a program)\n");
-    CHECK(!strcmp(checked("edit a"), "edit: unknown command (only on a Pico Plus 2 W, as a program)"));
-    CHECK(!strcmp(checked("http get https://a/"), "http: unknown command (only on a Pico Plus 2 W, as a program)"));
-    CHECK(!shell_is_builtin("less"));
-    bn_card = false;
-}
-TEST_MAIN(RUN(a_board_without_programs_says_where_they_are);)
+TEST_MAIN(RUN(a_program_that_is_not_there_is_an_unknown_command);)
 #else
 TEST_MAIN(
     OVER_THE_POOL
@@ -17682,8 +17658,8 @@ TEST_MAIN(
     RUN(tty_runs_nothing_that_is_typed);
     RUN(tty_leaves_no_job_behind);
     RUN(tty_gives_programs_the_screen);
-    RUN(ported_commands_start_their_programs);
-    RUN(a_ported_command_that_is_not_installed_names_its_package);
+    RUN(a_program_starts_by_its_name);
+    RUN(a_program_that_is_not_there_is_an_unknown_command);
     POOL_CASES
 )
 #endif

@@ -175,7 +175,7 @@ SKIP, which refuses nothing, and is tried again in 5 minutes. See `man health` a
 ([man page](../man/load.txt)); `uptime` repeats the cores' line. Core 0 runs everything but programs
 as a loop of passes that each end in a sleep of at most 100 ms (`LOOP_SLEEP_MAX_US`), which ends
 early when something wakes the loop or a poll's time comes, and is skipped after a pass that has
-more work ready (`rm -r` or `tar` with a next item). Its load is the share of wall
+more work ready (`rm -r` with a next item). Its load is the share of wall
 time outside that sleep, kept as exponentially weighted averages over 1, 5 and 15 minutes (updated
 once a second, integer arithmetic). Core 1 runs one task at a time, a card job for one (on a Pico Plus 2 W up to four programs that take turns), and is
 sampled every 10 ms while a task runs: busy unless it waits for core 0, output, a key
@@ -321,6 +321,6 @@ On a Pico Plus 2 W ([psram.md](design/psram.md)) some of this is outside the hea
 tables live in the PSRAM pool entirely (#1127); a program (`tar`, `edit`) has its memory there.
 `mem` shows a heap and a PSRAM column there.
 
-A second `gzip`, `gunzip` or `fetch` is refused as busy whatever the memory: one runs at a time. `mem` shows
+A second `fetch` is refused as busy whatever the memory: one runs at a time. `mem` shows
 what is left: its first line has the heap's top (how far up it reaches now, holes included), and
 the second the largest free block, which is what one big request can get.

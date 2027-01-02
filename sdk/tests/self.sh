@@ -220,7 +220,7 @@ while read -r f; do cmp "$card/board/$f" "$card/var/cc/$f"; done < "$work/has"
 
 # Itself, with the board's `make` (built for the PC by its test) and the Makefile as it is: `native` starts the emulator with the
 # memory it is told, and cc is the one just built.
-gcc -std=gnu11 -w -D_GNU_SOURCE -DSOS_HAVE_{FILES,NATIVE}=1 -DSOS_HAVE_PROGRAMS_ONLY=0 '-DGNU_MAKE="make"' "-I$sos/src" "$sos"/tests/test_make.c "$sos"/src/make/make{,file}.c "$sos/src/shell/words.c" \
+gcc -std=gnu11 -w -D_GNU_SOURCE -DSOS_HAVE_{FILES,NATIVE}=1 '-DGNU_MAKE="make"' "-I$sos/src" "$sos"/tests/test_make.c "$sos"/src/make/make{,file}.c "$sos/src/shell/words.c" \
     "$sos/src/core/heaptag.c" -Wl,--wrap=mk_new,--wrap=mk_free -o "$work/make"
 cp -R "$card/board" "$work/root/board"
 mkdir "$work/bin"

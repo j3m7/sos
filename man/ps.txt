@@ -51,7 +51,7 @@ DESCRIPTION
 
     'ps aux' and 'ps -ef' show the same list. 'watch ps' repeats it. 'kill
     <id>' stops what is in the list. Commands that run on the first core, such
-    as 'gzip', aren't listed: 'jobs' shows those of your own session.
+    as 'rm -r', aren't listed: 'jobs' shows those of your own session.
 
 SEE ALSO
     kill, progmem, jobs, watch, who, time, load

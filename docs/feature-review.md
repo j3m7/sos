@@ -26,6 +26,9 @@ last ones change or erase things and are marked.
   dev-1's `min-image`. If not, flash main in your slot first, with
   `SOS_BOARD_WHO="<your name>"` set (`tools/flash.sh` refuses an older image or a slot that
   isn't yours).
+- [ ] On a Pico Plus 2 W, the packages `libc`, `libcompress`, `libscreen`, `base`, `tar`, `gzip` and `http` are installed
+  ([building.md](building.md)). Without them, and on a Pico 2 W, skip what uses `edit`, `less`, `man`, `watch`, `pkg`, `tar`,
+  `unzip`, `gzip`, `gunzip`, `zcat` or `http`, and read a page with `more /sys/man/<topic>.txt`.
 - [ ] You know the console password, and your SSH key is one the board trusts.
 - [ ] You have `sftp`, `ssh` and `picocom` on this machine, and a terminal at least 80x24.
 
@@ -236,7 +239,7 @@ Write down any WARN or FAIL with its reason.
     logged once, `skipped: cron is off (said once until cron is on again)`, not each minute.
     Then `cron: on`.
 14. **[console]** `cron add every 1d -- lua /var/conf/hi.lua`
-    You should see: refused, with the program's path to give (on a Pico 2 W: `this image has no Lua`).
+    You should see: `cron: give the path (...)`, unless the program `lua` is installed.
 15. Clean up: `cron del N`, `cron del M`, `rm /var/conf/p.sh`, `cron`
     You should see: `cron: no entries` (unless the board had its own before).
 
@@ -992,7 +995,7 @@ export SOS_FLASH_SERIAL=F94525FD61D9A1CC
 
 1. **[host]** `just features`
    You should see: `cache ok: unknown boards and carriers, and HTTPD with none, are
-   refused`, all combinations built into `build-features/<name>`, no warnings, and their sizes
+   refused`, all combinations built into `build-features/<name>`, no warnings, and their sizes.
    It takes a while.
 2. **[host]** The reduced image, everything off that can be:
    `tools/build-dir.sh build-reduced && cmake --preset debug -B build-reduced

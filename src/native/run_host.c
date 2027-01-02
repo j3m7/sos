@@ -390,10 +390,7 @@ static const char *add_lib(prog_t *p, const fs_cred_t *who, const char *name, co
     snprintf(path, sizeof path, LIB_DIR "%s", name);
     fs_err_t err = fs_open(&lib->file, who, path, FS_O_READ);
     if (err == FS_NOENT) {
-        // libfoo.so.1 is in the package libfoo, libfoo.so.2 in libfoo2 (docs/design/packages.md)
-        const char *end = strstr(name, ".so"), *number = end && !strncmp(end, ".so.", 4) && strcmp(end, ".so.1") != 0 ? end + 4 : "";
-        snprintf(said, sizeof said, "it needs %s, which isn't there ('pkg install %.*s%s')", path, (int)(end ? end - name : (long)strlen(name)), name,
-                 number);
+        snprintf(said, sizeof said, "it needs %s, which isn't there", path);
         return said;
     }
     if (err != FS_OK)
@@ -579,7 +576,8 @@ static void notes_change(void *of, const char *path) {
     shell_log_change_as(p->owner, SHELL_UID_ROOT, "native: %.60s: asks to change %s%.100s", p->desc, more, path);
 }
 
-// The calls say only EBUSY of it: whose directory it is isn't every program's to know.
+// The calls say only EBUSY of it: whose directory it is isn't every program's to know. A program of root's isn't held up by what
+// other users' shells work in, or anybody could keep root's `pkg` from updating a package.
 static bool somebody_works_in(void *of, const char *path) {
     const prog_t *p = of;
     const char *who;

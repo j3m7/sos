@@ -237,23 +237,12 @@ sudo /var/bin/pkg install -f --unsigned libc-<version>.tgz libcompress-<version>
 `-f` lets `base` replace the copied file, which is no package's until then. The path is for a firmware that still has a `pkg` of its own: its
 name would start that one, which refuses `base`. Later `sudo pkg update` and `sudo pkg install` do.
 
-- A name whose program isn't installed says which package has it: `less is a program now: sudo pkg install base`. `pkg` says to copy it:
-  `pkg is a program now: copy it to /var/bin/pkg`. `which` says it too. On a Pico
-  2 W it is `less: unknown command (only on a Pico Plus 2 W, as a program)`.
+- A name whose program isn't installed is an unknown command, as is each of them on a Pico 2 W.
 - `more` and `<command> | more` stay.
 - **Scheduled lines** from before that use one of these names don't run any more (a line `sh <file>` does: its script may use
-  them, and starts the programs). They stay in the table, `cron` shows
-  each as refused, and the log says so when the table is read and at each run. Once the package is installed, remove the entry and
-  add it again: `cron add` then writes the program's path into it.
-
-**A command on trial:** before a built-in command goes, its program is tried. `SOS_FEATURE_PROGRAMS_ONLY` builds an image without the
-built-in ones that are on trial, so that their names start the programs. It is off by default and in no preset, and needs
-`SOS_FEATURE_NATIVE`. `ported_commands` in `src/shell/byname.h` says which are on trial: none at the moment.
-
-```sh
-cmake --preset plus2w-release -DSOS_FEATURE_PROGRAMS_ONLY=ON
-cmake --build --preset plus2w-release
-```
+  them, and starts the programs). They aren't loaded and stay
+  in the file: root's `cron` shows each as "not loaded", and the log says so when the table is read. Once the package is installed,
+  remove the line and add it again: `cron add` then writes the program's path into it.
 
 `SOS_FAST_FLASH` isn't a feature but how the Pico Plus 2 W reads its flash: at half the system clock, on by
 default ([design/clocks.md](design/clocks.md) §10). `-DSOS_FAST_FLASH=OFF` goes back to the boot ROM's slower

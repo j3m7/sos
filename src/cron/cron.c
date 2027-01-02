@@ -54,7 +54,6 @@ typedef enum {
     NOTE_NO_MEMORY,                 // refused: not enough memory
     NOTE_OTHERS,                    // refused: root's, and someone else can change what it runs
     NOTE_CORE1,                     // its program had no core 1 to run on: skipped
-    NOTE_PROGRAM,                   // refused: a command in it is a program now
     NOTE_USER_LOG,                  // its output couldn't be written to cron.log
 } note_t;
 
@@ -68,7 +67,6 @@ static const char *const note_texts[] = {
     "refused: not enough memory",
     "refused: someone other than root could change what it runs (the log says which file)",
     "skipped: another program or script was running on core 1 ('ps')",
-    "refused: a command in it is a program now: once that is installed, add the entry again",
     "its output couldn't be written to cron.log in the home",
 };
 
@@ -177,28 +175,6 @@ static const char *user_log(const fs_cred_t *cred, const char *home, const char 
 }
 
 // What the owner's list says of entry n: a note, if there is one.
-// Does the line have a command that is no longer in the firmware (byname_ported())? Then the first such in `name`, and what to say of
-// it in `said`. Such an entry stays in the table, and each run is refused: a name there doesn't come to mean a file (run-by-name.md
-// §5), and its owner sees it in their list. Its own frame, as put_paths().
-#define GONE_NAME 16
-#define GONE_SAID 128
-static __attribute__((noinline)) bool gone_command(const char *what, char name[GONE_NAME], char said[GONE_SAID]) {
-    if (!shell_line_unknown_words(what, name, GONE_NAME))
-        return false;
-    if (!strcmp(name, "lua")) {                 // the firmware's own, once: the program's place is given, as for any script's name
-        snprintf(said, GONE_SAID, "%s", SOS_HAVE_NATIVE ? "lua is a program now: give its path, " BYNAME_SYSTEM_DIR "/lua <file>" : NO_LUA);
-        return true;
-    }
-    const char *package = byname_ported(name);
-    if (!package)
-        return false;
-    if (SOS_HAVE_NATIVE)
-        snprintf(said, GONE_SAID, "%s is a program now: once its package, %s, is installed, add the entry again", name, package);
-    else
-        snprintf(said, GONE_SAID, "%s: unknown command (%s)", name, byname_left_out(name));
-    return true;
-}
-
 static void note_set(entry_t *e, note_t note) {
     e->note = (uint8_t)note;
 }
@@ -439,12 +415,8 @@ static void table_load(void) {
                 memmove(buf + kept, line, n);
                 kept += n;
                 buf[kept++] = '\n';
-            } else if (!gone) {
-                char name[GONE_NAME], said[GONE_SAID];
-                if (!(retry && st.lines_said) && gone_command(l.what, name, said))
-                    log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u won't run: %s", l.num, said);
+            } else if (!gone)
                 loaded++;
-            }
         }
         if (!end)
             break;
@@ -876,18 +848,6 @@ static void task_start(unsigned n) {
     char of[SHELL_USER_MAX + 8] = "";
     if (e->uid)
         snprintf(of, sizeof(of), " of %s", user);
-    char name[GONE_NAME], said[GONE_SAID];
-    if (gone_command(r->what, name, said)) {
-        log_msg(SOS_LOG_DAEMON | SOS_LOG_WARNING, "cron: entry %u%s '%s' refused: %s", n, of, shown, said);
-        e->last = LAST_REFUSED;
-        e->last_at = r->start_at;
-        e->last_secs = 0;
-        note_set(e, NOTE_PROGRAM);
-        if (e->uid)
-            user_log(cred, home, "cron %u: refused: %s", n, said);
-        runner_free();
-        return;
-    }
     shell_bind(&r->sh, &cron_io, r);
     // The entry's user (shell_bind() alone makes it "nobody"): their commands and files, from
     // their home (§8.1). Root's entry is root's: what root may type over SSH, not the console's.
@@ -1397,11 +1357,6 @@ static void list(shell_t *sh) {
                          last_names[e->last], secs);
         } else
             shell_printf(sh, "    next: %s\n", next);
-        char name[GONE_NAME], gone[GONE_SAID];
-        if (gone_command(e->what, name, gone)) {
-            shell_printf(sh, "    refused: %s\n", gone);
-            continue;
-        }
         char *said = e->uid ? NULL : heap_alloc(HEAP_SHELL, OTHERS_SAID);
         if (said && others_can_change(e, said, OTHERS_SAID))
             shell_printf(sh, "    refused: %s\n", said);
@@ -1593,7 +1548,7 @@ static __attribute__((noinline)) void put_paths(char *what, size_t size, const f
     const size_t dir = sizeof(BYNAME_SYSTEM_DIR "/") - 1;
     for (;;) {
         const unsigned left = shell_line_unknown_words(what, word, sizeof(word));
-        if (!left || !strcmp(word, "lua") || !byname_name_ok(word) || !cron_port_installed(who, uid, word))
+        if (!left || !byname_name_ok(word) || !cron_port_installed(who, uid, word))
             return;
         const size_t len = strlen(what), n = strlen(word);
         const char *at = what;
@@ -1630,18 +1585,6 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
     }
     if (strlen(what) > SHELL_LINE_MAX) {
         snprintf(why, size, "line over %d bytes", SHELL_LINE_MAX);
-        return why;
-    }
-    char name[GONE_NAME], said[GONE_SAID];
-    const bool gone = gone_command(what, name, said);
-    if (gone && !probe)
-        return NULL;                            // one in the table stays there, and each run is refused
-    if (gone && (!SOS_HAVE_NATIVE || !strcmp(name, "lua"))) {
-        snprintf(why, size, "%s", said);
-        return why;
-    }
-    if (gone && !cron_port_installed(who, 0, name)) {       // in /var/bin: then the user's own bin has one too, and a path is asked for
-        snprintf(why, size, BYNAME_NOW_PROGRAM, BYNAME_NOW_ARGS(name, byname_package(name)));
         return why;
     }
     // A word that no table knows, where a command stands. A schedule doesn't change meaning when a

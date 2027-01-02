@@ -149,7 +149,7 @@ TEST(refuses_for_root) {
         char *text = NULL;
         size_t len = 0;
         const char *why = card->load(&FS_ROOT, t[i].path, 100, &text, &len);
-        CHECK(t[i].at ? why && strstr(why, "Build as a user, then 'sudo pkg install'") && !text : !why && len == 5);
+        CHECK(t[i].at ? why && strstr(why, "Build as a user") && !text : !why && len == 5);
         if (t[i].at)                    // a directory may be somebody's home: nothing is said of taking it
             CHECK(!strcmp(t[i].at, t[i].path) ? strlen(why) < 200 && strstr(why, "chown root") : !strstr(why, "chown"));
         heap_release(HEAP_SHELL, text);

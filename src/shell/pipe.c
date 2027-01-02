@@ -1004,13 +1004,7 @@ static bool check_stages(shell_t *sh, const words_t *w, int i) {
             }
             bool more = !strcmp(name, sink_more);
             if (!more && !find_filter(name)) {
-                const char *left_out = byname_left_out(name), *package = byname_package(name);
-                if (package)
-                    shell_eprintf(sh, BYNAME_NOW_PROGRAM "\n", BYNAME_NOW_ARGS(name, package));
-                else if (left_out)
-                    shell_eprintf(sh, "%s: unknown command (%s)\n", name, left_out);
-                else
-                    shell_eprintf(sh, "%s: not a filter (" FILTER_NAMES ")\n", name);
+                shell_eprintf(sh, "%s: not a filter (" FILTER_NAMES ")\n", name);
                 return false;
             }
             i += 1 + count_plain(w, i + 1);

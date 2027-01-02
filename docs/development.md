@@ -867,8 +867,8 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 | `lua` | 131072 bytes (65536 on the Plus 2 W) | 16 KB to 8 MB | the heap a script may allocate, read when the script starts; on the Plus 2 W the size of a `lua -s` script's arena |
 | `lua-psram` | 2097152 bytes | 16 KB to 8 MB | the size of a script's arena in PSRAM, the default on the Plus 2 W (2 MB since #1169) |
 | `tar` | 4096 paths (16384 on the Plus 2 W) | 512 to 65536, in 512s | nothing any more: `tar` is a program with memory of its own |
-| `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` |
-| `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` checks before it starts |
+| `gzip-window` | 4096 bytes | 512 to 32768, a power of two | nothing any more: `gzip` is a program with memory of its own |
+| `gzip-mem` | 6 | 1 to 9 | nothing any more, for the same reason |
 
 `mem` adds a `limit:` line for each limit that isn't at its default (`limit: lua 524288 bytes
 (test; default 131072)`), so a measurement's output records the limits it ran under. Raising a
@@ -979,7 +979,7 @@ runner, its ticks, the time to clear its arena. `core1 arena <bytes>` sets where
 the next arenas in PSRAM start (`core1_mem.h`). `core1 aside sram` keeps the large part of a
 program's record in SRAM from the next start on, `core1 aside psram` as it is otherwise, to compare.
 `core1 places` lists the memory of what runs, a line for each part (`<ID> <part> <start> <end>`, the
-ID as in `ps`), . `core1 user <program>` runs one small program in that box
+ID as in `ps`). `core1 user <program>` runs one small program in that box
 and prints `OK` when it ended as it must, `core1 user list` names them: the box's own checks, and
 the ways out of it, `core1 box`'s where the two boxes agree. They provoke faults on core 1 on
 purpose too, each of which the `core1` health check counts until the next boot.

@@ -5719,7 +5719,7 @@ TEST(a_later_library_is_missing) {
     CHECK(names > 0);
     put_lib(L_USE, later, lib_len[L_USE]);
     native("native /var/bin/use");
-    CHECK(failed && strstr(said, ".so.2, which isn't there ('pkg install lib") && strstr(said, "2')"));
+    CHECK(failed && strstr(said, ".so.2, which isn't there") && !strstr(said, "pkg"));
     all_over();
 }
 
@@ -5751,7 +5751,7 @@ TEST(a_library_replaced) {
         CHECK(libs_right(0, of_lib_file) && libs_right(1, newer) && parts_at(3) && !parts_at(4));
         CHECK_EQ(fs_remove(&FS_SYSTEM, lib_path(L_ONE)), FS_OK);
         native("native /var/bin/use");
-        CHECK(failed && strstr(said, "needs /var/lib/libone.so.1, which isn't there ('pkg install libone')"));
+        CHECK(failed && strstr(said, "needs /var/lib/libone.so.1, which isn't there"));
         CHECK(libs_right(0, of_lib_file) && libs_right(1, newer));
         all_over();
     }

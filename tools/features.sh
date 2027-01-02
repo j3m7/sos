@@ -66,8 +66,6 @@ combos=(
     "plus2w-no-native-test:--features-of plus2w -DSOS_FEATURE_NATIVE=OFF -DSOS_TEST_COMMANDS=ON"
     "plus2w-no-libs-test:--features-of plus2w -DSOS_SHARED_LIBS=OFF -DSOS_TEST_COMMANDS=ON"     # without shared libraries (shared-code.md §11)
     "plus2w-no-code-in-flash-test:--features-of plus2w -DSOS_CODE_IN_FLASH=OFF -DSOS_TEST_COMMANDS=ON"     # programs run from PSRAM alone (program-file.md §8)
-    # Without the built-in commands on trial (docs/building.md), as somebody who tries those builds it:
-    "plus2w-programs-only-release:--preset release --features-of plus2w -DSOS_FEATURE_PROGRAMS_ONLY=ON"
     # The Pico 2 W with update slots (SOS_OTA, docs/design/ota.md §3.1) isn't built for now: too little room in them
     # (#2058 has what it needs to come back). The Plus 2 W's builds have the slots.
     # What changes a board for good (docs/security/keys-on-the-board.md): built only, never flashed from here.

@@ -59,8 +59,7 @@ Someone writing Lua apps wants `plot data.csv 10`, with Tab completing `plot`, a
   shadows an app of the same name. `pkg` installs such a package; names that only SOS
   may have it refuses ([packages.md](packages.md) §5).
   The other way round, the firmware has no `tar`, `unzip`, `gzip`, `gunzip`, `zcat`, `less`, `edit`, `http`, `man`, `watch` and `pkg` any more,
-  so these names are looked for too ([building.md](../building.md)). `ported_commands` in
-  `src/shell/byname.h` is the list, but for `man`, and what it says when none is found names the package.
+  so these names are looked for too ([building.md](../building.md)). One that isn't there is an unknown command like any other.
 - **Only a word that looks like a name is looked for**: ASCII letters, digits, `-`, `_` and `.`,
   not starting with `-` or `.`, at most 32 bytes. Anything else (an option or a path typed by
   mistake, `.`, `..`) is "unknown command" without touching the card (`user-commands` D3).
@@ -106,7 +105,7 @@ read fails here, with the file system's reason):
 | `#!/sys/bin/lua`, with `-p` and `-m <size>` or without | `lua [-p] [-m <size>] <file> <words...>` |
 | no line: the file starts with the bytes of ELF, `7f 45 4c 46`, or with `YAFF`, the format before, which is refused when it starts | `native <file> <words...>` (native.md §8), tested first, in every build. One without native programs says so and never takes the file for a shell script |
 | no `#!` | `sh <file>`; words after the name are refused: `backup: a shell script takes no words` (`sh` has no arguments, `man sh`) |
-| any other `#!` | refused: `plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p] [-m <size>] runs Lua)` |
+| any other `#!` | refused: `plot: unknown interpreter '/usr/bin/env lua'` |
 
 - **The grammar:** `#!`, any spaces or tabs, `/sys/bin/lua`, `-p` and `-m <size>` or neither (below),
   any spaces or tabs, an optional CR, then LF or the end of the file. A file that is only `#!/sys/bin/lua` is an empty Lua script. A

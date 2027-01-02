@@ -7,7 +7,7 @@
 # defined to 0 or 1 on every source of the target and tests it with #if (build-features.md
 # decision 4), and the image says which it has (`version`, `health`, sos.features()) from
 # SOS_FEATURE_LIST. Everything else (the network, chat, the pager and gzip) is always
-# built, but for what PROGRAMS_ONLY leaves out.
+# built.
 
 set(SOS_FEATURES "")
 
@@ -43,12 +43,6 @@ endif()
 sos_feature(NATIVE   "Native programs on core 1: native (Plus 2 W only)" ${sos_native_default})
 if (SOS_FEATURE_NATIVE AND NOT PICO_BOARD STREQUAL "pimoroni_pico_plus2_w_rp2350")
     message(FATAL_ERROR "SOS_FEATURE_NATIVE=ON is for the Pico Plus 2 W only (docs/design/native.md §12)")
-endif()
-# Built-in commands on trial, which are programs on the card too (ported_commands in src/shell/byname.h, with `trial`), left
-# out of the firmware, so that their names start the programs: to try those before the built-in ones go. In no preset.
-sos_feature(PROGRAMS_ONLY "The commands on trial only as programs from the card (Plus 2 W only)" OFF)
-if (SOS_FEATURE_PROGRAMS_ONLY AND NOT SOS_FEATURE_NATIVE)
-    message(FATAL_ERROR "SOS_FEATURE_PROGRAMS_ONLY=ON needs SOS_FEATURE_NATIVE=ON, which starts the programs (docs/building.md)")
 endif()
 # The board's own Wi-Fi network (docs/design/access-point.md §10): on in the release presets (CMakePresets.json).
 # In the image it does nothing until root turns it on.

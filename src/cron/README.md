@@ -81,5 +81,3 @@ its output in the log (#673). The design, with the decisions behind it, is
   open their file (`cron_refuses()`), so a script's own lines count too; the log says it once a run, and `cron`
   looks at root's entries as they are now. A user's entry is only warned of. The probe is made at `cron add`,
   not when the table loads: a file unmarked later fails at its run and says so in the log.
-- **`lua`** isn't a command of the firmware any more. `cron add` refuses an entry that begins with it and says what to
-  write, and an entry from before is refused at each run and keeps its place.

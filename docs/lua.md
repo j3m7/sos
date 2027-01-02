@@ -121,7 +121,7 @@ plot data.csv 10 > out.txt       # as `lua` does: '>', '&', 'time' and 'watch' w
   ([Limits and internals](#limits-and-internals)). With `-p` on the line the app is refused on a
   board without PSRAM (`lua: -p needs PSRAM, and this board has none`). The options count when the app is started by
   its name; `lua <file>` takes its own. Another option, a wrong size and `#!/usr/bin/env lua` are refused
-  (`plot: unknown interpreter '/usr/bin/env lua' (#!/sys/bin/lua [-p | -s] [-m <size>] [-f] runs Lua)`), as is a line over
+  (`plot: unknown interpreter '/usr/bin/env lua'`), as is a line over
   64 bytes. A file with no `#!` is a shell script, run as `sh <file>`: it takes no words
   (`backup: a shell script takes no words`). So a Lua file without the line stops at its first
   line as a shell script does; the line, not `.lua` in the name, makes it Lua. Call the app
