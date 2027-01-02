@@ -181,7 +181,7 @@ add_test(NAME ringbuffer COMMAND test_ringbuffer)
 
 # src/shell/shell_core.c: shell line editing and output (commands are faked by the test),
 # src/shell/clear_cmd.c, `clear`, and src/shell/script.c, `sh <file>` (over a fake card).
-add_executable(test_shell_line test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c ${SOS_ROOT}/src/shell/options.c)
@@ -189,7 +189,7 @@ target_include_directories(test_shell_line PRIVATE ${SOS_ROOT}/src)
 target_link_options(test_shell_line PRIVATE -Wl,--wrap=heap_zalloc_in)    # no memory for a job's entry
 add_test(NAME shell_line COMMAND test_shell_line)
 # A board that runs no programs (the Pico 2 W), where the commands that are programs are missing: a case of its own.
-add_executable(test_shell_line_no_programs test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line_no_programs test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c ${SOS_ROOT}/src/shell/options.c)
@@ -198,7 +198,7 @@ target_link_options(test_shell_line_no_programs PRIVATE -Wl,--wrap=heap_zalloc_i
 target_compile_options(test_shell_line_no_programs PRIVATE -USOS_HAVE_NATIVE -DSOS_HAVE_NATIVE=0 -Wno-unused-function -Wno-unused-variable)
 add_test(NAME shell_line_no_programs COMMAND test_shell_line_no_programs)
 # What a build without Lua says of a script and of `lua`: one case of its own.
-add_executable(test_shell_line_no_lua test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line_no_lua test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c stub_version.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c ${SOS_ROOT}/src/shell/options.c)
@@ -209,7 +209,7 @@ add_test(NAME shell_line_no_lua COMMAND test_shell_line_no_lua)
 # And over a PSRAM pool (psram.md §7 phase 3, #1162): the same cases with `| more`'s capture,
 # watch's, the chains' rings and the glob lists in the pool, then that they land and grow there,
 # a full pool's fallback to SRAM, and a pool too small to grow them.
-add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
+add_executable(test_shell_line_psram test_shell_line.c ${SOS_ROOT}/src/shell/sudo.c ${SOS_ROOT}/src/make/make.c ${SOS_ROOT}/src/make/makefile.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/shell/question.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/core/log.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
     ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/clear_cmd.c
@@ -467,7 +467,7 @@ add_test(NAME pipe_psram COMMAND test_pipe_psram)
 
 # src/shell/byname.c: running a script by its name (docs/design/run-by-name.md): the name filter,
 # the search for each caller, the first line's grammar and the refusals, against a faked card.
-add_executable(test_byname test_byname.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c)
+add_executable(test_byname test_byname.c ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c)
 target_include_directories(test_byname PRIVATE ${SOS_ROOT}/src)
 add_test(NAME byname COMMAND test_byname)
 
@@ -593,7 +593,7 @@ target_include_directories(test_pin_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub
 add_test(NAME pin_cmd COMMAND test_pin_cmd)
 
 # `ps` and `kill`: the table, and what of it whom is shown (docs/design/ps-kill.md).
-add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/script/script_opts.c
+add_executable(test_ps_cmd test_ps_cmd.c ${SOS_ROOT}/src/shell/ps_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/script_opts.c
     ${SOS_ROOT}/src/shell/progmem_cmd.c ${SOS_ROOT}/src/shell/progmem_text.c ${SOS_ROOT}/src/core/sensors.c ${SOS_ROOT}/src/core/parts.c)
 target_include_directories(test_ps_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
 target_compile_definitions(test_ps_cmd PRIVATE SOS_HAVE_FILES=1)
@@ -775,16 +775,16 @@ target_compile_definitions(test_native_core1_libs PRIVATE SOS_SHARED_LIBS=1)
 add_test(NAME native_core1_libs COMMAND test_native_core1_libs)
 # src/net/progconn.c: a program's connections (program-net.md), over a TLS that does what the test says.
 add_executable(test_progconn test_progconn.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c
-    ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
+    ${SOS_ROOT}/src/net/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_progconn PRIVATE ${SOS_ROOT}/src)
 add_test(NAME progconn COMMAND test_progconn)
 # src/native/run_host.c, core 0's side whole.
-set(NATIVE_HOST_SRC test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c
+set(NATIVE_HOST_SRC test_native_host.c fake_tls.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/net/script_codec.c
     ${SOS_ROOT}/src/native/run_host.c ${SOS_ROOT}/src/native/progrun.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/native/run_call.c
     ${SOS_ROOT}/src/native/codeload.c ${SOS_ROOT}/src/core/parts.c ${SOS_ROOT}/src/files/filehash.c ${SOS_ROOT}/src/files/rootalone.c ${SOS_ROOT}/src/files/maystart.c
     ${SOS_PSHEAP_SRC} ${SOS_ROOT}/src/files/openfiles.c ${SOS_ROOT}/src/native/load.c ${SOS_ROOT}/src/native/load_elf.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
-    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
-    ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
+    ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/edit/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/shell/progline.c ${FS_MEM_SRC})
 add_executable(test_native_host ${NATIVE_HOST_SRC})
 # And as a test build, which times the program's calls (`load polls`).
@@ -1425,16 +1425,16 @@ add_executable(test_cron_sched test_cron_sched.c ${SOS_ROOT}/src/cron/cron_sched
 target_include_directories(test_cron_sched PRIVATE ${SOS_ROOT}/src)
 add_test(NAME cron_sched COMMAND test_cron_sched)
 
-# src/script/script_opts.c: `lua`'s -p and -m <size> (#1137), shared with cron's Lua tasks: the sizes
+# src/shell/script_opts.c: `lua`'s -p and -m <size> (#1137), shared with cron's Lua tasks: the sizes
 # and their suffixes, the range, the order, an option twice.
-add_executable(test_script_opts test_script_opts.c ${SOS_ROOT}/src/script/script_opts.c)
+add_executable(test_script_opts test_script_opts.c ${SOS_ROOT}/src/shell/script_opts.c)
 target_include_directories(test_script_opts PRIVATE ${SOS_ROOT}/src)
 add_test(NAME script_opts COMMAND test_script_opts)
 
 # src/cron/cron.c: the table and its file, cron add's checks, the tick, one task at a time on a
 # non-admin runner with its output in the log, the time limit, cron stop/off, the crash marker.
 add_executable(test_cron stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
-    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/shell/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -1446,7 +1446,7 @@ target_link_options(test_cron PRIVATE -Wl,--wrap=heap_alloc)
 add_test(NAME cron COMMAND test_cron)
 # The same on a board that runs no programs: a case of its own.
 add_executable(test_cron_no_programs stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
-    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/shell/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -1459,7 +1459,7 @@ add_test(NAME cron_no_programs COMMAND test_cron_no_programs)
 # And over a PSRAM pool (psram.md §7 phase 3, #1164): the same cases with the task's runner in the
 # pool, then that it lands there and a full pool's fallback to SRAM.
 add_executable(test_cron_psram stub_sudo.c test_cron.c stub_version.c ${SOS_ROOT}/src/core/version_text.c ${SOS_ROOT}/src/shell/byname.c
-    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
+    ${SOS_ROOT}/src/cron/cron.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/shell/script_rights.c ${SOS_ROOT}/src/shell/rights.c ${SOS_ROOT}/src/shell/record.c ${SOS_ROOT}/src/cron/cron_sched.c ${SOS_ROOT}/src/time/timeconv.c
     ${SOS_ROOT}/src/shell/shell_core.c ${SOS_ROOT}/src/core/meter.c ${SOS_ROOT}/src/core/loopwake.c stub_glob_fs.c ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/glob.c ${SOS_ROOT}/src/shell/script.c ${SOS_ROOT}/src/shell/holdbuf.c
     ${SOS_ROOT}/src/files/bigjob.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/lineedit.c
     ${SOS_ROOT}/src/shell/pipe.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/core/heaptag.c
@@ -1631,7 +1631,7 @@ target_compile_definitions(http_program PRIVATE SOS_PROGRAM)
 target_compile_options(http_program PRIVATE -USOS_HAVE_FILES -DSOS_HAVE_FILES=0)
 set_target_properties(http_program PROPERTIES C_VISIBILITY_PRESET hidden POSITION_INDEPENDENT_CODE ON)
 target_link_options(http_program PRIVATE -Wl,-Bsymbolic)
-add_executable(test_http_program test_http_cmd.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
+add_executable(test_http_program test_http_cmd.c ${SOS_ROOT}/src/net/progconn.c ${SOS_ROOT}/src/net/script_codec.c ${SOS_ROOT}/src/core/heaptag.c)
 target_include_directories(test_http_program PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs/nts ${SOS_ROOT}/src)
 target_compile_definitions(test_http_program PRIVATE SOS_HTTP_PROGRAM="$<TARGET_FILE:http_program>")
 target_link_libraries(test_http_program PRIVATE ${CMAKE_DL_LIBS})
@@ -2403,7 +2403,7 @@ target_compile_definitions(test_py_core1 PRIVATE PY_STACK=524288)
 target_link_libraries(test_py_core1 PRIVATE micropython_host m Threads::Threads)
 add_test(NAME py_core1 COMMAND test_py_core1)
 # src/python/py_sos.c, `import sos`, with stand-ins for script/script_core1.h's functions.
-add_executable(test_py_sos test_py_sos.c ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_codec.c
+add_executable(test_py_sos test_py_sos.c ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/net/script_codec.c
     ${SOS_ROOT}/src/net/http_msg.c)
 target_include_directories(test_py_sos PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/lua_core1/include ${SOS_ROOT}/src)
 sos_add_python_sos(test_py_sos micropython_host ${SOS_ROOT}/src/python/py_sos.c
@@ -2467,7 +2467,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     add_test(NAME lua_stdin COMMAND test_lua_stdin)
     # src/lua/lua_script.c: a script's arguments (#1135) and its directory on package.path (#1141).
     add_executable(test_lua_script test_lua_script.c ${SOS_ROOT}/src/lua/lua_script.c
-        ${SOS_ROOT}/src/script/script_opts.c)
+        ${SOS_ROOT}/src/shell/script_opts.c)
     target_include_directories(test_lua_script PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_script PRIVATE lua_host)
     add_test(NAME lua_script COMMAND test_lua_script)
@@ -2479,7 +2479,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     # src/lua/lua_screen.c and script_screen_view.c: sos.screen's Lua side over the real rows and
     # keys of core 0's side, and the rows as the frame driver gets them.
     add_executable(test_lua_screen test_lua_screen.c ${SOS_ROOT}/src/lua/lua_screen.c
-        ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
+        ${SOS_ROOT}/src/edit/script_screen_view.c ${SOS_ROOT}/src/edit/screen.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/shell/termtext.c
         ${SOS_ROOT}/src/shell/charwidth.c)
     target_include_directories(test_lua_screen PRIVATE ${SOS_ROOT}/src)
@@ -2488,7 +2488,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
 
     # src/lua/lua_mem.c: a script's allocator keeps the heap's reserve, and the start check (#710).
     add_executable(test_lua_mem test_lua_mem.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
-        ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
+        ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c
         ${SOS_ROOT}/src/core/heaptag.c)
     target_include_directories(test_lua_mem PRIVATE ${SOS_ROOT}/src)
     target_compile_definitions(test_lua_mem PRIVATE SCRIPT_IN_PIECE=0)      # as on the Pico 2 W
@@ -2497,7 +2497,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     # The same over an arena of the script's own (the Plus 2 W, docs/design/lua-arena.md), in the
     # PSRAM pool and in SRAM.
     add_executable(test_lua_mem_arena test_lua_mem_arena.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
-        ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
+        ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/native/box_check.c ${SOS_ROOT}/src/core/core1_regions.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
     target_include_directories(test_lua_mem_arena PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
     target_compile_definitions(test_lua_mem_arena PRIVATE SOS_PSHEAP_RESET=1 LUA_ARENA=1)
@@ -2536,8 +2536,8 @@ if (EXISTS ${LUA_ROOT}/lua.h)
         add_executable(${t} test_lua_core1.c lua_core1/fake_core0.c ${LUA_CORE1_SRC}
             $<TARGET_OBJECTS:lua_core1_vm> $<TARGET_OBJECTS:lua_core1_coro>
             ${SOS_ROOT}/src/script/script_core1.c ${SOS_ROOT}/src/script/script_runner.c ${SOS_ROOT}/src/core/core1_wait.c
-            ${SOS_ROOT}/src/script/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
-            ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
+            ${SOS_ROOT}/src/net/script_codec.c ${SOS_ROOT}/src/script/script_http_ask.c
+            ${SOS_ROOT}/src/script/script_info.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/script/script_mem.c
             ${SOS_ROOT}/src/time/tzrule.c ${SOS_ROOT}/src/time/timeconv.c ${SOS_ROOT}/src/time/datefmt.c
             ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/lib/tlsf/tlsf.c)
         target_include_directories(${t} PRIVATE ${LUA_CORE1_INCLUDE}
@@ -2597,7 +2597,7 @@ if (EXISTS ${LUA_ROOT}/lua.h)
     target_include_directories(test_lua_date PRIVATE ${SOS_ROOT}/src)
     target_link_libraries(test_lua_date PRIVATE lua_host)
     add_test(NAME lua_date COMMAND test_lua_date)
-    add_executable(test_script_codec test_script_codec.c ${SOS_ROOT}/src/script/script_codec.c)
+    add_executable(test_script_codec test_script_codec.c ${SOS_ROOT}/src/net/script_codec.c)
     target_include_directories(test_script_codec PRIVATE ${SOS_ROOT}/src)
     add_test(NAME script_codec COMMAND test_script_codec)
     add_executable(test_lua_json test_lua_json.c ${SOS_ROOT}/src/lua/lua_json.c)
@@ -2937,7 +2937,7 @@ add_test(NAME script_fs COMMAND test_script_fs)
 # through the file layer over its card in memory (FS_MEM_SRC; over ext4 as its twin): each
 # question as the shell's user, only a regular file counts, no card and a card that isn't adopted.
 add_executable(test_byname_fs test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c
-    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_byname_fs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
@@ -2945,7 +2945,7 @@ target_compile_definitions(test_byname_fs PRIVATE FS_MEM_ENTRIES=1024)   # a dir
 add_test(NAME byname_fs COMMAND test_byname_fs)
 # The same in a build without native programs (docs/design/native.md §8).
 add_executable(test_byname_fs_plain test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c
-    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_byname_fs_plain PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
@@ -2954,7 +2954,7 @@ target_compile_options(test_byname_fs_plain PRIVATE -USOS_HAVE_NATIVE -DSOS_HAVE
 add_test(NAME byname_fs_plain COMMAND test_byname_fs_plain)
 # The same in a build without Lua.
 add_executable(test_byname_fs_no_lua test_byname_fs.c ${SOS_ROOT}/src/files/byname_fs.c ${SOS_ROOT}/src/files/maystart.c ${SOS_ROOT}/src/files/rootalone.c
-    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/files/path.c ${SOS_ROOT}/src/core/heaptag.c
     ${FS_MEM_SRC})
 target_include_directories(test_byname_fs_no_lua PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
@@ -3374,7 +3374,7 @@ if (TARGET wolfcrypt_host)
     set(PKG_SRC ${SOS_ROOT}/apps/base/pkg/pkgfile.c ${SOS_ROOT}/apps/base/pkg/pkgplan.c ${SOS_ROOT}/apps/base/pkg/sshsig.c
         ${SOS_ROOT}/apps/base/pkg/pkgrecipe.c ${SOS_ROOT}/apps/base/pkg/opensshkey.c ${SOS_ROOT}/apps/base/pkg/bcryptkdf.c
         ${SOS_ROOT}/src/shell/glob.c
-        ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c
+        ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c
         ${SOS_ROOT}/apps/base/pkg/b64.c ${SOS_ROOT}/apps/base/pkg/sosnames.c ${SOS_ROOT}/apps/base/man_topic.c)
     # Slow by design, and the sanitizers make it ten times slower.
     set_source_files_properties(${SOS_ROOT}/apps/base/pkg/bcryptkdf.c PROPERTIES COMPILE_OPTIONS -O2)
@@ -3439,9 +3439,9 @@ if (TARGET lua_host)                                # sos.json.decode: what HTTP
         set(LUA_SERVICE_SRC ${SOS_ROOT}/src/script/script_host.c ${SOS_ROOT}/src/script/script_run.c ${SOS_ROOT}/src/script/script_held.c ${SOS_ROOT}/src/files/untrusted.c
             ${SOS_ROOT}/src/script/script_files.c ${SOS_ROOT}/src/files/openfiles.c
             ${SOS_ROOT}/src/script/script_hash.c ${SOS_ROOT}/src/script/script_http_ask.c ${SOS_ROOT}/src/lua/lua_mem.c ${SOS_ROOT}/src/script/script_mem.c
-            ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/script/script_rights.c
+            ${SOS_ROOT}/src/lua/lua_lang.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/shell/script_rights.c
             
-            ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
+            ${SOS_ROOT}/src/edit/script_screen_view.c ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/core/core1_mem.c
             ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/core/loopwake.c ${SOS_ROOT}/src/files/path.c
             ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/rights.c
             ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/lib/tlsf/tlsf.c
@@ -3504,7 +3504,7 @@ sos_fuzz(words ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/glob.c)
 sos_fuzz(globexp ${SOS_ROOT}/src/shell/globexp.c ${SOS_ROOT}/src/shell/fileform.c ${SOS_ROOT}/src/shell/glob.c
     ${SOS_ROOT}/src/shell/words.c ${SOS_ROOT}/src/shell/options.c fuzz/heap_fail.c)
 sos_fuzz(complete ${SOS_ROOT}/src/shell/complete.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/words.c
-    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c ${SOS_ROOT}/src/files/path.c)
+    ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/shell/script_opts.c ${SOS_ROOT}/src/files/path.c)
 # Whole sessions in the shell of test_shell_line.c, with its sources but for the heap's.
 get_target_property(SHELL_LINE_SRC test_shell_line SOURCES)
 list(REMOVE_ITEM SHELL_LINE_SRC test_shell_line.c ${SOS_ROOT}/src/core/heaptag.c)
@@ -3579,7 +3579,7 @@ sos_fuzz(sftp_fs ${CMAKE_CURRENT_SOURCE_DIR}/record_stub.c ${SOS_ROOT}/src/core/
     ${FS_MEM_SRC} ${SOS_ROOT}/src/shell/options.c)
 sos_fuzz_use(sftp_fs INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/sftp)
 # A program's full screen: its draws and requests, the keys, the terminal's size (src/edit/taskscreen.c).
-sos_fuzz(taskscreen ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/script/script_screen_view.c ${SOS_ROOT}/src/edit/fshost.c
+sos_fuzz(taskscreen ${SOS_ROOT}/src/edit/taskscreen.c ${SOS_ROOT}/src/edit/script_screen_view.c ${SOS_ROOT}/src/edit/fshost.c
     ${SOS_ROOT}/src/edit/fsterm.c ${SOS_ROOT}/src/edit/prompt.c ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/keys.c
     ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c fuzz/heap_fail.c)
 sos_fuzz_use(taskscreen INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${CMAKE_CURRENT_SOURCE_DIR}/stubs/taskscreen)

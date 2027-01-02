@@ -39,7 +39,7 @@
 #include "native/progrun.h"
 #include "native/run.h"
 #include "pico/time.h"
-#include "script/script_rights.h"
+#include "shell/script_rights.h"
 #include "shell/keys.h"
 #include "time/timesync.h"
 

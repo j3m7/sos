@@ -10,7 +10,7 @@
 #include "core/core1_user.h"
 #include "core/memlimit.h"
 #include "script/script_lang.h"
-#include "script/script_opts.h"
+#include "shell/script_opts.h"
 
 #if SCRIPT_IN_PIECE
 core1_mem_want_t script_mem_want(core1_mem_want_t w) {

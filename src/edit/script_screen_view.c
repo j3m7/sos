@@ -3,7 +3,7 @@
 //
 // sos.screen's rows and keys on core 0. See script_screen_view.h.
 
-#include "script/script_screen_view.h"
+#include "edit/script_screen_view.h"
 
 #include <string.h>
 

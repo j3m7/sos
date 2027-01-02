@@ -25,7 +25,7 @@
 #include "files/partname.h"
 #include "net/http.h"
 #include "script/script_bridge.h"
-#include "script/script_codec.h"
+#include "net/script_codec.h"
 #include "script/script_core1.h"
 #include "script/script_hash.h"
 #include "script/script_health.h"

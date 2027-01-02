@@ -22,7 +22,7 @@
 #include "core/psheap.h"
 #endif
 #include "cron/cron.h"
-#include "script/script_rights.h"
+#include "shell/script_rights.h"
 #include "cron/cron_port.h"
 #include "cron/cron_sched.h"
 #include "files/path.h"

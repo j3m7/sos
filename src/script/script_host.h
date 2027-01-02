@@ -8,7 +8,7 @@
 #define SOS_SCRIPT_HOST_H
 
 #include "script/script_lang.h"
-#include "script/script_opts.h"
+#include "shell/script_opts.h"
 #include "shell/shell.h"
 
 // A language's command (`lua`: lua/lua_lang.h): with a file or code (`lua <file>`, `lua -e <code>`), run

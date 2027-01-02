@@ -393,7 +393,7 @@ set(SOS_SOURCES
     src/shell/clear_cmd.c
     src/shell/ps_cmd.c
     src/shell/info_cmds.c
-    src/script/script_rights.c
+    src/shell/script_rights.c
     src/shell/pin_board.c
     src/shell/console_cmd.c
     src/shell/console_board.c
@@ -411,7 +411,7 @@ set(SOS_SOURCES
     src/shell/options.c
     src/shell/pipe.c
     src/shell/words.c
-    src/script/script_opts.c              # `lua`'s -p and -m, also cron's (every build: pure C)
+    src/shell/script_opts.c              # `lua`'s -p and -m, also cron's (every build: pure C)
     src/shell/cmdcheck.c
     src/shell/complete.c
     src/shell/console_hold.c
@@ -602,7 +602,7 @@ set(SOS_SOURCES_LUA
     src/lua/lua_core1.c
     src/lua/lua_lang.c
     src/script/script_http_ask.c
-    src/script/script_codec.c
+    src/net/script_codec.c
     src/lua/lua_complete.c
     src/lua/lua_date.c
     src/lua/lua_os.c
@@ -700,10 +700,10 @@ set(SOS_SOURCES_PYTHON
     src/python/py_lang.c
 )
 if (NOT SOS_FEATURE_LUA)
-    list(APPEND SOS_SOURCES_NATIVE src/script/script_codec.c)
+    list(APPEND SOS_SOURCES_NATIVE src/net/script_codec.c)
 endif()
 if (SOS_FEATURE_LUA OR SOS_FEATURE_NATIVE)       # the full screen of a script or a program
-    list(APPEND SOS_SOURCES src/edit/taskscreen.c src/script/script_screen_view.c)
+    list(APPEND SOS_SOURCES src/edit/taskscreen.c src/edit/script_screen_view.c)
 endif()
 if (SOS_FEATURE_NATIVE OR SOS_FEATURE_PYTHON OR (SOS_HAVE_FILES AND SOS_FEATURE_LUA))
     list(APPEND SOS_SOURCES src/files/openfiles.c)       # a program's or a script's open files

@@ -3,7 +3,7 @@
 //
 // Base64 and hex: see script_codec.h.
 
-#include "script/script_codec.h"
+#include "net/script_codec.h"
 
 static const char std_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 static const char url_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

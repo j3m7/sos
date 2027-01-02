@@ -14,7 +14,7 @@
 #include "edit/screen.h"
 #include "edit/taskscreen_abi.h"
 #include "files/openfiles_abi.h"
-#include "script/script_screen_view.h"
+#include "edit/script_screen_view.h"
 
 // The first answer waits this long for the terminal's size, after which it is the screen's
 // default (24 x 80); fsterm.c draws its first frame by then too.

@@ -3,7 +3,7 @@
 //
 // The options before a script: see script_opts.h.
 
-#include "script/script_opts.h"
+#include "shell/script_opts.h"
 
 #include <stdio.h>
 #include <string.h>

@@ -14,7 +14,7 @@
 #include "core/parts.h"
 #include "cron/cron.h"
 #include "fs/fs.h"
-#include "script/script_rights.h"
+#include "shell/script_rights.h"
 #include "shell/progmem_cmd.h"
 #include "shell/ps_cmd.h"
 #include "ssh/sshd.h"

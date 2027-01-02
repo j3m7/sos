@@ -85,7 +85,7 @@ jobs:
                 src/files/openfiles_abi.h | src/files/path.* | src/shell/termtext.* | src/shell/keys.* | \
                 src/files/extract* | src/files/tar* | src/files/gz.* | src/files/gzw.* | src/files/gzip.* | src/files/asdir.h | src/files/unz* | src/files/zip_parse.* | \
                 src/shell/progline.* | src/time/tzshow.* | \
-                src/files/walk.* | src/shell/byname.* | src/shell/glob.* | src/script/script_opts.* | \
+                src/files/walk.* | src/shell/byname.* | src/shell/glob.* | src/shell/script_opts.* | \
                 src/shell/charwidth* | src/edit/* | src/time/timeconv.* | src/time/tzrule.* | \
                 src/net/http.* | src/net/http_msg.* | src/tls/tls.h | src/tls/tls_admit.h | src/core/loopwake.h | \
                 src/net/progconn_abi.h | src/net/progress.h | src/core/heaptag.* | src/core/memlimit.h | \

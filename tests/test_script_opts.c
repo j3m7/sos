@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// `lua`'s options before a script (src/script/script_opts.c, #1137): -p and -m <size>, shared with cron's
+// `lua`'s options before a script (src/shell/script_opts.c, #1137): -p and -m <size>, shared with cron's
 // Lua tasks. The sizes with and without K or M, the range memlimit.h gives (16 KB to 8 MB), either
 // order, an option given twice, and the words left for the script.
 
@@ -9,7 +9,7 @@
 #include <string.h>
 
 #include "core/memlimit.h"
-#include "script/script_opts.h"
+#include "shell/script_opts.h"
 #include "test.h"
 
 static bool says(const char *why, const char *want) {

@@ -15,7 +15,7 @@
 #include "lualib.h"
 
 #include "lua/lua_script.h"
-#include "script/script_opts.h"
+#include "shell/script_opts.h"
 #include "test.h"
 
 #define DEFAULT_PATH "/var/lua/lib/?.lua;/var/lua/lib/?/init.lua;./?.lua;./?/init.lua"

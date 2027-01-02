@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 #include "fs/fs.h"
-#include "script/script_opts.h"
+#include "shell/script_opts.h"
 #include "shell/shell.h"
 
 // timesync_clock_checked(): nothing is due before it (docs/design/cron.md §5.2).

@@ -217,7 +217,7 @@ static const count_t expected[] = {
     // is allowed or refused by it. Also in tzzone.c, script_host.c, run_host.c and sshc_run.c.
     {"net/fetch.c", 0, 0, 1, 0, 0},
     {"net/http.c", 0, 0, 1, 0, 0},
-    {"script/script_rights.c", 0, 0, 1, 0, 0},           // who may stop the script: its starter, root
+    {"shell/script_rights.c", 0, 0, 1, 0, 0},           // who may stop the script: its starter, root
     {"files/sdcard.c", 4, 0, 13, 0, 0},
     {"tls/certadd.c", 0, 0, 1, 0, 0},
     {"tls/certstore.c", 0, 0, 1, 0, 0},

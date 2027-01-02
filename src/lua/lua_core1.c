@@ -41,7 +41,7 @@
 #include "lua/lua_repl.h"
 #include "lua/lua_sandbox.h"
 #include "lua/lua_script.h"
-#include "script/script_codec.h"
+#include "net/script_codec.h"
 #include "lua/lua_core1.h"
 #include "lua/lua_date.h"
 #include "script/script_hash.h"

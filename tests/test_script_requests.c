@@ -24,7 +24,7 @@
 #include "script/script_hash.h"
 #include "script/script_health.h"
 #include "script/script_mem.h"
-#include "script/script_opts.h"
+#include "shell/script_opts.h"
 #include "script/script_run.h"
 #include "script/script_http_ask.h"
 #include "test.h"

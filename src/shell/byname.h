@@ -19,7 +19,7 @@
 #include <string.h>
 
 #include "core/cardpaths.h"
-#include "script/script_opts.h"
+#include "shell/script_opts.h"
 
 #define BYNAME_NAME_MAX 32          // bytes in a name
 #define BYNAME_HEAD_MAX 64          // bytes a first line may have, its end of line not counted
