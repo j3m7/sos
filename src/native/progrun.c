@@ -61,14 +61,42 @@ static void late_end(progrun_t *r) {
     progrun_end(r);
 }
 
-int32_t progrun_start(progrun_t *r, shell_t *sh, const char *name, const uint8_t *data, uint32_t len) {
+bool progrun_wants_through(const uint8_t *data, uint32_t len) {
+    uint32_t flags = 0;
+    if (len >= offsetof(sos_run_t, flags) + sizeof flags)
+        memcpy(&flags, data + offsetof(sos_run_t, flags), sizeof flags);
+    return flags & SOS_RUN_THROUGH;
+}
+
+// What became of a line that goes through.
+static void through_is(progrun_t *r, shell_sub_result_t is) {
+    switch (is) {
+    case SHELL_SUB_RUNS:
+        return;
+    case SHELL_SUB_DONE:
+    case SHELL_SUB_FAILED:
+        r->flags = is == SHELL_SUB_FAILED ? SOS_RUN_FAILED : 0;
+        over(r, SOS_RUN_OVER, NULL);
+        return;
+    case SHELL_SUB_WAITS:               // (never here)
+    case SHELL_SUB_ASKED:
+        over(r, SOS_RUN_REFUSED, "asks a question");
+        return;
+    case SHELL_SUB_SCREEN:
+        over(r, SOS_RUN_REFUSED, "needs the screen");
+        return;
+    }
+}
+
+int32_t progrun_start(progrun_t *r, shell_t *sh, const char *name, const char *cwd, const uint8_t *data, uint32_t len) {
     sos_run_t q;
     if (r->open)
         return -SOS_EBUSY;
     if (len < sizeof q)
         return -SOS_EINVAL;
     memcpy(&q, data, sizeof q);
-    if (q.bytes != len || q.flags || !q.keep || q.keep > SOS_RUN_KEEP_MAX)
+    const bool through = q.flags == SOS_RUN_THROUGH;
+    if (q.bytes != len || (q.flags && !through) || q.keep > SOS_RUN_KEEP_MAX || !q.keep != through)
         return -SOS_EINVAL;
     for (uint32_t i = sizeof q; i < len; i++)
         if (data[i])
@@ -79,17 +107,40 @@ int32_t progrun_start(progrun_t *r, shell_t *sh, const char *name, const uint8_t
     for (size_t i = 0; i < n; i++)
         if ((unsigned char)q.line[i] < ' ' || q.line[i] == 0x7f)
             return -SOS_EINVAL;
+    if (through && sh->program_through)
+        return -SOS_EPERM;
+    if (through && !n)
+        return -SOS_EINVAL;
     memcpy(r->line, q.line, n + 1);
     if (shell_is_root(sh) && !words_list_check(r->line))     // (else it is refused)
         record(r, sh, name);
     r->open = true;
+    r->through = through;
     r->keep = q.keep;
     r->flags = 0;
     r->len = r->at = 0;
     r->why[0] = '\0';
     char says[sizeof r->why];
+    const char *why;
     r->stepping = true;
-    const char *why = shell_program_line_start(sh, r->line, sizeof r->line, q.keep, says, sizeof says);
+    if (through) {
+        shell_sub_result_t is;
+        r->sh = sh;
+        r->state = SOS_RUN_GOES_ON;
+        const bool began = shell_through_start(sh, &r->line_of, r->line, cwd, &is, &why);
+        r->stepping = false;
+        if (!began) {
+            over(r, SOS_RUN_REFUSED, why);
+            r->flags = SOS_RUN_UNBEGUN;
+        } else {
+            r->ran_through = true;
+            through_is(r, is);
+        }
+        if (r->ending)
+            late_end(r);
+        return SOS_RUN_HANDLE;
+    }
+    why = shell_program_line_start(sh, r->line, sizeof r->line, q.keep, says, sizeof says);
     r->stepping = false;
     if (why) {
         over(r, why == shell_capture_no_memory ? SOS_RUN_NO_MEMORY : SOS_RUN_REFUSED, says[0] ? says : why);
@@ -107,6 +158,17 @@ int32_t progrun_start(progrun_t *r, shell_t *sh, const char *name, const uint8_t
 bool progrun_step(progrun_t *r) {
     if (!r->sh || r->stepping)
         return false;
+    if (r->through) {
+        r->stepping = true;
+        const shell_sub_result_t is = shell_through_step(r->sh, &r->line_of, false);
+        r->stepping = false;
+        through_is(r, is);
+        if (r->ending) {
+            late_end(r);
+            return true;
+        }
+        return !r->sh;
+    }
     char *text;
     size_t len;
     bool failed;
@@ -165,7 +227,17 @@ void progrun_end(progrun_t *r) {
         r->ending = true;
         return;
     }
-    if (r->sh) {
+    if (r->sh && r->through) {
+        shell_t *sh = r->sh;
+        if (r->in_step) {
+            r->stepping = true;
+            (void)shell_through_step(sh, &r->line_of, true);
+            r->stepping = r->ending = false;
+        } else {
+            shell_through_forget(&r->line_of);     // the shell has gone, and ended its job before (native_forget())
+        }
+        over(r, SOS_RUN_REFUSED, "it was ended");
+    } else if (r->sh) {
         char *text;
         size_t len;
         bool failed;
@@ -181,6 +253,18 @@ void progrun_end(progrun_t *r) {
     r->len = r->at = 0;
     if (r->gone)
         heap_release(HEAP_NATIVE, r);
+}
+
+void progrun_stopped(progrun_t *r) {
+    if (!r->sh || !r->through || r->stepping)
+        return;
+    shell_t *sh = r->sh;
+    r->stepping = true;
+    (void)shell_through_step(sh, &r->line_of, true);
+    r->stepping = false;
+    over(r, SOS_RUN_STOPPED, "stopped");
+    if (r->ending)
+        late_end(r);
 }
 
 void progrun_free(progrun_t *r) {

@@ -274,6 +274,7 @@ once in them. A power cut in the middle of a write is the file system's to survi
   when the program ends, however it ends. So a power cut leaves nothing locked.
 - **A passphrase is typed on a full screen** of `pkg`'s own, as a program can't keep what is typed elsewhere from showing. Without a terminal there is none.
 - **Random bytes for a key** come from `SOS_CALL_RANDOM_KEY`, which gives none if a health check of the generator failed.
-- **`pkg build` doesn't start `make`:** no program can, until `make` is one. For a program in C it ends as failed and shows the lines to type.
-- **Gone:** the lines in the system's log about what root installed and removed, "the built-in comes first" behind a
+- **`pkg build` doesn't start `make`:** `pkg` isn't a program that may run command lines ([program-lines.md](program-lines.md) §3). For a program in C it ends as failed and shows the lines to type.
+- **The system's log** has a line on what root installed and removed, and on each key trusted or no longer (`SOS_CALL_LOG`).
+- **Gone:** "the built-in comes first" behind a
   program's name, and the refusal of apps in Lua where SOS has none: a program can't know either. A new key without a name is called after its user alone.

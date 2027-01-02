@@ -10,9 +10,6 @@
 
 #include "files/files.h"
 #include "files/samepath.h"
-#if SOS_HAVE_NATIVE
-#include "make/make.h"
-#endif
 #include "shell/script.h"
 
 // shell_core.c's: the lines of several parts that run as one job.
@@ -53,28 +50,16 @@ static const char *used(const fs_cred_t *cred, const shell_t *sh, bool roots_onl
             return "a running script's working directory is in it";
         }
     }
-    for (unsigned i = 0;; i++) {            // `cd d && b &`: the job's, or its shell's own while it steps
+    for (unsigned i = 0;; i++) {            // `cd d && b &`: the job's, or its shell's own while it steps; a program's line (shell_through_start())
         const shell_t *owner;
         const char *cwd = list_cwd_nth(i, &owner);
         if (!cwd)
             break;
         if (counts(owner, roots_only) && rm_cwd_within(cred, path, cwd)) {
             *who = owner && owner->io ? owner->io->name : "?";
-            return "a background line's working directory is in it";
+            return "a running line's working directory is in it";
         }
     }
-#if SOS_HAVE_NATIVE
-    for (unsigned i = 0;; i++) {            // a directory a make works in
-        const shell_t *owner;
-        const char *cwd = make_cwd_nth(i, &owner);
-        if (!cwd)
-            break;
-        if (counts(owner, roots_only) && rm_cwd_within(cred, path, cwd)) {
-            *who = owner && owner->io ? owner->io->name : "?";
-            return "a running make's working directory is in it";
-        }
-    }
-#endif
     return NULL;
 }
 

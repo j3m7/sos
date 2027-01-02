@@ -69,31 +69,45 @@ enum {
     SOS_CALL_OUTPUT_CUT = 49,
     // A command line, run by the shell that the program's screen is on, with its output kept for the program.
     // from, bytes (sos_run_t): SOS_RUN_HANDLE, at once; the line goes on, or was refused (SOS_CALL_RUN_INFO says why).
-    // -SOS_EACCES: the program's file isn't marked (SOS_NOTE_RUNS_LINES). -SOS_ENOTTY: its full screen isn't open.
+    // -SOS_EACCES: the program's file isn't marked (SOS_NOTE_RUNS_LINES). -SOS_ENOTTY: its full screen isn't open, or its shell
+    // has gone on without it (below).
     // -SOS_EBUSY: the last line's handle isn't closed, or a pipe comes into the program. -SOS_EINVAL: a structure, flag or text
     // that isn't one. -SOS_ENOMEM.
     // It runs with the rights of who started the program, never the serial console's. `sudo`, a question and a full screen end
     // it or are refused. SOS_CALL_READ of the handle gives -SOS_EAGAIN while it runs, then its output, then 0;
     // SOS_CALL_POLL waits for that; SOS_CALL_CLOSE ends it if it still runs. So does the end of the screen or the program.
+    // With SOS_RUN_THROUGH the line's output goes where the program's goes instead, and its errors where its errors go. That needs no
+    // screen, and is for a program without one: also in a shell script, in a pipe, in the background and in cron. What the program
+    // printed before is out first. The line starts in the directory the program was started in, and a `cd` holds for it alone. It can't be in
+    // such a line itself: -SOS_EPERM, before anything is said of the line: an empty one, otherwise -SOS_EINVAL, asks for that. Once a program has run one, Ctrl-C and the end of the session end its line (SOS_RUN_STOPPED) and not
+    // at once the program: it has 5 seconds to clean up, without a terminal and another line, and is ended then. `kill` ends both.
+    // While one runs, a read of the input and SCREEN_OPEN are -SOS_EBUSY.
     SOS_CALL_RUN = 50,
     SOS_CALL_RUN_INFO = 51,             // handle, to, bytes (sos_run_info_t): how many
     // As SOS_CALL_RANDOM (net/progconn_abi.h), for a key or a secret that is to last: first SOS looks at its own checks of random numbers
     // and ciphers and takes fresh bits from the chip. -SOS_EIO: one of them failed (`health` says which). Then make no key, and don't
     // take SOS_CALL_RANDOM's in its place, which doesn't look.
     SOS_CALL_RANDOM_KEY = 52,           // to, bytes: how many, SOS_RANDOM_MAX at most
+    // An entry in the system's log: "<program>: <text>, by <user>". Of root's programs in the log of changes, as what root's commands say
+    // there; of others' among the messages of users. A control character is shown as '?'.
+    SOS_CALL_LOG = 53,                  // text, its bytes: 1 to SOS_LOG_TEXT. 0; -SOS_EAGAIN: too many, left out (they are counted there)
 };
 #define SOS_HEAP_ASKS 0xc1ea20adu       // no address in any memory, so that nobody says it by chance
 #define SOS_PROGRESS_MAX 160u
+
+#define SOS_LOG_TEXT     200u
 
 #define SOS_RUN_HANDLE   96             // the one there is; never a file's number or a connection's
 #define SOS_RUN_KEEP_MAX 16384u
 #define SOS_RUN_LINE     260u
 typedef struct {
     uint32_t bytes;                     // of this structure. More than the firmware knows must be zero
-    uint32_t flags;                     // 0: others are for later
-    uint32_t keep;                      // bytes of output: 1 to SOS_RUN_KEEP_MAX. A line that gives more is ended there, without an error
+    uint32_t flags;                     // SOS_RUN_THROUGH, or 0: others are for later
+    uint32_t keep;                      // bytes of output: 1 to SOS_RUN_KEEP_MAX. A line that gives more is ended there, without an error.
+                                        // 0 with SOS_RUN_THROUGH
     char line[SOS_RUN_LINE];            // with its zero, 256 bytes before it at most; no control characters
 } sos_run_t;
+#define SOS_RUN_THROUGH 1u              // sos_run_t.flags
 
 enum {                                  // sos_run_info_t.state
     SOS_RUN_GOES_ON = 1,
@@ -101,9 +115,11 @@ enum {                                  // sos_run_info_t.state
     SOS_RUN_REFUSED,                    // it didn't start, or was ended because it asked something or wanted the screen: `why`. In a part of
                                         // `a; b` or a script only that part is: the line is over and failed, and its output says why
     SOS_RUN_NO_MEMORY,                  // none for its output now: another try may have some
+    SOS_RUN_STOPPED,                    // by Ctrl-C or the end of the session (SOS_RUN_THROUGH): the program is to end soon
 };
 #define SOS_RUN_FAILED 1u               // sos_run_info_t.flags: the command failed
 #define SOS_RUN_FULL   2u               // all of `keep` is used: there may have been more
+#define SOS_RUN_UNBEGUN 4u              // SOS_RUN_REFUSED, of one that goes through: before any of it ran
 
 typedef struct {
     uint32_t bytes;                     // of this structure that the firmware filled
@@ -125,6 +141,7 @@ typedef struct {
 // program's full screen is open only a pipe can be read, else -SOS_EBUSY (SOS_POLL_INPUT waits for it, and for keys).
 
 enum {                                  // errors of these calls; the others are the files'
+    SOS_EPERM = 1,
     SOS_EAGAIN = 11,
     SOS_ENOTTY = 25,
     SOS_ERANGE = 34,

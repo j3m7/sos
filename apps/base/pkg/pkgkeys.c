@@ -202,8 +202,10 @@ static void add(shell_t *sh, const adding_t *a) {
         if (end)
             text[k.len] = '\n';
         memcpy(text + k.len + end, a->line, a->len);
-        if (save(sh, text, len))
+        if (save(sh, text, len)) {
+            shell_log_change(sh, "key %s trusted: %s", a->print, a->name);
             pkg_say(sh, 1, "packages signed by ", a->name, " can be installed", NULL);
+        }
         heap_release(HEAP_FILES, text);
     }
     pkgkeys_free(&k);
@@ -300,29 +302,37 @@ static void cut_line(pkgkeys_t *k, unsigned line) {
 
 // Every key of that name out of `k` (an editor can give one name to several), each with every line that
 // has it: under a second name it would still be trusted. How many keys.
-static unsigned take_out(pkgkeys_t *k, const char *name) {
+static unsigned take_out(pkgkeys_t *k, const char *name, shell_t *sh) {
     sshsig_key_t key, each;
     unsigned n = 0;
-    for (; by_name(k, name, &key); n++)
+    for (; by_name(k, name, &key); n++) {
         while (sshsig_trusted(k->text, k->len, key.key, &each))
             cut_line(k, each.line);
+        char print[64];
+        pkgkeys_fingerprint(key.key, print, sizeof(print));
+        if (sh)
+            shell_log_change(sh, "key %s no longer trusted: %s", print, name);
+    }
     return n;
 }
 
 static void drop(shell_t *sh, const char *name) {
-    pkgkeys_t k;
+    pkgkeys_t k, was = {0};             // `was`: for the log, once the file is saved
     fs_file_t held;
     if (!lock(sh, &held))
         return;
     if (load(sh, &k)) {
-        unsigned n = take_out(&k, name);
-        bool saved = n && save(sh, k.text, k.len);
+        unsigned n = take_out(&k, name, NULL);
+        bool saved = n && load(sh, &was) && save(sh, k.text, k.len);
+        if (saved)
+            take_out(&was, name, sh);
         if (!n)
             refuse(sh, name, "no such key");
         else if (saved && n == 1)
             shell_eprintf(sh, "removed; what it signed stays installed ('pkg list' marks it)\n");
         else if (saved)
             shell_eprintf(sh, "%u keys removed; what they signed stays installed ('pkg list' marks it)\n", n);
+        pkgkeys_free(&was);
         pkgkeys_free(&k);
     }
     (void)fs_close(&held);

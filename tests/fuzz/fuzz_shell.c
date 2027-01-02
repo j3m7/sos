@@ -41,7 +41,7 @@ static const char *const tokens[] = {
     "split", "ctl", "big", "toolong", "gen ", "src ", "srcfail", "srcsay", "srcmsg ", "sync ", "syncbad", "chunky 900 300",
     "rd", "rdq", "rdno", "rdecho", "rdslow", "rdstuck", "rdroom", "roomjob", "nap 100", "napev", "bigj 4", "bigjlate 2 3",
     "msgjob", "msgnow", "hurryjob", "cat ", "cp ", "rm ", "tar ", "echo ", "cd /", "cd /docs", "pwdx", "sh ", "lua ",
-    "bn-kit", "bn-sh", "bn-opts", "/var/bin/bn-env", "make", "clear", "time ", "sudo ", "rejoin ", "jobs", "jobs -o ",
+    "bn-kit", "bn-sh", "bn-opts", "/var/bin/bn-env", "through ", "clear", "time ", "sudo ", "rejoin ", "jobs", "jobs -o ",
     "fg", "fg ", "bg", "bg ", "kill ", "kill %1", "logout", "exit", "attach", "grep a", "grep -v b", "head -2",
     "tail -2", "wc", "tee /f", "tee -a /good", "more", "admincmd", "consolecmd", "needadmin", "/endless", "timectl ",
     "key del ", "$?", "$?", "$?>", "\"$?", "say $? ", " 2> ", " 2>> ", " 2>&1", " 2>/dev/null", "both", "bothjob", "bothask",
@@ -190,7 +190,6 @@ static void pass(void) {
         rd_len = 0;
     (void)loop_pass_begin();
     shell_poll(&sh);
-    make_poll();                                // as the main loop does
     fake_now_us += 1000;
     const lineedit_t *le = &sh.le;
     MUST(le->len <= LINEEDIT_MAX && le->cursor <= le->len);
@@ -348,8 +347,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     shell_end(&sh);
     shell_forget(&sh);
-    fake_now_us += 3600000000;                  // a target of make's that was being written is dealt with
-    make_poll();
     MUST(!term.part_len && !tee_open_now && !gp.on && !bigjob_running());
     for (int i = 0; i < HEAP_TAGS; i++)
         MUST(heap_tag_used((heap_tag_t)i) == held[i]);

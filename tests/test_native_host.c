@@ -263,6 +263,7 @@ static bool has_line(void) { return strstr(said, "was refused memory") != NULL; 
 static void in_pipeline(void *c) { sh.job.chain = c; }   // before `job` is a macro
 static void in_part(shell_sub_t *s) { sh.job.route = s; }
 static void as_root(bool on) { sh.job.elevated = on; }
+static shell_wait_t *job_wait(void) { return &sh.job.wait; }
 static shell_job_fn jobs[CORE1_PLACES];
 static void *job_args[CORE1_PLACES];
 #define job     jobs[cur]
@@ -475,10 +476,13 @@ static bool row_has(int r, const char *what) {
     return strstr(row, what);
 }
 
+static bool job_steps;                  // the shell says whose line it is only then
 static bool step(bool cancel) {
     if (!job)
         return false;
+    job_steps = true;
     bool more = job(&sh, job_arg, cancel);
+    job_steps = false;
     if (!more)
         job = NULL;
     return more;
@@ -547,6 +551,45 @@ shell_capture_t shell_program_line_feed(shell_t *s, bool cancel, char **text, si
     return SHELL_CAPTURE_DONE;
 }
 
+// One that goes through: touched only in the step of its program's job, and gone from the shell's list when it is over.
+static shell_through_t *through;
+static unsigned throughs, through_passes, through_cut, through_left;
+static const char *through_no;
+static shell_sub_result_t through_is = SHELL_SUB_DONE;
+static char through_line[SHELL_LINE_MAX + 1], through_cwd[64];
+static bool through_kills, through_exits;
+bool shell_through_start(shell_t *s, shell_through_t *l, const char *line, const char *cwd, shell_sub_result_t *r, const char **why) {
+    CHECK(job_steps && s == &sh && !through);
+    snprintf(through_line, sizeof through_line, "%s", line);
+    snprintf(through_cwd, sizeof through_cwd, "%s", cwd);
+    *why = through_no;
+    *r = through_no ? SHELL_SUB_FAILED : through_passes ? SHELL_SUB_RUNS : through_is;
+    throughs += !through_no;
+    through = *r == SHELL_SUB_RUNS ? l : NULL;
+    return !through_no;
+}
+shell_sub_result_t shell_through_step(shell_t *s, shell_through_t *l, bool cancel) {
+    CHECK(job_steps && s == &sh && through == l);
+    if (through_kills)
+        kill_it(last_id);
+    if (through_exits && !cancel)           // core 1 doesn't wait for the line's step
+        core1_ends(NATIVE_EXITED, 0);
+    if (cancel) {
+        through_cut++;
+        through = NULL;
+        return SHELL_SUB_FAILED;
+    }
+    if (through_passes && --through_passes)
+        return SHELL_SUB_RUNS;
+    through = NULL;
+    return through_is;
+}
+void shell_through_forget(shell_through_t *l) {
+    CHECK(through == l);
+    through_left++;
+    through = NULL;
+}
+
 static uint64_t now = 1000000;
 static meter_id_t metered;              // the meter entered now
 static unsigned entered;                // how often the line's was
@@ -612,12 +655,16 @@ static unsigned records;
 static int recorded_as = -1;
 void shell_log_change_as(const shell_t *s, uint16_t uid, const char *fmt, ...) {
     recorded_as = uid;
-    CHECK(s == &sh);
+    CHECK(s == &sh || !s);
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(recorded[records < 4 ? records : 3], sizeof recorded[0], fmt, ap);
     records++;
     va_end(ap);
+}
+void shell_by_as(const shell_t *s, uint16_t uid, char *to, size_t len) {
+    CHECK(s == &sh);
+    snprintf(to, len, "%s%s on the console", s->login_user, uid ? "" : " as root");
 }
 bool box_chip_ok(shell_t *s) { (void)s; return !chip_open; }
 bool script_may_control(const shell_t *s, uint16_t starter) { return !s->login_uid || s->login_uid == starter; }
@@ -2957,7 +3004,7 @@ TEST(a_line_that_isnt_one) {
         switch (i) {
         case 0: n = sizeof r.q - 4; r.q.bytes = n; break;
         case 1: r.q.bytes = 4; break;
-        case 2: r.q.flags = 1; break;
+        case 2: r.q.flags = 2; break;
         case 3: r.q.keep = 0; break;
         case 4: r.q.keep = SOS_RUN_KEEP_MAX + 1; break;
         case 5: memset(r.q.line, 'x', sizeof r.q.line); break;
@@ -2979,6 +3026,365 @@ TEST(a_line_that_isnt_one) {
     CHECK_EQ(answer(), SOS_RUN_HANDLE);
     CHECK_EQ(strlen(line_was), SHELL_LINE_MAX);
     program_ends();
+}
+
+// --- a line whose output goes through (SOS_RUN_THROUGH) ---
+
+static void fresh_through(unsigned passes) {
+    fresh_marked(true);
+    through = NULL;
+    through_no = NULL;
+    through_is = SHELL_SUB_DONE;
+    through_passes = passes;
+    throughs = through_cut = through_left = 0;
+    through_kills = false;
+    native("native /prog");
+    loaded();
+}
+
+static void asks_through(const char *line) {
+    sos_run_t q = { .bytes = sizeof q, .flags = SOS_RUN_THROUGH };
+    snprintf(q.line, sizeof q.line, "%s", line);
+    screen_asks(SOS_CALL_RUN, 0, 0, &q, sizeof q);
+}
+
+static void runs_through(const char *line) {
+    asks_through(line);
+    CHECK(waits());                     // not in the poll: in the step of its job
+    CHECK(step(false));
+    CHECK_EQ(answer(), SOS_RUN_HANDLE);
+}
+
+static void closes(int32_t is) {
+    CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, is);
+}
+
+static void through_ends(void) {
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    polls(3);
+    CHECK(!through);
+    nothing_held();
+}
+
+TEST(a_line_goes_through) {
+    fresh_through(3);
+    strcpy(sh.cwd, "/elsewhere");       // as after `make &` and a `cd`: the program's own counts
+    runs_through("cc -c a.c");
+    strcpy(sh.cwd, "/");
+    CHECK(!strcmp(through_line, "cc -c a.c") && !strcmp(through_cwd, "/"));
+    CHECK_EQ(info().state, SOS_RUN_GOES_ON);
+    CHECK_EQ(call(SOS_CALL_READ, SOS_RUN_HANDLE, 100, NULL).value, -SOS_EAGAIN);
+    closes(-SOS_EBUSY);                 // only its job's step could end it
+    CHECK_EQ(call(SOS_CALL_READ, 0, 100, NULL).value, -SOS_EBUSY);      // no question and no screen between its words
+    CHECK_EQ(call(SOS_CALL_SCREEN_OPEN, 4, 0, NULL).value, -SOS_EBUSY);
+    through_passes = 9;
+    job_wait()->at = now + 3600ull * 1000000;       // an hour's `sleep`: its job still looks every second
+    CHECK(step(false));
+    CHECK(job_wait()->at <= now + 1000000);
+    *job_wait() = (shell_wait_t){ 0 };
+    through_passes = 3;
+    asks_through("second");
+    CHECK(step(false));
+    CHECK_EQ(answer(), -SOS_EBUSY);
+    asks_poll(SOS_POLL_LINE, SOS_POLL_READ, SOS_POLL_FOREVER);
+    for (int i = 0; i < 5 && waits(); i++) {
+        CHECK(step(false));
+        native_poll();
+    }
+    CHECK_EQ(answer(), 1);
+    sos_run_info_t i = info();
+    CHECK(i.state == SOS_RUN_OVER && !i.flags && !i.len && !i.why[0]);
+    CHECK_EQ(call(SOS_CALL_READ, SOS_RUN_HANDLE, 100, NULL).value, 0);
+    closes(0);
+    // The ways it may end, at once or later.
+    static const struct { shell_sub_result_t is; uint32_t state, flags; const char *why; } ways[] = {
+        { SHELL_SUB_DONE, SOS_RUN_OVER, 0, "" }, { SHELL_SUB_FAILED, SOS_RUN_OVER, SOS_RUN_FAILED, "" },
+        { SHELL_SUB_ASKED, SOS_RUN_REFUSED, 0, "asks a question" }, { SHELL_SUB_SCREEN, SOS_RUN_REFUSED, 0, "needs the screen" },
+    };
+    for (unsigned k = 0; k < 8; k++) {
+        through_is = ways[k / 2].is;
+        through_passes = k % 2;
+        runs_through("x");
+        if (k % 2)
+            CHECK(step(false));
+        i = info();
+        CHECK(i.state == ways[k / 2].state && i.flags == ways[k / 2].flags && !strcmp(i.why, ways[k / 2].why));
+        closes(0);
+    }
+    through_no = "x isn't a command";
+    runs_through("x");
+    CHECK(info().state == SOS_RUN_REFUSED && info().flags == SOS_RUN_UNBEGUN && !strcmp(info().why, through_no));
+    through_ends();
+}
+
+TEST(who_may_run_a_line_through) {
+    // Without a screen it may; also where no screen opens.
+    static const shell_io_t nobody_there = { .unattended = true };
+    static shell_bg_t entry;
+    fresh_through(0);
+    out_pipe = true;
+    runs_through("x");
+    closes(0);
+    out_pipe = false;
+    sh.jobs.cur = &entry;
+    runs_through("x");
+    closes(0);
+    sh.jobs.cur = NULL;
+    const shell_io_t *was = sh.io;
+    sh.io = &nobody_there;
+    runs_through("x");
+    closes(0);
+    sh.io = was;
+    CHECK_EQ(throughs, 3);
+    sh.login_uid = 1001;
+    asks_through("x");
+    CHECK(step(false));
+    CHECK_EQ(answer(), -SOS_EACCES);
+    sh.login_uid = 1000;
+    as_root(true);
+    asks_through("x");
+    CHECK(step(false));
+    CHECK_EQ(answer(), -SOS_EACCES);
+    as_root(false);
+    sh.program_through = true;          // it is in such a line itself
+    asks_through("x");
+    CHECK(step(false));
+    CHECK_EQ(answer(), -SOS_EPERM);
+    asks_through("");                   // the same for no line, which is how a program asks
+    CHECK(step(false));
+    CHECK_EQ(answer(), -SOS_EPERM);
+    sh.program_through = false;
+    asks_through("");
+    CHECK(step(false));
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    sos_run_t q = { .bytes = sizeof q, .flags = SOS_RUN_THROUGH, .keep = 1, .line = "x" };      // nothing is kept
+    screen_asks(SOS_CALL_RUN, 0, 0, &q, sizeof q);
+    CHECK(step(false));
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    q.keep = 0;
+    q.flags = SOS_RUN_THROUGH | 2;
+    screen_asks(SOS_CALL_RUN, 0, 0, &q, sizeof q);
+    CHECK(step(false));
+    CHECK_EQ(answer(), -SOS_EINVAL);
+    CHECK_EQ(throughs, 3);
+    through_ends();
+    fresh_marked(false);                // not marked
+    native("native /prog");
+    loaded();
+    asks_through("x");
+    CHECK_EQ(answer(), -SOS_EACCES);
+    through_ends();
+    fresh_marked(true);                 // with a screen its output would go over it
+    screen_open();
+    asks_through("x");
+    CHECK_EQ(answer(), -SOS_EBUSY);
+    program_ends();
+    CHECK_EQ(throughs, 3);
+}
+
+// Ctrl-C ends the line, and the program may clean up: nobody's any more, with its files, and not for long.
+TEST(a_stopped_program_cleans_up) {
+    for (int how = 0; how < 4; how++) {
+        fresh_through(1000);
+        runs_through("cc -c a.c");
+        if (how == 1) {                 // between two lines: the same
+            through_passes = 1;
+            CHECK(step(false));
+            closes(0);
+        }
+        CHECK(!step(true));
+        CHECK(!through && through_cut == (how != 1));
+        CHECK(place.state == CORE1_RUNNING && !place.stop && native_stopping());
+        if (how != 1) {
+            CHECK_EQ(info().state, SOS_RUN_STOPPED);
+            closes(0);
+        }
+        asks_through("more");           // no other line
+        CHECK_EQ(answer(), -SOS_ENOTTY);
+        CHECK(call(SOS_CALL_MKDIR, 0777, 0, "/made").value == 0);       // but its files are
+        // Another one that runs lines has to wait for it: what it is about to remove would look finished.
+        err_out[0] = '\0';
+        if (how == 2) {
+            native("native /prog");
+            CHECK(strstr(err_out, "still cleaning up: try again in a second"));
+        }
+        if (how == 3) {                 // it takes too long
+            now += 4900000;
+            polls(1);
+            CHECK(!place.stop);
+            now += 200000;
+            polls(1);
+            CHECK(place.stop);
+            core1_ends(NATIVE_STOPPED, 0);
+        } else {
+            core1_ends(NATIVE_EXITED, 2);
+        }
+        polls(5);
+        CHECK(!native_stopping());
+        nothing_held();
+    }
+    // Root's: the log still knows who it was. Another user needn't wait for it.
+    fresh_marked(true);
+    through = NULL;
+    through_passes = 1000;
+    sh.login_uid = 0;
+    strcpy(sh.login_user, "root");
+    native("native /prog");
+    loaded();
+    runs_through("slow");
+    log_all[0] = '\0';
+    CHECK(!step(true));
+    CHECK_EQ(call(SOS_CALL_LOG, 0, 0, "removed a.o").value, 0);
+    CHECK(strstr(log_all, "prog: removed a.o, by root as root on the console\n"));
+    records = 0;                        // (what it ran is there)
+    (void)call(SOS_CALL_UNLINK, 0, 0, "/sys/a.part");       // there or not
+    CHECK(!records && strstr(log_all, "native: /prog: asks to change /sys/a.part, by root as root on the console\n"));
+    sh.login_uid = 1000;
+    err_out[0] = '\0';
+    native("native /prog");
+    CHECK(!strstr(err_out, "cleaning up") && cur == 1);
+    loaded();
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    cur = 0;
+    core1_ends(NATIVE_EXITED, 0);
+    polls(5);
+    nothing_held();
+    // One that waits for its person, or shows how far it is, as they leave: it is told, and may clean up.
+    for (int what = 0; what < 3; what++) {
+        fresh_through(1);
+        runs_through("true");
+        CHECK(step(false));
+        closes(0);
+        if (what == 2) {
+            t->req = (openfiles_req_t){ .number = SOS_CALL_PROGRESS, .arg = { 1 }, .len = 1 };
+            t->aside->data[0] = 'x';
+            t->mail = NATIVE_ASKED;
+            native_poll();
+        } else {
+            screen_asks(SOS_CALL_READ, 0, 100, NULL, 0);
+            if (what == 0)
+                CHECK(waits());
+        }
+        if (what == 1)
+            CHECK(!step(false));        // the question is there
+        if (what == 1)
+            person(NULL);
+        else
+            CHECK(!step(true));
+        polls(1);
+        CHECK(place.state == CORE1_RUNNING && !place.stop);
+        CHECK_EQ(answer(), what == 2 ? -SOS_ENOTTY : 0);
+        CHECK_EQ(call(SOS_CALL_READ, 0, 100, NULL).value, 0);
+        core1_ends(NATIVE_EXITED, 2);
+        polls(5);
+        nothing_held();
+    }
+    // One that has run no line ends at once, as ever.
+    fresh_through(0);
+    CHECK(!step(true));
+    CHECK(place.stop);
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(5);
+    nothing_held();
+}
+
+// However else the program goes, its line goes in the next step of its job.
+TEST(a_line_that_goes_through_ends_with_its_program) {
+    for (int how = 0; how < 7; how++) {
+        fresh_through(1000);
+        runs_through("slow");
+        switch (how) {
+        case 0: core1_ends(NATIVE_EXITED, 0); break;
+        case 1: core1_ends(NATIVE_FAULTED, 0); break;
+        case 2: CHECK(!kill_it(last_id)); break;
+        case 6:
+            through_exits = true;
+            CHECK(!step(false));
+            through_exits = false;
+            CHECK(!through && through_cut == 1 && !through_left);
+            nothing_held();
+            continue;
+        case 3: through_kills = true; CHECK(step(false)); through_kills = false; break;     // by the line itself
+        default:                        // `kill`, and its job has no step (Ctrl-Z): the program's place is free, the line is the job's
+            CHECK(!kill_it(last_id));
+            core1_ends(NATIVE_STOPPED, 0);
+            polls(3);
+            now += 60u * 1000000;
+            polls(3);
+            CHECK(!native_stopping() && place.state != CORE1_RUNNING);
+            break;
+        }
+        CHECK(through && !through_cut);
+        if (how == 5)
+            CHECK(!step(true));         // then it is cancelled, not gone on with
+        else
+            CHECK(step(false) || how < 2 || how == 4);
+        CHECK(!through && through_cut == 1);
+        if (place.state == CORE1_RUNNING)
+            core1_ends(NATIVE_STOPPED, 0);
+        while (step(false)) {}
+        polls(3);
+        CHECK(through_cut == 1 && !through_left);
+        nothing_held();
+    }
+    fresh_through(1000);                // its shell goes without having ended the job first: no step of the line then
+    runs_through("slow");
+    native_forget(&sh);
+    CHECK(!through && through_left == 1 && !through_cut);
+    job = NULL;
+    core1_ends(NATIVE_STOPPED, 0);
+    polls(5);
+    nothing_held();
+}
+
+// What a program says in the log: its name before it and who started it behind it.
+TEST(a_program_writes_to_the_log) {
+    fresh_marked(false);
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_LOG, 0, 0, "installed tar\033[2J\n 1.0").value, 0);
+    CHECK(!records && strstr(log_all, "ann's prog: installed tar") && !strchr(log_all, '\033'));
+    unsigned in = 1;
+    while (in < 300 && !call(SOS_CALL_LOG, 0, 0, "again").value)
+        in++;
+    CHECK(in > 90 && in < 110);
+    CHECK_EQ(call(SOS_CALL_LOG, 0, 0, "again").value, -SOS_EAGAIN);
+    log_all[0] = '\0';
+    now += LOG_SPARE_US;
+    CHECK_EQ(call(SOS_CALL_LOG, 0, 0, "later").value, 0);
+    CHECK(strstr(log_all, "programs: 2 entries were left out before this\n") && strstr(log_all, "ann's prog: later\n"));
+    now += 10 * (uint64_t)LOG_SPARE_US;
+    log_all[0] = '\0';                   // a long one goes on in the next line, and each says whose it is
+    char longest[SOS_LOG_TEXT + 1] = "";
+    while (strlen(longest) < SOS_LOG_TEXT)
+        strcat(longest, strlen(longest) == 130 ? ", by root " : "0123456789");
+    CHECK_EQ(call(SOS_CALL_LOG, 0, 0, longest).value, 0);
+    unsigned rows = 0;
+    for (const char *l = log_all; *l; l = strchr(l, '\n') + 1, rows++)
+        CHECK(!strncmp(l, "ann's prog: ", 12) && strcspn(l, "\n") < 139);
+    CHECK(rows == 3 && strstr(log_all, "...") && strstr(log_all, "456789\n"));
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    native("native /prog");             // another start has no entries of its own
+    loaded();
+    in = 0;
+    while (in < 300 && !call(SOS_CALL_LOG, 0, 0, "again").value)
+        in++;
+    CHECK(in < 20);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    fresh_marked(false);                // root's are where root's changes are, whatever the others have said
+    sh.login_uid = 0;
+    strcpy(sh.login_user, "root");
+    native("native /prog");
+    loaded();
+    CHECK_EQ(call(SOS_CALL_LOG, 0, 0, "removed tar").value, 0);
+    CHECK(records == 1 && recorded_as == 0 && !strcmp(recorded[0], "prog: removed tar") && !log_all[0]);
+    core1_ends(NATIVE_EXITED, 0);
+    while (step(false)) {}
+    nothing_held();
 }
 
 // However the program goes, or only its screen: the line goes first, once.
@@ -3131,7 +3537,7 @@ TEST(a_line_freed_in_its_own_step) {
         line_passes = how == 1 ? 0 : 100;
         line_gives = "text";
         line_frees = how < 2 ? r : NULL;
-        CHECK_EQ(progrun_start(r, &sh, "prog", (const uint8_t *)&q, sizeof q), SOS_RUN_HANDLE);
+        CHECK_EQ(progrun_start(r, &sh, "prog", "/", (const uint8_t *)&q, sizeof q), SOS_RUN_HANDLE);
         if (how >= 2) {
             CHECK(!progrun_step(r));
             line_frees = r;
@@ -7964,7 +8370,8 @@ TEST_MAIN(
     RUN(the_mark_is_its_own_files);
     RUN(a_line_beside_a_pipe);
     RUN(a_line_that_isnt_one);
-    RUN(the_line_ends_with_its_program);
+    RUN(a_line_goes_through); RUN(who_may_run_a_line_through); RUN(a_stopped_program_cleans_up);
+    RUN(a_line_that_goes_through_ends_with_its_program); RUN(a_program_writes_to_the_log); RUN(the_line_ends_with_its_program);
     RUN(keys_while_a_line_runs);
     RUN(roots_lines_are_logged);
     RUN(a_second_line_doesnt_hold_the_first);

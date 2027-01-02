@@ -3,19 +3,18 @@
 //
 // See makefile.h.
 
-#include "make/makefile.h"
+#include "makefile.h"
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include "core/heaptag.h"
 
 #define CHUNK 4096u
 #define BUCKETS 128u
 #define FILE_BUCKETS 512u
-#define WORK_VAR 1024u                  // a variable, in bytes of mk_work(): `A=$(B)$(B)`, `B=$(C)$(C)`... grows without end
-#define READ_LINES 32                   // lines read in one pass
+#define WORK_VAR 1024u                  // a variable, in bytes of work(): `A=$(B)$(B)`, `B=$(C)$(C)`... grows without end
 
 typedef struct chunk {
     struct chunk *next;
@@ -41,7 +40,7 @@ struct mk {
     mk_pattern_t *patterns, *patterns_last;
     char *out;                          // what is being expanded
     size_t out_len, out_cap;
-    unsigned work, line_work;           // mk_work(), and where this line's began
+    unsigned work, line_work;           // what was read or walked, and where this line's began
     unsigned line_most;                 // ... and how much it may be
     unsigned mark;
     char *in, *stop;                    // the text still to be read
@@ -95,7 +94,7 @@ static void *keep(mk_t *mk, size_t n) {
     if (!mk->chunks || mk->chunks->size - mk->chunks->used < n) {
         size_t size = n > CHUNK ? n : CHUNK;
         chunk_t *c = mk->kept + size > MK_ARENA_MAX
-                         ? NULL : heap_alloc_reserved_in(HEAP_SHELL, HEAP_BULK, sizeof(*c) + size);
+                         ? NULL : malloc(sizeof(*c) + size);
         if (!c) {
             fail(mk, "out of memory");
             return NULL;
@@ -117,7 +116,7 @@ static const char *keep_text(mk_t *mk, const char *s, size_t n) {
 }
 
 mk_t *mk_new(void) {
-    mk_t *mk = heap_zalloc(HEAP_SHELL, sizeof(*mk));
+    mk_t *mk = calloc(1, sizeof(*mk));
     if (!mk)
         return NULL;
     var_t *cc = keep(mk, sizeof(*cc));
@@ -136,10 +135,10 @@ void mk_free(mk_t *mk) {
     while (mk->chunks) {
         chunk_t *c = mk->chunks;
         mk->chunks = c->next;
-        heap_release(HEAP_SHELL, c);
+        free(c);
     }
-    heap_release(HEAP_SHELL, mk->out);
-    heap_release(HEAP_SHELL, mk);
+    free(mk->out);
+    free(mk);
 }
 
 // --- variables ---------------------------------------------------------------------------------
@@ -164,14 +163,6 @@ static void work_from_here(mk_t *mk, unsigned most) {
     mk->line_most = most;
 }
 
-unsigned mk_work(const mk_t *mk) {
-    return mk->work;
-}
-
-void mk_worked(mk_t *mk, size_t n) {
-    mk->work += (unsigned)n;
-}
-
 static bool put(mk_t *mk, const char *s, size_t n) {
     if (mk->out_len + n > MK_EXPAND_MAX)
         return fail(mk, "expands to more than %u KB", MK_EXPAND_MAX / 1024);
@@ -179,12 +170,12 @@ static bool put(mk_t *mk, const char *s, size_t n) {
         size_t cap = mk->out_cap ? mk->out_cap : 512;
         while (cap < mk->out_len + n + 1)
             cap *= 2;
-        char *p = heap_alloc_reserved_in(HEAP_SHELL, HEAP_BULK, cap);
+        char *p = malloc(cap);
         if (!p)
             return fail(mk, "out of memory");
         if (mk->out_len)
             memcpy(p, mk->out, mk->out_len);
-        heap_release(HEAP_SHELL, mk->out);
+        free(mk->out);
         mk->out = p;
         mk->out_cap = cap;
     }
@@ -238,7 +229,7 @@ static bool new_endings(mk_t *mk, size_t start, const char *from, size_t from_n,
     size_t n = mk->out_len - start;
     if (!work(mk, 2 * n))
         return false;
-    char *was = heap_alloc_reserved_in(HEAP_SHELL, HEAP_BULK, n + 1);
+    char *was = malloc(n + 1);
     if (!was)
         return fail(mk, "out of memory");
     memcpy(was, mk->out + start, n);
@@ -256,7 +247,7 @@ static bool new_endings(mk_t *mk, size_t start, const char *from, size_t from_n,
              (!ends || put(mk, to, to_n));
         p += w;
     }
-    heap_release(HEAP_SHELL, was);
+    free(was);
     if (ok)
         mk->out[mk->out_len] = '\0';
     return ok;
@@ -962,16 +953,14 @@ static bool read_line(mk_t *mk) {
 
 bool mk_read(mk_t *mk, bool *done) {
     *done = false;
-    unsigned from = mk->work;
-    for (int i = 0; i < READ_LINES && mk->work - from < MK_WORK_STEP; i++) {
+    for (;;) {
         if (mk->in == mk->stop)
             return text_ends(mk, done);
         if (!read_line(mk))
             return false;
         if (mk_wants(mk))
-            break;
+            return true;
     }
-    return true;
 }
 
 // --- the shell's line ----------------------------------------------------------------------------

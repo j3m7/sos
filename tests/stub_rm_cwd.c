@@ -6,9 +6,6 @@
 
 #include <stddef.h>
 
-#if SOS_HAVE_NATIVE
-#include "make/make.h"
-#endif
 #include "shell/script.h"
 #include "shell/shell.h"
 
@@ -22,11 +19,3 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
     (void)s;
     return NULL;
 }
-
-#if SOS_HAVE_NATIVE
-const char *make_cwd_nth(unsigned i, const shell_t **s) {
-    (void)i;
-    (void)s;
-    return NULL;
-}
-#endif
