@@ -119,7 +119,7 @@ sed -i 's,^bin: .*,bin: base made/base base.static made/base.static,' "$top/apps
 small base > /dev/null
 [[ $(tar tzf "$d/small/base-1.2.0.tgz" | xargs) == 'apps/base/PKG bin/base bin/base.static' && \
    $(tar xzOf "$d/small/base-1.2.0.tgz" bin/base.static) == another ]]
-for bad in 'base made/base base.static' 'base made/base base made/base' 'a made/base b made/base a made/base' 'a made/base b made/base c made/base d made/base'; do
+for bad in 'base made/base base.static' 'base made/base base made/base' 'a made/base b made/base a made/base' 'a made/base b made/base c made/base d made/base e made/base'; do
     sed -i "s,^bin: .*,bin: $bad," "$top/apps/base/PKG.in"
     refused 'bad bin' base
 done

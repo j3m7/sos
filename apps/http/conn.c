@@ -24,7 +24,7 @@ struct tls_conn {
 };
 static struct tls_conn one;
 
-#ifdef __arm__
+#if defined __arm__ && !defined PKG     // pkg has tar's (apps/tar/card.c)
 int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
     register uintptr_t r0 __asm__("r0") = a;
     register uintptr_t r1 __asm__("r1") = b;

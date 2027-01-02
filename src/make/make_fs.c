@@ -47,7 +47,7 @@ static __attribute__((noinline)) const char *others_can_change(const fs_cred_t *
     if (!why)
         return NULL;
     int n = snprintf(said, sizeof(said), "%s: root's make doesn't read it. Build as a user, then "
-                     "'sudo pkg install' what 'pkg build' makes", why);
+                     "'sudo pkg install' what 'pkg pack' makes", why);
     if (!strcmp(at, path))
         snprintf(said + n, sizeof(said) - (size_t)n, "; or first 'chown root' and 'chmod go-w' it");
     return said;

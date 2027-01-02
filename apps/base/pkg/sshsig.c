@@ -11,7 +11,8 @@
 #include <wolfssl/wolfcrypt/ed25519.h>
 #include <wolfssl/wolfcrypt/hash.h>
 
-#include "core/config.h"
+#include "pkg/b64.h"
+
 
 #define MAGIC    "SSHSIG"
 #define MAGIC_LEN 6
@@ -84,7 +85,7 @@ const char *sshsig_read(const char *text, size_t len, const char *ns, sshsig_t *
             b64[n++] = text[i];
         }
     uint8_t blob[B64_MAX * 3 / 4];
-    int got = config_base64_decode(b64, n, blob, sizeof(blob));
+    int got = pkg_b64(b64, n, blob, sizeof(blob));
     if (got < MAGIC_LEN + 4 || memcmp(blob, MAGIC "\0\0\0\1", MAGIC_LEN + 4) != 0)
         return not_one;                                         // or of a later version
     bytes_t in = {blob + MAGIC_LEN + 4, (size_t)got - MAGIC_LEN - 4};
@@ -186,7 +187,7 @@ static void read_key(const char *line, size_t n, sshsig_key_t *k) {
     const char *b64 = line + t, *space = memchr(b64, ' ', n - t);
     size_t b = space ? (size_t)(space - b64) : n - t;
     uint8_t blob[4 + sizeof(KEY_TYPE) - 1 + 4 + 32];
-    int got = config_base64_decode(b64, b, blob, sizeof(blob));
+    int got = pkg_b64(b64, b, blob, sizeof(blob));
     if (got < 0 || !take_ed25519((bytes_t){blob, (size_t)got}, k->key, sizeof(k->key)))
         return;
     k->ok = true;

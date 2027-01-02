@@ -22,7 +22,7 @@ typedef struct {
 } pkgkeys_t;
 
 // Read them, for whoever asks: which keys are trusted is no secret. FS_OK too when there is no file.
-fs_err_t pkgkeys_load(pkgkeys_t *k);
+fs_err_t pkgkeys_load(const fs_cred_t *who, pkgkeys_t *k);
 void pkgkeys_free(pkgkeys_t *k);
 
 typedef enum {

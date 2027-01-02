@@ -10,7 +10,6 @@
 
 #include "files/files.h"
 #include "files/samepath.h"
-#include "pkg/pkgpack.h"
 #if SOS_HAVE_LUA
 #include "script/script_host.h"
 #endif
@@ -18,13 +17,6 @@
 #include "make/make.h"
 #endif
 #include "shell/script.h"
-
-// pkgpack.c's; for a program that doesn't have it.
-__attribute__((weak)) const char *pkgpack_cwd_nth(unsigned i, const shell_t **sh) {
-    (void)i;
-    (void)sh;
-    return NULL;
-}
 
 // shell_core.c's: the lines of several parts that run as one job.
 __attribute__((weak)) const char *list_cwd_nth(unsigned i, const shell_t **sh) {
@@ -83,16 +75,6 @@ const char *rm_cwd_used(const fs_cred_t *cred, const shell_t *sh, const char *pa
         }
     }
 #endif
-    for (unsigned i = 0;; i++) {            // a `pkg build`'s, or its shell's own while make steps
-        const shell_t *owner;
-        const char *cwd = pkgpack_cwd_nth(i, &owner);
-        if (!cwd)
-            break;
-        if (rm_cwd_within(cred, path, cwd)) {
-            *who = owner && owner->io ? owner->io->name : "?";
-            return "a running pkg build's working directory is in it";
-        }
-    }
 #if SOS_HAVE_LUA
     for (unsigned i = 0;; i++) {            // and each script's, kept apart the same way (#881)
         const shell_t *owner;

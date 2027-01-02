@@ -12,7 +12,8 @@
 #include <wolfssl/wolfcrypt/coding.h>
 #include <wolfssl/wolfcrypt/memory.h>
 
-#include "core/config.h"
+#include "pkg/b64.h"
+
 
 #define MAGIC    "openssh-key-v1"       // and its NUL
 #define KEY_TYPE "ssh-ed25519"
@@ -101,7 +102,7 @@ static size_t unarmor(const char *text, size_t len, char b64[OPENSSHKEY_TEXT_MAX
     for (size_t i = begin - 1; i < len - end; i++)
         if (text[i] != '\n' && text[i] != '\r')
             b64[n++] = text[i];
-    int got = config_base64_decode(b64, n, blob, BLOB_MAX);
+    int got = pkg_b64(b64, n, blob, BLOB_MAX);
     return got > 0 ? (size_t)got : 0;
 }
 

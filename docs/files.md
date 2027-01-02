@@ -33,7 +33,7 @@ shell, SSH included, and each shell has its own working directory:
 | `tar tf <archive>`, `tar xf <archive> [-C <dir>] [-k]` | a program: list or extract a tar archive, plain or gzipped ([below](#tar-archives)) |
 | `tar cf <archive> [-C <dir>] [-f] <path>...`, `tar czf ...` | a program: make a tar archive, plain or gzipped ([below](#making-an-archive)) |
 | `unzip -l <archive>`, `unzip [-o] <archive> [-d <dir>]` | a program: list or extract a .zip archive ([below](#zip-archives)) |
-| `pkg install`, `update`, `remove`, `list`... | apps as signed packages, with what they need ([below](#packages)) |
+| `pkg install`, `update`, `remove`, `list`... | a program: apps as signed packages, with what they need ([below](#packages)) |
 | `sd` | card and volume information, whether it's encrypted, SPI clock |
 | `sd format [plain] [erase] [inodes <KB>]` | root: erase the card and format it as ext4 (one partition), encrypted unless `plain`, with the `/sys` and `/var` directories made; an encrypted format shows the card's key once, for offline recovery. `erase` first erases the whole card with its own erase command, and formats it only if it then reads as empty. `inodes <KB>` sets one inode (one file or directory) per that much card, 4 to 16384, default 256 |
 | `sd test [KB [keep]]` | root: write/read benchmark (everything else waits meanwhile) |
@@ -374,7 +374,7 @@ archives in several files aren't supported (`man unzip`;
 
 ## Commands that are programs
 
-`tar` and `unzip` (package `tar`), `less`, `edit` and `man` (`base`) and `http` (`http`) are programs on
+`tar` and `unzip` (package `tar`), `less`, `edit`, `man` and `pkg` (`base`) and `http` (`http`) are programs on
 the card of a Pico Plus 2 W. Without its package such a name says which one it is:
 
 ```
@@ -382,10 +382,13 @@ alice@sos> edit notes.txt
 edit is a program now: sudo pkg install base
 ```
 
+`pkg` itself is one file, `/var/bin/pkg`, that needs nothing else on the card. Without it, its name says to copy it there
+([building.md](building.md)), and it installs the rest.
+
 A Pico 2 W runs no programs and doesn't have these commands: `edit: unknown command (only on a Pico Plus 2 W, as a
 program)`. In both cases, and on a board whose packages are gone, an owner still has `cat`, `more`, `echo` with `>`,
-`cp` and `mv`, `fetch`, `gzip` and `gunzip`, and SFTP and `scp` to change a file on a computer; `pkg` brings the
-programs back. Without a card there are no files, no `pkg` and no program, but the configuration, the network and the log
+`cp` and `mv`, `fetch`, `gzip` and `gunzip`, and SFTP and `scp` to change a file on a computer; on a Pico Plus 2 W `pkg`, copied there again if
+it is gone too, brings the programs back. Without a card there are no files, no `pkg` and no program, but the configuration, the network and the log
 (`dmesg | more`) need none.
 
 **Scheduled lines** from a firmware before 2027 that use one of these names stay in the table and don't run: `cron` shows each as
@@ -393,7 +396,7 @@ refused, and the log says why. On a Pico Plus 2 W, install the package, remove t
 
 ## Packages
 
-`pkg` installs apps made into packages: a `.tgz` with a list of its files and their hashes, signed. Its page
+`pkg`, a program of a Pico Plus 2 W, installs apps made into packages: a `.tgz` with a list of its files and their hashes, signed. Its page
 (`man pkg`, [reference](commands.md#packages)) has all of it.
 
 ```sh

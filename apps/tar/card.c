@@ -19,6 +19,9 @@
 #include "files/files.h"
 #include "files/openfiles_abi.h"
 #include "fs/fs.h"
+#ifdef PKG
+#include "pkg/host.h"
+#endif
 
 #ifdef __arm__                          // the host tests have their own (tests/tar_program.c)
 int sos(int number, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
@@ -128,19 +131,35 @@ static bool parent_missing(const char *path) {
     return slash && slash > path && sos(SOS_CALL_STAT, (uintptr_t)path, (uintptr_t)(slash - path), (uintptr_t)&st, sizeof st) == -SOS_ENOENT;
 }
 
-static fs_err_t open_as(fs_file_t *f, const char *path, uint32_t flags) {
-    int n = on(SOS_CALL_OPEN, path, flags, FS_MODE_FILE_PRIVATE);
+static fs_err_t open_with(fs_file_t *f, const char *path, uint32_t flags, uint32_t mode) {
+    int n = on(SOS_CALL_OPEN, path, flags, mode);
     memset(f, 0, sizeof *f);
     f->part.cookie = n < 0 ? 0 : (uint32_t)n + 1;
     fs_err_t err = err_of(n);
     return err == FS_NOENT && parent_missing(path) ? FS_NOPATH : err;
 }
+static fs_err_t open_as(fs_file_t *f, const char *path, uint32_t flags) { return open_with(f, path, flags, FS_MODE_FILE_PRIVATE); }
 
 // The calls take seconds of 32 bits: a date outside them must not become another one. The card holds fewer still, and says so.
 static const fs_time_t *sayable(const fs_time_t *date) {
     return date && date->sec >= 0 && date->sec <= UINT32_MAX ? date : NULL;
 }
 
+#ifdef PKG
+fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags) {
+    (void)who;
+    uint32_t how = flags & FS_O_WRITE ? SOS_O_WRONLY : SOS_O_RDONLY;
+    how |= (flags & FS_O_CREATE ? SOS_O_CREAT : 0u) | (flags & FS_O_EXCL ? SOS_O_EXCL : 0u);
+    fs_err_t err = open_with(f, path, how, flags & FS_O_PRIVATE ? FS_MODE_FILE_PRIVATE : FS_MODE_FILE);
+    if (err != FS_OK || !(flags & FS_O_CREATE))
+        return err;
+    sos_stat_t st;                          // the open doesn't say on which card it is
+    err = status(SOS_CALL_FSTAT, (uintptr_t)number_of(f), 0, &st);
+    if (err != FS_OK)
+        (void)fs_close(f);
+    return err;
+}
+#else
 // Only to read: what these programs write, files_open_new() makes.
 fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned flags) {
 #ifdef GZIP
@@ -151,6 +170,7 @@ fs_err_t fs_open(fs_file_t *f, const fs_cred_t *who, const char *path, unsigned 
         return FS_INVAL;
     return open_as(f, path, SOS_O_RDONLY);
 }
+#endif
 
 fs_err_t fs_read(fs_file_t *f, void *buf, size_t n, size_t *got) {
     *got = 0;
@@ -456,7 +476,7 @@ fs_err_t extract_file_remove(const fs_cred_t *who, const char *path) {
 }
 
 // `like`: the name of the file beside `to` whose mode and owner it takes, or NULL.
-static fs_err_t rename_mine(const char *from, const char *to, uint32_t flags, const char *like) {
+static fs_err_t rename_as(const char *from, const char *to, uint32_t flags, const char *like) {
     char both[SOS_PATH_LONG + 1 + 256];
     size_t n = strlen(to), m = like ? strlen(like) : 0;
     if (n > SOS_PATH_LONG || m > 255)
@@ -464,7 +484,10 @@ static fs_err_t rename_mine(const char *from, const char *to, uint32_t flags, co
     memcpy(both, to, n);
     memcpy(both + n, like ? like : "", m);
     return err_of(sos(SOS_CALL_RENAME_AS, (uintptr_t)from, strlen(from), (uintptr_t)both,
-                      n | flags | SOS_RENAME_MINE | SOS_RENAME_PERM(m)));
+                      n | flags | SOS_RENAME_PERM(m)));
+}
+static fs_err_t rename_mine(const char *from, const char *to, uint32_t flags, const char *like) {
+    return rename_as(from, to, flags | SOS_RENAME_MINE, like);
 }
 
 fs_err_t extract_part_place(const fs_cred_t *who, const char *part, const char *dest, const fs_id_t *id, bool look, bool replace,
@@ -585,5 +608,58 @@ bool card_serves(void) {
     sos_file_same_t none = { .card = 1 };
     int r = sos(SOS_CALL_UNLINK_IF, (uintptr_t)"/", 1, (uintptr_t)&none, sizeof none);
     return r != -SOS_ENOSYS && r != -SOS_EINVAL && sos(SOS_CALL_TAKE_PERM, (uintptr_t)"/", 1, (uintptr_t)-1, 0) != -SOS_ENOSYS;
+}
+#endif
+
+#ifdef PKG
+fs_err_t fs_sync(fs_file_t *f) { return err_of(sos(SOS_CALL_FSYNC, (uintptr_t)number_of(f), 0, 0, 0)); }
+
+// A change by name alone: never on another card than the one it began on, as far as a look just before can tell.
+static fs_err_t by_name(int number, const char *path, uintptr_t c, uintptr_t d) {
+    if (moved_card())
+        return FS_NOCARD;
+    fs_err_t err = err_of(on(number, path, c, d));
+    return err == FS_NOENT && parent_missing(path) ? FS_NOPATH : err;
+}
+
+fs_err_t fs_mkdir_flags(const fs_cred_t *who, const char *path, unsigned flags) {
+    (void)who;
+    return by_name(SOS_CALL_MKDIR, path, flags & FS_O_PRIVATE ? FS_MODE_DIR_PRIVATE : FS_MODE_DIR, 0);
+}
+fs_err_t fs_mkdir(const fs_cred_t *who, const char *path) { return fs_mkdir_flags(who, path, 0); }
+
+fs_err_t fs_remove(const fs_cred_t *who, const char *path) {
+    (void)who;
+    fs_err_t err = by_name(SOS_CALL_UNLINK, path, 0, 0);
+    return err == FS_ISDIR ? by_name(SOS_CALL_RMDIR, path, 0, 0) : err;
+}
+
+static fs_err_t rename_over(const char *from, const char *to, uint32_t flags, const char *like) {
+    return moved_card() ? FS_NOCARD : rename_as(from, to, flags, like);
+}
+
+fs_err_t fs_rename(const fs_cred_t *who, const char *from, const char *to, unsigned flags) {
+    (void)who;
+    return rename_over(from, to, flags & FS_RENAME_REPLACE ? 0 : SOS_RENAME_NEW, NULL);
+}
+
+fs_err_t pkg_put_program(const fs_cred_t *who, const char *from, const char *to) {
+    sos_stat_t st;
+    fs_err_t err = stat_at(to, &st);
+    if (err != FS_OK)
+        return err == FS_NOENT ? fs_rename(who, from, to, 0) : err;
+    if (kind_of(st.mode) != FS_KIND_FILE)
+        return fs_rename(who, from, to, FS_RENAME_REPLACE);
+    uint32_t mode = st.mode & 0755u;
+    bool closed = mode != 0755u, group = !who->uid && !st.uid && st.gid;
+    if (!group) {
+        err = closed ? by_name(SOS_CALL_CHMOD, from, mode, 0) : FS_OK;
+        return err == FS_OK ? fs_rename(who, from, to, FS_RENAME_REPLACE) : err;
+    }
+    // The group is the old one's to give, and with it comes its mode: no more than a new one's first.
+    if ((st.mode & 07777u) != mode)
+        err = by_name(SOS_CALL_CHMOD, to, mode, 0);
+    const char *slash = strrchr(to, '/');
+    return err == FS_OK ? rename_over(from, to, 0, slash ? slash + 1 : to) : err;
 }
 #endif

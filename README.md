@@ -58,10 +58,10 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   SOS uses ext4 cards, with a journal. The board formats the card itself (`sd format`,
   encrypted or plain), checks it (`sd check`) and takes over a card from another configuration
   (`sd adopt`); a damaged card is repaired with `e2fsck` on a computer.
-- **Packages:** `pkg` installs apps and what they need, from a repository or a file on the card.
+- **Packages:** `pkg`, a program of a Pico Plus 2 W, installs apps and what they need, from a repository or a file on the card.
   They must be signed with a key that root trusts, unless you name an unsigned file yourself. What
   root installs is everybody's, what a user installs is their own. A board can also make packages
-  and sign them (`pkg build`, `pkg pack`). The [apps](apps/README.md) here include a text browser,
+  and sign them (`pkg pack`). The [apps](apps/README.md) here include a text browser,
   mail, IRC, Tetris and the C compiler.
 - **HTTPS:** a TLS client (1.3, and 1.2 for servers without it) that checks certificates
   against the root certificates that root has approved on the card. The firmware brings none, so a

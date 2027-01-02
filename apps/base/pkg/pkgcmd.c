@@ -27,9 +27,7 @@
 #include "core/cardpaths.h"
 #include "core/heap.h"
 #include "core/heaptag.h"
-#include "core/log.h"
 #include "core/loopwake.h"
-#include "files/bigjob.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
@@ -42,6 +40,7 @@
 #include "pkg/pkgpack.h"
 #include "pkg/pkgsign.h"
 #include "pkg/pkgplan.h"
+#include "pkg/sosnames.h"
 #include "shell/byname.h"
 
 #define PKG_REPOSITORY "https://raw.githubusercontent.com/j3m7/sos/packages/"
@@ -91,7 +90,8 @@ typedef struct {
     bool force, take_unsigned;
     bool area_shown;                // DO_LIST: its heading
     unsigned faults, changed;
-    const void *big;                // bigjob_end()'s, NULL without
+    fs_file_t lock;                 // of an area that is changed (pkgarea_lock())
+    bool locked;
     files_hold_t hold;
     const fs_cred_t *who;
     pkgarea_t area;
@@ -121,7 +121,7 @@ typedef struct {
     size_t url_len;                 // of the repository's part
     uint32_t got;
     // READ_ARCHIVE and UNPACK.
-    tarread_t *arc;                 // 16 KB: only for a run that opens archives (take_turn())
+    tarread_t *arc;                 // 16 KB: only for a run that opens archives (take_reader())
     bool arc_open;
     int reading;                    // READ_ARCHIVE: 0 nothing yet, 1 PKG, 2 PKG.sig
     size_t have;                    // of the text being read
@@ -217,8 +217,8 @@ static bool job_end(job_t *j) {
     pkgkeys_free(&j->keys);
     if (j->hold)
         files_release(j->hold);
-    if (j->big)
-        bigjob_end(j->big);
+    if (j->locked)
+        (void)fs_close(&j->lock);
     heap_release(HEAP_FILES, j);
     return false;
 }
@@ -462,7 +462,7 @@ static bool scan(shell_t *sh, job_t *j) {
 static const char *repository(job_t *j) {
     fs_err_t err;
     size_t len;
-    char *own = pkgarea_read(&FS_SYSTEM, CARD_PKG_SOURCE, URL_MAX, &len, &err);
+    char *own = pkgarea_read(j->who, CARD_PKG_SOURCE, URL_MAX, &len, &err);
     if (!own && err != FS_NOENT && err != FS_NOPATH)
         return fs_strerror(err);
     const char *url = own ? own : PKG_REPOSITORY;
@@ -1172,7 +1172,11 @@ static bool judge_files(shell_t *sh, job_t *j, const coming_t *c) {
         j->file_n++;
     } while (!outside(j, &f));
     unsigned n = j->file_n - 1;
-    if (!strncmp(f.path, "bin/", 4) && byname_is_sos_only(f.path + 4)) {
+    if (!strncmp(f.path, "bin/", 4) && !strcmp(f.path + 4, "pkg") && strcmp(name, "base") != 0) {
+        FAULT(name, ": pkg is a command that only the package base may have");
+        return true;
+    }
+    if (!strncmp(f.path, "bin/", 4) && pkg_name_sos_only(f.path + 4)) {
         FAULT(name, ": ", f.path + 4, " is a command that only SOS itself may have");
         return true;
     }
@@ -1195,18 +1199,6 @@ static void judge_libraries(shell_t *sh, job_t *j, const coming_t *c) {
     for (size_t at = 0; j->out_text && pkg_next_file(j->out_text, j->out_len, &at, &f);)
         if (!strncmp(f.path, "lib/", 4) && !lists(c->text, c->len, f.path))
             FAULT(c->pkg.name, ": ", f.path, " would go away, and programs may need it");
-}
-
-// Weak, for the host test of the packages as they are made, which has no PSRAM.
-__attribute__((weak)) bool pkg_board_has_psram(void);
-__attribute__((weak)) bool pkg_board_has_psram(void) {
-    return heap_pool_ready(HEAP_POOL_PSRAM);
-}
-
-// Weak, for the host test: whether scripts in Lua run here.
-__attribute__((weak)) bool pkg_board_has_lua(void);
-__attribute__((weak)) bool pkg_board_has_lua(void) {
-    return SOS_HAVE_LUA;
 }
 
 // Is `c` an app or a module in Lua: does it bring a file of it?
@@ -1248,10 +1240,8 @@ static bool judge_one(shell_t *sh, job_t *j, const coming_t *c) {
         FAULT(c->pkg.name, ": ", v, " is installed", than ? ", which is newer" : "", " (-f installs ",
               version(&c->pkg), than ? "" : " again", ")");
     }
-    if (c->pkg.psram && !pkg_board_has_psram())
-        FAULT(c->pkg.name, ": only for a board with PSRAM");
-    if (!have && !j->force && !pkg_board_has_lua() && in_lua(c))    // one that is there may still be updated
-        FAULT(c->pkg.name, ": in Lua, and " NO_LUA " (-f installs it all the same)");
+    if (!have && in_lua(c))             // a program can't know whether this one has it
+        SAY(c->pkg.name, ": in Lua: it runs only on an SOS that has Lua");
     if (!have && !j->force) {
         fs_err_t err = is_there(j, pkgarea_path(&j->area, j->path, "apps/", c->pkg.name));
         if (err == FS_OK)
@@ -1546,7 +1536,7 @@ static bool all_there(shell_t *sh, job_t *j) {
 static bool ready(shell_t *sh, job_t *j) {
     const coming_t *c = current(j);
     // On the card before .new gets the name that says so.
-    fs_err_t err = fs_sync_all();
+    fs_err_t err = fs_sync(&j->lock);           // the whole card's, whichever file it is asked for
     char from[PKGAREA_PATH];
     if (err == FS_OK)
         err = fs_rename(j->who, pkgarea_path(&j->area, from, "apps/", ".new"),
@@ -1619,8 +1609,7 @@ static __attribute__((noinline)) bool show_programs(shell_t *sh, job_t *j) {
         (void)fs_close(&j->out);
     }
     byname_kind_t kind = err == FS_OK ? byname_first_line(head, n, NULL, shown, sizeof(shown)) : BYNAME_REFUSED;
-    pkg_say(sh, 1, "  ", f.path + 4, " (", kind == BYNAME_REFUSED ? "can't run" : byname_runner(kind), ")",
-            shell_is_builtin(f.path + 4) ? ": the built-in command of that name comes first, until a firmware without it" : "", NULL);
+    pkg_say(sh, 1, "  ", f.path + 4, " (", kind == BYNAME_REFUSED ? "can't run" : byname_runner(kind), ")", NULL);
     return true;
 }
 
@@ -1660,9 +1649,6 @@ static bool place(shell_t *sh, job_t *j, uint32_t *wait) {
     SAY("installed ", c->pkg.name, " ", version(&c->pkg), " in ", j->area.top, "/apps");
     if (!j->area.pages && strstr(c->text, " man/"))
         SAY("its manual pages are left out: only the system has pages");
-    if (j->area.pages)
-        shell_log_change(sh, "pkg: installed %s %s (%s)", c->pkg.name, version(&c->pkg),
-                         c->verdict.is == PKGSIG_GOOD ? c->verdict.by : "not signed by a trusted key");
     j->changed++;
     j->out_at = 0;
     j->state = PROGRAMS;
@@ -1692,8 +1678,6 @@ static bool take_out(shell_t *sh, job_t *j) {
 static bool taken_out(shell_t *sh, job_t *j) {
     const char *name = j->arg[j->at++];
     SAY("removed ", name);
-    if (j->area.pages)
-        shell_log_change(sh, "pkg: removed %s", name);
     j->taking = false;
     j->state = TAKE_OUT;
     return true;
@@ -1727,8 +1711,6 @@ static bool recover(shell_t *sh, job_t *j, uint32_t *wait) {
         const char *name = j->put.name[0] ? j->put.name : "a package";
         const char *what = j->put.found ? "installing" : "removing";
         SAY("finished ", what, " ", name, ", which was cut short");
-        if (j->area.pages)
-            shell_log_change(sh, "pkg: finished %s %s, which was cut short", what, name);
     }
     if (j->state == CLEAN)
         return job_end(j);
@@ -1917,10 +1899,9 @@ static bool parse(shell_t *sh, job_t *j, int argc, char **argv) {
     return true;
 }
 
-// What reads or writes archives, or the index, takes the board's one turn for such work, and leaves room:
-// for the archive's reader and gzip only if it opens archives. The reader is taken here, for the whole run,
+// What reads or writes archives, or the index, leaves room: for the archive's reader and gzip only if it opens archives. The reader is taken here, for the whole run,
 // so that none ends half-way for want of it.
-static bool take_turn(shell_t *sh, job_t *j) {
+static bool take_reader(shell_t *sh, job_t *j) {
     if (j->what == DO_LIST || (j->what == DO_INFO && !is_archive(j->arg[0])))
         return true;
     bool archives = j->what == DO_INSTALL || j->what == DO_UPDATE || j->what == DO_INFO;
@@ -1931,13 +1912,6 @@ static bool take_turn(shell_t *sh, job_t *j) {
         shell_job_failed(sh);
         return false;
     }
-    const char *other = bigjob_try_begin("pkg", shell_job_owner(sh));
-    if (other) {
-        shell_bigjob_busy(sh, "pkg: ", other);
-        shell_job_failed(sh);
-        return false;
-    }
-    j->big = shell_job_owner(sh);
     // Holds file handles and their buffers, as the job does
     if (archives && !(j->arc = heap_zalloc_in(HEAP_FILES, FS_HEAP_FILES, sizeof(*j->arc)))) {
         fail(sh, "out of memory");
@@ -1948,7 +1922,7 @@ static bool take_turn(shell_t *sh, job_t *j) {
 
 static bool begin(shell_t *sh, job_t *j) {
     j->hold = files_hold();
-    fs_err_t err = pkgkeys_load(&j->keys);
+    fs_err_t err = pkgkeys_load(j->who, &j->keys);
     if (err != FS_OK) {
         SAY(CARD_PKG_KEYS, ": ", fs_strerror(err));
         shell_job_failed(sh);
@@ -1959,6 +1933,13 @@ static bool begin(shell_t *sh, job_t *j) {
         return true;
     }
     if (changes(j)) {
+        err = pkgarea_lock(&j->area, &j->lock, j->what == DO_INSTALL);
+        j->locked = err == FS_OK;
+        if (err != FS_OK && err != FS_NOENT && err != FS_NOPATH) {     // those two: nothing is installed, and the scan says it
+            SAY(j->area.top, "/apps: ", err == FS_BUSY ? PKGAREA_BUSY : fs_strerror(err));
+            shell_job_failed(sh);
+            return false;
+        }
         pkgput_start(&j->put, &j->area, true);
         j->state = RECOVER;
         return true;
@@ -2002,30 +1983,13 @@ static void run_pkg(shell_t *sh, int argc, char **argv) {
         return;
     }
     j->who = files_cred(sh);
-    if (parse(sh, j, argc, argv) && own_area(sh, j) && take_turn(sh, j) && begin(sh, j))
+    if (parse(sh, j, argc, argv) && own_area(sh, j) && take_reader(sh, j) && begin(sh, j))
         shell_run_job(sh, pkg_step, j);
     else
         job_end(j);
 }
 
-#define W(name) {name, NULL, 0}
-static const shell_word_t install_words[] = {
-    {"-f", NULL, SHELL_PATH}, {"--unsigned", NULL, SHELL_PATH}, {NULL, NULL, 0}};
-static const shell_word_t key_words[] = {
-    {"add", NULL, SHELL_ROOT | SHELL_PATH}, {"remove", NULL, SHELL_ROOT}, {"new", NULL, SHELL_PATH}, {NULL, NULL, 0}};
-static const shell_word_t pack_words[] = {{"-f", NULL, SHELL_PATH}, {"-s", NULL, SHELL_PATH}, {NULL, NULL, 0}};
-static const shell_word_t pkg_words[] = {
-    {"install", install_words, SHELL_PATH}, W("update"), W("available"), W("remove"), W("list"),
-    {"info", NULL, SHELL_PATH}, {"key", key_words, 0}, {"pack", pack_words, SHELL_PATH},
-    {"build", pack_words, SHELL_PATH}, {NULL, NULL, 0}};
-
 const shell_cmd_t pkg_commands[] = {
-    {"pkg", NULL, run_pkg, pkg_words, SHELL_GLOB},
+    {"pkg", NULL, run_pkg, NULL, 0},
     {0},
 };
-
-void pkg_help(shell_t *sh) {
-    shell_printf(sh, "pkg install|update|remove <name>...  packages: apps with what they need\n");
-    shell_printf(sh, "pkg list|available|info|key  what is installed, what there is, who is trusted\n");
-    shell_printf(sh, "pkg pack|build [<directory>]         a package made from an app's directory\n");
-}

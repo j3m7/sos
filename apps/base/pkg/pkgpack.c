@@ -4,11 +4,12 @@
 // `pkg pack` and `pkg build` (pkgpack.h): one job.
 //
 //   KEY        with -s: the signing key, opened with the passphrase that was asked for (pkgsign.h)
-//   MAKE       `pkg build` of a program in C: `make` in the directory, as an inner line (shell.h, shell_sub_start())
 //   LOOK       every file below PKG.in's directory, and which of them it takes (pkgrecipe.h)
 //   HASH       each file read once, for its SHA-256
 //   BEGIN      PKG written in memory, and checked as an install will check it, and signed; then <archive>.part is made
 //   WRITE      PKG, PKG.sig and the files into it, each held to its hash: one that changed since is refused
+//
+// `pkg build` is the same for an app with nothing to compile. For a program in C it says what to run: no program of SOS starts `make` yet.
 //
 // PKG comes first in an archive and has every hash, so the files are read twice. What PKG says is the same,
 // byte for byte, as pack.py's for the same files (tests/pkg-packed.sh: the apps in Lua).
@@ -26,7 +27,6 @@
 #include "core/heap.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
-#include "files/bigjob.h"
 #include "files/files.h"
 #include "files/gzw.h"
 #include "files/partname.h"
@@ -36,8 +36,10 @@
 #include "files/walk.h"
 #include "pkg/pkgarea.h"
 #include "pkg/pkgfile.h"
+#include "pkg/pkgkeys.h"
 #include "pkg/pkgrecipe.h"
 #include "pkg/pkgsign.h"
+#include "shell/termtext.h"
 
 #define STEP_US   20000             // work per job step before letting the main loop run
 #define DIR_MAX   256               // the app's directory, and the archive's path
@@ -50,7 +52,7 @@
 _Static_assert(PKG_TEXT_MAX / (FILE_LINE + sizeof("bin/a") - 1) < FILES_MAX, "file[] holds them");
 _Static_assert(BUF >= TARW_HEADER_MAX, "a header fits the buffer");
 
-typedef enum { KEY, MAKE, LOOK, HASH, BEGIN, WRITE } state_t;
+typedef enum { KEY, LOOK, HASH, BEGIN, WRITE } state_t;
 
 typedef struct {
     uint64_t size;
@@ -61,16 +63,11 @@ typedef struct {
     char path[];                    // in the package
 } item_t;
 
-typedef struct job {
-    struct job *live_next;          // the builds running now (pkgpack_cwd_nth())
-    const shell_t *owner;
+typedef struct {
     state_t state;
-    bool build, force, line_runs, made, walking, in_open, hashing, packing;
+    bool force, made, walking, in_open, hashing, packing;
     files_card_t card;              // the card it began on
-    files_hold_t hold;              // from LOOK on: make holds what it needs itself
-    const void *big;                // bigjob_end()'s; NULL while make runs, as its lines may want the turn
-    shell_sub_t *sub;               // MAKE: its line (HEAP_SHELL, as make's own and sh's), and the directory it runs in
-    char line_cwd[SHELL_PATH_MAX];
+    files_hold_t hold;              // from LOOK on
     const fs_cred_t *who;
     pkgsign_t *key;                 // NULL: not signed
     char *recipe_text;
@@ -97,18 +94,7 @@ typedef struct job {
     uint8_t buf[BUF], zbuf[BUF];
 } job_t;
 
-static job_t *live;
-
-const char *pkgpack_cwd_nth(unsigned i, const shell_t **sh) {
-    for (job_t *j = live; j; j = j->live_next)
-        if (!i--) {
-            *sh = j->owner;
-            return j->line_cwd;     // while make steps, the shell's own (swapped): in use too
-        }
-    return NULL;
-}
-
-#define SAY(...) files_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
+#define SAY(...) pkg_say(sh, 1, "pkg: ", __VA_ARGS__, NULL)
 
 // --- the end -------------------------------------------------------------------------------------
 
@@ -122,11 +108,6 @@ static void close_in(job_t *j) {
 }
 
 static bool job_end(shell_t *sh, job_t *j) {
-    for (job_t **p = &live; *p; p = &(*p)->live_next)
-        if (*p == j) {
-            *p = j->live_next;
-            break;
-        }
     close_in(j);
     if (j->walking)
         walk_stop(&j->walk);
@@ -139,14 +120,11 @@ static bool job_end(shell_t *sh, job_t *j) {
         gzw_end(&j->gzw);
     for (unsigned i = 0; i < j->files; i++)
         heap_release(HEAP_FILES, j->file[i]);
-    heap_release(HEAP_SHELL, j->sub);
     pkgsign_free(j->key);
     heap_release(HEAP_FILES, j->text);
     heap_release(HEAP_FILES, j->recipe_text);
     if (j->hold)
         files_release(j->hold);
-    if (j->big)
-        bigjob_end(j->big);
     heap_release(HEAP_FILES, j);
     return false;
 }
@@ -158,16 +136,7 @@ static bool give_up(shell_t *sh, job_t *j, const char *what, const char *why) {
     return job_end(sh, j);
 }
 
-// --- building ------------------------------------------------------------------------------------
-
-static void cwd_swap(shell_t *sh, job_t *j) {
-    char tmp[SHELL_PATH_MAX];
-    memcpy(tmp, sh->cwd, sizeof(tmp));
-    memcpy(sh->cwd, j->line_cwd, sizeof(tmp));
-    memcpy(j->line_cwd, tmp, sizeof(tmp));
-}
-
-// The turn and the memory for packing, asked for only now, and the first look at the directory.
+// The memory for packing, asked for only now, and the first look at the directory.
 static bool begin_look(shell_t *sh, job_t *j) {
     size_t need = heap_bulk_sram(PKG_TEXT_MAX) + gzw_heap();
     if (!heap_admits(need + KEEP)) {
@@ -176,47 +145,12 @@ static bool begin_look(shell_t *sh, job_t *j) {
         shell_job_failed(sh);
         return job_end(sh, j);
     }
-    const char *other = bigjob_try_begin("pkg", shell_job_owner(sh));
-    if (other) {
-        shell_bigjob_busy(sh, "pkg: ", other);
-        shell_job_failed(sh);
-        return job_end(sh, j);
-    }
-    j->big = shell_job_owner(sh);
     j->hold = files_hold();
     if (files_card_changed(j->card))
         return give_up(sh, j, j->dir, FILES_CARD_CHANGED);
     j->walking = walk_start(&j->walk, j->who, j->dir);
     j->state = LOOK;
     return j->walking || give_up(sh, j, j->dir, "path too long");
-}
-
-static bool make(shell_t *sh, job_t *j) {
-    char line[sizeof("make") + PKGRECIPE_PROGRAMS * (PKG_NAME_MAX + 1)] = "make";     // by name: the Makefile's first target may be another
-    for (unsigned i = 0; i < j->recipe.programs; i++)
-        strcat(strcat(line, " "), j->recipe.program[i]);
-    const char *bad = NULL;
-    shell_sub_result_t r;
-    if (!j->line_runs) {
-        SAY(line, ", in ", j->dir);
-    }
-    cwd_swap(sh, j);
-    if (j->line_runs)
-        r = shell_sub_step(sh, j->sub, false);
-    else if ((bad = shell_sub_check(sh, line, false, (char *)j->buf, BUF)))
-        r = SHELL_SUB_FAILED;
-    else
-        r = shell_sub_start(sh, j->sub, line);
-    cwd_swap(sh, j);
-    j->line_runs = r == SHELL_SUB_RUNS;
-    if (j->line_runs)
-        return true;
-    if (bad)
-        SAY(bad);
-    if (r != SHELL_SUB_DONE)
-        return give_up(sh, j, line, "failed");
-    shell_job_ready(sh);
-    return begin_look(sh, j);
 }
 
 // --- which files ---------------------------------------------------------------------------------
@@ -311,7 +245,7 @@ static bool looked(shell_t *sh, job_t *j) {
                                                           : add(j, "bin/", j->recipe.program[i], false);
         if (why)
             return give_up(sh, j, j->from, why);
-        if (!j->sub && j->newest_name[0] && fs_time_after(j->newest, j->st.mtime)) {     // sub: make has judged
+        if (j->newest_name[0] && fs_time_after(j->newest, j->st.mtime)) {
             SAY(j->from, ": older than ", j->newest_name, ": build it again");
             return give_up(sh, j, "the program", "not up to date");
         }
@@ -564,7 +498,7 @@ static bool write_files(shell_t *sh, job_t *j) {
     static const char changed[] = "changed while it was packed";
     const char *why = NULL, *at = j->from;      // at: what `why` is about
     if (!j->in_open) {
-        files_say(sh, 0, "  ", f->path, NULL);
+        pkg_say(sh, 0, "  ", f->path, NULL);
         why = open_item(j, f);
         if (why)
             return give_up(sh, j, j->from, why);
@@ -594,23 +528,6 @@ static bool write_files(shell_t *sh, job_t *j) {
     return why ? give_up(sh, j, at, why) : true;
 }
 
-// What comes after the key: make, or the first look. False: it has ended.
-static bool begin_work(shell_t *sh, job_t *j) {
-    if (!j->build || !j->recipe.programs)
-        return begin_look(sh, j);
-    if (strlen(j->dir) >= sizeof(j->line_cwd))
-        return give_up(sh, j, j->dir, "path too long to work in");
-    j->sub = heap_zalloc(HEAP_SHELL, sizeof(*j->sub));
-    if (!j->sub)
-        return give_up(sh, j, "make", "out of memory");
-    j->state = MAKE;
-    strcpy(j->line_cwd, j->dir);
-    j->live_next = live;
-    live = j;
-    j->sub->depth = shell_sub_depth(sh) + 1;            // make itself refuses to be too deep
-    return true;
-}
-
 static bool open_key(shell_t *sh, job_t *j) {
     const char *why;
     uint64_t t0 = time_us_64();
@@ -619,7 +536,7 @@ static bool open_key(shell_t *sh, job_t *j) {
             if (why)
                 return give_up(sh, j, j->from, why);
             shell_job_ready(sh);
-            return begin_work(sh, j);
+            return begin_look(sh, j);
         }
     shell_job_ready(sh);
     return true;
@@ -630,23 +547,12 @@ static bool open_key(shell_t *sh, job_t *j) {
 static bool pack_step(shell_t *sh, void *arg, bool cancel) {
     job_t *j = arg;
     if (cancel || files_card_changed(j->card)) {
-        if (j->line_runs) {
-            const char *was = sh->stop_why;     // what make says it was stopped by
-            if (!cancel)
-                sh->stop_why = FILES_CARD_CHANGED;
-            cwd_swap(sh, j);
-            (void)shell_sub_step(sh, j->sub, true);
-            cwd_swap(sh, j);
-            sh->stop_why = was;
-        }
         SAY("stopped: ", cancel ? shell_stop_reason(sh) : FILES_CARD_CHANGED, "; nothing packed");
         shell_job_failed(sh);
         return job_end(sh, j);
     }
     if (j->state == KEY)
         return open_key(sh, j);
-    if (j->state == MAKE)
-        return make(sh, j);                     // when it goes on is for its line to say
     static bool (*const steps[])(shell_t *, job_t *) = {
         [LOOK] = look, [HASH] = hash, [BEGIN] = begin, [WRITE] = write_files};
     uint64_t t0 = time_us_64();
@@ -699,9 +605,48 @@ static void on_passphrase(shell_t *sh, char *answer, void *arg) {
     if (why)
         give_up(sh, j, j->from, why);
     else {
-        SAY("opening the key: about ten seconds");
+        SAY("opening the key: about twenty seconds");
         shell_run_job(sh, pack_step, j);        // state KEY; the card is looked at first
     }
+}
+
+// " <word>", as it has to be typed.
+static void say_word(shell_t *sh, const char *word) {
+    bool plain = true;
+    for (const char *c = word; *c; c++)
+        plain &= (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr("-_./+:@%,", *c) != NULL;
+    shell_ewrite(sh, plain ? " " : " '", plain ? 1 : 2);
+    for (char piece[64]; termtext_piece(piece, sizeof(piece), &word);)
+        for (const char *c = piece; *c; c++)
+            shell_ewrite(sh, !plain && *c == '\'' ? "'\\''" : c, !plain && *c == '\'' ? 4 : 1);
+    if (!plain)
+        shell_ewrite(sh, "'", 1);
+}
+
+// What to run in place of `pkg build`, as make works where it is started.
+static void say_lines(shell_t *sh, const job_t *j, const char *dir, const char *key) {
+    const bool away = strcmp(j->dir, sh->cwd) != 0;
+    SAY("build can't start 'make' yet. Run these instead:");
+    if (away) {
+        shell_eprintf(sh, "  cd");
+        say_word(sh, j->dir);
+        shell_eprintf(sh, "\n");
+    }
+    shell_eprintf(sh, "  make");                 // by name: the Makefile's first target may be another
+    for (unsigned i = 0; i < j->recipe.programs; i++)
+        say_word(sh, j->recipe.program[i]);
+    shell_eprintf(sh, "\n");
+    if (away) {
+        shell_eprintf(sh, "  cd");
+        say_word(sh, sh->cwd);
+        shell_eprintf(sh, "\n");
+    }
+    shell_eprintf(sh, "  pkg pack%s%s", j->force ? " -f" : "", key ? " -s" : "");
+    if (key)
+        say_word(sh, key);
+    if (away)
+        say_word(sh, dir);
+    shell_eprintf(sh, "\n");
 }
 
 bool pkgpack_command(shell_t *sh, int argc, char **argv) {
@@ -737,13 +682,17 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
         return true;
     }
     j->card = files_card();
-    j->owner = sh;
     j->who = files_cred(sh);
     j->force = force;
-    j->build = build;
     const char *what, *why = prepare(sh, j, dir ? dir : ".", &what);
     if (why) {
         give_up(sh, j, what, why);
+        return true;
+    }
+    if (build && j->recipe.programs) {
+        say_lines(sh, j, dir, key);
+        shell_job_failed(sh);
+        job_end(sh, j);
         return true;
     }
     if (j->recipe.value[RECIPE_SOURCE])
@@ -762,7 +711,7 @@ bool pkgpack_command(shell_t *sh, int argc, char **argv) {
             shell_ask(sh, "The signing key's passphrase: ", true, on_passphrase, j);
         return true;
     }
-    if (begin_work(sh, j))
+    if (begin_look(sh, j))
         shell_run_job(sh, pack_step, j);
     return true;
 }

@@ -55,6 +55,12 @@ bool pkgarea_none(fs_err_t err);
 // if there is none; *may_pass: it may be read another time.
 char *pkgarea_pkg(const pkgarea_t *a, const char *name, size_t *len, pkg_t *p, const char **why, bool *may_pass);
 
+// One `pkg` at a time changes an area: who has its .lock open to write, which is private, as a reader would hold it too. FS_BUSY: another
+// has it. It is a file for good, and open only while its program runs: after a power cut nobody has it. With `make` apps/ is made; without
+// it, FS_NOENT or FS_NOPATH: nothing is installed.
+fs_err_t pkgarea_lock(const pkgarea_t *a, fs_file_t *f, bool make);
+#define PKGAREA_BUSY "another pkg is changing what is installed there: try again when it is done"
+
 // PKGPUT_BUSY: the library at `at` is being read, as a program starts. The next step tries again; or give up with pkgput_give_up().
 typedef enum { PKGPUT_MORE, PKGPUT_DONE, PKGPUT_FAILED, PKGPUT_BUSY } pkgput_result_t;
 

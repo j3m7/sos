@@ -234,24 +234,28 @@ A build directory from before 2027-01-01 keeps all three off, and `just build` d
 A build directory keeps the choice it was configured with: one from before 2026-12-25 still has
 `NATIVE` off, until it is configured with `-DSOS_FEATURE_NATIVE=ON` or made again.
 
-**Commands that are programs:** `tar`, `unzip`, `less`, `edit`, `man` and `http` aren't in the firmware of either board. They are programs that a
+**Commands that are programs:** `tar`, `unzip`, `less`, `edit`, `man`, `pkg` and `http` aren't in the firmware of either board. They are programs that a
 Pico Plus 2 W starts from the card ([files.md](files.md#commands-that-are-programs)), in the packages `tar` (`tar`, `unzip`), `base` (`less`, `edit`,
-`man`) and `http`, which aren't published yet. Make them on a PC and install them from the card. Do it before you flash an image without the
-commands, and the board is never without an editor:
+`man`, `pkg`) and `http`, which aren't published yet. Make them on a PC and install them from the card. Do it before you flash an image without the
+commands, and the board is never without an editor. `pkg` itself is one file that needs no library and no other program: copy it first,
+and it installs the rest, `base` with itself among them:
 
 ```sh
 just packages                                         # on the PC: apps/out/<name>-<version>.tgz, not signed
 scp apps/out/{libc,libcompress,libscreen,tar,gzip,base,http}-*[0-9].tgz <user>@<board>:        # without the -source ones
+scp sdk/out/base/pkg root@<board>:/var/bin/pkg        # or into your home, and there: sudo cp pkg /var/bin/pkg
 ```
 
 ```
-sudo pkg install --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz gzip-<version>.tgz base-<version>.tgz http-<version>.tgz
+sudo chmod 755 /var/bin/pkg
+sudo /var/bin/pkg install -f --unsigned libc-<version>.tgz libcompress-<version>.tgz libscreen-<version>.tgz tar-<version>.tgz gzip-<version>.tgz base-<version>.tgz http-<version>.tgz
 ```
 
-A firmware that still has the six commands says of each that the built-in one comes first. One from before 1 January 2027 has a `pkg` that
-refuses these names: there, flash first and install then.
+`-f` lets `base` replace the copied file, which is no package's until then. The path is for a firmware that still has a `pkg` of its own: its
+name would start that one, which refuses `base`. Later `sudo pkg update` and `sudo pkg install` do.
 
-- A name whose program isn't installed says which package has it: `less is a program now: sudo pkg install base`. `which` says it too. On a Pico
+- A name whose program isn't installed says which package has it: `less is a program now: sudo pkg install base`. `pkg` says to copy it:
+  `pkg is a program now: copy it to /var/bin/pkg`. `which` says it too. On a Pico
   2 W it is `less: unknown command (only on a Pico Plus 2 W, as a program)`.
 - `more` and `<command> | more` stay.
 - **Scheduled lines** from before that use one of these names don't run any more (a line `sh <file>` does: its script may use

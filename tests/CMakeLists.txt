@@ -3429,32 +3429,32 @@ sos_fuzz(ping ${SOS_ROOT}/src/net/ping_msg.c)
 sos_fuzz(dns_msg ${SOS_ROOT}/src/net/dns_msg.c)
 sos_fuzz(dnsd ${SOS_ROOT}/src/net/dnsd.c ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
 sos_fuzz(dhcpd ${SOS_ROOT}/src/net/dhcpd.c ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
-# src/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
+# apps/base/pkg: packages' PKG files, plans and signatures (docs/design/packages.md).
 if (TARGET wolfcrypt_host)
-    set(PKG_SRC ${SOS_ROOT}/src/pkg/pkgfile.c ${SOS_ROOT}/src/pkg/pkgplan.c ${SOS_ROOT}/src/pkg/sshsig.c
-        ${SOS_ROOT}/src/pkg/pkgrecipe.c ${SOS_ROOT}/src/pkg/opensshkey.c ${SOS_ROOT}/src/pkg/bcryptkdf.c
+    set(PKG_SRC ${SOS_ROOT}/apps/base/pkg/pkgfile.c ${SOS_ROOT}/apps/base/pkg/pkgplan.c ${SOS_ROOT}/apps/base/pkg/sshsig.c
+        ${SOS_ROOT}/apps/base/pkg/pkgrecipe.c ${SOS_ROOT}/apps/base/pkg/opensshkey.c ${SOS_ROOT}/apps/base/pkg/bcryptkdf.c
         ${SOS_ROOT}/src/shell/glob.c
         ${SOS_ROOT}/src/shell/byname.c ${SOS_ROOT}/src/script/script_opts.c
-        ${SOS_ROOT}/src/core/config.c ${SOS_ROOT}/src/core/pins.c)
+        ${SOS_ROOT}/apps/base/pkg/b64.c ${SOS_ROOT}/apps/base/pkg/sosnames.c ${SOS_ROOT}/apps/base/man_topic.c)
     # Slow by design, and the sanitizers make it ten times slower.
-    set_source_files_properties(${SOS_ROOT}/src/pkg/bcryptkdf.c PROPERTIES COMPILE_OPTIONS -O2)
+    set_source_files_properties(${SOS_ROOT}/apps/base/pkg/bcryptkdf.c PROPERTIES COMPILE_OPTIONS -O2)
     add_executable(test_pkg test_pkg.c ${PKG_SRC})
-    target_include_directories(test_pkg PRIVATE ${SOS_ROOT}/src)
+    target_include_directories(test_pkg PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/apps/base)
     target_link_libraries(test_pkg PRIVATE wolfcrypt_host)
     add_test(NAME pkg COMMAND test_pkg)
     sos_fuzz(pkg ${PKG_SRC})
     # The command itself, over the file layer's backend in memory and over ext4 as its twin, with a scripted
     # HTTP client: archives made and signed by the test.
-    add_executable(test_pkg_cmd test_pkg_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${PKG_SRC} ${SOS_ROOT}/src/pkg/pkgcmd.c
-        ${SOS_ROOT}/src/pkg/pkgpack.c ${SOS_ROOT}/src/pkg/pkgsign.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
-        ${SOS_ROOT}/src/pkg/pkgarea.c ${SOS_ROOT}/src/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
-        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c ${SOS_ROOT}/src/files/bigjob.c
-        ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/stage.c ${SOS_ROOT}/src/files/files.c
+    add_executable(test_pkg_cmd test_pkg_cmd.c ${SOS_ROOT}/src/shell/termtext.c ${PKG_SRC} ${SOS_ROOT}/apps/base/pkg/pkgcmd.c
+        ${SOS_ROOT}/apps/base/pkg/pkgpack.c ${SOS_ROOT}/apps/base/pkg/pkgsign.c ${SOS_ROOT}/src/files/tar_write.c ${SOS_ROOT}/src/files/gzw.c
+        ${SOS_ROOT}/apps/base/pkg/pkgarea.c ${SOS_ROOT}/apps/base/pkg/pkgkeys.c ${SOS_ROOT}/src/files/tarread.c
+        ${SOS_ROOT}/src/files/tar_parse.c ${SOS_ROOT}/src/files/gz.c ${SOS_ROOT}/src/files/unz.c
+        ${SOS_ROOT}/src/files/walk.c ${SOS_ROOT}/src/files/files.c ${SOS_ROOT}/src/files/bigjob.c
         ${SOS_ROOT}/src/files/rm_cwd.c ${SOS_ROOT}/src/files/samepath.c ${SOS_ROOT}/src/files/path.c
         ${SOS_ROOT}/src/shell/cmdcheck.c ${SOS_ROOT}/src/core/loopwake.c
         ${SOS_ROOT}/src/core/heaptag.c ${SOS_ROOT}/src/time/timeconv.c ${FS_MEM_SRC}
         stub_shell_waits.c stub_rm_cwd.c ${SOS_ROOT}/src/shell/options.c)
-    target_include_directories(test_pkg_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src)
+    target_include_directories(test_pkg_cmd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stubs ${SOS_ROOT}/src ${SOS_ROOT}/apps/base)
     target_compile_definitions(test_pkg_cmd PRIVATE FS_MEM_ENTRIES=400 OPENSSHKEY_ROUNDS=1)
     target_link_libraries(test_pkg_cmd PRIVATE zlib_host wolfcrypt_host)
     set(PKG_ERRORS io_errors=an_update_with_an_io_error no_memory=an_update_short_of_memory
@@ -3464,7 +3464,7 @@ if (TARGET wolfcrypt_host)
     # The apps' own packages: made by apps/pack.py, signed by ssh-keygen, installed by the command.
     add_test(NAME pkg_packed COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/pkg-packed.sh $<TARGET_FILE:test_pkg_cmd>)
     set_tests_properties(pkg_packed PROPERTIES SKIP_RETURN_CODE 77)
-    sos_fuzz_use(pkg LINK wolfcrypt_host)
+    sos_fuzz_use(pkg LINK wolfcrypt_host INCLUDE ${SOS_ROOT}/apps/base)
 endif()
 if (TARGET wolfcrypt_host)                          # what anyone can send to the tunnel's port
     sos_fuzz(wg ${SOS_ROOT}/src/net/wg_proto.c)

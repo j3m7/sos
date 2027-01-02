@@ -1,7 +1,7 @@
 # base: commands of SOS as programs
 
 The full-screen commands that were in the firmware until 1 January 2027, in C over the shared library [`libscreen`](../libscreen/README.md), for a Pico
-Plus 2 W. They are `less`, `edit` and `man`, and `just packages` makes the package `base` of them. A firmware from before
+Plus 2 W. They are `less`, `edit` and `man`, and [`pkg`](pkg/README.md), the package manager, which is no full-screen command and uses no library. `just packages` makes the package `base` of them. A firmware from before
 has commands of these names, which come first: there the programs are started by their path, `/var/bin/less`.
 
 ```
@@ -9,9 +9,10 @@ less <file>
 <command> | less
 edit <file>
 man [<topic>]
+pkg install|update|remove|list ...
 ```
 
-They need the packages `libc`, and `libscreen` 1.2.0 or later (1.1.0 for `less`, 1.0.0 for `man`): with an older one they don't start, and SOS says what is missing. `edit`
+The first three need the packages `libc`, and `libscreen` 1.2.0 or later (1.1.0 for `less`, 1.0.0 for `man`): with an older one they don't start, and SOS says what is missing. `edit`
 needs a firmware with the call `SOS_CALL_TAKE_PERM` (after 1 January 2027). With an older one it says so and doesn't start.
 
 ## less
@@ -60,8 +61,11 @@ On a Linux PC, from the top of this repository:
 sdk/tools/build-cc.sh build-cc          # the compiler, once
 sdk/tools/libc.sh build-cc              # the two libraries
 sdk/tools/screen-so.sh build-cc
+sdk/tools/compress.sh build-cc          # zlib, for pkg
 apps/base/build.sh build-cc -O2 <directory>
 ```
+
+`pkg/build.sh` makes `pkg` alone.
 
 On a board with the package `cc`, from the source package's `apps/base`:
 
@@ -71,4 +75,6 @@ cc -O2 -I../../src -I../../sdk/view -heap-size=262144 edit.c /var/lib/libscreen.
 cc -O2 -I../../src -I../../sdk/view -heap-size=65536 man.c man_topic.c ../../src/shell/termtext.c /var/lib/libscreen.so.1 -o man
 ```
 
-The tests are `tests/less.sh`, `tests/edit.sh` and `tests/man.sh`, part of `just test-sdk`.
+`pkg` is made on a PC.
+
+The tests are `tests/less.sh`, `tests/edit.sh`, `tests/man.sh` and `tests/pkg.sh`, part of `just test-sdk`.

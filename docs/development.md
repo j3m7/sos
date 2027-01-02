@@ -869,8 +869,8 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 | `lua` | 131072 bytes (65536 on the Plus 2 W) | 16 KB to 8 MB | the heap a script may allocate, read when the script starts; on the Plus 2 W the size of a `lua -s` script's arena |
 | `lua-psram` | 2097152 bytes | 16 KB to 8 MB | the size of a script's arena in PSRAM, the default on the Plus 2 W (2 MB since #1169) |
 | `tar` | 4096 paths (16384 on the Plus 2 W) | 512 to 65536, in 512s | nothing any more: `tar` is a program with memory of its own |
-| `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` and `pkg pack` |
-| `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` and `pkg pack` check before they start |
+| `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` |
+| `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` checks before it starts |
 | `edit` | 131072 bytes | 16 KB to 2 MB | nothing any more: `edit` is a program with memory of its own |
 
 `mem` adds a `limit:` line for each limit that isn't at its default (`limit: lua 524288 bytes

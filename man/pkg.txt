@@ -14,6 +14,12 @@ SYNOPSIS
     pkg build [-f] [-s <key>] [<directory>]
 
 DESCRIPTION
+    A program of a Pico Plus 2 W, from the package base. A Pico 2 W runs no
+    programs and doesn't have it. It is one file that needs no other, so the
+    first one is copied onto the card, as /var/bin/pkg, and installs the
+    rest (docs/building.md in the SOS repository). From then on it updates
+    itself with base.
+
     A package is an app in one signed file, a .tgz: its files, the programs
     that start it by name, and its manual pages. Its first file, PKG, says
     its version, what else it needs, and the SHA-256 of every file.
@@ -41,27 +47,21 @@ DESCRIPTION
     too ('man lua').
 
     A program may have the name of a built-in command. The built-in comes
-    first then, and the line says so:
-
-      pkg: installed mytools 1.0.0 in /var/apps
-        grep (native): the built-in command of that name comes first, until a
-        firmware without it
-
-    Until then the program runs by its path, /var/bin/grep. Some names stay
-    SOS's own, whatever the firmware has: commands that ask for a password
-    or a key ('sudo', 'passwd', 'ssh', 'wifi'), that say who may do what or
-    what is installed ('user', 'key', 'pkg', 'chmod'), that say what a name
-    means, or that run other commands ('which', 'help', 'time'). A package
-    with one of them is refused.
+    first then ('which <name>' says what a name starts), and the program runs
+    by its path, /var/bin/grep. Some names stay SOS's own, whatever the
+    firmware has: commands that ask for a password or a key ('sudo',
+    'passwd', 'ssh', 'wifi'), that say who may do what ('user', 'key',
+    'chmod'), that say what a name means, or that run other commands
+    ('which', 'help', 'time'). A package with one of them is refused, and one
+    with 'pkg' unless it is base.
 
     Everything is checked before anything is installed, and all that speaks
     against it is said at once.
 
     web, vlm, foil, geom and vpnconf, and airfoils, files and tui that they
-    use, are in Lua. An image without it ('man lua'), as the images are by
-    default, refuses to install them: "in Lua, and this image has no Lua". -f
-    installs one all the same, for an image with Lua. One that is there stays,
-    and can be updated and removed; its programs don't start.
+    use, are in Lua. They run only on an image with it ('man lua'), which the
+    images aren't by default. pkg can't tell which yours is: it installs them
+    and says "in Lua: it runs only on an SOS that has Lua".
 
 WHERE
     root          /var/apps/<name>, /var/bin, /var/man: for everyone
@@ -113,10 +113,11 @@ SIGNATURES
 
     'pkg key new <file>' makes a key to sign your own packages with: the
     file, for you alone, and <file>.pub, its public half. It asks for a
-    passphrase twice. <name> is what 'pkg key' shows for it, you@board if it
-    isn't given. 'pkg pack -s <file>' and 'pkg build -s <file>' ask for the
-    passphrase and sign. Each time a key is made or opened takes about ten
-    seconds: what makes guessing a passphrase slow makes this slow too.
+    passphrase twice, on a screen of its own that shows nothing of it.
+    <name> is what 'pkg key' shows for it, your user name if it isn't given.
+    'pkg pack -s <file>' asks for the passphrase and signs. Each time a key
+    is made or opened takes about twenty seconds: what makes guessing a
+    passphrase slow makes this slow too.
 
       alice@sos> pkg key new pack.key
       alice@sos> pkg pack -s pack.key hello
@@ -149,23 +150,34 @@ MAKING ONE
     pattern that does too. Whatever matches is taken: look at the list.
 
     For a program in C, 'bin: <name> <file>' takes the program <name> beside
-    PKG.in: 'pkg build' runs 'make <name>' in the directory first and then
-    packs, on a board that has 'make'. <file> is where a computer's build has
-    it. 'pkg pack' takes the program as it is, but refuses one that is older
-    than a .c, .h or .S file there.
-    Two or three programs are one line, 'bin: <name> <file> <name> <file>',
-    and one 'make' of all.
+    PKG.in. <file> is where a computer's build has it. 'pkg pack' takes the
+    program as it is, but refuses one that is older than a .c, .h or .S file
+    there. Two to four programs are one line, 'bin: <name> <file> <name>
+    <file>'.
+
+    'pkg build' packs an app that has nothing to compile, as 'pkg pack' does.
+    For a program in C it can't start 'make' yet: it packs nothing, and says
+    what to type instead:
+
+      alice@sos> pkg build hello
+      pkg: build can't start 'make' yet. Run these instead:
+        cd /home/alice/hello
+        make hello
+        cd /home/alice
+        pkg pack hello
+
     'tree: sdk/out/card/licences' adds the licences that have to go with the
     program, from the package cc, which has to be installed.
 
     Root doesn't build: a Makefile runs commands. Build as a user, and
     install for everybody as root:
 
-      alice@sos> pkg build -s ~/pack.key
+      alice@sos> make hello
+      alice@sos> pkg pack -s ~/pack.key
       alice@sos> sudo pkg install hello-1.0.0.tgz
 
     What is installed so is root's, and alice can't change it. Root must have
-    added pack.key.pub once ('pkg key add'); without -s the second line needs
+    added pack.key.pub once ('pkg key add'); without -s the last line needs
     --unsigned. Build another's sources only if you would run their program:
     'make -n' shows the commands.
 
@@ -202,6 +214,10 @@ STOPPED HALFWAY
     A removal that has begun is finished in the same way. On a full card,
     make room with 'rm' first.
 
+    One pkg at a time changes the system's packages, and one each user's
+    own. Another says so and changes nothing: try again when the first is
+    done. After a power cut nothing stays locked.
+
 ROOT ONLY
     pkg key add and pkg key remove; every change to the system's packages
 
@@ -209,10 +225,11 @@ FILES
     <apps>/<name>/PKG      what is installed; PKG.sig its signature
     /var/conf/pkg/keys     the trusted keys
     /var/conf/pkg/source   the repository's address, if not the built-in one
+    <apps>/.lock           open while a pkg changes what is installed there
 
 MEMORY
-    About 64 KB, and one archive job (gzip, gunzip, fetch, pkg) at a time.
-    'pkg pack' takes about 71 KB, and 7 KB more to sign.
+    Its own, in the PSRAM: about 410 KB for the program, and up to 1 MB to
+    work in, of which an install takes about 70 KB.
 
 SEE ALSO
     lua, native, make, tar, fetch, which, man

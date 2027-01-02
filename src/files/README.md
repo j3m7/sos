@@ -331,7 +331,7 @@ its own working directory (`shell_t.cwd`).
   rename the `.part` takes the old file's mode, and for root its owner (`fs_take_mode()`, with
   the caller's mode for a new name); the rename is made only when that was read and given, and
   a failure there is answered as the rename's. Its callers: `cp`, `tar c`, `fetch`, `sign`,
-  `pkg build`, `scp`/`sftp` downloads. `gzip` and `gunzip` use `files_install_part_as()`: the
+  `scp`/`sftp` downloads. `gzip` and `gunzip` use `files_install_part_as()`: the
   `.part` takes the input's mode, and for root its owner, also over an existing output.
 - **A `.part` is known by its identity, not only its name.** `files_open_new()` makes it and gives
   its `fs_id_t`. `files_install_part()` installs, and
@@ -454,7 +454,7 @@ includes, no SOS warnings).
   `tests/test_gz.c` decodes the files GNU gzip made in `tests/data/archives/`
   (`tools/make-archive-fixtures.sh`) in pieces of many sizes; `tests/fuzz/fuzz_gz.c` checks that
   any input decodes the same in one piece and in pieces.
-- **`unz.c`:** what stands in front of `gz.c` for its callers (`gunzip`, `tar`, `pkg`, `unzip`
+- **`unz.c`:** what stands in front of `gz.c` for its callers (`gunzip`, `tar`, `unzip`
   and `http_read()`; the time zones still call `gz.c`), so that decoding can move to core 1
   ([service-places.md](../../docs/design/service-places.md) §2). The same functions, with one more
   answer, `UNZ_WAIT`: not yet. A caller then ends its step and waits for `WAKE_CORE1`; and it takes the

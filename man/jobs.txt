@@ -62,7 +62,7 @@ LIMITS
     other shells run.
 
     One big file job at a time on the whole board (fetch, gzip,
-    gunzip, zcat, pkg): one started while another runs, in any shell
+    gunzip, zcat): one started while another runs, in any shell
     or job, is refused with "busy: gzip is running in job 1" (in this
     shell's job 1), "... in the foreground", or "... in another shell".
 

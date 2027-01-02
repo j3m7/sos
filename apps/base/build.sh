@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Julio Martinez
 #
-# build.sh <compiler's directory> <-O0 or -O2> <directory>: `less`, `edit` and `man` there, with the libraries that sdk/tools/libc.sh and screen-so.sh have built.
+# build.sh <compiler's directory> <-O0 or -O2> <directory>: `less`, `edit`, `man` and `pkg` there, with the libraries that sdk/tools/libc.sh, screen-so.sh and compress.sh
+# have built.
 set -euo pipefail
 tcc=$(cd "${1:?usage: build.sh <compiler\'s directory> <level> <directory>}" && pwd)
 sos=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -19,3 +20,4 @@ one less "${HEAP:-327680}"
 one edit 262144
 # The names of the pages, and the pager.
 one man 65536 "$sos/apps/base/man_topic.c" "$sos/src/shell/termtext.c"
+"$sos/apps/base/pkg/build.sh" "$tcc" "$level" "$to"

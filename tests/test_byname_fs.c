@@ -790,23 +790,32 @@ TEST(which_names_the_package_of_a_ported_command) {
     which_("tar", "nosuch");
     CHECK(!strcmp(said, SOS_HAVE_NATIVE ? "tar: not found (tar is a program now: sudo pkg install tar)\nnosuch: not found\n"
                                         : "tar: not found (only on a Pico Plus 2 W, as a program)\nnosuch: not found\n"));
+    which_("pkg", NULL);                        // it can't install itself
+    CHECK(!strcmp(said, SOS_HAVE_NATIVE ? "pkg: not found (pkg is a program now: copy it to /var/bin/pkg)\n"
+                                        : "pkg: not found (only on a Pico Plus 2 W, as a program)\n"));
     put("/var/bin/tar", 0755, 0, "\177ELF\x01");
     which_("tar", NULL);
     CHECK(!strncmp(said, "tar: /var/bin/tar (native", 25));
 }
-// `sudo less`: root's rights, and so /var/bin alone, whatever the user has in their own bin.
+// `sudo less`, `sudo pkg`: root's rights, and so /var/bin alone, whatever the user has in their own bin.
 TEST(a_sudo_line_takes_a_ported_command_from_var_bin) {
-    bins();
-    put("/home/alice/bin/less", 0755, 1000, "\177ELF\x01");
-    CHECK_EQ(look("less", 1), BYNAME_NATIVE);
-    CHECK(!strcmp(path, "/home/alice/bin/less"));
-    sh.job.elevated = true;
-    CHECK_EQ(look("less", 1), BYNAME_NOT);
-    put("/var/bin/less", 0755, 0, "\177ELF\x01");
-    sh.job.elevated = true;
-    CHECK_EQ(look("less", 1), BYNAME_NATIVE);
-    CHECK(!strcmp(path, "/var/bin/less"));
-    sh.job.elevated = false;
+    static const char *const names[] = {"less", "pkg"};
+    for (unsigned i = 0; i < 2; i++) {
+        char own[40], all[40];
+        snprintf(own, sizeof(own), "/home/alice/bin/%s", names[i]);
+        snprintf(all, sizeof(all), "/var/bin/%s", names[i]);
+        bins();
+        put(own, 0755, 1000, "\177ELF\x01");
+        CHECK_EQ(look(names[i], 1), BYNAME_NATIVE);
+        CHECK(!strcmp(path, own));
+        sh.job.elevated = true;
+        CHECK_EQ(look(names[i], 1), BYNAME_NOT);
+        put(all, 0755, 0, "\177ELF\x01");
+        sh.job.elevated = true;
+        CHECK_EQ(look(names[i], 1), BYNAME_NATIVE);
+        CHECK(!strcmp(path, all));
+        sh.job.elevated = false;
+    }
 }
 
 #if !SOS_HAVE_LUA

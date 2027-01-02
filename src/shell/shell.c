@@ -132,7 +132,6 @@
 #include "files/sums.h"
 #include "files/verify.h"
 #include "files/tail.h"
-#include "pkg/pkgcmd.h"
 #endif
 #include "native/native.h"
 #include "python/py_lang.h"
@@ -503,7 +502,6 @@ static void cmd_help(shell_t *sh) {
 #if !SOS_HAVE_PROGRAMS_ONLY
     gzip_help(sh);
 #endif
-    pkg_help(sh);
 #endif
 #if SOS_HAVE_HTTPD
     httpd_help(sh);
@@ -3584,7 +3582,6 @@ static const shell_cmd_t *const command_tables[] = {commands, info_commands, con
                                                       du_commands, find_commands, cmp_commands, modes_commands, tail_commands,
                                                       sums_commands, verify_commands, signkey_commands, sign_commands,
                                                       script_commands, cron_commands,
-                                                      pkg_commands,
 #if !SOS_HAVE_PROGRAMS_ONLY
                                                       gzip_commands,
 #endif

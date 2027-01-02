@@ -26,7 +26,7 @@ lists and removes apps that come as one signed tar file each, and checks what th
 | 8 | Unsigned packages | **Taken:** refused, but for `--unsigned` with an archive on the card, root's too; never for a download (§7) |
 | 9 | Where the trusted keys are | *Recommended:* `/var/conf/pkg/keys`, root's, for system and users' installs alike (§7) |
 | 10 | Scripts run at install or removal | *Recommended:* none, ever |
-| 11 | What `pkg` is written in | *Recommended:* C, in the firmware: root's Lua scripts ran as "nobody" when this was decided, so a Lua `pkg` couldn't write `/var` |
+| 11 | What `pkg` is written in | C. In the firmware at first; since 2027-01-01 a program (the user): no application is in the image (§13) |
 
 ## 3. The package
 
@@ -56,7 +56,7 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 - **`name`** is the first line, **`version`** the second. A name is `a-z`, `0-9` and `-`, starting with a
   letter, at most 32 bytes. A version is one to three numbers with dots, compared as numbers (`1.2` is `1.2.0`).
 - **`needs`:** up to 8 names, each with `>= <version>` or without.
-- **`board: psram`:** refused on a board without PSRAM.
+- **`board: psram`:** for a board with PSRAM. `pkg` runs on no other.
 - **`file`:** every other file but `PKG.sig`, with its SHA-256, sorted by path as bytes. A path is
   `apps/<name>/...`, `bin/<name to type>`, `man/<topic>.txt` or `lib/<name>.so.<number>`; nothing else can be listed.
 - **The archive must match the list.** An entry that isn't listed, a link, a file whose hash differs or
@@ -112,7 +112,7 @@ pkg key add <file>               root: shows the fingerprint, asks for 'yes'
 pkg key remove <name>            root
 pkg key new <file> [<name>]      a key to sign with, under a passphrase
 pkg pack [-f] [-s <key>] [<directory>]   a package made from an app's directory (`PKG.in`), signed with -s
-pkg build [-f] [-s <key>] [<directory>]  the same, with `make` run there first for a program in C; not root
+pkg build [-f] [-s <key>] [<directory>]  the same for an app with nothing to compile; for a program in C it says which lines to type (§13); not root
 ```
 
 **Install:**
@@ -123,11 +123,10 @@ pkg build [-f] [-s <key>] [<directory>]  the same, with `make` run there first f
    Refuse, with every reason at once: a need not met, a circle, an update that an installed package's
    `needs` doesn't allow, a `bin` name that only SOS may have (below), or that another package or file has.
    An older version, or the same one, needs `-f`; so does replacing an app or program that no package has.
-   The name of a built-in command is no reason to refuse: the built-in comes first, as always, and the last lines say so for each such
-   program, at an update too. So a package can be there before the firmware that goes without the command. Names that **only SOS may have**
+   The name of a built-in command is no reason to refuse: the built-in comes first, as always. So a package can be there before the firmware that goes without the command. Names that **only SOS may have**
    are refused also where the firmware has no such command: those that ask for passwords or keys (`sudo`, `passwd`, `ssh`, `wifi`, `sd` ...),
-   that say who may do what and what is installed (`user`, `key`, `pkg`, `native`, `chmod` ...), and that say what a name means or whose the shell
-   is, or run other commands (`which`, `help`, `whoami`, `sh`, `time` ...). The list is `byname_is_sos_only()` in [src/shell/byname.c](../../src/shell/byname.c).
+   that say who may do what and what is installed (`user`, `key`, `native`, `chmod` ...), and that say what a name means or whose the shell
+   is, or run other commands (`which`, `help`, `whoami`, `sh`, `time` ...). The list is `pkg_name_sos_only()` in [sosnames.c](../../apps/base/pkg/sosnames.c). `pkg` itself may come with the package `base` alone.
 2. **Unpack** into `apps/.new`, private to whoever installs, checking each file against `PKG`. `pkg` writes the
    files itself, not `files/extract.h`: only names in the list are ever made. When it is whole and on the card,
    `.new` is renamed `.ready`: from then on the install is finished, not undone.
@@ -191,8 +190,7 @@ stays.
 - **A key can be made and used on a board** (`pkg key new`, `pkg pack -s`): a private key file as `ssh-keygen` makes
   it, Ed25519 under a passphrase (bcrypt, AES-256-CTR), so that it can be backed up and used on a computer too.
   It isn't sealed to the board: a lost board would end every update its packages could get. The passphrase is asked
-  for each time and nothing keeps it; the open key alone is in SRAM until `PKG` is signed, which with `pkg build` is after
-  `make`. A key without a passphrase is refused. Opening a key takes 13 s on a Pico 2 W at 150 MHz, with the 32 rounds
+  for each time and nothing keeps it; the open key alone is in the program's memory until `PKG` is signed. A key without a passphrase is refused. Opening a key takes 13 s on a Pico 2 W at 150 MHz, with the 32 rounds
   `ssh-keygen` writes; another session's answers meanwhile took 31 ms at the median (13 when idle) and 0.5 s at most.
 
 ## 8. What it doesn't do
@@ -218,16 +216,18 @@ stays.
   in both areas unchanged.
 - `airfoils` uses a module of `foil` for its quality report if it is there. It must not list it: that
   would be a circle.
-- A native program is a package too: the program in `bin` (two at most), its other files in `apps/<name>`.
+- A native program is a package too: the program in `bin` (four at most), its other files in `apps/<name>`.
 
 ## 10. Cost
 
-- **Memory:** nothing while idle. A run holds what `tar x` holds, and takes the same one-at-a-time turn
-  (`files/bigjob.h`). The parsed `PKG` files come on top, at most 32 packages a run.
+The times and the stack are of the `pkg` that was in the firmware. As a program it takes 410 KB of PSRAM for itself and about 70 KB of its 1 MB heap for an
+install, in the emulator; no board has run it yet.
+
+- **Memory:** nothing while idle. A run holds what `tar x` holds. The parsed `PKG` files come on top, at most 32 packages a run.
 - **Measured on a Pico 2 W** (2026-12-25, debug build, plain ext4 card): `tui` (7 KB, 1 file) 1.9 s, `vlm` with
   `foil` and `geom` (160 KB, 39 files) 11 s. With a second SSH session open 199 KB of heap stayed free, the largest
   block 160 KB. Core 0's stack: 3.9 of 8 KB at most.
-- **Flash:** 29 KB. The unpacking, the signatures' arithmetic and HTTPS were there already.
+- **Flash:** none. In the firmware it was 70 KB, with what only it used.
 
 ## 11. Tests
 
@@ -239,7 +239,7 @@ once in them. A power cut in the middle of a write is the file system's to survi
 
 ## 12. Build plan
 
-1. **`PKG`, versions, the order, signatures and keys:** pure C, no card (`src/pkg/`). **Written.**
+1. **`PKG`, versions, the order, signatures and keys:** pure C, no card (`apps/base/pkg/`). **Written.**
 2. **`tar`'s reading loop shared:** `files/tarread.h`, which `tar.c` uses too. **Written.**
 3. **`pkg` for archives on the card,** with `pkg key` and `man pkg`. **Written.**
 4. **Downloads:** the index, `install <name>`, `update`, `available`. **Written.**
@@ -249,3 +249,18 @@ once in them. A power cut in the middle of a write is the file system's to survi
    (`sdk/LICENCES.md`).
 6. **Left:** the `packages` branch, with packages signed by the owner's key; a real download; `cc` and Tetris on a
    Pico Plus 2 W.
+
+## 13. As a program (2027-01-01)
+
+`pkg` is a program in the package `base`, for a Pico Plus 2 W: [apps/base/pkg](../../apps/base/pkg/README.md). The rules above are the same. What is different:
+
+- **One file that needs nothing else:** the C library, zlib and wolfCrypt are in it. What installs the libraries mustn't need them, and after a
+  mishap one copied file brings everything back. Programs run from a copy in memory, so `pkg` can replace its own file.
+- **Who may do what is SOS's to decide,** call by call, with the rights of whoever started it. `pkg` itself asks only whose name is in `USER`, to say "needs root" before it begins.
+- **One at a time per area:** the file `apps/.lock`, mode 0600, open for writing while something changes. SOS gives a file to one writer, and closes it
+  when the program ends, however it ends. So a power cut leaves nothing locked.
+- **A passphrase is typed on a full screen** of `pkg`'s own, as a program can't keep what is typed elsewhere from showing. Without a terminal there is none.
+- **Random bytes for a key** come from `SOS_CALL_RANDOM_KEY`, which gives none if a health check of the generator failed.
+- **`pkg build` doesn't start `make`:** no program can, until `make` is one. For a program in C it ends as failed and shows the lines to type.
+- **Gone:** the lines in the system's log about what root installed and removed, Tab for `pkg`'s own words (#2253), "the built-in comes first" behind a
+  program's name, and the refusal of apps in Lua where SOS has none: a program can't know either. A new key without a name is called after its user alone.

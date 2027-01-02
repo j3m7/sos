@@ -75,7 +75,7 @@ def recipe(app):
         r[key] = value
     if r.get("name") != app or not version_ok(r.get("version", "")):
         raise Bad(f"{path}: its name isn't the directory's, or its version isn't one")
-    # What src/pkg/pkgfile.c refuses: one such block in the index and boards refuse all of it.
+    # What apps/base/pkg/pkgfile.c refuses: one such block in the index and boards refuse all of it.
     if len(r.get("about", "").encode()) > 80 or re.search(r"[\x00-\x1f\x7f]", "".join(r[k] for k in OWN if k in r)):
         raise Bad(f"{path}: about has over 80 bytes, or a line a control character")
     needs = r["needs"].split(", ") if "needs" in r else []
@@ -85,7 +85,7 @@ def recipe(app):
         raise Bad(f"{path}: bad needs")
     if "source-with" in r and ("source" not in r or r["source-with"] == app):
         raise Bad(f"{path}: bad source-with")
-    for kind, most in (("bin", 3), ("lib", 1)):
+    for kind, most in (("bin", 4), ("lib", 1)):
         words = r.get(kind, "").split()
         names = words[::2]
         if len(words) % 2 or len(names) > most or len(set(names)) < len(names):

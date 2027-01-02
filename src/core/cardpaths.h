@@ -42,7 +42,7 @@
 #define CARD_ROOTS_FILE     CARD_TLS_DIR "/roots.pem"   // extra trusted roots (tls/certstore.h)
 #define CARD_MAIL_ACCOUNTS  CARD_CONF "/mail"       // an account's file: <this>/<uid>/<name> (apps/mail/proto/)
 #define CARD_HTTPD_CONF     CARD_CONF "/httpd.conf"  // the web server's rules (httpd/httpd_rules.c)
-#define CARD_PKG_CONF       CARD_CONF "/pkg"        // packages (src/pkg/): root's
+#define CARD_PKG_CONF       CARD_CONF "/pkg"        // packages (apps/base/pkg/): root's
 #define CARD_PKG_KEYS       CARD_PKG_CONF "/keys"   // ... the keys trusted to sign them
 #define CARD_PKG_SOURCE     CARD_PKG_CONF "/source" // ... the repository's URL, if not the built-in one
 #define CARD_SECRETS        CARD_CONF "/secrets"    // users' secrets for servers: <this>/<uid>/<name> (core/secrets.h)
@@ -67,7 +67,7 @@
 #define CARD_PYTHON_LIB     CARD_PYTHON "/lib"      // Python's modules (python/py_core1.c)
 #define CARD_AUTORUN        CARD_LUA "/autorun.lua" // run after boot (script/script_host.c)
 #define CARD_INBOX          CARD_VAR "/inbox"       // uploads: every user may write here
-#define CARD_USER_MAN       CARD_VAR "/man"         // packages' manual pages (pkg/pkgarea.h)
+#define CARD_USER_MAN       CARD_VAR "/man"         // packages' manual pages (apps/base/pkg/pkgarea.h)
 #define CARD_VAR_TMP        CARD_VAR "/tmp"         // staging for /var/mail and /var/lua: <this>/<uid>
 
 #endif

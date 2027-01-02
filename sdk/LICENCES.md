@@ -7,6 +7,9 @@ Our own code here is under the GNU General Public License, version 3 or later, a
 zlib (https://github.com/madler/zlib), by Jean-loup Gailly and Mark Adler, under the zlib licence (`LICENCE.zlib`), is in `libcompress.so.1`, in `libz.a` and in every
 program made with `cc -static -lz`. `tools/compress.sh` compiles it, unchanged, from the commit in `../lib/zlib`; `cc-<version>-source.tgz` has those files in `sdk/zlib`.
 
+wolfSSL (https://github.com/wolfSSL/wolfssl), by wolfSSL Inc., under the GNU General Public License, version 3 or later (`LICENCE.wolfssl`): eight files of its wolfCrypt are in
+`pkg`. `../apps/base/pkg/build.sh` compiles them, unchanged, from the commit in `../lib/wolfssl`; `base-<version>-source.tgz` has them in `wolfcrypt`.
+
 `libc/musl/`, the C library, is from musl (https://musl.libc.org), commit 35ae119d (2026-12-21): MIT, with parts by Sun
 Microsystems, David Schultz, Stephen L. Moshier, Arm and others under licences like it, as each file and
 `libc/musl/COPYRIGHT` say. The files are unchanged, with two exceptions in `include/`: `limits.h` has SOS's `PATH_MAX`,

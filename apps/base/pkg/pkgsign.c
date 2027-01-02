@@ -13,14 +13,13 @@
 
 #include "pico/stdlib.h"
 
-#include "core/health.h"
 #include "core/heaptag.h"
 #include "core/loopwake.h"
-#include "core/random.h"
 #include "files/files.h"
 #include "files/path.h"
 #include "files/sdcard.h"
 #include "pkg/bcryptkdf.h"
+#include "pkg/host.h"
 #include "pkg/pkgarea.h"
 #include "pkg/pkgkeys.h"
 
@@ -144,8 +143,8 @@ static bool new_end(shell_t *sh, new_t *n, const char *what, const char *why) {
             (void)fs_remove(files_cred(sh), n->pub_path);
     }
     if (why) {
-        files_say(sh, 1, "pkg key: ", what, ": ", why, NULL);
-        files_say(sh, 1, "pkg key: no key made", NULL);
+        pkg_say(sh, 1, "pkg key: ", what, ": ", why, NULL);
+        pkg_say(sh, 1, "pkg key: no key made", NULL);
         shell_job_failed(sh);
     }
     if (n->hold)
@@ -177,8 +176,11 @@ static const char *write_new(shell_t *sh, const char *path, const char *text, si
 static const char *write_key(shell_t *sh, new_t *n) {
     uint32_t check;
     ed25519_key key;
-    if (!random_bytes(NULL, n->seed, sizeof(n->seed)) || !random_bytes(NULL, (uint8_t *)&check, sizeof(check)))
-        return "no random numbers";
+    const char *none = pkg_key_random(n->seed, sizeof(n->seed));
+    if (!none)
+        none = pkg_key_random(&check, sizeof(check));
+    if (none)
+        return none;
     if (wc_ed25519_init(&key) != 0)
         return "the key couldn't be made";
     bool ok = wc_ed25519_import_private_only(n->seed, sizeof(n->seed), &key) == 0 &&
@@ -245,10 +247,10 @@ static bool new_step(shell_t *sh, void *arg, bool cancel) {
     n->made = n->made_pub = false;              // they stay
     char print[64];
     pkgkeys_fingerprint(n->pub, print, sizeof(print));
-    files_say(sh, 0, print, "  ", n->name, NULL);
-    files_say(sh, 0, "the key:         ", n->path, ", for you alone", NULL);
-    files_say(sh, 0, "its public half: ", n->pub_path, ", for 'pkg key add' on each board", NULL);
-    files_say(sh, 1, "Keep a copy of the key elsewhere: updates of what it signs need the same key.", NULL);
+    pkg_say(sh, 0, print, "  ", n->name, NULL);
+    pkg_say(sh, 0, "the key:         ", n->path, ", for you alone", NULL);
+    pkg_say(sh, 0, "its public half: ", n->pub_path, ", for 'pkg key add' on each board", NULL);
+    pkg_say(sh, 1, "Keep a copy of the key elsewhere: updates of what it signs need the same key.", NULL);
     return new_end(sh, n, NULL, NULL);
 }
 
@@ -257,7 +259,6 @@ static void on_again(shell_t *sh, char *answer, void *arg) {
     const char *why = !answer                            ? "stopped"
                       : strcmp(answer, n->pass) != 0     ? "the two passphrases differ"
                       : files_card_changed(n->card)      ? FILES_CARD_CHANGED
-                      : !random_bytes(NULL, n->salt, sizeof(n->salt)) ? "no random numbers"
                       : !bcryptkdf_start(&n->kdf, n->pass, strlen(n->pass), n->salt, sizeof(n->salt),
                                          OPENSSHKEY_ROUNDS, OPENSSHKEY_KDF)
                           ? "the hash failed"
@@ -270,7 +271,7 @@ static void on_again(shell_t *sh, char *answer, void *arg) {
         return;
     }
     n->hold = files_hold();
-    files_say(sh, 1, "pkg key: making it: about ten seconds", NULL);
+    pkg_say(sh, 1, "pkg key: making it: about twenty seconds", NULL);
     shell_run_job(sh, new_step, n);
 }
 
@@ -292,14 +293,10 @@ static void on_first(shell_t *sh, char *answer, void *arg) {
     shell_ask(sh, "The passphrase again: ", true, on_again, n);
 }
 
-// The name: as given, or the user and the board, as ssh-keygen's.
+// The name: as given, or the user's.
 static const char *take_name(shell_t *sh, const char *given, char name[OPENSSHKEY_NAME_MAX + 1]) {
-    char prompt[SHELL_PROMPT_MAX];
-    if (!given) {
-        shell_prompt(sh, prompt);
-        prompt[strcspn(prompt, "#> ")] = '\0';
-        given = prompt;
-    }
+    if (!given)
+        given = shell_user(sh);
     size_t n = strlen(given);
     if (!n || n > OPENSSHKEY_NAME_MAX)
         return "a name has 1 to 64 characters";
@@ -315,17 +312,11 @@ static const char *take_name(shell_t *sh, const char *given, char name[OPENSSHKE
 bool pkgsign_command(shell_t *sh, int argc, char **argv) {
     if (argc < 3 || argc > 4 || strcmp(argv[1], "new") != 0 || !argv[2][0] || argv[2][0] == '-')
         return false;
-    const char *no = health_keys_ready(HEALTH_GATE_KEYS);
-    if (no) {
-        shell_eprintf(sh, "pkg key: health check %s failed: no key is made (see 'health')\n", no);
-        shell_job_failed(sh);
-        return true;
-    }
     if (!sdcard_mount(sh))
         return true;
     new_t *n = heap_zalloc_in(HEAP_FILES, HEAP_INTERNAL, sizeof(*n));
     if (!n) {
-        files_say(sh, 1, "pkg key: out of memory", NULL);
+        pkg_say(sh, 1, "pkg key: out of memory", NULL);
         shell_job_failed(sh);
         return true;
     }
@@ -347,6 +338,10 @@ bool pkgsign_command(shell_t *sh, int argc, char **argv) {
     if (!why) {
         what = argc == 4 ? argv[3] : "its name";
         why = take_name(sh, argc == 4 ? argv[3] : NULL, n->name);
+    }
+    if (!why) {                                 // now, and not after a passphrase was typed twice
+        what = "its random numbers";
+        why = pkg_key_random(n->salt, sizeof(n->salt));
     }
     if (why) {
         new_end(sh, n, what, why);

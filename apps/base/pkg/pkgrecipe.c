@@ -64,13 +64,13 @@ static const char *read_line(pkgrecipe_t *r, const char *s, size_t n) {
     return NULL;
 }
 
-// "<name to type> <file>", one to three times: where a computer's build puts the file is of no use here.
+// "<name to type> <file>", one to four times: where a computer's build puts the file is of no use here.
 static const char *read_program(pkgrecipe_t *r) {
     char word[PKG_PATH_MAX + 1];
     size_t at = 0;
     while (next_word(r, RECIPE_BIN, &at, word)) {
         if (r->programs == PKGRECIPE_PROGRAMS)
-            return "bin: more than three programs";
+            return "bin: more than four programs";
         if (strlen(word) >= sizeof(r->program[0]) || !byname_name_ok(word))
             return "bin: not a name that can be typed";
         bool twice = false;

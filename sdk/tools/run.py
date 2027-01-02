@@ -21,6 +21,7 @@ FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an op
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
 THEIRS="x y": root runs the program, and these files in <directory> are another user's, as is each that $DO makes. At the end stderr says
 `theirs: ` and the names of those that are then.
+AS: the user's name, if not ann, AT: their home, IN: the directory it says it starts in, if not /.
 With PIPED set, stdin is a pipe into the program: it can be read while the full screen is open, and waited for.
 What a program's library has to ask for before it goes there (SOS_CALL_HEAP_TO) is shut until then, in whole pages, and full of what another
 one left. SOS_OLD=1: as an older SOS, which clears all memory before the start and doesn't know that call, nor 24, 25 and 49.
@@ -219,7 +220,7 @@ class Program:
         self.arena_size = SIZE + self.apart
         self.room = room = 1 << 20 if self.apart else 0       # behind the arena, for the code of libraries: to be read only
         strings = [os.environ.get("NAME", os.path.basename(argv[0]))] + argv[1:]
-        env = ["USER=ann", "HOME=/"] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
+        env = ["USER=" + os.environ.get("AS", "ann"), "HOME=" + os.environ.get("AT", "/")] + ([f"TZ={os.environ['ZONE']}"] if "ZONE" in os.environ else [])
         block = b"".join(s.encode() + b"\0" for s in strings + env)
         words = len(strings) + len(env) + 2
         args = (4 * words + len(block) + 7) & ~7
@@ -848,7 +849,8 @@ class Program:
                 return int(not self.piped)
             return int(a[0] < 3 and os.isatty(a[0]))
         if n == 32:
-            return put(a[0], b"/\0") if a[1] >= 2 else -34
+            here = os.environ.get("IN", "/").encode() + b"\0"
+            return put(a[0], here) if a[1] >= len(here) else -34
         if self.keys is None and n == 37:
             return -25                          # no terminal to open it on
         if self.keys is not None:

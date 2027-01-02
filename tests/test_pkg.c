@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// Unit tests for src/pkg: the PKG file (pkgfile.c), what an install or removal may do and in what order
+// Unit tests for apps/base/pkg: the PKG file (pkgfile.c), what an install or removal may do and in what order
 // (pkgplan.c), an app's PKG.in (pkgrecipe.c), and OpenSSH's signatures and the trusted keys (sshsig.c), over signatures that `ssh-keygen -Y
 // sign` made with throwaway keys. docs/design/packages.md §3, §5, §7.
 
@@ -18,6 +18,7 @@
 #include "pkg/pkgrecipe.h"
 #include "pkg/bcryptkdf.h"
 #include "pkg/opensshkey.h"
+#include "pkg/sosnames.h"
 #include "pkg/sshsig.h"
 #include "test.h"
 
@@ -33,6 +34,16 @@ static const char *why(const char *text) {
     return w ? w : "";
 }
 #define WHY(text, expected) CHECK(!strcmp(why(text), expected))
+
+TEST(names_that_only_sos_has) {
+    static const char *const own[] = {"sudo", "su", "login", "passwd", "secret", "key", "user", "ssh", "wifi", "native", "which", "help", "sh", "chmod",
+                                      "groups", "fw", "console", "time", "watch", "route", "doas", "chgrp"};
+    for (unsigned i = 0; i < sizeof(own) / sizeof(*own); i++)
+        CHECK(pkg_name_sos_only(own[i]));
+    static const char *const free_[] = {"pkg", "less", "edit", "man", "tar", "unzip", "more", "lua", "python", "irc", "ls", "sud", "sudox", "Sudo", ""};
+    for (unsigned i = 0; i < sizeof(free_) / sizeof(*free_); i++)
+        CHECK(!pkg_name_sos_only(free_[i]));
+}
 
 TEST(a_whole_file) {
     static const char text[] = HEAD "about: 2D airfoil analysis\nneeds: airfoils >= 1.0.3, tui\n"
@@ -444,7 +455,7 @@ TEST(recipes_refused) {
     RECIPE("name: foil\nversion: 1\nbin: x a b\n", "bin: not a name and a file");
     RECIPE("name: foil\nversion: 1\nbin: x a -y b\n", "bin: not a name that can be typed");
     RECIPE("name: foil\nversion: 1\nbin: x a x b\n", "bin: the same name twice");
-    RECIPE("name: foil\nversion: 1\nbin: x a y b z c w d\n", "bin: more than three programs");
+    RECIPE("name: foil\nversion: 1\nbin: x a y b z c w d v e\n", "bin: more than four programs");
     RECIPE("name: foil\nversion: 1\nbin: x a y b y c\n", "bin: the same name twice");
     static const char two[] = "name: cc\nversion: 1\nbin: cc sdk/out/cc  cc.static sdk/out/cc.static\n";
     unsigned line;
@@ -607,7 +618,7 @@ TEST(a_signature_made_here) {
     CHECK(sshsig_read(sig, n, "file", &s) != NULL);
 }
 
-TEST_MAIN(RUN(a_recipe); RUN(recipes_refused); RUN(a_whole_file); RUN(lines_refused); RUN(needs_refused); RUN(files_refused); RUN(the_index); RUN(versions);
+TEST_MAIN(RUN(names_that_only_sos_has); RUN(a_recipe); RUN(recipes_refused); RUN(a_whole_file); RUN(lines_refused); RUN(needs_refused); RUN(files_refused); RUN(the_index); RUN(versions);
           RUN(what_is_needed_comes_first); RUN(needs_not_met); RUN(removals); RUN(circles_and_doubles);
           RUN(a_signature_of_openssh); RUN(signatures_refused); RUN(the_keys_file); RUN(the_key_of_a_passphrase); RUN(an_openssh_key_is_read_and_written);
           RUN(an_openssh_key_that_is_refused); RUN(a_signature_made_here);)

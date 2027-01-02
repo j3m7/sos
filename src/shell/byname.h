@@ -61,7 +61,7 @@ static inline const char *byname_ported(const char *name) {
         const char *name, *package;
         bool trial;
     } ported_commands[] = {
-        {"tar", "tar", false}, {"unzip", "tar", false}, {"less", "base", false}, {"edit", "base", false},
+        {"tar", "tar", false}, {"unzip", "tar", false}, {"less", "base", false}, {"edit", "base", false}, {"pkg", "base", false},
         {"http", "http", false}, {"gzip", "gzip", true}, {"gunzip", "gzip", true}, {"zcat", "gzip", true},
     };
     for (size_t i = 0; i < sizeof(ported_commands) / sizeof(ported_commands[0]); i++)
@@ -70,7 +70,9 @@ static inline const char *byname_ported(const char *name) {
     return NULL;
 }
 
-#define BYNAME_NOW_PROGRAM "%s is a program now: sudo pkg install %s"   // the name, byname_package()
+// What to say of a name that byname_package() has a package for. The program that installs the others can't be had that way.
+#define BYNAME_NOW_PROGRAM "%s is a program now: %s%s"
+#define BYNAME_NOW_ARGS(name, package) name, strcmp(name, "pkg") ? "sudo pkg install " : "copy it to ", strcmp(name, "pkg") ? package : BYNAME_SYSTEM_DIR "/pkg"
 
 // The same where programs run: the name then starts the program. NULL on a Pico 2 W, where byname_left_out() says why there is none.
 static inline const char *byname_package(const char *name) {
@@ -93,10 +95,6 @@ static inline const char *byname_left_out(const char *name) {
 // never taken for a shell script. Nor is one in the format before ELF, which the loader refuses in plain words.
 #define BYNAME_ELF_MAGIC "\177ELF"
 #define BYNAME_OLD_MAGIC "YAFF"
-
-// A command that no package may bring, whether or not this firmware has it: whoever types it means SOS's own, and mustn't get somebody's
-// program one day because a firmware came without it.
-bool byname_is_sos_only(const char *name);
 
 // Is `word` a name that may be looked for: ASCII letters, digits, '-', '_' and '.', not starting
 // with '-' or '.', 1 to BYNAME_NAME_MAX bytes. An option, a path, `.` and `..` are not.

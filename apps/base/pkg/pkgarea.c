@@ -8,6 +8,8 @@
 
 #include "core/cardpaths.h"
 #include "core/heaptag.h"
+#include "files/files.h"
+#include "pkg/host.h"
 
 // --- paths ---------------------------------------------------------------------------------------
 
@@ -83,6 +85,14 @@ char *pkgarea_pkg(const pkgarea_t *a, const char *name, size_t *len, pkg_t *p, c
         return NULL;
     }
     return text;
+}
+
+// --- one at a time ---------------------------------------------------------------------------------
+
+fs_err_t pkgarea_lock(const pkgarea_t *a, fs_file_t *f, bool make) {
+    char path[PKGAREA_PATH];
+    fs_err_t err = make ? files_make_dirs(a->who, pkgarea_path(a, path, "apps", ""), true) : FS_OK;
+    return err != FS_OK ? err : fs_open(f, a->who, pkgarea_path(a, path, "apps/", ".lock"), FS_O_WRITE | FS_O_CREATE | FS_O_PRIVATE);
 }
 
 // --- putting in place ----------------------------------------------------------------------------
@@ -300,21 +310,6 @@ static pkgput_result_t stale(pkgput_t *p) {
 }
 
 // The next file of .ready/lib, .ready/man or .ready/bin over its namesake: libraries before the programs that need them.
-// A program (root's, 0755) before it gets its name: with the group of the one it replaces, and without what was taken from that. So one
-// that root closed, to all or to a group, stays so over an update, also if that was while the update waited to be finished.
-// Its own frame: the fs_stat_t.
-static __attribute__((noinline)) fs_err_t as_closed(const fs_cred_t *who, const char *from, const char *to) {
-    fs_stat_t st;
-    fs_err_t err = fs_stat(who, to, &st);
-    if (err != FS_OK)
-        return missing(err) ? FS_OK : err;
-    if (st.kind != FS_KIND_FILE)
-        return FS_OK;
-    if (who->uid == 0 && st.gid != 0)           // in a home the files are its user's
-        err = fs_set_owner(who, from, 0, st.gid);
-    return err != FS_OK || (st.mode & 0755) == 0755 ? err : fs_set_mode(who, from, st.mode & 0755);
-}
-
 static pkgput_result_t place(pkgput_t *p, const char *kind) {
     char from[PKGAREA_PATH], name[PKG_PATH_MAX + 1], rest[PKG_PATH_MAX + 16];
     snprintf(rest, sizeof(rest), ".ready/%s", kind);
@@ -328,9 +323,8 @@ static pkgput_result_t place(pkgput_t *p, const char *kind) {
     snprintf(rest, sizeof(rest), ".ready/%s%s", kind, name);
     pkgarea_path(p->area, from, "apps/", rest);
     pkgarea_path(p->area, p->at, kind, name);
-    err = p->state == PROGRAMS ? as_closed(p->area->who, from, p->at) : FS_OK;
-    if (err == FS_OK)
-        err = fs_rename(p->area->who, from, p->at, FS_RENAME_REPLACE);
+    err = p->state == PROGRAMS ? pkg_put_program(p->area->who, from, p->at)
+                               : fs_rename(p->area->who, from, p->at, FS_RENAME_REPLACE);
     if (err == FS_BUSY && p->state == LIBRARIES) {
         p->err = err;
         return PKGPUT_BUSY;

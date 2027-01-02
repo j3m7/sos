@@ -62,7 +62,9 @@
 #define WALK_PATH_LEN 512               // absolute paths on the card, '\0' included
 #define WALK_LEVELS   128               // directories being walked at once: the start, and 127
                                         // levels below it
+#ifndef WALK_OPEN                       // a program may have 2 in all (openfiles.h)
 #define WALK_OPEN     4                 // directories open at a time
+#endif
 
 // walk_next()'s errors beyond the layer's codes (fs_err_t), worded by walk_strerror():
 // a name that doesn't fit WALK_PATH_LEN after its directory's path (walk_path() is the directory;

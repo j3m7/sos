@@ -582,26 +582,12 @@ set(SOS_SOURCES_FILES
     src/ssh/sftpc_cmd.c
     src/ssh/sshc_files.c
     src/ssh/sshc_keybase.c
-    src/pkg/pkgcmd.c
-    src/pkg/pkgarea.c
-    src/pkg/pkgfile.c
-    src/pkg/pkgkeys.c
-    src/pkg/pkgpack.c
-    src/pkg/pkgplan.c
-    src/pkg/pkgrecipe.c
-    src/pkg/sshsig.c
-    src/pkg/opensshkey.c
-    src/pkg/bcryptkdf.c
-    src/pkg/pkgsign.c
     src/files/gz.c
     src/files/unz.c
     src/files/unz_apart.c
     src/files/unz_pair.c
     src/files/gzip.c
     src/files/gzw.c
-    src/files/tarread.c
-    src/files/tar_parse.c
-    src/files/tar_write.c
     # Used only by the card code above (glob, the zone and root bundles, the
     # editor); utc_libc.c is SFTP's localtime_r/mktime (the wraps below).
     src/core/repo_url.c

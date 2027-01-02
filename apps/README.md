@@ -22,8 +22,8 @@ has all that is its own: the program, `bin/` with the launchers that start it by
 
 **The apps in Lua need an image with Lua.** Neither board's has it by default
 ([docs/building.md](../docs/building.md#build-features)): they run only on a board whose image was built with
-`-DSOS_FEATURE_LUA=ON`, and `web`, `geom`, `foil` and `vlm` only on a Pico Plus 2 W, whose PSRAM they need. `pkg` says
-so and doesn't install them elsewhere. The programs in C run as before.
+`-DSOS_FEATURE_LUA=ON`, and `web`, `geom`, `foil` and `vlm` only on a Pico Plus 2 W, whose PSRAM they need. `pkg` can't
+tell which image a board has: it says so and installs them. The programs in C run as before.
 
 The apps in Lua run on the board, and their logic also under plain Lua 5.5 on a workstation, so it can be tested
 without a board: `just test-apps`. Commands below are typed in this directory. `just test-sdk` tests those in C.
@@ -53,8 +53,8 @@ in `~/apps` and `~/bin` are no package's: the first `pkg install` needs `-f` to 
 `PKG.in` in an app's directory says what its package is: name, version, what it needs, which files. `./pack.py` makes them
 (`./pack.py --help` has the format). Its tests are `tests/pkg-packed.sh`, with SOS's host tests.
 
-On a board, `pkg pack <directory>` makes one from the same `PKG.in`, signed with `-s <key>`; `pkg build <directory>` runs `make <name>`
-there first, for a program in C (`man pkg`).
+On a board, `pkg pack <directory>` makes one from the same `PKG.in`, signed with `-s <key>`; a program in C is made there
+first with `make <name>` (`man pkg`).
 
 `just packages` builds Tetris, `mail`, `irc` and `cc` first, makes all the packages, and ends with the new ones and their directory:
 

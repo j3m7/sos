@@ -36,6 +36,10 @@
 #include "files/gzip.h"
 #include "files/unz.h"
 #define COMMAND gzip_commands
+#elif defined PKG                       // apps/base/pkg/host.c has what pkg needs besides
+#include "pkg/pkgcmd.h"
+#include "pkg/pkghost.h"
+#define COMMAND pkg_commands
 #else
 #include "files/tar.h"
 #define COMMAND tar_commands
@@ -106,7 +110,7 @@ uint64_t get_rand_64(void) {
 void *heap_alloc(heap_tag_t tag, size_t n) { (void)tag; return malloc(n); }
 void *heap_alloc_in(heap_tag_t tag, heap_class_t where, size_t n) { (void)tag, (void)where; return malloc(n); }
 void *heap_zalloc_in(heap_tag_t tag, heap_class_t where, size_t n) { (void)tag, (void)where; return calloc(1, n); }
-#ifdef GZIP
+#if defined GZIP || defined PKG
 void *heap_zalloc(heap_tag_t tag, size_t n) { (void)tag; return calloc(1, n); }
 #endif
 void heap_release(heap_tag_t tag, void *p) { (void)tag; free(p); }
@@ -122,12 +126,16 @@ void bigjob_end(const void *owner) { (void)owner; }
 void shell_bigjob_busy(shell_t *sh, const char *prefix, const char *other) { (void)sh, (void)prefix, (void)other; }
 const void *shell_job_owner(shell_t *sh) { return sh; }
 bool sdcard_mount(shell_t *sh) { (void)sh; return true; }   // the program itself came from it
+#ifndef PKG
 const fs_cred_t *files_cred(const shell_t *sh) { (void)sh; static const fs_cred_t ME; return &ME; }   // SOS knows whose it is
+#endif
 void files_note_change(shell_t *sh, const char *path) { (void)sh, (void)path; }         // and records what it changes
 void wdog_feed(void) {}
 void log_msg(int priority, const char *fmt, ...) { (void)priority, (void)fmt; }
 void shell_job_ready(shell_t *sh) { (void)sh; }
+#ifndef PKG
 void shell_job_wait_event(shell_t *sh, uint32_t classes, uint64_t until) { (void)sh, (void)classes, (void)until; }
+#endif
 void shell_job_wait_room(shell_t *sh, uint64_t until) { (void)sh, (void)until; }
 bool shell_job_room(shell_t *sh, int need) { (void)sh, (void)need; return true; }
 int shell_write_space(shell_t *sh) { (void)sh; return SOS_IO_MAX; }
@@ -160,6 +168,9 @@ static void put(int file, const char *buf, size_t len) {
     looks = 0;                          // it may have waited for the reader
 }
 
+#ifdef PKG
+void host_flush(void) { flush(); }
+#endif
 static void flush(void) {
     size_t n = out_len;
     out_len = 0;
@@ -309,6 +320,9 @@ int main(int argc, char **argv) {
     }
     tzshow_source(zone);
     card_begin();
+#ifdef PKG
+    pkg_begin(&shell);
+#endif
 #ifdef GZIP
     const shell_cmd_t *c = command(argv[0]);
     if (!c)

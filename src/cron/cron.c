@@ -1788,7 +1788,7 @@ static const char *add_check(const char *what, char *why, size_t size, bool prob
         return why;
     }
     if (gone && !cron_port_installed(who, 0, name)) {       // in /var/bin: then the user's own bin has one too, and a path is asked for
-        snprintf(why, size, BYNAME_NOW_PROGRAM, name, byname_package(name));
+        snprintf(why, size, BYNAME_NOW_PROGRAM, BYNAME_NOW_ARGS(name, byname_package(name)));
         return why;
     }
     // A word that no table knows, where a command stands. A schedule doesn't change meaning when a

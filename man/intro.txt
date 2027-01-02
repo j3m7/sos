@@ -141,8 +141,8 @@ DESCRIPTION
 
     Full-screen programs: 'more <file>' reads a file a screen at a time. On a
     Pico Plus 2 W, 'edit <file>' edits one and 'man <topic>' shows a page;
-    these two, 'less', 'tar', 'unzip' and 'http' are programs there, from
-    packages ('man pkg'), and a Pico 2 W doesn't have them. Without 'man',
+    these two, 'less', 'tar', 'unzip', 'http' and 'pkg' are programs there,
+    from packages ('man pkg'), and a Pico 2 W doesn't have them. Without 'man',
     'more /sys/man/<topic>.txt' shows a page.
     Any command's output can be read that way too: end the line with '| more'
     ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.

@@ -14,7 +14,7 @@ DESCRIPTION
     the Pico Plus 2 W, and the Pico 2 W's image doesn't keep it. Without it
     whatever would start a script says "this image has no Lua": 'lua', an app
     in Lua by its name, a 'lua' entry of cron (it stays in the list) and the
-    boot script, in the log. 'pkg' takes no app in Lua. Scripts and their
+    boot script, in the log. Scripts and their
     files stay on the card as they are. An image built with
     -DSOS_FEATURE_LUA=ON has it; 'version' shows which an image is. The rest
     of this page is about such an image.

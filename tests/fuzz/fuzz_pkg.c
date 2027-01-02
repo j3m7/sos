@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Julio Martinez
 //
-// src/pkg's readers: a PKG file and its signature, which come in an archive anyone can make, the keys file, the
+// apps/base/pkg's readers: a PKG file and its signature, which come in an archive anyone can make, the keys file, the
 // index a server sends, and a private key file.
 // The input is each of them in turn. A PKG that is taken lists as many files as it says, each inside the
 // package's places, in order.
