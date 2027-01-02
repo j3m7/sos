@@ -223,10 +223,9 @@ fi
 diff "$work/has" "$work/takes"
 while read -r f; do cmp "$card/board/$f" "$card/var/cc/$f"; done < "$work/has"
 
-# Itself, with the board's `make` (built for the PC by its test) and the Makefile as it is: `native` starts the emulator with the
+# Itself, with the board's `make` (apps/make) and the Makefile as it is: `native` starts the emulator with the
 # memory it is told, and cc is the one just built.
-gcc -std=gnu11 -w -D_GNU_SOURCE -DSOS_HAVE_{FILES,NATIVE}=1 '-DGNU_MAKE="make"' "-I$sos/src" "$sos"/tests/test_make.c "$sos"/src/make/make{,file}.c "$sos/src/shell/words.c" \
-    "$sos/src/core/heaptag.c" -Wl,--wrap=mk_new,--wrap=mk_free -o "$work/make"
+"$sos/apps/make/build.sh" "$tcc" -O2 "$work"
 cp -R "$card/board" "$work/root/board"
 mkdir "$work/bin"
 cat > "$work/bin/native" << END
@@ -242,7 +241,7 @@ mkdir var                                   # the directory is "/" there
 cp -R ../var/cc ../var/lib ../var/include var/
 long=$(make -r -n cc | awk 'length > 255 || NF > 32')
 [ -z "$long" ] || fail "too long for SOS's shell: $long"
-board_make() { PATH=$work/bin:$PATH MAKE_DIR=$PWD "$work/make" "$@"; }
+board_make() { PATH=$work/bin:$PATH LINES_RUN=1 "${PYTHON:-python3}" "$sdk/tools/run.py" "$sos" . "$work/make" "$@"; }
 board_make cc > said || fail "make: $(cat said)"
 cmp cc "$sdk/out/cc"
 grep -q 'up to date' < <(board_make cc) || fail "made again though nothing changed"

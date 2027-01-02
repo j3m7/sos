@@ -33,7 +33,6 @@
 #include "fs/fs.h"
 #include "fs/fs_mem.h"
 #include "shell/pipe.h"
-#include "make/make.h"
 #include "shell/script.h"
 #include "shell/shell.h"
 #include "longtree.h"
@@ -218,23 +217,13 @@ const char *script_cwd_nth(unsigned i, const shell_t **s) {
     return script_cwd;
 }
 
-// A running make's (make.c's make_cwd_nth()).
-static const char *make_cwd;    // NULL: none
-static const shell_t *make_sh;
-
-const char *make_cwd_nth(unsigned i, const shell_t **s) {
-    if (i || !make_cwd)
-        return NULL;
-    *s = make_sh;
-    return make_cwd;
-}
-
-static const char *list_cwd;    // a background line's (shell_core.c's list_cwd_nth())
+static const char *list_cwd;    // a running line's (shell_core.c's list_cwd_nth())
+static const shell_t *list_sh;
 
 const char *list_cwd_nth(unsigned i, const shell_t **s) {
     if (i || !list_cwd)
         return NULL;
-    *s = NULL;
+    *s = list_sh;
     return list_cwd;
 }
 
@@ -987,7 +976,7 @@ TEST(rm_r_refuses_a_working_directory_however_spelled) {
     card_end();
 }
 
-// A program's calls: root's isn't held up by where another user works, in a shell, a script or a make; a user's is, and root's by root.
+// A program's calls: root's isn't held up by where another user works, in a shell, a script or a line; a user's is, and root's by root.
 TEST(a_program_of_roots_passes_other_users_directories) {
     card();
     deep(2);
@@ -1003,8 +992,8 @@ TEST(a_program_of_roots_passes_other_users_directories) {
             snprintf(other.cwd, sizeof(other.cwd), "%s", k ? "/" : "/t/d0");
             script_cwd = k == 1 ? "/t/d0" : NULL;
             script_sh = &other;
-            make_cwd = k == 2 ? "/t/d0" : NULL;
-            make_sh = &other;
+            list_cwd = k == 2 ? "/t/d0" : NULL;
+            list_sh = &other;
             CHECK_EQ(rm_cwd_used_by_others(&FS_ROOT, "/t", &who) != NULL, root);
             CHECK(rm_cwd_used_by_others(&alice, "/t", &who) != NULL);
             CHECK(rm_cwd_used(&FS_ROOT, NULL, "/t", &who) != NULL);     // rm and mv: as ever
@@ -1012,24 +1001,19 @@ TEST(a_program_of_roots_passes_other_users_directories) {
         }
     }
     others[0] = NULL;
-    script_cwd = make_cwd = NULL;
-    script_sh = make_sh = NULL;
+    script_cwd = list_cwd = NULL;
+    script_sh = list_sh = NULL;
     card_end();
 }
 
-// A make works where it was started, whatever its shell does meanwhile.
-TEST(rm_r_refuses_a_running_makes_directory) {
+// A line of a job's works in its own directory, whatever its shell does meanwhile.
+TEST(rm_r_refuses_a_running_lines_directory) {
     card();
     deep(2);
     strcpy(sh.cwd, "/");
-    make_cwd = "/t/d0";
-    run("rm -r /t");
-    CHECK_OUT("rm: /t: a running make's working directory is in it (?)\n");
-    CHECK(exists("/t/d0/before"));
-    make_cwd = NULL;
     list_cwd = "/t/d0";
     run("rm -r /t");
-    CHECK_OUT("rm: /t: a background line's working directory is in it (?)\n");
+    CHECK_OUT("rm: /t: a running line's working directory is in it (?)\n");
     CHECK(exists("/t/d0/before"));
     list_cwd = NULL;
     card_end();
@@ -1759,7 +1743,7 @@ TEST_MAIN(
     RUN(rm_r_waits_for_a_slow_client);
     RUN(rm_r_stopped_deep_closes_every_directory);
     RUN(rm_r_refuses_a_working_directory_however_spelled);
-    RUN(rm_r_refuses_a_running_makes_directory);
+    RUN(rm_r_refuses_a_running_lines_directory);
     RUN(rm_r_refuses_a_running_scripts_working_directory);
     RUN(rm_r_refuses_a_tree_another_rm_r_is_deleting);
     RUN(rm_takes_several_paths);

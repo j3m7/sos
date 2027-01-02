@@ -211,7 +211,7 @@ static const count_t expected[] = {
                                                    // root (a root entry's runner is root's); its channel is not the console
                                                    // never stops root's; root's schedule. Root's rights by the credential
     {"native/progrun.c", 0, 0, 1, 0, 0},               // what root's program runs is logged
-    {"native/run_host.c", 0, 0, 2, 0, 0},              // `user del` never stops root's; whose connection
+    {"native/run_host.c", 0, 0, 3, 0, 0},              // `user del` never stops root's; whose connection; where its log entry goes
     // Whose connection it is (TLS_ROOT, tls/tls_admit.h): root's may be the one ordinary users leave. No command
     // is allowed or refused by it. Also in tzzone.c, run_host.c and sshc_run.c.
     {"net/fetch.c", 0, 0, 1, 0, 0},

@@ -610,9 +610,6 @@ set(SOS_SOURCES_NATIVE
     src/edit/taskscreen.c           # its full screen
     src/edit/script_screen_view.c
     src/files/openfiles.c           # its open files
-    src/make/makefile.c             # `make`, which starts the compiler
-    src/make/make.c
-    src/make/make_fs.c
 )
 # Programs that run from copies of their code in flash (docs/design/program-file.md §8). The Plus 2 W only, whose flash has the room, and
 # with native programs: elsewhere it is off, whatever was asked.

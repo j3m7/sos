@@ -21,6 +21,8 @@ FAIL="18:1:28 9:*:5": the first call 18 answers -28, each call 9 -5; 1w is an op
 `do` among the keys runs the shell command $DO in <directory>; `card` puts another card in, with the same files.
 With LINES_RUN set, command lines that the program runs (SOS_CALL_RUN) are run by this PC's sh in <directory>, and each is said as it starts;
 `refused <why>` and `nomem` are answered as SOS answers a line that it can't run or has no memory for. A mark is needed as on a board.
+One whose output goes through (SOS_RUN_THROUGH) is run as it is; `asks <why>` and `stopped <command>` are in run_through(). IN_A_LINE: the
+program is in such a line itself. What it writes to the system's log is on stderr, behind `log: `.
 THEIRS="x y": root runs the program, and these files and directories in <directory> (`x`, `d/y`) are another user's, whatever OWNER says, as is each that $DO makes. At the end stderr says
 `theirs: ` and the paths of those that are then.
 IN: the directory the program says it starts in, if not /.
@@ -280,7 +282,7 @@ class Program:
         self.pause = None
         self.lines = "LINES_RUN" in os.environ       # the program's command lines are run, by this PC's sh
         self.may_run = struct.unpack_from("<I", image, image.index(b"\1\0\0\0SOS\0") + 16)[0] & 0x20000000 if b"\1\0\0\0SOS\0" in image else 0
-        self.line = None
+        self.line, self.stopped = None, False
         self.secrets = dict(w.split("=", 1) for w in os.environ.get("SECRETS", "").split())
 
     NAMED = {"backspace": 0x7f, "space": 32, "home": 0x104, "end": 0x105, "enter": 13, "tab": 9, "delete": 0x107, "up": 0x100, "down": 0x101, "right": 0x102, "left": 0x103, "pgup": 0x108, "pgdn": 0x109, "ctrl-c": 3, "ctrl-o": 15, "ctrl-q": 17, "ctrl-r": 18, "ctrl-s": 19,
@@ -402,6 +404,8 @@ class Program:
     def line_ready(self):
         if self.line["state"] != 1:
             return True
+        if self.line.get("through"):
+            return self.through_ready()
         p = self.line["of"]
         while select.select([p.stdout], [], [], 0)[0]:
             b = os.read(p.stdout.fileno(), 4096)
@@ -415,6 +419,27 @@ class Program:
                 return True
         return False
 
+    # Its output is the program's. "asks <why>": SOS ends it then; "stopped <command>": Ctrl-C comes when the command is done, and no
+    # other line runs after it.
+    def run_through(self, raw, line):
+        sys.stdout.flush()
+        self.line = {"state": 1, "flags": 0, "keep": 0, "text": b"", "why": "", "at": 0, "through": True}
+        for word, state, flags in ("refused ", 3, 4), ("asks ", 3, 0):
+            if line.startswith(word):
+                self.line.update(state=state, flags=flags, why=line.partition(" ")[2])
+                return 96
+        self.stopped = line.startswith(("stopped ", "leaves "))
+        self.line["cut"] = line.startswith("stopped ")
+        self.line["of"] = subprocess.Popen(["sh", "-c", raw.removeprefix(b"stopped ").removeprefix(b"leaves ")], cwd=self.root + os.environ.get("IN", ""), stdin=subprocess.DEVNULL, start_new_session=True)
+        return 96
+
+    def through_ready(self):
+        status = self.line["of"].poll()
+        if status is None:
+            return False
+        self.line.update(state=5 if self.line["cut"] else 2, flags=0 if self.line["cut"] else int(status != 0), why="stopped" if self.line["cut"] else "")
+        return True
+
     def end_line(self):
         if self.line and self.line["state"] == 1:
             os.killpg(self.line["of"].pid, signal.SIGKILL)
@@ -427,15 +452,20 @@ class Program:
                 return -14
             if not self.may_run:
                 return -13
-            if self.rows is None:
+            through = self.uc.mem_read(a[0] + 4, 4)[0] & 1 if a[1] >= 8 else 0
+            if through and self.stopped or not through and self.rows is None:
                 return -25
-            if self.line or self.piped:
+            if self.line or self.piped and not through or through and self.rows is not None:
                 return -16
+            if through and "IN_A_LINE" in os.environ:
+                return -1
             size, flags, keep, line = struct.unpack("<III260s", self.uc.mem_read(a[0], 272))
             line, _, rest = line.partition(b"\0")
-            if size != 272 or a[1] != 272 or flags or not 1 <= keep <= 16384 or len(line) > 256 or rest.strip(b"\0") or any(c < 32 for c in line):
+            if size != 272 or a[1] != 272 or flags & ~1 or keep > 16384 or bool(keep) == bool(flags) or flags and not line or len(line) > 256 or rest.strip(b"\0") or any(c < 32 for c in line):
                 return -22
             raw, line = line, line.decode(errors="replace")
+            if through:
+                return self.run_through(raw, line)
             print(f"(runs: {line}; keeps {keep})", flush=True)
             self.line = {"state": 1, "flags": 0, "keep": keep, "text": b"", "why": "", "at": 0}
             if line.startswith("refused ") or line == "nomem":
@@ -450,6 +480,8 @@ class Program:
             return self.put(a[1], struct.pack("<IHHI128s", 140, self.line["state"], self.line["flags"], len(self.line["text"]) if over else 0,
                                               self.line["why"].encode())) if a[2] >= 140 else -22
         if n == 2:
+            if self.line.get("through") and not over:
+                return -16
             self.end_line()
             return 0
         if not over:
@@ -960,6 +992,11 @@ class Program:
                 return -12
             self.asked += 1
             return self.opened(a[0])
+        if n == 53 and not os.environ.get("SOS_OLD"):
+            if not 1 <= a[1] <= 200:
+                return -22
+            print("log:", bytes(self.uc.mem_read(a[0], a[1])).decode(errors="replace"), file=sys.stderr, flush=True)
+            return 0
         if n == 52 and not os.environ.get("SOS_OLD"):       # for a key; FAIL=52:1:5 is a board whose check failed
             return put(a[0], os.urandom(min(a[1], 256)))
         if n == 49 and not os.environ.get("SOS_OLD"):       # its output is cut: said at the end

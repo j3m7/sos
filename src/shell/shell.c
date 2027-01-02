@@ -119,7 +119,6 @@
 #if SOS_HAVE_NATIVE
 #include "native/codecopy.h"
 #include "shell/progmem_cmd.h"
-#include "make/make_fs.h"
 #endif
 #include "files/sdcard.h"
 #include "fs/ext4_card.h"
@@ -515,7 +514,6 @@ static void cmd_help(shell_t *sh) {
 #endif
 #if SOS_HAVE_NATIVE
     shell_printf(sh, "native [-m <size>] <file> [<arg>...]  run a compiled program (on core 1)\n");
-    shell_printf(sh, "make [-n] [-B] [-f <file>] [<target>...]  run a Makefile's commands where files are out of date\n");
     shell_printf(sh, "secret add <name> <host>:<port>... | list | remove <name>  passwords that programs log in with\n");
 #endif
     shell_printf(sh, "ps                what runs on core 1, and whose it is\n");
@@ -3505,7 +3503,6 @@ static const shell_cmd_t *const command_tables[] = {commands, info_commands, con
                                                       wg_commands,
 #endif
 #if SOS_HAVE_NATIVE
-                                                      make_commands,
                                                       secret_commands,
 #endif
                                                       NULL};

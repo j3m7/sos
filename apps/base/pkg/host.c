@@ -8,6 +8,7 @@
 
 #include "pkg/host.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,7 +78,19 @@ fs_err_t files_make_dirs(const fs_cred_t *who, const char *path, bool self) {
 
 uint64_t fs_dir_size(const fs_dir_t *d) { (void)d; return 0; }      // for `du`, which walks with the same files/walk.c
 
-// --- memory, and the log no program writes to ---
+// --- the log: SOS writes the program's name before it and the user's behind it. An older SOS has no such call: no entry, then ---
+
+void shell_log_change(const shell_t *sh, const char *fmt, ...) {
+    (void)sh;
+    char text[SOS_LOG_TEXT + 1];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    sos(SOS_CALL_LOG, (uintptr_t)text, strlen(text), 0, 0);
+}
+
+// --- memory ---
 
 void *heap_realloc(heap_tag_t tag, void *p, size_t n) { (void)tag; return realloc(p, n); }
 void *heap_realloc_in(heap_tag_t tag, heap_class_t where, void *p, size_t n) { (void)tag, (void)where; return realloc(p, n); }

@@ -1707,6 +1707,9 @@ static bool place(shell_t *sh, job_t *j, uint32_t *wait) {
     SAY("installed ", c->pkg.name, " ", version(&c->pkg), " in ", j->area.top, "/apps");
     if (!j->area.pages && strstr(c->text, " man/"))
         SAY("its manual pages are left out: only the system has pages");
+    if (j->area.pages)
+        shell_log_change(sh, "installed %s %s (%s)", c->pkg.name, version(&c->pkg),
+                         c->verdict.is == PKGSIG_GOOD ? c->verdict.by : "not signed by a trusted key");
     j->changed++;
     j->out_at = 0;
     j->state = PROGRAMS;
@@ -1736,6 +1739,8 @@ static bool take_out(shell_t *sh, job_t *j) {
 static bool taken_out(shell_t *sh, job_t *j) {
     const char *name = j->arg[j->at++];
     SAY("removed ", name);
+    if (j->area.pages)
+        shell_log_change(sh, "removed %s", name);
     j->taking = false;
     j->state = TAKE_OUT;
     return true;
@@ -1769,6 +1774,8 @@ static bool recover(shell_t *sh, job_t *j, uint32_t *wait) {
         const char *name = j->put.name[0] ? j->put.name : "a package";
         const char *what = j->put.found ? "installing" : "removing";
         SAY("finished ", what, " ", name, ", which was cut short");
+        if (j->area.pages)
+            shell_log_change(sh, "finished %s %s, which was cut short", what, name);
     }
     if (j->state == CLEAN)
         return job_end(j);

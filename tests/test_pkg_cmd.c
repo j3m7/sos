@@ -30,7 +30,15 @@
 
 // --- the rest of the shell ------------------------------------------------------------------------
 
-void shell_log_change(const shell_t *s, const char *fmt, ...) { (void)s, (void)fmt; }      // files.c's; pkg has no log
+static char logged[1024];               // what pkg/host.c gives to SOS_CALL_LOG
+void shell_log_change(const shell_t *s, const char *fmt, ...) {
+    (void)s;
+    size_t n = strlen(logged);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(logged + n, sizeof(logged) - n, fmt, ap);
+    va_end(ap);
+}
 
 void shell_refuse_root(shell_t *s, const char *what) {
     shell_eprintf(s, "%s: needs root\n", what);
@@ -399,6 +407,7 @@ static void setup(void) {
     host_setup();
     serve_nothing();
     repository = REPOSITORY;
+    logged[0] = '\0';
     ask_fn = NULL;
     for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
         CHECK_EQ(fs_mkdir(&FS_SYSTEM, dirs[i]), FS_OK);
@@ -426,6 +435,7 @@ TEST(root_installs_for_everyone) {
     run("pkg install /p/foil-1.0.tgz");
     CHECK_EQ(failed_calls, 0);
     HAS("installed foil 1.0.0 in /var/apps");
+    CHECK(strstr(logged, "installed foil 1.0.0 (julio's)") != NULL);
     HAS("  foil (lua)\n");
     HAS("  foilold (sh)\n");
     CHECK(holds("/var/apps/foil/foil.lua", "return 1\n") && holds("/var/apps/foil/lib/old.lua", "old\n"));
@@ -548,6 +558,7 @@ TEST(a_user_installs_at_home) {
     run("pkg install /p/foil-1.0.tgz");
     CHECK_EQ(failed_calls, 0);
     HAS("installed foil 1.0.0 in /home/alice/apps");
+    CHECK(!logged[0]);                          // theirs alone
     HAS("its manual pages are left out");
     CHECK(holds("/home/alice/apps/foil/foil.lua", "return 1\n") && there("/home/alice/bin/foil"));
     CHECK(!there("/home/alice/man") && !there("/var/man/foil.txt") && !there("/var/apps/foil"));
@@ -626,7 +637,9 @@ TEST(needs_are_found_beside_it) {
     CHECK(there("/var/apps/tui"));
     run("pkg install -f /p/foil-0.9.tgz");
     HAS("geom needs foil >= 1.0.0, and it would be 0.9.0");
+    logged[0] = '\0';
     run("pkg remove tui geom");
+    CHECK(strstr(logged, "removed tui") && strstr(logged, "removed geom"));
     CHECK_EQ(failed_calls, 0);
     CHECK(!there("/var/apps/tui") && !there("/var/apps/geom") && !there("/var/bin/geom") && there("/var/apps/foil"));
     clean("/var");
@@ -1200,9 +1213,12 @@ TEST(a_removal_stopped_anywhere) {
         if (stopped && begun)
             HAS("not finished");
         cancel_after = 0;
+        logged[0] = '\0';
         run("pkg install /p/tui-1.tgz");        // another command, about another package
         CHECK_EQ(failed_calls, 0);
-        said += strstr(out, "finished removing foil, which was cut short") != NULL;
+        const bool finished = strstr(out, "finished removing foil, which was cut short") != NULL;
+        CHECK(finished == (strstr(logged, "finished removing foil, which was cut short") != NULL));
+        said += finished;
         as[foil_is_there()]++;
         CHECK(there("/var/apps/tui/tui.lua"));
         clean("/var");
@@ -2113,6 +2129,7 @@ TEST(keys) {
     run("pkg key add /p/k.pub");
     answer("yes");
     HAS("packages signed by someone can be installed");
+    CHECK(strstr(logged, " trusted: someone") != NULL);
     char both[300];
     snprintf(both, sizeof(both), "%s%s", pub_mine, pub_other);
     CHECK(holds(CARD_PKG_KEYS, both));
@@ -2153,11 +2170,13 @@ TEST(keys) {
     HAS("no trusted keys");
     // All of them or none, and nothing said to be removed, when the file can't be saved.
     fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));
+    CHECK(strstr(logged, "no longer trusted") != NULL);
+    logged[0] = '\0';
     fs_mem_fail(FS_MEM_RENAME, 1, FS_IO);
     run("pkg key remove julio's");
     fs_mem_fail(FS_MEM_RENAME, 0, FS_OK);
     CHECK(holds(CARD_PKG_KEYS, twice));
-    CHECK(strstr(out, "removed") == NULL);
+    CHECK(strstr(out, "removed") == NULL && strstr(logged, "no longer trusted") == NULL);
     // Spaces and line ends around a name aren't part of it.
     snprintf(twice, sizeof(twice), "%.*s  julio's \r\r\n", bare, pub_other);
     fs_mem_put(CARD_PKG_KEYS, twice, strlen(twice));

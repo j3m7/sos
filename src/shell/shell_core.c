@@ -628,7 +628,7 @@ static void term_out(shell_t *sh, const char *buf, size_t len) {
         route_out(sh, buf, len, false);
     else if (bg_holds(sh))          // a background job: kept until shown (jobs.md §3.3)
         bg_put(sh, buf, len);
-    else if (sh->program_line)      // the screen is its program's
+    else if (sh->program_screen)    // it is a program's, whose line this is
         program_says(sh, buf, len);
     else
         term_write(sh, buf, len);
@@ -816,7 +816,7 @@ void shell_ewrite(shell_t *sh, const char *buf, size_t len) {
         p->out(sh, buf, len);               // watch's line: part of its frame (capture_append())
     else if (holds_words(sh))
         hold_words(sh->job.chain, buf, len);
-    else if (sh->program_line && !bg_holds(sh))
+    else if (sh->program_screen && !bg_holds(sh))
         program_says(sh, buf, len);
     else if (sh->io->write_err && !bg_holds(sh))
         sh->io->write_err(sh->ctx, buf, (int)len);
@@ -2062,14 +2062,14 @@ shell_capture_t shell_capture_feed(shell_t *sh, bool cancel, char **text, size_t
 
 // Everything that a program's line does on its shell happens between these two.
 typedef struct {
-    bool line;
+    bool line, screen, through;
     char *says;
     size_t room;
 } program_line_t;
 
 static program_line_t program_line_begins(shell_t *sh, char *says, size_t room) {
-    const program_line_t was = {sh->program_line, sh->program_says, sh->program_room};
-    sh->program_line = true;
+    const program_line_t was = {sh->program_line, sh->program_screen, sh->program_through, sh->program_says, sh->program_room};
+    sh->program_line = sh->program_screen = true;
     sh->program_says = says;
     sh->program_room = room;
     return was;
@@ -2077,6 +2077,8 @@ static program_line_t program_line_begins(shell_t *sh, char *says, size_t room) 
 
 static void program_line_ends(shell_t *sh, program_line_t was) {
     sh->program_line = was.line;
+    sh->program_screen = was.screen;
+    sh->program_through = was.through;
     sh->program_says = was.says;
     sh->program_room = was.room;
 }
@@ -5359,8 +5361,14 @@ typedef struct list_job {
 } list_job_t;
 
 static list_job_t *list_jobs;
+static shell_through_t *throughs;
 
 const char *list_cwd_nth(unsigned i, const shell_t **sh) {
+    for (shell_through_t *t = throughs; t; t = t->next)
+        if (!i--) {
+            *sh = t->owner;
+            return t->cwd;
+        }
     for (list_job_t *j = list_jobs; j; j = j->next)
         if (!i--) {
             *sh = j->owner;
@@ -5528,6 +5536,67 @@ static void list_job_begin(shell_t *sh, const char *line, bool typed) {
 
 static void list_job_watched(shell_t *sh, void *line) {
     list_job_begin(sh, line, false);
+}
+
+// --- a program's line whose output goes through (shell.h) ------------------------------------------
+
+void shell_through_forget(shell_through_t *t) {
+    for (shell_through_t **p = &throughs; *p; p = &(*p)->next)
+        if (*p == t) {
+            *p = t->next;
+            return;
+        }
+}
+
+// What is said goes where the program's errors go, or, when a program with a screen is around it, into what that one keeps.
+static program_line_t through_enter(shell_t *sh, shell_through_t *t) {
+    const program_line_t was = {sh->program_line, sh->program_screen, sh->program_through, sh->program_says, sh->program_room};
+    sh->program_line = sh->program_through = true;
+    char tmp[SHELL_PATH_MAX];
+    memcpy(tmp, sh->cwd, sizeof(tmp));
+    memcpy(sh->cwd, t->cwd, sizeof(tmp));
+    memcpy(t->cwd, tmp, sizeof(tmp));
+    return was;
+}
+
+static void through_leave(shell_t *sh, shell_through_t *t, program_line_t was, shell_sub_result_t r) {
+    char tmp[SHELL_PATH_MAX];
+    memcpy(tmp, sh->cwd, sizeof(tmp));
+    memcpy(sh->cwd, t->cwd, sizeof(tmp));
+    memcpy(t->cwd, tmp, sizeof(tmp));
+    program_line_ends(sh, was);
+    if (r != SHELL_SUB_RUNS)
+        shell_through_forget(t);
+}
+
+bool shell_through_start(shell_t *sh, shell_through_t *t, const char *line, const char *cwd, shell_sub_result_t *r, const char **why) {
+    static char no[128];
+    const unsigned depth = shell_sub_depth(sh);
+    *why = sh->program_through ? "a line that a program runs can't have a program run another"
+         : depth >= SCRIPT_DEPTH_MAX ? "too many scripts running scripts"
+         : strlen(cwd) >= sizeof(t->cwd) ? "path too long" : NULL;
+    if (*why)
+        return false;
+    memset(t, 0, sizeof(*t));
+    t->owner = sh;
+    t->next = throughs;
+    memcpy(t->cwd, cwd, strlen(cwd) + 1);
+    t->sub.depth = depth + 1;
+    t->sub.last = SHELL_OK;                     // $?: nothing ran before it
+    t->sub.goes_on = true;                      // as sh -c has it: only the last part's failure is the line's
+    throughs = t;
+    const program_line_t was = through_enter(sh, t);
+    *why = shell_sub_check(sh, line, false, no, sizeof(no));
+    *r = *why ? SHELL_SUB_FAILED : shell_sub_start(sh, &t->sub, line);
+    through_leave(sh, t, was, *r);
+    return !*why;
+}
+
+shell_sub_result_t shell_through_step(shell_t *sh, shell_through_t *t, bool cancel) {
+    const program_line_t was = through_enter(sh, t);
+    const shell_sub_result_t r = shell_sub_step(sh, &t->sub, cancel);
+    through_leave(sh, t, was, r);
+    return r;
 }
 
 // Why `a && b &` can't run (`line`, with its `&`), or NULL. `sudo`: it stands before the line, and the password
