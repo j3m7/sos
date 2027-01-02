@@ -871,7 +871,6 @@ The limits `mem limit` sets, each between a floor and a ceiling:
 | `tar` | 4096 paths (16384 on the Plus 2 W) | 512 to 65536, in 512s | nothing any more: `tar` is a program with memory of its own |
 | `gzip-window` | 4096 bytes | 512 to 32768, a power of two | deflate's window (windowBits 9 to 15) for `gzip` |
 | `gzip-mem` | 6 | 1 to 9 | deflate's memLevel; the encoder takes 2^(windowBits+2) + 2^(memLevel+9) + 8 KB, which `gzip` checks before it starts |
-| `edit` | 131072 bytes | 16 KB to 2 MB | nothing any more: `edit` is a program with memory of its own |
 
 `mem` adds a `limit:` line for each limit that isn't at its default (`limit: lua 524288 bytes
 (test; default 131072)`), so a measurement's output records the limits it ran under. Raising a

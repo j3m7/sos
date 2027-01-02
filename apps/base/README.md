@@ -29,7 +29,7 @@ The pager is libscreen's (`src/edit/pager.c`); its keys are in `man less`.
 
 `man edit` has its keys. It saves in steps: the text goes to `<file>.~save`, is
 named `<file>.~edit` once it is whole and on the card, and then replaces the file. So whenever the power goes, the last text saved is whole under one name or another,
-and the next start opens it or, if it is in a `.~save`, names it. What differs from the `edit` that was in the firmware:
+and the next start opens it or, if it is in a `.~save`, names it. Besides:
 
 - **It needs an SOS whose `SOS_CALL_UNLINK_IF` takes size and date** (2 January 2027 or newer). On an older one it says `this SOS is too old for it` before the screen
   opens, and no text is written that can't be saved.
