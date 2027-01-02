@@ -1,6 +1,6 @@
 # Tab after a program's name: design note
 
-Status (2027-01-01): **the shell's side is written; packages can't bring the file yet (§6).** Ticket #2253.
+Status (2027-01-01): **written** (#2253); no board has run it yet.
 
 ## 1. The problem
 
@@ -67,8 +67,8 @@ newer file does no harm on an older SOS.
 
 ## 6. In packages
 
-Not written yet: `tab/<program>` in a package goes to `/var/tab`, or to `~/tab` for a user's install ([packages.md](packages.md)).
-Until then the files are copied by hand.
+An app's directory `tab/` has a file for each of its programs that wants one. It is packed without a line in `PKG.in`, as `tab/<program>`, and
+goes to `/var/tab`, or to `~/tab` in a user's install ([packages.md](packages.md) §4). `mail`, `irc`, `http`, `man` and `pkg` have one.
 
 ## 7. Where the code is
 

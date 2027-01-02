@@ -1,0 +1,2 @@
+# man: what Tab offers (docs/design/program-tab.md)
+: {/sys/man/*.txt} {/var/man/*.txt}

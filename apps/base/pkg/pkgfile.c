@@ -188,6 +188,8 @@ static const char *path_why(const char *path, const char *name) {
         return library_ok(path + 4) ? NULL : "not a shared library's name";
     if (!strncmp(path, "bin/", 4))
         return byname_name_ok(path + 4) ? NULL : "not a name that can be typed";
+    if (!strncmp(path, "tab/", 4))          // what Tab offers after that program's name
+        return byname_name_ok(path + 4) ? NULL : "not a name that can be typed";
     if (!strncmp(path, "include/", 8))
         return header_ok(path + 8) ? NULL : "not a header's name";
     if (!strncmp(path, "man/", 4)) {

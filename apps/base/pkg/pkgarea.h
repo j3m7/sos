@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Julio Martinez
 //
 // Where packages are installed (docs/design/packages.md §4), and the step that puts one in place (§5). An area is
-// the system's (/var/apps, /var/bin, /var/man, /var/lib, /var/include) or a user's (~/apps, ~/bin). Through the file layer as whoever
-// runs the command: tests/test_pkg_cmd.c, on the card in memory and over ext4, with a cut at every change.
+// the system's (/var/apps, /var/bin, /var/tab, /var/man, /var/lib, /var/include) or a user's (~/apps, ~/bin, ~/tab). Through the
+// file layer as whoever runs the command: tests/test_pkg_cmd.c, on the card in memory and over ext4, with a cut at every change.
 //
 // The working directories, in the area's `apps`, private to the installer:
 //   .new     the package being unpacked, laid out as its archive. Never whole: thrown away.
@@ -27,7 +27,7 @@
 
 typedef struct {
     const fs_cred_t *who;
-    char top[48];                   // "/var" or "/home/<name>": apps/, bin/, man/, lib/ and include/ are in it
+    char top[48];                   // "/var" or "/home/<name>": apps/, bin/, tab/, man/, lib/ and include/ are in it
     bool pages;                     // manual pages, libraries and headers are installed: the system's area alone
 } pkgarea_t;
 
@@ -39,7 +39,7 @@ const char *pkgarea_path(const pkgarea_t *a, char out[PKGAREA_PATH], const char 
 
 // Whether the file at `path`, listed in a PKG, goes into this area: all but pages, libraries and headers in a user's.
 bool pkgarea_takes(const pkgarea_t *a, const char *path);
-static inline bool pkg_path_outside(const char *path) {     // a launcher, a page, a library or a header: not below apps/
+static inline bool pkg_path_outside(const char *path) {     // a launcher, a file for Tab, a page, a library or a header: not below apps/
     return path[0] != 'a';
 }
 

@@ -399,8 +399,8 @@ pkg update
 pkg remove web
 ```
 
-- **Root's packages are everybody's** (`/var/apps`, `/var/bin`, pages in `/var/man`); a user's are their own
-  (`~/apps`, `~/bin`). Only root changes the system's.
+- **Root's packages are everybody's** (`/var/apps`, `/var/bin`, `/var/tab`, pages in `/var/man`); a user's are their own
+  (`~/apps`, `~/bin`, `~/tab`). Only root changes the system's.
 - **Nobody is trusted at first.** Root adds the public key of whoever signs, once: `pkg key add <file>`.
   `--unsigned` takes an archive named on the line without one, never what it needs or a download.
 - **Checked first, then installed.** Every reason against it is said, and nothing has changed. After a power

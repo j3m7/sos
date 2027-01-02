@@ -1,0 +1,8 @@
+# mail: what Tab offers (docs/design/program-tab.md)
+: read add check accounts remove sync drafts send
+read: {/var/mail/%uid/_accounts/*}
+check: {/var/mail/%uid/_accounts/*}
+remove: {/var/mail/%uid/_accounts/*}
+sync: {/var/mail/%uid/_accounts/*}
+drafts: {/var/mail/%uid/_accounts/*}
+send: {/var/mail/%uid/_accounts/*}

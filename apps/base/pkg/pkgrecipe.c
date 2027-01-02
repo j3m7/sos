@@ -195,7 +195,7 @@ pkgrecipe_take_t pkgrecipe_takes(pkgrecipe_t *r, const char *rel) {
         }
     if (listed)
         return not ? RECIPE_LEFT : RECIPE_APP;
-    return below(rel, "bin/") || below(rel, "man/") || a_header(rel) ? RECIPE_PLACE : RECIPE_LEFT;
+    return below(rel, "bin/") || below(rel, "tab/") || below(rel, "man/") || a_header(rel) ? RECIPE_PLACE : RECIPE_LEFT;
 }
 
 bool pkgrecipe_unmet(const pkgrecipe_t *r, char *out) {

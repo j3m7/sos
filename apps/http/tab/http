@@ -1,0 +1,5 @@
+# http: what Tab offers (docs/design/program-tab.md)
+: get head post
+get: https://+
+head: https://+
+post: https://+

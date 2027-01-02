@@ -6,7 +6,8 @@
     apps/pack.py [--key <file>] [--out <directory>] [<app>...]
 
 Each app's PKG.in says what its package is. The first lines are PKG's own (name, version, about, needs, board); then
-    files: <pattern>...       of the app's directory, into apps/<name>/; its bin/, man/ and include/ go to bin/, man/ and include/
+    files: <pattern>...       of the app's directory, into apps/<name>/; its bin/, tab/, man/ and include/ go there too,
+                              as they are (tab/<program>: what Tab offers after that program's name)
     not: <pattern>...         left out: what is for a workstation only
     bin: <name> <file>        a program built before (sdk/README.md), from the repository's top; or up to five: bin: <name> <file> <name> <file> ...
     lib: <name> <file>        a shared library built before, for /var/lib (shared-code.md §11), and with a second pair what -l reads for
@@ -211,7 +212,7 @@ def own_files(app, r):
         if any(fnmatch.fnmatchcase(rel, p) and p.count("/") == rel.count("/") for p in r.get("files", "").split()):
             if rel not in left_out:
                 got[f"apps/{app}/{rel}"] = read(full)
-        elif len(parts) == 2 and parts[0] in ("bin", "man") or len(parts) > 1 and parts[0] == "include" and not any(x.startswith(".") for x in parts):
+        elif len(parts) == 2 and parts[0] in ("bin", "tab", "man") or len(parts) > 1 and parts[0] == "include" and not any(x.startswith(".") for x in parts):
             got[rel] = read(full)
     return got
 
@@ -274,6 +275,8 @@ def contents(app, r):
     for path in got:
         if len(path.encode()) > 200 or path.startswith("bin/") and not re.fullmatch(r"bin/[A-Za-z0-9_][\w.-]{0,31}", path, re.A):
             raise Bad(f"{app}: {path}: too long, or not a name that can be typed")
+        if path.startswith("tab/") and f"bin/{path[4:]}" not in got:
+            raise Bad(f"{app}: {path}: the package has no program of that name")
         if path.startswith("include/") and not re.fullmatch(r"include(/[A-Za-z0-9_][A-Za-z0-9_.+-]*)+", path, re.A):
             raise Bad(f"{app}: {path}: not a header's name")
         if path.startswith("lib/") and not (re.fullmatch(r"lib/[a-z][a-z0-9_-]*\.so(\.[1-9][0-9]*)?", path, re.A) and len(path) <= 4 + 31):

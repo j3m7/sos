@@ -135,6 +135,20 @@ for bad in 'base made/base base.static' 'base made/base base made/base' 'a made/
 done
 cp "$d/base.in" "$top/apps/base/PKG.in"
 
+# What Tab offers after a program's name, for a program that the package has.
+mkdir "$top/apps/base/tab"
+echo ': get' > "$top/apps/base/tab/base"
+sed -i 's/^version: .*/version: 1.2.1/' "$top/apps/base/PKG.in"
+git -C "$top" add apps
+small base > /dev/null
+[[ $(tar tzf "$d/small/base-1.2.1.tgz" | xargs) == 'apps/base/PKG bin/base tab/base' ]]
+mv "$top/apps/base/tab/base" "$top/apps/base/tab/bass"
+git -C "$top" add apps
+refused 'no program of that name' base
+rm -r "$top/apps/base/tab"
+git -C "$top" add apps
+cp "$d/base.in" "$top/apps/base/PKG.in"
+
 mkdir "$top"/apps/{libbase,libnone}
 echo 'code' > "$top/made/libbase.so.1"
 printf '%s\n' 'name: libbase' 'version: 1.0.0' 'lib: libbase.so.1 made/libbase.so.1' > "$top/apps/libbase/PKG.in"

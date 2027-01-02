@@ -1440,10 +1440,39 @@ TEST(a_library_is_roots) {
     clean("/var");
 }
 
+// --- files for Tab ------------------------------------------------------------------------------------
+
+// What Tab offers after a program's name (program-tab.md): beside the program, in the system's area and in a home.
+TEST(files_for_tab) {
+    static const entry_t one[] = {{"bin/plot", "echo 1\n"}, {"tab/plot", ": a\n"}, {0}};
+    static const entry_t two[] = {{"bin/plot", "echo 2\n"}, {0}}, thief[] = {{"bin/draw", "echo\n"}, {"tab/plot", ": b\n"}, {0}};
+    setup();
+    pack_to("/p/plot-1.tgz", "plot", "1", "", one, &key_mine);
+    pack_to("/p/plot-2.tgz", "plot", "2", "", two, &key_mine);
+    pack_to("/p/thief-1.tgz", "thief", "1", "", thief, &key_mine);
+    as_alice();
+    run("pkg install /p/plot-1.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/home/alice/tab/plot", ": a\n") && !there("/var/tab") && mode_of("/home/alice/tab/plot", ALICE) == 0644);
+    clean("/home/alice");
+    run("pkg remove plot");
+    CHECK(failed_calls == 0 && !there("/home/alice/tab/plot"));
+    sh.login_uid = SHELL_UID_ROOT;
+    run("pkg install /p/plot-1.tgz");
+    CHECK_EQ(failed_calls, 0);
+    CHECK(holds("/var/tab/plot", ": a\n") && mode_of("/var/tab/plot", 0) == 0644 && mode_of("/var/tab", 0) == 0755);
+    run("pkg install -f /p/thief-1.tgz");
+    HAS("thief: tab/plot is plot's\n");
+    CHECK(failed_calls == 1 && holds("/var/tab/plot", ": a\n"));
+    run("pkg install /p/plot-2.tgz");                   // one that has none any more
+    CHECK(failed_calls == 0 && there("/var/bin/plot") && !there("/var/tab/plot"));
+    clean("/var");
+}
+
 // --- headers -----------------------------------------------------------------------------------------
 
-static const entry_t stb1[] = {{"apps/stb/LICENSE", "free\n"}, {"include/old/deep/a.h", "1\n"}, {"include/stb.h", "1\n"}, {"include/sys/stb.h", "1\n"}, {0}};
-static const entry_t stb2[] = {{"apps/stb/LICENSE", "free\n"}, {"include/new/b.h", "2\n"}, {"include/stb.h", "2\n"}, {"include/sys/stb.h", "2\n"}, {0}};
+static const entry_t stb1[] = {{"apps/stb/LICENSE", "free\n"}, {"include/old/deep/a.h", "1\n"}, {"include/stb.h", "1\n"}, {"include/sys/stb.h", "1\n"}, {"tab/stb", "1\n"}, {"tab/stbold", "1\n"}, {0}};
+static const entry_t stb2[] = {{"apps/stb/LICENSE", "free\n"}, {"include/new/b.h", "2\n"}, {"include/stb.h", "2\n"}, {"include/sys/stb.h", "2\n"}, {"tab/stb", "2\n"}, {"tab/stbnew", "2\n"}, {0}};
 
 // Any package may bring headers, and root alone installs it.
 TEST(headers) {
@@ -1501,6 +1530,8 @@ static void stb_is(unsigned version) {          // 0: none
     CHECK(there("/var/include/old") == (version == 1) && there("/var/include/new") == (version == 2));
     CHECK(!version || (holds("/var/include/stb.h", version == 1 ? "1\n" : "2\n") && holds("/var/include/sys/stb.h", version == 1 ? "1\n" : "2\n")));
     CHECK(version != 1 || holds("/var/include/old/deep/a.h", "1\n"));
+    CHECK(there("/var/tab/stb") == (version != 0) && (!version || holds("/var/tab/stb", version == 1 ? "1\n" : "2\n")));
+    CHECK(there("/var/tab/stbold") == (version == 1) && there("/var/tab/stbnew") == (version == 2));
 }
 
 // An update, a removal and a first install, each stopped after every piece of work: the next run leaves one version's headers or the other's.
@@ -2831,7 +2862,7 @@ TEST(the_apps_packed_here) {
     CHECK_EQ(apps, listed);
 }
 
-TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_by_hand); RUN(libraries_are_needed); RUN(headers); RUN(headers_stopped_anywhere); RUN(a_header_that_is_being_read); RUN(base_stays_without_f); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
+TEST_MAIN(RUN(packed_and_installed); RUN(not_packed_and_why); RUN(a_program_in_c_is_packed); RUN(built_by_hand); RUN(libraries_are_needed); RUN(files_for_tab); RUN(headers); RUN(headers_stopped_anywhere); RUN(a_header_that_is_being_read); RUN(base_stays_without_f); RUN(packing_stopped_anywhere); RUN(packing_leaves_another_file_in_the_temporarys_place);
           RUN(packing_with_an_error); RUN(signed_here); RUN(not_signed_and_why);
           RUN(a_key_stopped_anywhere); RUN(a_key_with_an_error); RUN(signing_stopped_anywhere); RUN(signed_for_a_pc); RUN(the_apps_packed_here);
           RUN(root_installs_for_everyone); RUN(in_lua_is_said); RUN(one_at_a_time); RUN(a_user_installs_at_home); RUN(an_update_keeps_a_program_closed); RUN(a_program_stays_closed_over_an_unfinished_update); RUN(an_update_takes_the_old_files_away);

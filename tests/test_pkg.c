@@ -134,6 +134,10 @@ TEST(files_refused) {
     WHY(L("libc", "lib/abcdefghijklmnopqrstuvwxyzab.so"), "");
     WHY(L("libc", "lib/abcdefghijklmnopqrstuvwxyzabc.so"), "not a shared library's name");
     WHY(L("libc", "lib/.so"), "not a shared library's name");
+    WHY(F("tab/foil"), "");
+    WHY(F("tab/.foil"), "not a name that can be typed");
+    WHY(F("tab/a/b"), "not a name that can be typed");
+    WHY(F("tab/foil\nfile: " H0 " tab/a b"), "not a name that can be typed");
     WHY(F("include/foil.h"), "");
     WHY(F("include/sys/a+b-c_1.H"), "");
     WHY(F("include/"), "unsafe path");
@@ -434,6 +438,9 @@ TEST(a_recipe) {
     CHECK_EQ(pkgrecipe_takes(&recipe, "bin/.swp"), RECIPE_LEFT);
     CHECK_EQ(pkgrecipe_takes(&recipe, "bin/sub/foil"), RECIPE_LEFT);
     CHECK_EQ(pkgrecipe_takes(&recipe, "man/foil.txt"), RECIPE_PLACE);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "tab/foil"), RECIPE_PLACE);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "tab/.swp"), RECIPE_LEFT);
+    CHECK_EQ(pkgrecipe_takes(&recipe, "tab/sub/foil"), RECIPE_LEFT);
     CHECK_EQ(pkgrecipe_takes(&recipe, "include/foil.h"), RECIPE_PLACE);
     CHECK_EQ(pkgrecipe_takes(&recipe, "include/foil/more.h"), RECIPE_PLACE);
     CHECK_EQ(pkgrecipe_takes(&recipe, "include/foil/.swp"), RECIPE_LEFT);
