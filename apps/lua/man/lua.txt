@@ -46,7 +46,7 @@ DESCRIPTION
     directory, as /tmp, may be open to all. That goes for
 
         the script file: else nothing runs, not even -e, and the message
-        says what to do first
+        says what to do first: chown and chmod, or a copy in /root
         every module of require and of -l: for another one require says
         "root's scripts don't load it"
 
@@ -82,9 +82,10 @@ DESCRIPTION
         -heap-size=<bytes>)
 
     For who may not use 'native' it ends in "(root can give it more: native
-    -m <n>K)". The script doesn't see it. Lua collects its garbage and often
-    goes on when it is refused memory, so the error may have another reason:
-    what lua itself says comes first.
+    -m <n>K)". If no program can have so much, it ends in "asked for more
+    than a program can have". The script doesn't see it. Lua
+    collects its garbage and often goes on when it is refused memory, so the
+    error may have another reason: what lua itself says comes first.
 
   Limits
     Functions that Lua calls through C (from string.gsub, table.sort, pcall,

@@ -21,7 +21,7 @@ shows the firmware's as long as that is in `/sys/man`; on a board the program's 
 ## What differs from Lua elsewhere
 
 - **Calls through C nest 60 deep,** not 200: a function called by `string.gsub`, `table.sort`, `pcall`, a metamethod, a coroutine in a coroutine.
-  Further in, it is Lua's own error, `C stack overflow`. The same count limits how deep a source text nests: 55 brackets or tables, 28 functions,
+  Further in, it is Lua's own error, `C stack overflow`. The same count limits how deep a source text nests: 55 brackets, 56 tables, 28 functions,
   56 operands in a row of `..`. Calls from Lua to Lua don't count.
 - **Memory is 1 MB** (below). Endless recursion ends with `not enough memory`, as Lua's own limit would be at 16 MB.
 - **`os.execute()`** says that there is no shell: `false`; with a command `nil`, `Function not implemented`, 38. **`io.popen`** isn't supported.
@@ -73,7 +73,7 @@ It holds for
   lua: cannot read 'app/main.lua': it isn't root's, or group or others can write it: root's lua doesn't run it. First 'chown root' and 'chmod go-w' it
   ```
 
-  If a directory is the reason, it says to copy the script to `/root`. What is piped in is no file and isn't looked at;
+  If a directory is the reason, or one more, it says to copy the script to `/root`: the copy is root's, and only root can write it. What is piped in is no file and isn't looked at;
 - **every module of `require`, and so of `-l`.** The script ends, or `pcall` gets:
 
   ```
@@ -85,7 +85,12 @@ names there only files that are root's. Whether a file is marked to run (`chmod 
 
 The program has no call that says who runs it. It goes by `$USER`, which SOS sets and nobody else can: who isn't another user by name counts as root. That
 a card isn't adopted shows only in that root has no `$HOME`. Then it runs no script file and loads no module at all; also where merely `/root` is missing or isn't root's,
-which is stricter than the firmware's Lua. `$HOME` is set once, at the start: a card that is put in or adopted while the script runs changes nothing for it.
+which is stricter than the firmware's Lua.
+
+A file is looked at before it is opened, the script before `LUA_INIT`, `-e` and `-l` run. What is root's alone by then only root can change, with two exceptions:
+
+- another card that is put in between. `$HOME` is set once, at the start, so the program doesn't notice whether that card is adopted;
+- who opened the file for writing before root's `chmod` and still has it open. Until that is closed SOS doesn't open it for `lua`.
 
 A file whose whole path is longer than 255 bytes can't be looked at, so root's `lua` refuses it. The script itself can undo the rule for modules, as it can
 change `package.searchers`; nobody else can.
@@ -93,7 +98,7 @@ change `package.searchers`; nobody else can.
 ## Memory
 
 A script has 1 MB; an empty one uses 17 KB. The rest of what a run takes is the stack (256 KB) and 14 KB of variables,
-the C library's among them. The code, 241 KB, is there once for all that run, in PSRAM or in flash (`man progmem`). By these figures four fit at once, which is the most that SOS runs.
+the C library's among them. The code, 238 KB, is there once for all that run, in PSRAM or in flash (`man progmem`). By these figures four fit at once, which is the most that SOS runs.
 
 More: `native -m 4M /var/bin/lua big.lua`, 8 MB at most, stack included. That needs the right to start any program (`man native`).
 
@@ -104,7 +109,8 @@ When a script fails that was refused memory, SOS adds a line of its own, with th
 native: /var/bin/lua: was refused memory: it has <n> KB and asked for <n> KB (native -m <n>K gives it more, or cc -heap-size=<bytes>)
 ```
 
-Who may not use `native -m` reads `(root can give it more: native -m <n>K)`. The script doesn't see that line. None comes if it ends well. Lua collects its garbage when it is
+Who may not use `native -m` reads `(root can give it more: native -m <n>K)`. The script doesn't see that line. For more than any program can have the line ends after
+`asked for more than a program can have`, without a number or advice. None comes if the script ends well. Lua collects its garbage when it is
 refused memory and often goes on, so the line can also follow an error that has another reason: what `lua` itself says comes first.
 
 **Why 1 MB.** The most heap in use, in the emulator, and whether a smaller one is enough:
