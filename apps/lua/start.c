@@ -101,11 +101,13 @@ static void check_script(lua_State *L, const char *file) {
     struct stat st;
     if (stat(file, &st))                // at once, in Lua's words: nobody puts one there while -e runs
         luaL_error(L, "cannot open %s: %s", file, strerror(errno));
+    if (S_ISDIR(st.st_mode))            // no script: and nobody is told to change whose /tmp is
+        luaL_error(L, "cannot open %s: %s", file, strerror(EISDIR));
     const char *why = others_change(file);
     if (!why)
         return;
     char path[PATH_MAX];
-    const char *first = ". First copy it to /root";     // a directory is the reason, or one more. The copy is root's, and only root can write it
+    const char *first = ". First copy it to /root";     // a directory is the reason, or one more. A new file there is root's, and only root can write it
     if (why == no_card || why == unseen)
         first = "";
     else if (why == the_file && realpath(file, path) && !others_change_above(path))

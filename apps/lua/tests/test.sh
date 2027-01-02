@@ -116,6 +116,9 @@ echo 'print("ran")' > "$work/script_long/$long"
 run script_long 1 -e 'print("-e ran")' "$long"
 run script_empty 1 -e 'print("-e ran")' ''
 run script_none 1 -e 'print("-e ran")' none.lua
+mkdir -p "$work/script_folder/open"
+chmod 1777 "$work/script_folder/open"               # as /tmp: a directory is no script, whoever can write there
+run script_folder 1 -e 'print("-e ran")' open
 input='print("piped")' run root_stdin 0 -
 chmod 666 "$work/script_module/app/one.lua"
 run script_module 1 -l app/one app/main.lua
@@ -174,6 +177,7 @@ has script_long "it can't be looked at: root's lua doesn't run it"; out script_l
 has script_empty 'lua: cannot open : No such file'; out script_empty ''
 has script_dash "cannot read '-': it isn't root's, or group or others can write it: root's lua doesn't run it"; out script_dash ''
 has script_none 'lua: cannot open none.lua: No such file'; out script_none ''
+has script_folder 'lua: cannot open open: Is a directory'; out script_folder ''
 out root_stdin 'piped\n'
 refused script_module ./app/one.lua "isn't root's, or group or others can write it"; out script_module ''
 refused root_card /var/lua/lib/three.lua "is on a card that isn't adopted, or root has no /root"

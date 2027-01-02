@@ -73,7 +73,7 @@ It holds for
   lua: cannot read 'app/main.lua': it isn't root's, or group or others can write it: root's lua doesn't run it. First 'chown root' and 'chmod go-w' it
   ```
 
-  If a directory is the reason, or one more, it says to copy the script to `/root`: the copy is root's, and only root can write it. What is piped in is no file and isn't looked at;
+  If a directory is the reason, or one more, it says to copy the script to `/root`: a new file there is root's, and only root can write it. What is piped in is no file and isn't looked at;
 - **every module of `require`, and so of `-l`.** The script ends, or `pcall` gets:
 
   ```
