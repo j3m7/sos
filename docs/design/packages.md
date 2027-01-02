@@ -39,6 +39,8 @@ apps/foil/foil.lua     the app and its modules
 bin/foil               its launchers
 man/foil.txt           its manual pages (system installs only: man reads /var/man)
 lib/libfoil.so.1       a shared library for native programs (§4; only root installs such a package)
+lib/libfoil.so         what the compiler reads for -lfoil
+include/foil.h         headers, in directories or not (§4; only root installs such a package)
 ```
 
 So `tar tf` shows what a package holds, and any tar makes one. `PKG` is text, a key a line:
@@ -58,7 +60,7 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 - **`needs`:** up to 8 names, each with `>= <version>` or without.
 - **`board: psram`:** for a board with PSRAM. `pkg` runs on no other.
 - **`file`:** every other file but `PKG.sig`, with its SHA-256, sorted by path as bytes. A path is
-  `apps/<name>/...`, `bin/<name to type>`, `man/<topic>.txt` or `lib/<name>.so.<number>`; nothing else can be listed.
+  `apps/<name>/...`, `bin/<name to type>`, `man/<topic>.txt`, `lib/<name>.so.<number>`, `lib/<name>.so` or `include/...`; nothing else can be listed.
 - **The archive must match the list.** An entry that isn't listed, a link, a file whose hash differs or
   a listed file that is missing refuses the whole package.
 - An unknown key is refused, so an older SOS doesn't half understand a newer package.
@@ -66,10 +68,10 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
 
 ## 4. Where it goes
 
-| Shell | Apps | Launchers | Pages | Shared libraries |
-|---|---|---|---|---|
-| root | `/var/apps/<name>` | `/var/bin` | `/var/man` | `/var/lib` |
-| a user | `~/apps/<name>` | `~/bin` | none, said once | refused: only root installs them |
+| Shell | Apps | Launchers | Pages | Shared libraries | Headers |
+|---|---|---|---|---|---|
+| root | `/var/apps/<name>` | `/var/bin` | `/var/man` | `/var/lib` | `/var/include` |
+| a user | `~/apps/<name>` | `~/bin` | none, said once | refused: only root installs them | refused: the same |
 
 - **Only root installs, updates or removes a system package.** The file layer enforces it as well:
   those directories are root's, 0755.
@@ -91,6 +93,9 @@ file: 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752 bin/foil
     the step after which an install or a removal has to be finished, for launchers and pages too: a file that stays in use costs this one run, and nothing is
     changed. Only a file that is opened after that can leave something for the next run to finish. An ordinary user's reader never holds root up: it loses the file,
     also when the run is then given up for another one.
+- **Any package may bring headers** (the user, 2027-01-01), not only a library's. They are for everybody, in `/var/include`, where `cc` looks, so root
+  installs such a package. The file list says that it is one; a user's install is refused before anything is changed. No two packages have the same header, or
+  one a file where the other has a directory. Directories there belong to no package: they are made with a header, and go when the last file in them goes.
 - **`apps/<name>/PKG` is the record.** The installed packages are the directories in `apps` that have
   one; there is no database to disagree with the card.
 - **Modes are `pkg`'s, not the archive's:** directories and launchers 0755, files 0644, owned by
@@ -104,7 +109,7 @@ pkg install [-f] <name>...       download and install or update, with what it ne
 pkg install [-f] [--unsigned] <archive>...    the same from the card (a word with a / or .tgz)
 pkg update [<name>...]           what the repository has newer; no name: everything in this area
 pkg available [<text>]           what the repository has
-pkg remove <name>...
+pkg remove [-f] <name>...        -f: also base, which has pkg itself
 pkg list                         this shell's area, then the system's
 pkg info <name>|<archive>        PKG, who signed it, and for an archive what is missing
 pkg key                          the trusted keys: name and fingerprint
@@ -131,7 +136,7 @@ pkg build [-f] [-s <key>] [<directory>]  the same for an app with nothing to com
    files itself, not `files/extract.h`: only names in the list are ever made. When it is whole and on the card,
    `.new` is renamed `.ready`: from then on the install is finished, not undone.
 3. **Put in place** by renames: the old `apps/<name>` to `apps/.old`, the new one in, then shared libraries,
-   the pages and the launchers. What the old version had and the new one hasn't goes too. Delete `.old`.
+   the headers, the pages and the launchers. What the old version had and the new one hasn't goes too. Delete `.old`.
 
 - An error or Ctrl-C before step 3 leaves what was installed as it was.
 - A power cut in step 3 can leave the app missing or the launchers old. The next `pkg` command that
@@ -196,6 +201,9 @@ stays.
 ## 8. What it doesn't do
 
 - **No signed index, no key expiry, no revocation list:** removing a key is by hand.
+- **`build-needs`** in `PKG.in` says what a build needs, as OpenBSD's ports have it: `pkg build` looks for it, and for the libraries in `needs`, as those bring
+  the headers. It isn't in `PKG`: who installs the package needs none of it. What a program really uses is compared with `needs` when it is packed, here and
+  by `pack.py`: a library that it names and `needs` doesn't is refused.
 - **No upper version limits, alternatives, or removal of unused packages.**
 - **`pkg pack` makes a package on the board** from an app's `PKG.in`, with the same `PKG` as `apps/pack.py`; signed with `-s`.
   Source packages, and the index of a repository, are `pack.py`'s alone. The package `cc` itself can be made on a

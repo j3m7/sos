@@ -7,6 +7,8 @@
 pkg install libc
 ```
 
+The headers come with it, in `/var/include`, so they are always those of the library that is installed.
+
 A program that needs it says so when it is missing. `pkg remove libc` is refused while an installed package needs it.
 
 **What it offers** is the list [`sdk/libc/offers.txt`](../../sdk/libc/offers.txt), with the version each name came with. A new name raises

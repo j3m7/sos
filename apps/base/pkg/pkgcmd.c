@@ -1866,7 +1866,7 @@ static void usage(shell_t *sh) {
                       "       pkg install [-f] [--unsigned] <archive>...\n"
                       "       pkg update [<name>...]\n");
     shell_eprintf(sh, "       pkg available [<text>]\n"
-                      "       pkg remove <name>...\n"
+                      "       pkg remove [-f] <name>...\n"
                       "       pkg list\n"
                       "       pkg info <name>|<archive>\n");
     shell_eprintf(sh, "       pkg key [add <file> | remove <name> | new <file> [<name>]]\n"

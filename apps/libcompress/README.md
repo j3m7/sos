@@ -7,7 +7,7 @@ installs it, for everyone:
 pkg install libcompress
 ```
 
-A program that needs it says so when it is missing. `cc` makes one with zlib's usual name, and zlib's usual header (`man cc`):
+A program that needs it says so when it is missing. `cc` makes one with zlib's usual name, and zlib's usual header, both from this package (`man cc`):
 
 ```
 cc pack.c -o pack -lz

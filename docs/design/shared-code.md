@@ -455,10 +455,10 @@ firmware has, unchanged.
 
 - **One library for all kinds,** as a program can have only four. Others come with new versions, and none goes away.
 - **What it offers** is `sdk/compress/offers.txt`, all with zlib's own names. `offers.py` compares it with `zlib.h` and with the library.
-- **zlib's header can't have our marks,** as it stays unchanged. `zlib.h` in `cc`'s directory is ours: it puts them around the original, and makes a
+- **zlib's header can't have our marks,** as it stays unchanged. `zlib.h` in the package is ours: it puts them around the original, and makes a
   length 64 bits in every program (`z_off_t`), as it is in the library.
-- **`cc -lz`** finds `lib/libz.so`, a linker script that names `/var/lib/libcompress.so.1`; `cc -static` and `cc.static` take `lib/libz.a`. Both come with `cc`,
-  which doesn't need the package `libcompress` itself: without it `-lz` says which file is missing.
+- **`cc -lz`** finds `/var/lib/libz.so`, a linker script that names `/var/lib/libcompress.so.1`. It comes with the package, as the header does. `cc -static`
+  and `cc.static` take `libz.a`, which comes with `cc`. The compiler looks for a `.so` in every directory before it takes a `.a`.
 
 **The full screen** is `libscreen.so.1`, in the package `libscreen` (`apps/libscreen`), made by `sdk/tools/screen-so.sh`: the list, pager and editor of
 `src/edit`, with a typed line and rows of a program's own. Programs see `sdk/view/libscreen.h` alone.
@@ -471,6 +471,10 @@ firmware has, unchanged.
 - **It needs `libc.so.1`,** so there is one heap. `apps/pack.py` refuses a program that has one of these libraries without `libc.so.1`.
 - **Keys typed during a search wait for its end.** Ctrl-C and Ctrl-G stop it at once, and drop what was typed before them.
 - **Its data, 15 KB, is each program's own:** the frame being sent and one row at its widest, mostly.
-- **Not for other people's programs yet:** `cc` on a board doesn't bring the header. What is offered can't be taken back, so our own programs use it first: `mail` and `irc`.
+- **For everybody's programs:** the package brings `libscreen.h` and what `-lscreen` reads. What is offered can't be taken back once it is published.
+
+**Headers** are in the package of their library and go to `/var/include` (since 2027-01-01; before, `cc` brought those of the C library and zlib). So they are
+those of the library that is there, and a library can come without a new `cc`. `cc` looks in its own directory first, then there: on a PC all of them are in
+that directory (`sdk/out/card/pc`). The compiler's own (`stdarg.h` and the like) stay with `cc`.
 
 **Nothing here takes core 1 for granted,** as §5 says for programs.

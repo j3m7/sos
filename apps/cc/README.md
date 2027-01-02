@@ -8,7 +8,8 @@ cc hello.c -o hello
 ./hello
 ```
 
-`cc` looks for its libraries and headers in the directory it lies in, then in `apps/cc` beside its `bin`, then in `/var/cc`.
+`cc` looks for its own files in the directory it lies in, then in `apps/cc` beside its `bin`, then in `/var/cc`. Headers and what `-l` reads
+come with the packages of the libraries, in `/var/include` and `/var/lib`: the C library's with `libc`, without which nothing compiles.
 
 Programs share the C library, `/var/lib/libc.so.1` from the package `libc`, and so does `cc`. `cc.static` is the same compiler with the
 library in it, as are the programs it makes: for repairs, when that file is missing or damaged (`man cc`). `cc -static` puts the library
