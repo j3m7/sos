@@ -8,8 +8,12 @@
 # "(console only)", "(change: root)" and "(change: console only)" marks on the forms) and its one-line description (the NAME line),
 # linking to the page. The intro page's text opens the document.
 #
-#   tools/man-docs.py           write docs/commands.md
-#   tools/man-docs.py --check   fail if docs/commands.md isn't what the pages give (a host test)
+#   tools/man-docs.py           check the pages, write docs/commands.md
+#   tools/man-docs.py --check   check the pages, and fail if docs/commands.md isn't what they give (a host test)
+#
+# A page is man/<topic>.txt: the topic is a command name (lower-case letters, digits, '-', '_'); it starts with
+# "NAME" and a line "    <topic> - <one-line description>"; lines are at most 80 columns, no tabs, and the file
+# ends with a newline.
 
 import os
 import re
@@ -36,6 +40,36 @@ can set it. When only some forms are restricted, they are marked in the first co
 def fail(msg):
     print("man-docs: " + msg, file=sys.stderr)
     sys.exit(1)
+
+
+def check_pages():
+    """Every page is well formed, or all that is wrong is said."""
+    bad = []
+    for name in sorted(os.listdir(MAN)):
+        if not name.endswith(".txt") or name == "index.txt":
+            continue
+        topic = name[:-4]
+        with open(os.path.join(MAN, name), encoding="utf-8", errors="replace", newline="") as f:
+            text = f.read()
+        lines = text.split("\n")
+
+        def wrong(what, name=name):
+            bad.append("man/%s: %s" % (name, what))
+        if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,31}", topic):
+            wrong("the topic must be a command name")
+        if lines[0] != "NAME":
+            wrong("line 1 must be NAME")
+        if len(lines) < 2 or not re.match("    %s - ." % re.escape(topic), lines[1]):
+            wrong("line 2 must be '    %s - <description>'" % topic)
+        if not text.endswith("\n"):
+            wrong("must end with a newline")
+        for i, line in enumerate(lines, 1):
+            if len(line) > 80:
+                wrong("line %d is longer than 80 columns" % i)
+            if "\t" in line:
+                wrong("line %d has a tab" % i)
+    if bad:
+        fail("\nman-docs: ".join(bad))
 
 
 def read_page(topic):
@@ -117,6 +151,7 @@ def intro_prose(sections):
 
 def main():
     check = "--check" in sys.argv[1:]
+    check_pages()
     index, seen = [], set()
     for line in open(os.path.join(MAN, "index.txt"), encoding="utf-8"):
         line = line.strip()

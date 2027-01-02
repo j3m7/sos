@@ -251,7 +251,7 @@ if $ends; then
     fi
 fi
 if $man; then
-    step "man pages" tools/man-bundle.sh --check
+    step "man pages" tools/man-docs.py --check
 fi
 
 if [[ $(tree_state | git hash-object --stdin) != "$started" ]]; then

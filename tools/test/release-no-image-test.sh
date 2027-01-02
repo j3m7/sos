@@ -64,8 +64,6 @@ echo "0A1B2C" > "$src/lib/wolfssl/certs/test/client-ecc-cert-ski.hex"
 printf 'junk' > "$src/tests/data/archives/junk.gz"
 head -c 300 /dev/urandom | gzip | head -c 40 > "$src/tests/data/archives/tar/cut.tgz"
 source_tar "$src"
-mkdir -p "$tmp/man"; echo "NAME" > "$tmp/man/ls.txt"
-tar -czf "$rel/sos-$T-man.tar.gz" -C "$tmp/man" ls.txt
 echo "Europe/Madrid CET-1CEST" | gzip > "$rel/sos-$T-tz.bundle.gz"
 echo "# example" > "$rel/sos-$T-provision.conf.example"
 mkdir -p "$tmp/lic/sos-$T-licenses"; echo "GPL" > "$tmp/lic/sos-$T-licenses/LICENSE"
@@ -79,6 +77,9 @@ mkdir -p "$logs"; echo "build: release: SOS-COMMIT=0123456789ab" > "$logs/build-
 echo "| Library | Version |" > "$logs/deps.md"
 expect 0 "build logs and the deps table pass as an artifact" "$logs"
 expect 1 "but not as release files" --release "$logs"
+cp "$rel/sos-$T-licenses.tar.gz" "$rel/sos-$T-man.tar.gz"
+expect 1 "an archive of the manual pages isn't a release file any more" --release "$rel"
+rm "$rel/sos-$T-man.tar.gz"
 
 # Images by name: at the top whatever the content, any case, also gzipped.
 head -c 4000 /dev/zero | tr '\0' 'x' > "$tmp/plain"
@@ -174,11 +175,11 @@ mkdir -p "$tmp/n/d"; cp "$tmp/img.uf2" "$tmp/n/d/fw.dat"; tar -cf "$tmp/n.tar" -
 inside 1 "a UF2 in a tarball in the source archive is refused" tests/data/n.tar "$tmp/n.tar"
 gzip -c "$tmp/img.uf2" > "$tmp/img.bin.gz"
 inside 1 "a UF2 in a .bin.gz in the source archive is refused" tests/data/img.bin.gz "$tmp/img.bin.gz"
-# An allowed path only counts in a source archive: the same member in the man archive is not.
+# An allowed path only counts in a source archive: the same member in the licenses archive is not.
 rm -rf "$tmp/m"; mkdir -p "$tmp/m/tests/fuzz/corpus/bootkey"; cp "$tmp/raw" "$tmp/m/tests/fuzz/corpus/bootkey/seed-sealed"
-tar -czf "$rel/sos-$T-man.tar.gz" -C "$tmp/m" tests
+tar -czf "$rel/sos-$T-licenses.tar.gz" -C "$tmp/m" tests
 inside 1 "an allowed path outside the source archive is refused" docs/ok.txt "$tmp/plain"
-tar -czf "$rel/sos-$T-man.tar.gz" -C "$tmp/man" ls.txt
+tar -czf "$rel/sos-$T-licenses.tar.gz" -C "$tmp/lic" "sos-$T-licenses"
 
 # Archives and compressed files found by their magic numbers, under any name, the top included
 # (#1060 review).

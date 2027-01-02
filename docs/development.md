@@ -1343,7 +1343,7 @@ compile database exists.
 
 `.githooks/pre-commit` refuses a commit that stages a private key, whose generated files are
 stale, or that adds or changes a shell script shellcheck faults. The generated files are
-`docs/commands.md` (built from `man/*.txt` by `tools/man-bundle.sh`) and the time zone bundle
+`docs/commands.md` (built from `man/*.txt` by `tools/man-docs.py`) and the time zone bundle
 (see "Time zone bundle" below). Turn it on once per clone (every worktree of the clone shares the
 setting):
 
@@ -1351,20 +1351,14 @@ setting):
 git config core.hooksPath .githooks
 ```
 
-It runs `tools/man-bundle.sh --check` on the staged files, not the working tree, and only when
-the commit touches `man/`, `docs/commands.md` or the two scripts. If it refuses, run
-`tools/man-bundle.sh` and stage `docs/commands.md`. If merging a branch that also changed the
+It runs `tools/man-docs.py --check` on the staged files, not the working tree, and only when
+the commit touches `man/`, `docs/commands.md` or the script. If it refuses, run
+`tools/man-docs.py` and stage `docs/commands.md`. If merging a branch that also changed the
 pages conflicts there, regenerate it instead of resolving the conflict by hand.
 
 `git commit --no-verify` skips the hook, and a clone may not have it turned on, so the hook is
 only the early warning: CI runs every one of its checks on each pull request, the host tests
-`man-bundle` and `tz-bundle` (`ctest`) and `just lint` for the scripts and the keys.
-
-**`man/pages.tar.gz`**, the archive of the pages that a release ships, is not rebuilt with the pages: it is
-binary, so any two branches that rebuilt it would conflict. Leave it out of a pull request that
-changes a page. [Step 0 of a release](releasing.md) rebuilds it, and the release gate refuses a
-stale one. A branch that already
-rebuilt it and conflicts takes main's: `git checkout origin/main -- man/pages.tar.gz`.
+`man-docs` and `tz-bundle` (`ctest`) and `just lint` for the scripts and the keys.
 
 The hook also runs [shellcheck](https://www.shellcheck.net/) on the shell scripts the commit
 adds or changes, as staged, and refuses the commit if it reports anything. A script is a file
@@ -1518,7 +1512,7 @@ fails here fails locally too. Its jobs, side by side:
   a PR finishes in about two minutes rather than fifteen. Lint still runs because
   `tools/lint-keys.sh` checks every file, `docs/` included, behind a pre-commit hook that
   `--no-verify` skips. The exception is `docs/commands.md`, which is generated from `man/` and
-  checked by the host test `man-bundle`. A file anywhere else, including a top-level or `src/`
+  checked by the host test `man-docs`. A file anywhere else, including a top-level or `src/`
   `README.md`, runs everything. Every other event (a push to `main` or `release/**`, the
   nightly run, a manual dispatch) runs everything, so the release gate never sees a skip. If
   this job fails, the host tests run. The Fortify job is also skipped when the PR changes
@@ -1528,8 +1522,7 @@ fails here fails locally too. Its jobs, side by side:
   pages, the justfile, scripts other than the tidy ones, the host tests' `tests/*.c`), and the
   required check **clang-tidy** then passes; a part skipped for any other reason fails it.
   The features shards build nothing when no changed file goes into the firmware or its build
-  (documents, the manual's pages, `tests/`, the justfile, scripts the build doesn't run;
-  `man/pages.tar.gz` counts, as the image holds its hash). They still start, and pass in seconds: each is a required
+  (documents, the manual's pages, `tests/`, the justfile, scripts the build doesn't run). They still start, and pass in seconds: each is a required
   check, and a matrix job skipped by `if:` reports under its unexpanded name
   (`features ${{ matrix.shard }}/6`), so the required `features 1/6` would never report.
 

@@ -40,16 +40,9 @@ SEE ALSO
 - A new page goes into `man/index.txt`, under the section of `docs/commands.md` it belongs to.
 - Every line below a heading is indented four spaces; a line that isn't is a heading, in
   capitals (the generator stops on anything else).
-- After adding or changing a page, run `tools/man-bundle.sh` (bash and python3): it checks the
-  pages and rebuilds `docs/commands.md` (`tools/man-docs.py`), which is committed. The host tests
+- After adding or changing a page, run `tools/man-docs.py`: it checks the
+  pages and rebuilds `docs/commands.md`, which is committed. The host tests
   (`just test`) fail while it is out of date or a page breaks a rule above.
-- `man/pages.tar.gz` is rebuilt for a release only (`tools/man-bundle.sh --archive`,
-  [docs/releasing.md](../docs/releasing.md) step 0): leave it out of a pull request that changes a
-  page. Between releases it can be older than the pages here. The archive is a reproducible gzipped ustar of the pages (`tar tzf` lists it); the
-  check compares its tar, not its gzip bytes, so another gzip version doesn't make it fail.
-- Every page in the archive carries one date: that of the commit the checkout was on when the
-  pages last changed, so pages unpacked by hand (`tar xf`) are dated about when they were
-  written. A rebuild with no page changed keeps the archive and its date as they are.
 
 ## On the board
 

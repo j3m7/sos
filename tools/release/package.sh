@@ -14,7 +14,6 @@
 #   sos-TAG-source.tar.gz              this tree and its submodules (not the Pico SDK)
 #   sos-TAG-licenses.tar.gz            the license texts of SOS and of what its images link;
 #                                      refused without every one
-#   sos-TAG-man.tar.gz                 man/pages.tar.gz (`man install --from`, #991)
 #   sos-TAG-tz.bundle.gz               tz/zones.bundle.gz (`timectl zone install --from`, #994)
 #   sos-TAG-provision.conf.example     provision.conf.example
 #   SHA256SUMS                         every file above
@@ -79,8 +78,7 @@ for want in LICENSE THIRD_PARTY.md licenses/pico-sdk.txt licenses/lwip.txt licen
         { echo "package: $lic has no $want" >&2; exit 1; }
 done
 
-# The bundles and the example configuration, as committed.
-cp man/pages.tar.gz "$out/sos-$tag-man.tar.gz"
+# The time zones and the example configuration, as committed.
 cp tz/zones.bundle.gz "$out/sos-$tag-tz.bundle.gz"
 cp provision.conf.example "$out/sos-$tag-provision.conf.example"
 

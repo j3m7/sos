@@ -32,7 +32,7 @@ jobs:
   # Whether a pull request changes anything but documentation: a PR whose every file is under
   # docs/ skips the host tests (`just test`, and the Fortify job), the only work that costs wall
   # time on such a PR. `just lint` still runs: lint-keys checks every file, docs/ included. The
-  # exception is docs/commands.md, generated from man/ and checked by the host test man-bundle.
+  # exception is docs/commands.md, generated from man/ and checked by the host test man-docs.
   # A skipped job satisfies a required check; any event but a pull request tests everything.
   # If this job fails, its output is empty and the host tests run (they skip only on "false").
   # Fortify is also skipped when every file is one the host job covers alone (`c`):
@@ -42,7 +42,7 @@ jobs:
   # the same, and the host tests' own sources, but not the tidy scripts.
   # The features jobs build nothing when no file goes into the firmware or its build
   # (`firmware`): not documents, the manual's pages, tests/, the justfile or scripts, but
-  # man/pages.tar.gz (the image holds its hash) and the scripts the build runs.
+  # the scripts the build runs.
   # apps/ and sdk/ start only lint and their own jobs: `apps` for the apps in Lua, `sdk` for sdk/ and the
   # apps in C (the headers programs share with the firmware, and what
   # the emulator takes from it, start it too). The justfile has both recipes: it starts both. An

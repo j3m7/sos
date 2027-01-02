@@ -64,7 +64,7 @@ SECRETS = ("local.cmake",)
 TAG = r"v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?"
 PUBLISHED = re.compile(
     r"SHA256SUMS|sos-(?P<tag>" + TAG + r")-(?:"
-    r"source\.tar\.gz|licenses\.tar\.gz|man\.tar\.gz|tz\.bundle\.gz|provision\.conf\.example)")
+    r"source\.tar\.gz|licenses\.tar\.gz|tz\.bundle\.gz|provision\.conf\.example)")
 # Inside sos-<tag>-source/: members the rules refuse that aren't images, each for one reason and
 # up to a size (about twice today's), so an image put at one of these paths later still fails.
 # Exact paths only.
@@ -399,7 +399,7 @@ def main(args):
             m = PUBLISHED.fullmatch(os.path.basename(path))
             if not m:
                 why.append("not a file a release publishes (sos-<tag>-source.tar.gz, the licenses, "
-                           "man and tz archives, provision.conf.example, SHA256SUMS)")
+                           "tz archive, provision.conf.example, SHA256SUMS)")
             elif m.group("tag"):
                 tags.add(m.group("tag"))
         with open(path, "rb") as f:

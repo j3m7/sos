@@ -1352,8 +1352,8 @@ if (BASH_EXE)
     add_test(NAME release_source COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-source-test.sh)
     # tools/release/licenses.sh: the license bundle is written whole or not at all.
     add_test(NAME release_licenses COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/release-licenses-test.sh)
-    # tools/man-bundle.sh: what each mode checks and rebuilds, and the archive's date.
-    add_test(NAME man_bundle_date COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/man-bundle-test.sh)
+    # tools/man-docs.py: the badly formed pages it refuses, and an old docs/commands.md.
+    add_test(NAME man_docs_refuses COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/man-docs-test.sh)
     # cmake/deps.cmake and tools/deps.sh: each library's tree at the commit the checkout pins.
     add_test(NAME deps COMMAND ${BASH_EXE} ${SOS_ROOT}/tools/test/deps-test.sh)
     # tools/build-dir.sh and `just clean-all`: a build directory's symlink to a place that isn't there. And the SDK's check.
@@ -3317,8 +3317,8 @@ add_executable(test_man_topic test_man_topic.c ${SOS_ROOT}/src/man/man_topic.c)
 target_include_directories(test_man_topic PRIVATE ${SOS_ROOT}/src)
 add_test(NAME man_topic COMMAND test_man_topic)
 
-# man/: the pages are well formed and docs/commands.md is what tools/man-bundle.sh builds from them.
-add_test(NAME man-bundle COMMAND bash ${SOS_ROOT}/tools/man-bundle.sh --check)
+# man/: the pages are well formed and docs/commands.md is what tools/man-docs.py builds from them.
+add_test(NAME man-docs COMMAND python3 ${SOS_ROOT}/tools/man-docs.py --check)
 
 # tz/: tz/zones.bundle names the release in tz/VERSION and every line fits, and tz/zones.bundle.gz
 # inflates to it (tools/tz-bundle.sh).
