@@ -454,15 +454,15 @@ static void on_answer(shell_t *sh, char *answer, void *arg) {
     shell_run_job(sh, step, r);
 }
 
+// Without known hosts: who sits there is asked each time.
+static bool may_go_without_files(const shell_t *sh) {
+    return shell_is_console(sh) && shell_is_root(sh);
+}
+
 #if SOS_HAVE_FILES
 static const char *seed(void *arg, uint8_t out[SSHC_KEY_LEN]) {
     const run_t *r = arg;
     return sshc_keybase_open(r->place.uid, &r->key, out);
-}
-
-// Without known hosts: who sits there is asked each time.
-static bool may_go_without_files(const shell_t *sh) {
-    return shell_is_console(sh) && shell_is_root(sh);
 }
 
 // The user's files: known hosts, and the key. NULL, or why it can't go on (*said: said already).
