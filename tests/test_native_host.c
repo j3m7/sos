@@ -3074,6 +3074,14 @@ TEST(roots_lines_are_logged) {
     runs_line("mem again");
     CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
     CHECK_EQ(records, before + 2);
+    // One that was left out isn't known: it is said as soon as there is room again, and then no more.
+    for (int i = 0; i < 4; i++) {
+        if (i == 2)
+            now += LOG_SPARE_US;
+        runs_line("user add mallory");
+        CHECK_EQ(call(SOS_CALL_CLOSE, SOS_RUN_HANDLE, 0, NULL).value, 0);
+        CHECK_EQ(records, before + (i < 2 ? 3 : 5));
+    }
     program_ends();
 }
 
