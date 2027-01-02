@@ -5,13 +5,14 @@ of [#2204](https://github.com/j3m7/sos/issues/2204), which takes Lua out of the 
 rights of whoever starts it, in memory of its own.
 
 ```
-sudo pkg install lua
+sudo pkg install --unsigned libc-<version>.tgz lua-1.0.0.tgz
 lua x.lua a b
 lua -e 'print(2^0.5)'
 echo 'print("hello")' | lua
 ```
 
-It needs the package `libc`. With a firmware that has Lua built in, that one comes first, which `pkg install` says too, and the program is started
+These are archives from `just packages`, as long as the package isn't published; then it is `sudo pkg install lua`. It needs the package `libc`, whose archive the line
+names unless it is installed. With a firmware that has Lua built in, that one comes first, which `pkg install` says too, and the program is started
 by its path, `/var/bin/lua`. In a firmware without, `lua` is the program, at the prompt, in a pipe and in an `sh` script. In `cron` the path is needed in both.
 
 Lua's manual (https://www.lua.org/manual/5.5/) holds, but for what is below. The program's own page is [`man/lua.txt`](man/lua.txt). `man lua`
@@ -27,16 +28,17 @@ shows the firmware's as long as that is in `/sys/man`; on a board the program's 
 - **No C modules:** `package.cpath` is empty.
 - **Ctrl-C** ends the program. A script can't catch it.
 - **The garbage collector starts sooner:** at 120 % of what was in use after the last collection, not 250 % ("Memory", below).
-- **`require`** looks in the script's own directory and in `~/lib` first. What root runs loads only modules that are root's alone.
+- **`require`** looks in the script's own directory and in `~/lib` first. What root runs, the script and its modules, has to be root's alone ("Root", below).
 - **Files** are SOS's: one that is open for writing can't be opened a second time. `/dev/null` is no file here.
-- **Only the C locale.** Of the environment there are `HOME`, `USER` and `TZ`.
+- **Only the C locale.** Of the environment there are `USER`, `HOME`, `PWD` and `TZ`.
 - Precompiled code is loaded without a check, as everywhere. A damaged file of it can crash the program, which ends then, and nothing else.
 
 **What differs from the Lua in the firmware:**
 
 - `dofile`, `loadfile`, `debug`, `__gc` and precompiled code are there. `sos` and `lfs` are not.
 - A script has 1 MB, not 2.
-- `require` also takes precompiled modules. Where it looks, and what it refuses root, is the same: next section.
+- `require` also takes precompiled modules. Where it looks, and what it refuses root, is the same: next sections.
+- A script file that others can change is refused when root starts it. The firmware's Lua only warns when root types it, and refuses it in root's schedule.
 - `dofile` and `loadfile`, which the firmware's doesn't have, load any file, for root too.
 - The options are Lua's own (`-e`, `-i`, `-l`, `-W`, `-E`, `-`), not `-p`, `-s`, `-m`, `-f` and `-b`.
 
@@ -58,17 +60,35 @@ this image has no Lua" also with this package, and `lua <script>` starts it: Lua
 
 A directory with `?` or `;` in its name is left out, as no template can name it.
 
-**What root runs loads only what is root's alone,** wherever it lies, by the rule of the firmware's `require` (`files_untrusted_why()`): the file and every
-directory above it is root's and not writable for group or others; a sticky directory, as `/tmp`, may be. Else the script ends, or `pcall` gets:
+## Root
 
-```
-cannot read './panel.lua': it isn't root's, or group or others can write it: root's scripts don't load it
-```
+**What root runs has to be root's alone,** wherever it lies, by the rule of the firmware's `require` (`files_untrusted_why()`): the file and every
+directory above it is root's and not writable for group or others; a sticky directory, as `/tmp`, may be. Nothing changes for any other user.
+
+It holds for
+
+- **the script file.** It is looked at first, so nothing on the command line has run, `-e` and `-l` neither. Status 1, and as root's `make` the message says what to do first:
+
+  ```
+  lua: cannot read 'app/main.lua': it isn't root's, or group or others can write it: root's lua doesn't run it. First 'chown root' and 'chmod go-w' it
+  ```
+
+  If a directory is the reason, it says to copy the script to `/root`. What is piped in is no file and isn't looked at;
+- **every module of `require`, and so of `-l`.** The script ends, or `pcall` gets:
+
+  ```
+  cannot read './panel.lua': it isn't root's, or group or others can write it: root's scripts don't load it
+  ```
+
+It doesn't hold for `dofile`, `loadfile` and `load`, of precompiled code too: they take what the script gives them, as in Lua everywhere. So a script for root
+names there only files that are root's. Whether a file is marked to run (`chmod +x`) isn't looked at and isn't needed.
 
 The program has no call that says who runs it. It goes by `$USER`, which SOS sets and nobody else can: who isn't another user by name counts as root. That
-a card isn't adopted shows only in that root has no `$HOME`. Then it loads no module at all, as the firmware's Lua; also where merely `/root` is missing or isn't root's,
-which is stricter than there. The script itself can undo the rule, as it can change
-`package.searchers`; nobody else can.
+a card isn't adopted shows only in that root has no `$HOME`. Then it runs no script file and loads no module at all; also where merely `/root` is missing or isn't root's,
+which is stricter than the firmware's Lua. `$HOME` is set once, at the start: a card that is put in or adopted while the script runs changes nothing for it.
+
+A file whose whole path is longer than 255 bytes can't be looked at, so root's `lua` refuses it. The script itself can undo the rule for modules, as it can
+change `package.searchers`; nobody else can.
 
 ## Memory
 
@@ -78,6 +98,14 @@ the C library's among them. The code, 241 KB, is there once for all that run, in
 More: `native -m 4M /var/bin/lua big.lua`, 8 MB at most, stack included. That needs the right to start any program (`man native`).
 
 Past it there is an error that `pcall` catches, `not enough memory`, or, if nothing does, the end: `lua: not enough memory`, status 1.
+When a script fails that was refused memory, SOS adds a line of its own, with the size to try if so much is free (`man native`; from `libc` 1.1.2 on):
+
+```
+native: /var/bin/lua: was refused memory: it has <n> KB and asked for <n> KB (native -m <n>K gives it more, or cc -heap-size=<bytes>)
+```
+
+Who may not use `native -m` reads `(root can give it more: native -m <n>K)`. The script doesn't see that line. None comes if it ends well. Lua collects its garbage when it is
+refused memory and often goes on, so the line can also follow an error that has another reason: what `lua` itself says comes first.
 
 **Why 1 MB.** The most heap in use, in the emulator, and whether a smaller one is enough:
 
@@ -107,7 +135,7 @@ strings of 3,000 characters first failed, and the instructions of step 1's seven
 | 110 | 1,700 KB | 850 KB | -0.2 to +1.0 % |
 | incremental, 120 | 1,650 KB | 800 KB | -1.1 to +12.5 % |
 
-A script can set it back: `collectgarbage("param", "pause", 250)`.
+A script can set it back: `collectgarbage("param", "pause", 250)`. Lua keeps the value in a coarser form: 120 reads back as 118.
 
 ## How it is built
 
@@ -123,7 +151,7 @@ compiled by our own compiler, with the shared C library. No file of Lua is chang
 | `LUA_CPATH_DEFAULT` | empty | a program can't load C code |
 | `lua_stdin_is_tty()` | `isatty(0)` | else piped input would start the prompt: ISO C can't ask |
 | `l_system(cmd)` | no shell, `ENOSYS` | a program can't start a command, and the library has no `system()` |
-| `luai_openlibs(L)` | [`start.c`](start.c) | the collector, the places of `require` and root's rule for them |
+| `luai_openlibs(L)` | [`start.c`](start.c) | the collector, the places of `require` and root's rule |
 | `signal.h` | [ours](signal.h), a stand-in | the library has none. `signal()` does nothing; step 3 replaces it |
 
 All but the first and third are in [`settings.h`](settings.h), which every file includes first.
@@ -133,7 +161,9 @@ by itself: a pattern at the matcher's limit, a long number, a file, precompiled 
 
 | Nested | Stack at the limit, bytes | Levels |
 |---|---|---|
-| `gsub` in the handler of the overflow itself (Lua allows a tenth more there) | 197,500 | 57 + 5 |
+| `gsub` with 32 captures and a table's `__index`, in the handler of the overflow itself (Lua allows a tenth more there) | 204,476 | 57 + 5 |
+| `gsub` with a function, in that handler | 197,500 | 57 + 5 |
+| `gsub` with 32 captures and a table's `__index` | 188,932 | 57 |
 | `gsub` with a function | 182,772 | 57 |
 | `load` with a function | 179,156 | 57 |
 | `__tostring` in `string.format` | 176,020 | 57 |
@@ -143,12 +173,12 @@ by itself: a pattern at the matcher's limit, a long number, a file, precompiled 
 | `sort`; an `__index` function | 151,828; 128,084 | 57 |
 | the parser alone | 26,144 | 1 |
 
-So 64 KB, 24 %, are to spare in the worst case. A level takes about 3.1 KB, of which 1.9 KB are the frame of `luaV_execute()` with our compiler
+So 56 KB, 21 %, are to spare in the worst case. A level takes about 3.1 KB, of which 1.9 KB are the frame of `luaV_execute()` with our compiler
 ([#2243](https://github.com/j3m7/sos/issues/2243)). If that gets smaller, the limit can rise. Keep it a multiple of 10: Lua adds a tenth of it for handling the error.
 
 ## Tests
 
-- `tests/test.sh`, part of `just test-sdk`, 5 s: what the settings above and `start.c` change, and that the jobs of "Memory" fit.
+- `tests/test.sh`, part of `just test-sdk`, 4 to 6 s on an idle PC and about 43 s of processor time: what the settings above and `start.c` change, and that the jobs of "Memory" fit.
 - `tests/stack.sh`, by hand, 20 s: the table above. It fails with less than a tenth of the stack to spare.
 - `tests/upstream.sh`, by hand, over 2 minutes: Lua's own tests, in the emulator. Of 32 files 22 pass with the program as it is, and `nextvar` with a little more than 1 MB. `big`, `coroutine`, `cstack`, `gc`,
   `locals` and `verybig` pass with 128 MB, and `errors` and `heavy` with the limit of 200. `files` stops where it opens a file twice; the rest of it passes.
@@ -163,8 +193,8 @@ On a Pico Plus 2 W: one flash, 20 minutes at most, the normal image without Lua 
    - `lua files.lua`; `echo 'print("piped")' | lua`; `lua -e 'print(os.execute())'`;
    - `lua stack.lua gsub_captures` prints `false`, `C stack overflow`, 57, and the program isn't ended;
    - a module beside the script, one in `~/lib` and one in `/var/lua/lib`, with the script started from another directory; the same name in all three comes from the script's directory;
-   - **the same script started by root** (`sudo lua /home/<name>/app/main.lua`) refuses the user's module, with the message above; after `chown -R root` and `chmod -R go-w` of a copy under
-     `/root` it loads. Only a board has files of several owners, and the real `$USER` and `$HOME` under `sudo`, in `cron` and at the console: `lua -e 'print(os.getenv("USER"), os.getenv("HOME"))'` in each;
+   - **the same script started by root** (`sudo lua /home/<name>/app/main.lua`) is refused, with the message above; after `chown -R root` and `chmod -R go-w` of a copy under
+     `/root` it runs and loads its module. Only a board has the real owners, and the real `$USER` and `$HOME` under `sudo`, in `cron` and at the console: `lua -e 'print(os.getenv("USER"), os.getenv("HOME"))'` in each;
    - Ctrl-C in an endless loop.
 3. **Memory and start,** 5 minutes: `time lua <s>.lua` of `tab`, `str` and `typical.lua records`, whose `mem:` line has the highest use; `strings.lua 750` prints `ok`; four at once with `&`, then `ps`, `mem` and
    `progmem`: whether four fit, and where the code runs from; `time lua -e ''` twice, the first and the second start.

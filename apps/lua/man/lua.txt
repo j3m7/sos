@@ -38,11 +38,30 @@ DESCRIPTION
 
     A script changes that with package.path.
 
-    WHAT ROOT RUNS loads only modules that are root's alone: the file and
-    the directories above it are root's, and group and others can't write
-    them. For another one require says "root's scripts don't load it".
-
     There are no modules in C.
+
+  Root
+    WHAT ROOT RUNS has to be root's alone: the file and the directories
+    above it are root's, and group and others can't write them. A sticky
+    directory, as /tmp, may be open to all. That goes for
+
+        the script file: else nothing runs, not even -e, and the message
+        says what to do first
+        every module of require and of -l: for another one require says
+        "root's scripts don't load it"
+
+    It doesn't go for dofile(), loadfile() and load(), of precompiled code
+    too. They take any file, as Lua does everywhere: in a script for root,
+    name only files that are root's. What is piped in isn't checked. A file
+    needn't be marked to run ('chmod +x').
+
+    On a card that isn't adopted, or without /root, root's lua runs no file
+    and loads no module. That is looked at once, when it starts. A file
+    whose whole path is over 255 bytes is refused too.
+
+  Environment
+    os.getenv() knows USER, HOME (if the user has one), PWD, the directory
+    it was started in, and TZ, if a time zone is set.
 
   Memory
     A script has 1 MB. More, up to 8 MB in all, for who may use 'native'
@@ -53,7 +72,19 @@ DESCRIPTION
     Beyond it the error is "not enough memory"; pcall() catches it. Garbage
     is collected sooner than Lua does it elsewhere, so that a script can use
     most of its memory. collectgarbage("param", "pause", 250) sets Lua's own
-    value.
+    value; here it is 120, which reads back as 118.
+
+    When a script fails that was refused memory, SOS adds a line, and names
+    the size only if so much is free:
+
+        native: /var/bin/lua: was refused memory: it has <n> KB and asked
+        for <n> KB (native -m <n>K gives it more, or cc
+        -heap-size=<bytes>)
+
+    For who may not use 'native' it ends in "(root can give it more: native
+    -m <n>K)". The script doesn't see it. Lua collects its garbage and often
+    goes on when it is refused memory, so the error may have another reason:
+    what lua itself says comes first.
 
   Limits
     Functions that Lua calls through C (from string.gsub, table.sort, pcall,
@@ -78,7 +109,8 @@ INSTALLING IT FROM A FILE
 
 EXIT STATUS
     0, or what the script gives to os.exit(). 1 after an error that nothing
-    caught: the message and where it happened are printed.
+    caught: the message and where it happened are printed. 1 also if the
+    script file isn't there, or root's lua refuses it.
 
 SEE ALSO
     native, ps, progmem, pkg
