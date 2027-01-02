@@ -56,7 +56,7 @@ writes the page's text. What differs from the `man` that was in the firmware:
 
 ## watch
 
-It runs a command line every few seconds and shows what it says, with the options, keys and header of the built-in `watch` (`man watch`). SOS runs the lines
+It runs a command line every few seconds and shows what it says, with the options, keys and header of the `watch` that was in the firmware (`man watch`). SOS runs the lines
 ([docs/design/program-lines.md](../../docs/design/program-lines.md)), which it does only for a program that carries a mark for it; of those in this package only `watch` does. What differs:
 
 - **A pattern is expanded once, at the start,** as on Linux: `watch ls *.log` always lists the files that were there then. `watch 'ls *.log'` looks anew at each run.
@@ -69,7 +69,7 @@ It runs a command line every few seconds and shows what it says, with the option
 - **A pattern that matches many files** can make the line too long (256 bytes): quote it. A tab or another control character in the line is refused.
 - **Words are shown, and logged, quoted** where the shell needs it: `watch echo 'a b'` says `echo 'a b'`.
 - **It can't be at the end of a pipe:** `<command> | watch <line>` is refused.
-- **`sudo` in a line is refused,** also within a minute of your password: start `sudo /var/bin/watch <line>`.
+- **`sudo` in a line is refused,** also within a minute of your password: start `sudo watch <line>`.
 
 It needs a firmware that has this call. **`pkg` of an older one refuses this whole package** from version 1.1.0 on, `less`, `edit` and `man` with it, because
 `watch` was a name that only SOS could have: flash first, then install.

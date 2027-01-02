@@ -27,9 +27,8 @@ Releases are listed on the [releases page](https://github.com/j3m7/sos/releases)
   (Ed25519 or ECDSA P-256 keys), and SFTP and `scp` on the same port. The shell has:
   - line editing, history and Ctrl-R search, and tab completion;
   - `~` for your home directory, and `*` and `?` in every word, as on Linux;
-  - pipes and `>` redirection, and a pager (`more`) and `watch` that work over SSH and on the
-    console;
-  - on a Pico Plus 2 W, an editor (`edit`), `less`, `man`, `tar`, `unzip` and `http`, as
+  - pipes and `>` redirection, and a pager (`more`) that works over SSH and on the console;
+  - on a Pico Plus 2 W, an editor (`edit`), `less`, `man`, `watch`, `tar`, `unzip` and `http`, as
     [programs from packages](docs/files.md#commands-that-are-programs);
   - background jobs (`&`, `jobs`, `fg`, `bg`), and shell scripts (`sh`);
   - `ps` and `kill` (`kill -9` too), for the programs and scripts on the second core, whichever

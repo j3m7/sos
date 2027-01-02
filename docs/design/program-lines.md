@@ -8,7 +8,7 @@ is `watch` as a program. `make` comes later, with what §5 says.
 A native program ([native.md](native.md)) gives the shell a command line and gets its output back. Until now no call let a program do
 what its user can do at the prompt. With this one it can, so the rules (§3) come first.
 
-The shell does the work with what it has for the built-in `watch`, `shell_capture_start()`: one place knows which lines can be kept
+The shell does the work with what it had for the built-in `watch` (gone since), `shell_capture_start()`: one place knows which lines can be kept
 from the screen.
 
 ## 2. The calls
@@ -59,7 +59,7 @@ The line ends before the program does, by one function (`progrun_end()`): at the
 of the session, its `CLOSE`, the end of its screen. `kill` of its own program, by the line, ends it in the next step. A program in
 the line is ended with it.
 
-- **A detached session** and **the console's lock** change nothing: the line goes on, as under the built-in `watch`.
+- **A detached session** and **the console's lock** change nothing: the line goes on, as it did under the built-in `watch`.
 - **Keys** are the outer program's.
 
 **Memory:** the kept output and about 1.8 KB for the line are in PSRAM. SRAM is used when that is full, never the heap's reserve. A program in the

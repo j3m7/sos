@@ -122,7 +122,7 @@ typedef struct {
                                // Not for a word that also shows, or that only saves: it is refused
                                // by settings_change() (tests/test_gates.c lists those)
 
-#define SHELL_KEEPS    0x2000  // its words are a command line it runs later (watch, cron add): a bare ~
+#define SHELL_KEEPS    0x2000  // its words are a command line it runs later (cron add): a bare ~
                                // stays as typed (shell_args_line()), and is looked up at each run
 
 // A word that may follow a command or another word, e.g. "sync" after "timectl". `words` are the

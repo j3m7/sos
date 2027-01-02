@@ -141,9 +141,9 @@ DESCRIPTION
 
     Full-screen programs: 'more <file>' reads a file a screen at a time. On a
     Pico Plus 2 W, 'edit <file>' edits one and 'man <topic>' shows a page;
-    these two, 'less', 'tar', 'unzip', 'http' and 'pkg' are programs there,
-    from packages ('man pkg'), and a Pico 2 W doesn't have them. Without 'man',
-    'more /sys/man/<topic>.txt' shows a page.
+    these two, 'less', 'watch', 'tar', 'unzip', 'http' and 'pkg' are
+    programs there, from packages ('man pkg'), and a Pico 2 W doesn't have
+    them. Without 'man', 'more /sys/man/<topic>.txt' shows a page.
     Any command's output can be read that way too: end the line with '| more'
     ('dmesg | more', 'wifi stats | more'); the pager takes up to 32 KB of it.
 
@@ -346,10 +346,10 @@ PATTERNS
         fetch 'https://example.com/?q=1'
 
     A pattern that matches nothing is passed on as typed: 'echo what?' prints
-    what?, and a file command refuses it: 'cat: *.log: no such file'. 'watch'
-    and 'cron add' keep it as typed and look it up at each run (but the file
-    after cron's 'lua', 'sh' and 'native' is typed whole). '?' alone as the
-    command is help.
+    what?, and a file command refuses it: 'cat: *.log: no such file'. 'cron
+    add' keeps it as typed and looks it up at each run (but the file after
+    cron's 'lua', 'sh' and 'native' is typed whole). '?' alone as the command
+    is help.
 
     A match that starts with '-' or is all digits gets './' in front, so it is
     never taken as an option or a count. The file of '>', '>>' and '| tee'

@@ -498,8 +498,6 @@ set(SOS_SOURCES
     src/edit/prompt.c
     src/edit/screen.c
     src/edit/view.c
-    src/edit/watch.c
-    src/edit/watch_frame.c
 )
 # FILES (the card, from the carrier: cmake/board.cmake): the card, its file system and what
 # needs files, added when the target has one.

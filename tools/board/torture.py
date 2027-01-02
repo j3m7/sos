@@ -1101,7 +1101,7 @@ class TypingLane(ShellLane):
         super().hang_up()
 
     def step(self):
-        self.rng.choices((self.edit, self.more, self.watch), (2 * ("edit" in self.r.programs), 1, 1))[0]()
+        self.rng.choices((self.edit, self.more, self.watch), (2 * ("edit" in self.r.programs), 1, "watch" in self.r.programs))[0]()
 
     def begin(self, line, done):
         self.r.going()
@@ -1829,7 +1829,7 @@ class Run:
         self.big_kb = 1500 if args.quick else 4000
         self.began, self.t0 = time.strftime("%Y-%m-%d %H:%M %Z"), self.clock.now()
         self.seed_text, self.seed_data, self.seed_zip = seed_files(self.seed)
-        self.programs = set()                   # of tar, unzip and edit, those on the card: prepare()
+        self.programs = set()                   # of tar, unzip, edit and watch, those on the card: prepare()
 
     # what ends the run, and what it records
     def end(self, hard=None, couldnt=None):
@@ -2020,10 +2020,10 @@ class Run:
                 if not re.search(r"no such|not found", there, re.I) and MARK not in there:
                     raise CouldntRun(f"{home} is on the board and isn't this tool's: move it away")
                 # Programs from their packages: a Pico 2 W runs none, and the lanes then do without.
-                self.programs = {n for n in ("tar", "unzip", "edit")
+                self.programs = {n for n in ("tar", "unzip", "edit", "watch")
                                  if re.search(rf"^{n}: /\S+ \(native(?!, not)", sh.run(f"which {n}"), re.M)}
-                if u == self.users[0] and len(self.programs) < 3:
-                    self.note("without " + ", ".join(sorted({"tar", "unzip", "edit"} - self.programs)) + ": not on the card")
+                if u == self.users[0] and len(self.programs) < 4:
+                    self.note("without " + ", ".join(sorted({"tar", "unzip", "edit", "watch"} - self.programs)) + ": not on the card")
                 sh.run(f"rm -r {home}", timeout=600)
                 for line in (f"mkdir {home}", f'echo "tools/board/torture.py" > {home}/{MARK}',
                              f"mkdir {home}/seed"):

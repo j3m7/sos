@@ -374,7 +374,7 @@ archives in several files aren't supported (`man unzip`;
 
 ## Commands that are programs
 
-`tar` and `unzip` (package `tar`), `less`, `edit`, `man` and `pkg` (`base`) and `http` (`http`) are programs on
+`tar` and `unzip` (package `tar`), `less`, `edit`, `man`, `watch` and `pkg` (`base`) and `http` (`http`) are programs on
 the card of a Pico Plus 2 W. Without its package such a name says which one it is:
 
 ```
