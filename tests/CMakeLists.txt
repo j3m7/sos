@@ -1425,6 +1425,19 @@ add_executable(test_cron_sched test_cron_sched.c ${SOS_ROOT}/src/cron/cron_sched
 target_include_directories(test_cron_sched PRIVATE ${SOS_ROOT}/src)
 add_test(NAME cron_sched COMMAND test_cron_sched)
 
+# src/core/core1_mem.c: the parts of a task's memory, with the real PSRAM pool.
+add_executable(test_core1_mem test_core1_mem.c ${SOS_ROOT}/src/core/core1_mem.c ${SOS_ROOT}/src/native/box_check.c
+    ${SOS_ROOT}/src/core/core1_regions.c ${SOS_ROOT}/src/core/heaptag.c ${SOS_PSHEAP_SRC})
+target_include_directories(test_core1_mem PRIVATE ${SOS_ROOT}/src ${SOS_ROOT}/lib/tlsf)
+target_compile_definitions(test_core1_mem PRIVATE SOS_PSHEAP_RESET=1)
+add_test(NAME core1_mem COMMAND test_core1_mem)
+
+# src/edit/script_screen_view.c: the rows and keys of a program's full screen.
+add_executable(test_script_screen_view test_script_screen_view.c ${SOS_ROOT}/src/edit/script_screen_view.c
+    ${SOS_ROOT}/src/edit/screen.c ${SOS_ROOT}/src/shell/termtext.c ${SOS_ROOT}/src/shell/charwidth.c ${SOS_ROOT}/src/core/heaptag.c)
+target_include_directories(test_script_screen_view PRIVATE ${SOS_ROOT}/src)
+add_test(NAME script_screen_view COMMAND test_script_screen_view)
+
 # src/shell/script_opts.c: `lua`'s -p and -m <size> (#1137), shared with cron's Lua tasks: the sizes
 # and their suffixes, the range, the order, an option twice.
 add_executable(test_script_opts test_script_opts.c ${SOS_ROOT}/src/shell/script_opts.c)

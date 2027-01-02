@@ -6,7 +6,7 @@
 // in up to four parts: what only privileged code may touch, what core 0 tells the task (the task
 // reads it), its stack, and the block, which the task writes and core 0 reads. And an arena, the memory the task's own allocator
 // or program lives in. The runner knows sizes only; what is inside is the kind's and its client's.
-// Pure C over core/heaptag.h, host tested (tests/test_lua_mem_arena.c). Core 0 only.
+// Pure C over core/heaptag.h, host tested (tests/test_core1_mem.c). Core 0 only.
 
 #ifndef SOS_CORE1_MEM_H
 #define SOS_CORE1_MEM_H
