@@ -68,7 +68,7 @@ It runs a command line every few seconds and shows what it says, with the option
 - **A pattern that matches many files** can make the line too long (256 bytes): quote it. A tab or another control character in the line is refused.
 - **Words are shown, and logged, quoted** where the shell needs it: `watch echo 'a b'` says `echo 'a b'`.
 - **It can't be at the end of a pipe:** `<command> | watch <line>` is refused.
-- **`sudo` in a line is refused,** also within a minute of your password: start `sudo watch <line>`.
+- **`sudo` in a line is refused,** also within a minute of your password: start `sudo /var/bin/watch <line>`.
 
 It needs a firmware that has this call. **`pkg` of an older one refuses this whole package** from version 1.1.0 on, `less`, `edit` and `man` with it, because
 `watch` was a name that only SOS could have: flash first, then install.

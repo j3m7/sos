@@ -17,7 +17,7 @@ mkdir -p out/base
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/root"
-run() { PYTHONUNBUFFERED=1 MEM=$((200 << 10)) timeout 60 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "${PROGRAM:-out/base/watch}" "$@"; }
+run() { PYTHONUNBUFFERED=1 MEM=$((200 << 10)) timeout -k 5 60 "${PYTHON:-python3}" tools/run.py "$sos" "$work/root" "${PROGRAM:-out/base/watch}" "$@"; }
 # keys <status> <keys> <argument>...: with a screen
 keys() {
     local wanted=$1 status=0
@@ -103,7 +103,7 @@ has "watch: nothing to run"
 keys 1 "" echo $'a\tb'
 has "watch: a line with a tab"
 runs 0
-# 72 bytes and an apostrophe, of 2 bytes each: short enough.
+# 100 letters of 2 bytes each and an apostrophe: short enough.
 keys 0 ".200 q" echo "$(printf 'é%.0s' {1..100})'"
 runs 1
 keys 2 ""

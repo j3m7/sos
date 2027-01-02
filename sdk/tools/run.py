@@ -966,7 +966,8 @@ if __name__ == "__main__":
     if len(sys.argv) < 4:
         sys.exit(__doc__)
     program = Program(sys.argv[1], sys.argv[2], sys.argv[3:])
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    if program.lines:                   # only then: a program that never makes a call doesn't let Python get to it
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         ended = program.run()
     finally:
