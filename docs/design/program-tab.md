@@ -1,6 +1,6 @@
 # Tab after a program's name: design note
 
-Status (2027-01-01): **written** (#2253); no board has run it yet.
+Status (2027-01-01): **written** (#2253), and tried on a Pico Plus 2 W with the five programs of §6, as root and as a user.
 
 ## 1. The problem
 
@@ -63,7 +63,9 @@ newer file does no harm on an older SOS.
 - **What is shown:** words are printable ASCII, 64 bytes at most; names from folders pass the test that file names pass, and both are
   escaped for the line as file names are. So a file can't send the terminal anything, nor put a second command on the line.
 - **Work:** the main loop waits for a Tab. It reads one file, and at most 4 folders of 256 entries for a line, and never mounts a card.
-- **Memory:** 4.5 KB of heap while it looks; about 1,000 bytes of stack more than a file name took.
+- **Memory:** 4.5 KB of heap while it looks; about 1,000 bytes of stack more than a file name took. Measured on
+  a Pico Plus 2 W: core 0's stack peaks at 5.6 KB of its 8 KB, and the answer is there 24 to 38 ms after the key (22 for a
+  file name after a built-in command), over SSH.
 
 ## 6. In packages
 
