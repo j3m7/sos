@@ -238,7 +238,7 @@ return main(...)
   line: on core 0, in the console's input path, at most 64 entries per directory, and only
   entries that match what was typed. It offers nothing when there is no card. `complete.c`'s
   completer gains a callback for this, with the caller's credential. After a name, the words
-  complete as file names (as after `lua`). After a `|`, Tab offers only the pipe-stage table
+  complete as the file beside the program says ([program-tab.md](program-tab.md)), or as file names. After a `|`, Tab offers only the pipe-stage table
   today (`complete.c`), not even `lua`; offering Lua apps there is new code, and comes last.
 - **`help`** lists the commands as today, then `apps:` and the names found: new code beside
   `cmd_help()`'s fixed list. Built: a line `apps:`, then the names sorted, two spaces before each,

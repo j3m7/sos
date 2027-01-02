@@ -79,7 +79,9 @@ DESCRIPTION
     offered too: the sensitivity after 'glitch watch|on', the key numbers
     after 'key del', the saved networks' numbers after 'wifi remove|prefer',
     the NTS servers after 'nts ke' and 'timectl server', those and the
-    gateway after 'ping', and the pages on the card after 'man'.
+    gateway after 'ping'. After a program's name it offers what the file
+    /var/tab/<program> says, or ~/tab/<program> for a program in your own
+    bin, and file names if there is none.
 
     After a file command (ls, cd, cat, cp, mv, rm, mkdir, more) and
     after a '>' or '>>' on any line, Tab completes file names on the SD card

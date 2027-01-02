@@ -4,6 +4,7 @@
 // Tab completion over the command tables and the SD card's directories (see complete.h).
 
 #include "shell/complete.h"
+#include "shell/tabfile.h"
 #include "shell/termtext.h"
 #include "shell/words.h"
 
@@ -107,14 +108,6 @@ static bool with_home(const complete_src_t *src, const char *text, size_t n, cha
     return true;
 }
 
-// Is the word an app by its name or path (complete_is_app_fn)? `home`: it starts with a bare ~.
-static __attribute__((noinline)) bool names_app(const complete_src_t *src, const char *word, bool home) {
-    char full[SHELL_LINE_MAX + 1];
-    if (!src->is_app || (home && !with_home(src, word, strlen(word), full, sizeof(full))))
-        return false;
-    return src->is_app(src->sh, home ? full : word);
-}
-
 // Complete the path text[0..len) (de-quoted; `home`: it starts with a bare ~): the entries of the directory it names up to its
 // last '/' that start with what follows, which at->typed counts.
 static size_t complete_path(const complete_src_t *src, const char *text, size_t len, bool home,
@@ -164,6 +157,84 @@ static void take_value(const char *value, const char *note, void *arg) {
 
 static bool is_values(const shell_word_t *words) {
     return words && !words->name && (words->flags & SHELL_VALUES);
+}
+
+// The words of an app, by its name or path.
+typedef struct {
+    const complete_src_t *src;
+    char *const *words;         // those typed between its name and the word at the cursor
+    int n;
+    const char *text;           // the word at the cursor, as complete_path() takes it
+    size_t len;
+    bool home;
+    bool root, sudo;            // root's words are offered; the line is one of `sudo <line>`
+    complete_at_t *at;
+    complete_fn fn;
+    void *arg;
+    bool *partial;
+    size_t count;
+} app_words_t;
+
+typedef struct {
+    app_words_t *a;
+    const char *ending;
+} app_names_t;
+
+// A file of a folder that the app's file names: offered without the ending. None that starts with a '.', as with `*`.
+static void take_app_name(const char *name, bool is_dir, void *arg) {
+    app_words_t *a = ((app_names_t *)arg)->a;
+    const char *ending = ((app_names_t *)arg)->ending;
+    const size_t n = strlen(name), cut = strlen(ending);
+    char word[SHELL_LINE_MAX + 1];
+    if (is_dir || name[0] == '.' || n <= cut || n - cut > SHELL_LINE_MAX || strcmp(name + n - cut, ending))
+        return;
+    memcpy(word, name, n - cut);
+    word[n - cut] = '\0';
+    if (strncmp(word, a->text, a->len) || !text_ok(word, true))
+        return;
+    a->fn(word, ' ', NULL, a->arg);
+    a->count++;
+}
+
+// What the app's file `text` offers here; NULL, or no line for the words typed: file names.
+static void app_words(const char *text, size_t len, unsigned uid, void *arg) {
+    app_words_t *a = arg;
+    tabfile_line_t line;
+    tabfile_offer_t o;
+    bool files = true, more = false;
+    if (text && tabfile_find(text, len, a->words, a->n, &line)) {
+        files = false;
+        int dirs = 0;
+        // Under sudo the program is root's, and so are the folders it means.
+        while (tabfile_next(&line, a->sudo ? SHELL_UID_ROOT : uid, &o)) {
+            if (o.kind == TABFILE_FILES) {
+                files = true;
+            } else if (o.kind == TABFILE_NAMES) {
+                app_names_t names = {a, o.ending};
+                if (a->src->list_dir && dirs++ < TABFILE_DIRS &&
+                    a->src->list_dir(a->src->sh, o.text, take_app_name, &names) == COMPLETE_DIR_PART)
+                    more = true;
+            } else if ((!o.root || a->root) && !strncmp(o.text, a->text, a->len)) {
+                a->fn(o.text, o.nospace ? '\0' : ' ', NULL, a->arg);
+                a->count++;
+            }
+        }
+    }
+    // With a '/' typed, a path's match is what follows it, and a word's all of it: never both.
+    if (files && !(a->count && memchr(a->text, '/', a->len))) {
+        bool part = false;
+        a->count += complete_path(a->src, a->text, a->len, a->home, false, a->at, a->fn, a->arg, &part);
+        more = more || part;
+    }
+    *a->partial = more;
+}
+
+// Is the word an app (complete_app_fn)? Then what follows it is completed. `home`: it starts with a bare ~.
+static __attribute__((noinline)) bool complete_app(app_words_t *a, const char *word, bool home) {
+    char full[SHELL_LINE_MAX + 1];
+    if (!a->src->app || (home && !with_home(a->src, word, strlen(word), full, sizeof(full))))
+        return false;
+    return a->src->app(a->src->sh, home ? full : word, app_words, a);
 }
 
 static char word_end(unsigned flags) {
@@ -268,12 +339,11 @@ static size_t part_words(const complete_src_t *src, const char *line, size_t len
                         found = c;
                         break;
                     }
-            if (!found && names_app(src, word, ws.kind[i] & WORD_HOME)) {
-                words = NULL;           // an app by name: file names follow, as after `lua`
-                at_command = false;
-                paths = true;
-                dirs_only = false;
-                continue;
+            if (!found) {               // an app by name, and all that follows is its own
+                app_words_t a = {src, ws.v + i + 1, ws.n - i - 1, text, cur.len, cur.home,
+                                 granted & SHELL_ROOT, sudo, at, fn, arg, partial, 0};
+                if (complete_app(&a, word, ws.kind[i] & WORD_HOME))
+                    return a.count;
             }
             if (!found || (found->flags & (SHELL_ROOT | SHELL_CONSOLE) & ~granted))
                 return 0;

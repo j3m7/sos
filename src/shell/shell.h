@@ -644,8 +644,10 @@ byname_kind_t shell_byname(shell_t *sh, const char *word, int nwords, char *path
 bool shell_byname_which(shell_t *sh, const char *word, char *out, size_t size);
 
 // Is `word` (a name, or a path) an app (Lua's or a native program) that this shell would start by that name: Tab completes
-// file names after it, as after `lua`. Same implementation and default.
-bool shell_byname_app(shell_t *sh, const char *word);
+// what the file beside it says (shell/tabfile.h), or file names. For an app `use` is called, once, with that file's text, which is
+// gone when it returns, and the uid whose folders it means; NULL when there is none, or `word` is a path. Same implementation and default.
+typedef void (*shell_tab_fn)(const char *text, size_t len, unsigned uid, void *arg);
+bool shell_byname_app(shell_t *sh, const char *word, shell_tab_fn use, void *arg);
 
 // The home a bare ~ on the shell's line means (#1771): that of the user `uid`, `user`, in `out`.
 // NULL, or why there is none, for the line that is refused then; "" when that was said already.

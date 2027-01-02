@@ -116,9 +116,28 @@ static size_t list_apps(shell_t *sh, const char *prefix, size_t limit, byname_na
     return n;
 }
 
-static bool is_app(shell_t *sh, const char *word) {
+// The names as they came, a line each: also the file of the program `app`, for Tab (shell/tabfile.h).
+static const char *app_file;
+
+static bool app(shell_t *sh, const char *word, shell_tab_fn use, void *arg) {
     MUST(!sh);
-    return !strcmp(word, "app") || !strcmp(word, "/home/a/app");
+    if (!strcmp(word, "app"))
+        use(app_file, strlen(app_file), 1000, arg);
+    else if (!strcmp(word, "/home/a/app"))
+        use(NULL, 0, 1000, arg);
+    else
+        return false;
+    return true;
+}
+
+// Can `word` come from the app's file: a word of it, or a name with its ending taken off?
+static bool from_app(const char *word) {
+    if (strstr(app_file, word))
+        return true;
+    for (size_t i = 0; i < nnames; i++)
+        if (!strncmp(names[i], word, strlen(word)))
+            return true;
+    return false;
 }
 
 static bool home(shell_t *sh, char *out, size_t cap) {
@@ -262,7 +281,7 @@ static bool after_sudo(const char *line, size_t start) {
 }
 
 static void check_line(const char *line, size_t len, unsigned granted) {
-    const complete_src_t src = {tables, granted, list_dir, NULL, list_apps, is_app, home};
+    const complete_src_t src = {tables, granted, list_dir, NULL, list_apps, app, home};
     complete_at_t at;
     matches_t m = {0};
     bool partial;
@@ -276,7 +295,7 @@ static void check_line(const char *line, size_t len, unsigned granted) {
         const char *word = m.v[i].word;
         MUST(m.v[i].end == ' ' || m.v[i].end == '/' || m.v[i].end == '\0');
         MUST(shows(word, true) && strlen(word) <= SHELL_LINE_MAX && strlen(word) >= at.typed);
-        MUST(is_name(word) || command_word(word, rights) || (!strcmp(word, "~") && m.v[i].end == '/'));
+        MUST(is_name(word) || command_word(word, rights) || from_app(word) || (!strcmp(word, "~") && m.v[i].end == '/'));
         MUST(strcmp(word, "secret") || is_name(word));
         if (i < 20 && strcmp(word, "~"))
             check_spelt(line, len, &at, word);
@@ -339,6 +358,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char *rest = text, *typed = strsep(&rest, "\n");
     nnames = 0;
     names = NULL;
+    app_file = rest ? rest : "";
+    char *listed = strdup(app_file);
+    rest = listed;
     while (rest && nnames < 400) {
         const char *name = strsep(&rest, "\n");
         if (!*name || !strcmp(name, "/"))
@@ -358,6 +380,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     for (size_t i = 0; i < nnames; i++)
         free(names[i]);
     free(names);
+    free(listed);
     free(line);
     free(text);
     return 0;

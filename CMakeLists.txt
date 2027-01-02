@@ -379,6 +379,7 @@ set(SOS_SOURCES
     src/shell/script_opts.c              # the options in a script's first line, and -m's sizes
     src/shell/cmdcheck.c
     src/shell/complete.c
+    src/shell/tabfile.c
     src/shell/console_hold.c
     src/shell/holdbuf.c
     src/shell/login.c

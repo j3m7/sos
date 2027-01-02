@@ -287,7 +287,7 @@ static const flags_t expected_flags[] = {
     {"files/modes.c", 1, 0, 0},                    // chown (permissions.md §3)
     {"tls/tls_cmd.c", 3, 0, 0},
     // The readers of the flags: Tab and help, and the check a script's or cron's line gets.
-    {"shell/complete.c", 4, 3, 0},                  // + root's words after `sudo`
+    {"shell/complete.c", 5, 3, 0},                  // + root's words after `sudo`, and those of a program's file
     {"shell/shell_core.c", 5, 8, 6},                // + shell_dispatch(), and the look at `a && b &` before it starts
 };
 

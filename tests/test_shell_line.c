@@ -29,6 +29,7 @@
 #include "core/log.h"
 #include "shell/script.h"
 #include "shell/shell.h"
+#include "shell/tabfile.h"
 #include "shell/words.h"
 #include "bg_entry.h"
 #include "test.h"
@@ -1042,9 +1043,12 @@ static const bn_file_t bn_files[] = {
     {"/var/bin/pn-prog", "\177ELF\x01", false},
     {"/var/bin/less", "\177ELF\x01", false}, {"/var/bin/man", "\177ELF\x01", false},
     {"/var/bin/bn-flat", "\177ELF\x01", false},       // not marked to run (bn_may_exec())
+    {"/var/tab/bn-kit", ": get key list del! web://+\nget: {/docs-t/*.txt} {/docs-u/*.txt}\nkey: -f {file}\n"
+                        "list: {/mail/%uid/*} {/big/*}\n", false},
     {NULL, NULL, false},
 };
 
+static bool bn_tabfiles;                // the files of /var/tab are there
 static bool bn_card = true;             // false: no card, or one that isn't adopted
 static int bn_looks;                    // times shell_byname() was asked
 static int bn_touched;                  // questions the card was asked
@@ -1151,17 +1155,20 @@ size_t shell_byname_names(shell_t *s, const char *prefix, size_t limit, byname_n
     return byname_names(prefix, limit, bn_user(s), &bn_card_ops, s, &scratch, fn, arg, more);
 }
 
-bool shell_byname_app(shell_t *s, const char *word) {
+bool shell_byname_app(shell_t *s, const char *word, shell_tab_fn use, void *arg) {
     char path[BYNAME_PATH_MAX], msg[BYNAME_MSG_MAX];
     if (!bn_tab || !bn_card || (!strchr(word, '/') && !byname_name_ok(word)))
         return false;
-    return byname_is_app(byname_find(word, bn_user(s), 1, &bn_card_ops, s, path, sizeof(path), NULL, msg,
-                                     sizeof(msg)));
+    if (!byname_is_app(byname_find(word, bn_user(s), 1, &bn_card_ops, s, path, sizeof(path), NULL, msg, sizeof(msg))))
+        return false;
+    const bn_file_t *f = bn_tabfiles && !strchr(word, '/') && tabfile_path(path) ? bn_at(path) : NULL;
+    use(f ? f->text : NULL, f ? strlen(f->text) : 0, shell_uid(s), arg);
+    return true;
 }
 
 static void bn_reset(void) {
     bn_card = true;
-    bn_tab = bn_shut = false;
+    bn_tab = bn_shut = bn_tabfiles = false;
     bn_lists = 0;
     bn_looks = bn_touched = bn_ran_n = 0;
     bn_word[0] = '\0';
@@ -1781,6 +1788,9 @@ static const struct {
     // space), U+00A0 and U+3000 (spaces that don't separate words), U+FEFF; then a plain one.
     {"/home/alice", {"notes.txt", "docs/"}},
     {"/tilde", {"~odd"}},
+    {"/docs-t", {"alpha.txt", "beta.txt", "dir.txt/", ".hid.txt", ".txt", "notes.md", "e\x1b[2J.txt"}},
+    {"/docs-u", {"gamma.txt"}},
+    {"/mail/1000", {"work"}},
     {"/signs", {"a&b;c<d"}},
     {"/amp", {"&1", "&1x"}},
     {"/marks", {"photo (1).jpg", "st*r", "wh?t"}},
@@ -16542,6 +16552,52 @@ TEST(tab_after_a_program_completes_file_names_and_after_a_shell_script_nothing) 
     CHECK(line_is("time bn-kit readme.txt "));
 }
 
+TEST(tab_after_a_program_offers_what_its_file_says) {
+    bn_as("alice", 1000, "/");
+    bn_tab = bn_tabfiles = true;
+    type("bn-kit \t\t");
+    CHECK_HAS("\nget     key     list    web://\n");       // del is root's
+    type("g\t");
+    CHECK(line_is("bn-kit get "));
+    type("al\t");                                       // a folder's names, without their ending
+    CHECK(line_is("bn-kit get alpha "));
+    type("\x15" "bn-kit get \t\t");                     // no directory, no other ending, none with a dot in front
+    CHECK_HAS("\nalpha  beta   gamma\n");
+    type("\x15" "bn-kit w\t");
+    CHECK(line_is("bn-kit web://"));
+    type("\x15" "bn-kit web:/\t");
+    CHECK(line_is("bn-kit web://"));
+    type("\x15" "bn-kit re\t");                         // file names only where the file says so
+    CHECK(line_is("bn-kit re"));
+    type("\x15" "bn-kit key re\t");
+    CHECK(line_is("bn-kit key readme.txt "));
+    type("re\t");
+    CHECK(line_is("bn-kit key readme.txt readme.txt "));
+    type("\x15" "bn-kit key -\t");
+    CHECK(line_is("bn-kit key -f "));
+    type("\x15" "time bn-kit ge\t");
+    CHECK(line_is("time bn-kit get "));
+    type("\x15" "say hi | bn-kit ge\t");
+    CHECK(line_is("say hi | bn-kit get "));
+    type("\x15" "bn-kit list wo\t");                    // her own folder
+    CHECK(line_is("bn-kit list wo"));                   // ... and one cut short: nothing is added
+    type("\t");
+    CHECK_HAS("\nwork\n(more: too many names to list here)\n");
+    type("\x15" "sudo bn-kit d\t");
+    CHECK(line_is("sudo bn-kit del "));
+    clear_out();
+    type("\x15" "sudo bn-kit list wo\t\t");             // root's folder there, not hers
+    CHECK_LACKS("\nwork");
+    type("\x15" "/var/bin/bn-kit re\t");                // a path: file names
+    CHECK(line_is("/var/bin/bn-kit readme.txt "));
+    bn_as("root", SHELL_UID_ROOT, "/");
+    bn_tab = bn_tabfiles = true;
+    type("bn-kit d\t");
+    CHECK(line_is("bn-kit del "));
+    type("\x15" "bn-kit list wo\t\t");                  // alice's folder isn't root's
+    CHECK_LACKS("work");
+}
+
 TEST(tab_after_a_pipe_offers_programs_and_their_files) {
     bn_as("alice", 1000, "/");
     bn_tab = true;
@@ -17241,6 +17297,7 @@ TEST_MAIN(
     RUN(tab_follows_the_gate_of_programs);
     RUN(a_command_hides_a_script_of_its_name_in_tab);
     RUN(tab_after_a_program_completes_file_names_and_after_a_shell_script_nothing);
+    RUN(tab_after_a_program_offers_what_its_file_says);
     RUN(tab_after_a_pipe_offers_programs_and_their_files);
     RUN(tab_scripts_cost_nothing_with_no_card_or_after_a_non_command_word);
     RUN(a_full_line_of_words_fits_the_rewrite);

@@ -19,6 +19,7 @@
 #include "fs/fs.h"
 #include "shell/byname.h"
 #include "shell/shell.h"
+#include "shell/tabfile.h"
 
 typedef struct {
     shell_t *sh;
@@ -246,7 +247,17 @@ __attribute__((noinline)) bool shell_byname_which(shell_t *sh, const char *word,
 // Is `word` a program the caller's shell would run by that name: Tab then completes file names
 // after it. The path is in the scratch block, not on the stack: Tab is in the
 // console's input path.
-__attribute__((noinline)) bool shell_byname_app(shell_t *sh, const char *word) {
+// The file beside the program at `path` (shell/tabfile.h), read as the caller, for `use`. The path becomes the file's.
+static void with_tabfile(lookup_t *l, char *path, shell_tab_fn use, void *arg) {
+    char *text = tabfile_path(path) ? fs_files_alloc(HEAP_FILES, TABFILE_MAX + 1) : NULL;
+    const char *why;
+    const int n = text ? head(l, path, text, TABFILE_MAX + 1, &why) : -1;
+    const bool fits = n >= 0 && n <= TABFILE_MAX;
+    use(fits ? text : NULL, fits ? (size_t)n : 0, shell_uid(l->sh), arg);
+    heap_release(HEAP_FILES, text);
+}
+
+__attribute__((noinline)) bool shell_byname_app(shell_t *sh, const char *word, shell_tab_fn use, void *arg) {
     if (!sh || !word || no_card() || (!strchr(word, '/') && !byname_name_ok(word)))
         return false;
     byname_scratch_t *s = fs_files_alloc(HEAP_FILES, sizeof(*s));
@@ -256,6 +267,10 @@ __attribute__((noinline)) bool shell_byname_app(shell_t *sh, const char *word) {
     lookup_t l = {.sh = sh, .who = files_cred(sh)};
     bool app = byname_is_app(byname_find(word, search_user(&l), 1, &card, &l, s->path, sizeof(s->path), NULL,
                            msg, sizeof(msg)));
+    if (app && strchr(word, '/'))           // a path may be anybody's program: nothing is read beside it
+        use(NULL, 0, shell_uid(sh), arg);
+    else if (app)
+        with_tabfile(&l, s->path, use, arg);
     heap_release(HEAP_FILES, s);
     return app;
 }

@@ -1639,8 +1639,8 @@ __attribute__((weak)) bool shell_byname_which(shell_t *sh, const char *word, cha
     return false;
 }
 
-__attribute__((weak)) bool shell_byname_app(shell_t *sh, const char *word) {
-    (void)sh, (void)word;
+__attribute__((weak)) bool shell_byname_app(shell_t *sh, const char *word, shell_tab_fn use, void *arg) {
+    (void)sh, (void)word, (void)use, (void)arg;
     return false;
 }
 

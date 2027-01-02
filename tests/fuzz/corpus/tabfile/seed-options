@@ -1,0 +1,5 @@
+key -f add
+# pkg
+: install key
+key: add! new
+key add: {file}
